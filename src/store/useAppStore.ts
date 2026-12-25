@@ -49,7 +49,6 @@ import {
   flattenTreePaths,
   loadWorkspaceTree,
   pickWorkspaceFolder,
-  readWorkspaceFile,
   readWorkspaceFileByRelative,
   revertWorkspaceFile,
   writeWorkspaceFile,
@@ -80,6 +79,7 @@ import type {
   DrawerTab,
   FileEditStatus,
   InspectorState,
+  ModifiedWorkspaceFile,
   OpenAIApiStyle,
   ProviderId,
   ProviderSettings,
@@ -179,6 +179,27 @@ function deriveThreadTitle(prompt: string): string {
   return clean.length > 42 ? `${clean.slice(0, 42)}…` : clean;
 }
 
+function mergeTurnModifiedFiles(
+  existing: ModifiedWorkspaceFile[] | undefined,
+  incoming: ModifiedWorkspaceFile[],
+): ModifiedWorkspaceFile[] {
+  const map = new Map<string, ModifiedWorkspaceFile>();
+  for (const f of existing ?? []) {
+    map.set(f.relativePath.replace(/\\/g, '/'), { ...f });
+  }
+  for (const f of incoming) {
+    const key = f.relativePath.replace(/\\/g, '/');
+    const prev = map.get(key);
+    map.set(key, {
+      ...f,
+      relativePath: prev?.relativePath ?? f.relativePath,
+      originalContent: prev ? prev.originalContent : f.originalContent,
+      isNew: prev ? Boolean(prev.isNew) : f.isNew,
+    });
+  }
+  return [...map.values()];
+}
+
 function collectInitialArtifact(thread: Thread | undefined): ArtifactItem | null {
   if (!thread) return null;
   for (let i = thread.messages.length - 1; i >= 0; i--) {
@@ -266,6 +287,7 @@ interface AppState {
     relativePath: string;
     proposedContent: string;
     fallbackOriginal?: string;
+    preferDiskOriginal?: boolean;
   }) => Promise<void>;
   updateInspectorModified: (value: string) => void;
   saveInspectorFile: () => Promise<void>;
@@ -342,7 +364,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   isDetectingClis: false,
 
   isSidebarOpen: true,
-  isDrawerOpen: true,
+  isDrawerOpen: false,
   drawerTab: initialArtifact ? 'preview' : 'inspector',
   activeArtifact: initialArtifact,
   inspector: null,
@@ -597,8 +619,13 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   clearWorkspace: () => {
     sessionGrants.clear();
-    set({ workspacePath: null, fileTree: [], attachedFiles: [] });
-    void writePersistedValue(STORAGE_KEY_WORKSPACE, null);
+    const activeId = get().activeThreadId;
+    const nextThreads = get().threads.map((t) =>
+      t.id === activeId ? { ...t, workspacePath: null } : t,
+    );
+    set({ workspacePath: null, fileTree: [], attachedFiles: [], threads: nextThreads });
+    void writePersistedValue<string | null>(STORAGE_KEY_WORKSPACE, null);
+    persistThreads(nextThreads, activeId);
   },
 
   attachFileFromTree: async (node) => {
@@ -608,7 +635,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
     try {
-      const content = await readWorkspaceFile(node.path);
+      const content = await readWorkspaceFileByRelative(
+        get().workspacePath ?? '',
+        node.relativePath,
+      );
+      if (content === null) throw new Error(`Could not read ${node.name} (not found or binary).`);
       const attachment: AttachedFile = {
         path: node.path,
         relativePath: node.relativePath,
@@ -637,8 +668,20 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   openFileInInspector: async (node) => {
     if (node.isDir) return;
+    const prevInspector = get().inspector;
+    if (
+      prevInspector?.isDirty &&
+      typeof window !== 'undefined' &&
+      !window.confirm('You have unsaved edits in the inspector. Discard them and open another file?')
+    ) {
+      return;
+    }
     try {
-      const content = await readWorkspaceFile(node.path);
+      const content = await readWorkspaceFileByRelative(
+        get().workspacePath ?? '',
+        node.relativePath,
+      );
+      if (content === null) throw new Error(`Could not read ${node.name} (not found or binary).`);
       set({
         inspector: {
           mode: 'file',
@@ -665,10 +708,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     editId,
     relativePath,
     proposedContent,
-    fallbackOriginal = '',
+    fallbackOriginal,
+    preferDiskOriginal = false,
   }) => {
     const workspaceRoot = get().workspacePath;
-    let originalContent = fallbackOriginal;
+    let originalContent = fallbackOriginal ?? '';
     let fullPath = relativePath;
 
     if (workspaceRoot) {
@@ -677,7 +721,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           workspaceRoot,
           relativePath,
         );
-        if (diskContent !== null && !fallbackOriginal) {
+        if (diskContent !== null && (preferDiskOriginal || fallbackOriginal === undefined)) {
           originalContent = diskContent;
         }
         fullPath = `${workspaceRoot.replace(/[\\/]+$/, '')}/${relativePath.replace(/^\/+/, '')}`;
@@ -777,19 +821,22 @@ export const useAppStore = create<AppState>((set, get) => ({
     const thread = get().threads.find((t) => t.id === threadId);
     if (!thread) return;
     const artifact = collectInitialArtifact(thread);
-    const shouldSwitchWorkspace =
-      Boolean(thread.workspacePath) &&
-      thread.workspacePath !== get().workspacePath;
+    const nextWorkspace = thread.workspacePath ?? null;
+    const shouldSwitchWorkspace = nextWorkspace !== get().workspacePath;
+
+    if (shouldSwitchWorkspace) {
+      sessionGrants.clear();
+    }
 
     set({
       activeThreadId: threadId,
       attachedFiles: [],
       activeArtifact: artifact,
       drawerTab: artifact ? 'preview' : 'inspector',
-      ...(shouldSwitchWorkspace ? { workspacePath: thread.workspacePath } : {}),
+      ...(shouldSwitchWorkspace ? { workspacePath: nextWorkspace } : {}),
     });
-    if (shouldSwitchWorkspace && thread.workspacePath) {
-      void writePersistedValue(STORAGE_KEY_WORKSPACE, thread.workspacePath);
+    if (shouldSwitchWorkspace) {
+      void writePersistedValue<string | null>(STORAGE_KEY_WORKSPACE, nextWorkspace);
       void get().refreshWorkspaceTree();
     }
     persistThreads(get().threads, threadId);
@@ -1382,7 +1429,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             const batch = [...modifiedInRound];
             updateAssistant((m) => ({
               ...m,
-              detectedFiles: [...(m.detectedFiles ?? []), ...batch],
+              detectedFiles: mergeTurnModifiedFiles(m.detectedFiles, batch),
             }));
             void get().refreshWorkspaceTree();
           }
@@ -1569,34 +1616,68 @@ export const useAppStore = create<AppState>((set, get) => ({
       get().pushToast('error', 'Workspace folder is required to roll back files.');
       return;
     }
-    const targets = message.detectedFiles ?? [];
+    const alreadyRolled = new Set(message.rolledBackPaths ?? []);
+    const targets = (message.detectedFiles ?? []).filter(
+      (f) => !alreadyRolled.has(f.relativePath),
+    );
     if (targets.length === 0) {
-      get().pushToast('info', 'No tool-applied file changes in this turn to roll back.');
+      get().pushToast('info', 'All files from this turn are already rolled back.');
       return;
     }
+
     let reverted = 0;
-    // Revert in reverse order so multiple edits to the same file restore its pre-turn state.
+    const newlyRolledPaths = new Set<string>(message.rolledBackPaths ?? []);
+    const statusPatch: ChatMessage['fileEditStatuses'] = { ...message.fileEditStatuses };
+    const allTargets = message.detectedFiles ?? [];
+
     for (let i = targets.length - 1; i >= 0; i--) {
       const f = targets[i];
       try {
-        await revertWorkspaceFile(workspacePath, f.relativePath, f.originalContent, Boolean(f.isNew));
+        const currentDisk = await readWorkspaceFileByRelative(
+          workspacePath,
+          f.relativePath,
+        ).catch(() => null);
+        const alreadyClean =
+          currentDisk !== null && currentDisk === (f.originalContent ?? '');
+        if (!alreadyClean) {
+          const expectedNow = f.currentContent;
+          if (currentDisk !== expectedNow) {
+            // File changed externally since this agent turn; refuse blind overwrite.
+            continue;
+          }
+        }
+        await revertWorkspaceFile(
+          workspacePath,
+          f.relativePath,
+          f.originalContent,
+          Boolean(f.isNew),
+        );
         reverted++;
+        newlyRolledPaths.add(f.relativePath);
+        for (const t of allTargets) {
+          if (t.relativePath === f.relativePath) {
+            const idx = allTargets.indexOf(t);
+            statusPatch[`${messageId}-cli-file-${idx}`] = { status: 'rejected' };
+          }
+        }
       } catch {
-        // Continue reverting remaining files
+        // Leave failed files unmarked so user can retry or revert manually.
       }
     }
-    const statusPatch: ChatMessage['fileEditStatuses'] = { ...message.fileEditStatuses };
-    targets.forEach((_, idx) => {
-      const id = `${messageId}-cli-file-${idx}`;
-      statusPatch[id] = { status: 'rejected' };
-    });
+
+    const allComplete = allTargets.every((t) => newlyRolledPaths.has(t.relativePath));
     const nextThreads = get().threads.map((t) =>
       t.id === (ownerThread?.id ?? get().activeThreadId)
         ? {
             ...t,
             messages: t.messages.map((m) =>
               m.id === messageId
-                ? { ...m, fileEditStatuses: statusPatch, turnRolledBack: true }
+                ? {
+                    ...m,
+                    fileEditStatuses: statusPatch,
+                    rolledBackPaths: [...newlyRolledPaths],
+                    turnRolledBack: allComplete,
+                  }
                 : m,
             ),
           }
@@ -1606,8 +1687,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     persistThreads(nextThreads, get().activeThreadId);
     await get().refreshWorkspaceTree();
     get().pushToast(
-      reverted > 0 ? 'info' : 'error',
-      `Rolled back ${reverted} of ${targets.length} file change(s) from this turn.`,
+      reverted > 0 && allComplete ? 'success' : reverted > 0 ? 'info' : 'error',
+      allComplete
+        ? `Rolled back ${allTargets.length} file(s) from this turn.`
+        : `Rolled back ${reverted} file(s); skipped files with external edits since this turn (rollback stays available to retry).`,
     );
   },
 
@@ -1708,9 +1791,30 @@ export const useAppStore = create<AppState>((set, get) => ({
     };
 
     try {
+      if (cliFile && !cliFile.isDeleted && content === cliFile.currentContent) {
+        // Change is already written to disk by the tool/CLI. Keep is a review decision only;
+        // never overwrite newer user edits on disk with a stale snapshot.
+        setStatus('accepted', undefined, cliFile.originalContent);
+        set({
+          inspector:
+            get().inspector?.editId === editId && get().inspector?.messageId === messageId
+              ? { ...get().inspector!, isDirty: false, editStatus: 'accepted' }
+              : get().inspector,
+        });
+        await get().refreshWorkspaceTree();
+        get().pushToast('success', `Kept changes in ${relativePath}`);
+        return;
+      }
+
       if (cliFile?.isDeleted) {
         await revertWorkspaceFile(workspacePath, relativePath, '', true);
         setStatus('accepted', undefined, cliFile.originalContent);
+        set({
+          inspector:
+            get().inspector?.editId === editId && get().inspector?.messageId === messageId
+              ? { ...get().inspector!, isDirty: false, editStatus: 'accepted' }
+              : get().inspector,
+        });
         await get().refreshWorkspaceTree();
         get().pushToast('success', `Kept deletion of ${relativePath}`);
         return;
@@ -1726,10 +1830,23 @@ export const useAppStore = create<AppState>((set, get) => ({
         undefined,
         cliFile ? cliFile.originalContent : (prevDisk ?? ''),
       );
+      set({
+        inspector:
+          get().inspector?.editId === editId && get().inspector?.messageId === messageId
+            ? {
+                ...get().inspector!,
+                originalContent: content,
+                modifiedContent: content,
+                proposedBaseline: content,
+                isDirty: false,
+                editStatus: 'accepted',
+              }
+            : get().inspector,
+      });
       await get().refreshWorkspaceTree();
       get().pushToast(
         'success',
-        cliFile ? `Kept changes in ${relativePath}` : `Wrote ${relativePath} to disk`,
+        cliFile ? `Updated ${relativePath} with your inspector edits` : `Wrote ${relativePath} to disk`,
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to write file.';
@@ -1780,6 +1897,17 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     if (cliFile && workspacePath) {
       try {
+        const currentDisk = await readWorkspaceFileByRelative(
+          workspacePath,
+          cliFile.relativePath,
+        ).catch(() => null);
+        const alreadyClean = currentDisk !== null && currentDisk === (cliFile.originalContent ?? '');
+        if (!alreadyClean && currentDisk !== cliFile.currentContent) {
+          const msg = `File ${cliFile.relativePath} has external edits since this turn; refusing to overwrite or delete your changes automatically.`;
+          setStatus('error', msg);
+          get().pushToast('error', msg);
+          return;
+        }
         await revertWorkspaceFile(
           workspacePath,
           cliFile.relativePath,
@@ -1787,10 +1915,16 @@ export const useAppStore = create<AppState>((set, get) => ({
           Boolean(cliFile.isNew),
         );
         setStatus('rejected');
+        set({
+          inspector:
+            get().inspector?.editId === editId && get().inspector?.messageId === messageId
+              ? { ...get().inspector!, editStatus: 'rejected' }
+              : get().inspector,
+        });
         await get().refreshWorkspaceTree();
         get().pushToast(
           'info',
-          cliFile.isNew
+          cliFile.isNew && !alreadyClean
             ? `Removed new file ${cliFile.relativePath}`
             : `Reverted ${cliFile.relativePath} on disk`,
         );

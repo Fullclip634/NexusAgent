@@ -1,3 +1,5 @@
+export type PatchOperation = 'update' | 'add' | 'delete' | 'move';
+
 export interface PatchLine {
   type: ' ' | '-' | '+';
   text: string;
@@ -5,6 +7,7 @@ export interface PatchLine {
 
 export interface PatchHunk {
   oldStart: number | null;
+  oldCount?: number;
   lines: PatchLine[];
   noNewlineAtEnd?: boolean;
 }
@@ -13,6 +16,8 @@ export interface FilePatch {
   path: string;
   isNew: boolean;
   hunks: PatchHunk[];
+  operation?: PatchOperation;
+  movePath?: string;
 }
 
 export interface FilePatchResult {
@@ -21,6 +26,8 @@ export interface FilePatchResult {
   content: string;
   additions: number;
   deletions: number;
+  operation?: PatchOperation;
+  movePath?: string;
 }
 
 export interface FilePatchError {
@@ -32,27 +39,24 @@ export interface FilePatchError {
 function cleanDiffPath(raw: string): string {
   const trimmed = raw.trim().split('\t')[0].trim().replace(/^"|"$/g, '');
   const noPrefix = trimmed.replace(/^[ab]\//, '');
-  return noPrefix.replace(/\\/g, '/').replace(/^\/+/, '');
+  return noPrefix.replace(/\\/g, '/').replace(/^\.\//, '').trim();
 }
 
-function parseHunkHeader(line: string): number | null {
-  const match = /^@@\s+-(\d+)(?:,\d+)?\s+\+\d+(?:,\d+)?\s+@@/.exec(line.trim());
-  if (match) return Math.max(1, Number(match[1]));
-  return null;
+function parseHunkHeader(line: string): { oldStart: number; oldCount: number } | null {
+  const match = /^@@\s+-(\d+)(?:,(\d+))?\s+\+\d+(?:,\d+)?\s+@@/.exec(line.trim());
+  if (!match) return null;
+  const oldStart = Number(match[1]);
+  const oldCount = match[2] !== undefined ? Number(match[2]) : 1;
+  if (!Number.isFinite(oldStart) || !Number.isFinite(oldCount)) return null;
+  return { oldStart, oldCount };
 }
 
-/**
- * Parses standard unified diffs (`--- a/x`, `+++ b/x`, `@@ -l,c +l,c @@`) and
- * OpenAI Codex patch envelopes (`*** Begin Patch` / `*** Update File:` /
- * `*** Add File:` / `*** End Patch`).
- */
 export function parsePatchInput(input: string): FilePatch[] {
   const lines = input.replace(/\r\n/g, '\n').split('\n');
   const files: FilePatch[] = [];
   let current: FilePatch | null = null;
   let hunk: PatchHunk | null = null;
   let pendingOldHeader: string | null = null;
-  let inCodexBlock = false;
 
   const flushHunk = () => {
     if (hunk && current) {
@@ -64,7 +68,14 @@ export function parsePatchInput(input: string): FilePatch[] {
   };
   const flushFile = () => {
     flushHunk();
-    if (current && (current.hunks.length > 0 || current.isNew)) {
+    if (
+      current &&
+      current.path &&
+      (current.hunks.length > 0 ||
+        current.isNew ||
+        current.operation === 'delete' ||
+        current.operation === 'move')
+    ) {
       files.push(current);
     }
     current = null;
@@ -73,21 +84,15 @@ export function parsePatchInput(input: string): FilePatch[] {
   for (let i = 0; i < lines.length; i++) {
     const rawLine = lines[i];
 
-    if (rawLine.startsWith('*** Begin Patch')) {
-      inCodexBlock = true;
-      continue;
-    }
-    if (rawLine.startsWith('*** End Patch')) {
+    if (rawLine.startsWith('*** Begin Patch') || rawLine.startsWith('*** End Patch')) {
       flushFile();
-      inCodexBlock = false;
       continue;
     }
-
     if (rawLine.startsWith('*** Add File:')) {
       flushFile();
       const path = cleanDiffPath(rawLine.slice('*** Add File:'.length));
-      current = { path, isNew: true, hunks: [] };
-      hunk = { oldStart: 1, lines: [] };
+      current = { path, isNew: true, hunks: [], operation: 'add' };
+      hunk = { oldStart: 1, oldCount: 0, lines: [] };
       continue;
     }
     if (rawLine.startsWith('*** Update File:')) {
@@ -96,13 +101,28 @@ export function parsePatchInput(input: string): FilePatch[] {
         path: cleanDiffPath(rawLine.slice('*** Update File:'.length)),
         isNew: false,
         hunks: [],
+        operation: 'update',
       };
       continue;
     }
-    if (rawLine.startsWith('*** Delete File:') || rawLine.startsWith('*** Move to:')) {
-      throw new Error(
-        `Unsupported patch directive (use delete via terminal or plain update): ${rawLine.trim()}`,
-      );
+    if (rawLine.startsWith('*** Delete File:')) {
+      flushFile();
+      current = {
+        path: cleanDiffPath(rawLine.slice('*** Delete File:'.length)),
+        isNew: false,
+        hunks: [],
+        operation: 'delete',
+      };
+      flushFile();
+      continue;
+    }
+    if (rawLine.startsWith('*** Move to:')) {
+      if (current) {
+        flushHunk();
+        current.operation = 'move';
+        current.movePath = cleanDiffPath(rawLine.slice('*** Move to:'.length));
+      }
+      continue;
     }
 
     if (rawLine.startsWith('--- ')) {
@@ -114,12 +134,16 @@ export function parsePatchInput(input: string): FilePatch[] {
       flushHunk();
       const newPathRaw = rawLine.slice(4).trim();
       if (newPathRaw === '/dev/null') {
-        throw new Error('Whole-file deletion via apply_patch is not supported.');
+        const deletePath = pendingOldHeader ? cleanDiffPath(pendingOldHeader) : '';
+        current = { path: deletePath, isNew: false, hunks: [], operation: 'delete' };
+        pendingOldHeader = null;
+        continue;
       }
       const path = cleanDiffPath(newPathRaw);
-      if (current && current.path !== path) flushFile();
+      if (current && current.path !== path && current.operation !== 'delete') flushFile();
       if (!current) {
-        current = { path, isNew: pendingOldHeader === '/dev/null', hunks: [] };
+        const isNew = pendingOldHeader === '/dev/null';
+        current = { path, isNew, hunks: [], operation: isNew ? 'add' : 'update' };
       } else {
         current.path = path;
       }
@@ -131,7 +155,10 @@ export function parsePatchInput(input: string): FilePatch[] {
 
     if (rawLine.startsWith('@@')) {
       flushHunk();
-      hunk = { oldStart: parseHunkHeader(rawLine), lines: [] };
+      const hdr = parseHunkHeader(rawLine);
+      hunk = hdr
+        ? { oldStart: hdr.oldStart, oldCount: hdr.oldCount, lines: [] }
+        : { oldStart: null, lines: [] };
       continue;
     }
 
@@ -139,7 +166,19 @@ export function parsePatchInput(input: string): FilePatch[] {
       flushFile();
       continue;
     }
-    if (rawLine.startsWith('index ')) continue;
+    if (rawLine.startsWith('rename to ') && current) {
+      current.operation = 'move';
+      current.movePath = cleanDiffPath(rawLine.slice('rename to '.length));
+      continue;
+    }
+    if (
+      rawLine.startsWith('index ') ||
+      rawLine.startsWith('new file mode') ||
+      rawLine.startsWith('deleted file mode') ||
+      rawLine.startsWith('rename from ')
+    ) {
+      continue;
+    }
 
     if (!hunk) continue;
     if (rawLine.startsWith('\\ No newline at end of file')) {
@@ -150,17 +189,15 @@ export function parsePatchInput(input: string): FilePatch[] {
     if (prefix === ' ' || prefix === '-' || prefix === '+') {
       hunk.lines.push({ type: prefix, text: rawLine.slice(1) });
     } else if (rawLine === '') {
-      // Models frequently omit the leading space on blank context lines.
       hunk.lines.push({ type: ' ', text: '' });
     }
   }
   flushFile();
-  void inCodexBlock;
 
   return files.filter((f) => {
     const cleaned = f.hunks.filter((h) => h.lines.length > 0);
     f.hunks = cleaned;
-    return cleaned.length > 0;
+    return cleaned.length > 0 || f.isNew || f.operation === 'delete' || f.operation === 'move';
   });
 }
 
@@ -192,7 +229,6 @@ function findHunkStart(
   const clamped = Math.min(Math.max(preferred, 0), lines.length);
   if (matchAt(lines, clamped, expected)) return clamped;
 
-  // Prefer nearby offsets (common when earlier edits shifted line numbers).
   const windowRadius = 40;
   let best: number | null = null;
   let bestDist = Number.POSITIVE_INFINITY;
@@ -211,7 +247,6 @@ function findHunkStart(
   }
   if (best !== null) return best;
 
-  // Broader fallback: accept only a unique exact match anywhere in the file.
   const matches: number[] = [];
   for (let pos = 0; pos <= lines.length - expected.length; pos++) {
     if (matchAt(lines, pos, expected)) matches.push(pos);
@@ -224,6 +259,18 @@ export function applyFilePatch(
   original: string,
   filePatch: FilePatch,
 ): FilePatchResult | FilePatchError {
+  if (filePatch.operation === 'delete' && filePatch.hunks.length === 0) {
+    const { lines } = splitLines(original);
+    return {
+      ok: true,
+      path: filePatch.path,
+      content: '',
+      additions: 0,
+      deletions: lines.length,
+      operation: 'delete',
+    };
+  }
+
   const hadCRLF = original.includes('\r\n');
   const newline = hadCRLF ? '\r\n' : '\n';
   const { lines, trailingNewline } = splitLines(original);
@@ -239,8 +286,14 @@ export function applyFilePatch(
     const expected = hunk.lines
       .filter((l) => l.type === ' ' || l.type === '-')
       .map((l) => l.text);
-    const preferred =
-      hunk.oldStart !== null ? hunk.oldStart - 1 + offset : searchCursor;
+    let preferred: number;
+    if (hunk.oldStart !== null) {
+      const baseIndex =
+        hunk.oldCount === 0 ? hunk.oldStart : Math.max(hunk.oldStart - 1, 0);
+      preferred = baseIndex + offset;
+    } else {
+      preferred = searchCursor;
+    }
     const start =
       filePatch.isNew && working.length === 0
         ? 0
@@ -266,15 +319,32 @@ export function applyFilePatch(
     stripFinalNewline = Boolean(hunk.noNewlineAtEnd);
   }
 
+  if (filePatch.operation === 'delete') {
+    return {
+      ok: true,
+      path: filePatch.path,
+      content: '',
+      additions,
+      deletions,
+      operation: 'delete',
+    };
+  }
+
   let result = working.join(newline);
-  const keepNewline = stripFinalNewline ? false : trailingNewline || (filePatch.isNew && working.length > 0);
+  const keepNewline =
+    stripFinalNewline ? false : trailingNewline || (filePatch.isNew && working.length > 0);
   if (keepNewline && result.length > 0) result += newline;
 
-  return {
+  const out: FilePatchResult = {
     ok: true,
     path: filePatch.path,
     content: result,
     additions,
     deletions,
   };
+  if (filePatch.operation === 'move') {
+    out.operation = 'move';
+    out.movePath = filePatch.movePath;
+  }
+  return out;
 }

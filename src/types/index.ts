@@ -136,6 +136,7 @@ export interface ChatMessage {
     { status: FileEditStatus; errorMessage?: string; originalContent?: string }
   >;
   detectedFiles?: ModifiedWorkspaceFile[];
+  rolledBackPaths?: string[];
 }
 
 export interface Thread {
@@ -162,6 +163,7 @@ export interface InspectorState {
   messageId?: string;
   isDirty?: boolean;
   proposedBaseline?: string;
+  editStatus?: FileEditStatus;
 }
 
 export interface ToastItem {

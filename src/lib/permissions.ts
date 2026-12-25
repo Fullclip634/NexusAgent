@@ -51,23 +51,41 @@ const SAFE_GIT_BRANCH_FLAGS = new Set([
   '--verbose',
 ]);
 
-/**
- * Conservative check: a command is read-only only if it is a single command
- * with no shell operators, redirection, command substitution, or newlines.
- */
+const GIT_UNSAFE_READ_FLAGS = [
+  '--ext-diff',
+  '--textconv',
+  '--output',
+  '--exec',
+  '--pager',
+  '--paginate',
+];
+
+function hasUnsafeGitReadFlag(lowerArgs: string): boolean {
+  const tokens = lowerArgs.split(/\s+/).filter(Boolean);
+  return tokens.some((tok) => {
+    if (tok === '-o') return true;
+    return GIT_UNSAFE_READ_FLAGS.some((flag) => tok === flag || tok.startsWith(`${flag}=`));
+  });
+}
+
 export function isReadOnlyShellCommand(command: string): boolean {
   const clean = command.trim();
   if (!clean) return false;
-  if (/[;|&<>`$()\r\n\0]/.test(clean)) return false;
+  if (/[;|&<>`$()\r\n\0%!^]/.test(clean)) return false;
   const lower = clean.toLowerCase();
   if (lower === 'git branch') return true;
   if (lower.startsWith('git branch ')) {
     const args = clean.slice('git branch '.length).trim().split(/\s+/).filter(Boolean);
     return args.length > 0 && args.every((arg) => SAFE_GIT_BRANCH_FLAGS.has(arg));
   }
-  return READ_ONLY_PREFIXES.some(
+  const matchedPrefix = READ_ONLY_PREFIXES.find(
     (prefix) => lower === prefix || lower.startsWith(`${prefix} `),
   );
+  if (!matchedPrefix) return false;
+  const argsPart = clean.slice(matchedPrefix.length).trim().toLowerCase();
+  if (matchedPrefix.startsWith('git ') && hasUnsafeGitReadFlag(argsPart)) return false;
+  if (!matchedPrefix.startsWith('git ') && /(?:^|\s)-o(?:\s|$)|--output/.test(argsPart)) return false;
+  return true;
 }
 
 export function getToolRisk(
@@ -75,7 +93,7 @@ export function getToolRisk(
   args: Record<string, unknown>,
   isMcpTool: boolean,
 ): ToolRisk {
-  if (isMcpTool || toolName.startsWith('mcp__')) return 'command'; // External tools may have side effects
+  if (isMcpTool || toolName.startsWith('mcp__')) return 'command';
   switch (toolName) {
     case 'read_file':
     case 'list_files':
@@ -83,6 +101,7 @@ export function getToolRisk(
       return 'read';
     case 'write_file':
     case 'apply_patch':
+    case 'delete_file':
       return 'write';
     case 'run_command': {
       const cmd = typeof args.command === 'string' ? args.command : '';
@@ -93,10 +112,6 @@ export function getToolRisk(
   }
 }
 
-/**
- * Decides how a tool call is handled under a permission mode.
- * Returns 'auto' (run immediately), 'ask' (prompt user), or 'deny' (refuse).
- */
 export function evaluatePermission(
   mode: PermissionMode,
   risk: ToolRisk,
@@ -112,8 +127,22 @@ export function evaluatePermission(
   if (mode === 'auto_edit') {
     return risk === 'write' ? 'auto' : 'ask';
   }
-  // mode === 'ask'
   return 'ask';
+}
+
+export function describeGrantScope(
+  toolName: string,
+  risk: ToolRisk,
+  mcpServerId?: string,
+): string {
+  if (mcpServerId || toolName.startsWith('mcp__')) {
+    return mcpServerId
+      ? `all tools from MCP server "${mcpServerId}" (this session)`
+      : 'tools from this MCP server (this session)';
+  }
+  if (toolName === 'run_command') return 'all shell commands in this workspace (this session)';
+  if (risk === 'write') return 'all file edits in this workspace (this session)';
+  return `${toolName} (this session)`;
 }
 
 export function summarizeToolApproval(
@@ -129,6 +158,12 @@ export function summarizeToolApproval(
   if (toolName === 'write_file') {
     return {
       title: 'Write file to workspace',
+      detail: `${args.path ?? ''}`,
+    };
+  }
+  if (toolName === 'delete_file') {
+    return {
+      title: 'Delete file in workspace',
       detail: `${args.path ?? ''}`,
     };
   }

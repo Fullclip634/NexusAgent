@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { isTauriRuntime, readWorkspaceFile, readWorkspaceFileByRelative } from './tauriBridge';
+import { isTauriRuntime, readWorkspaceFileByRelative } from './tauriBridge';
 
 export interface SkillInfo {
   name: string;
@@ -78,7 +78,8 @@ export async function loadWorkspaceSkills(workspacePath: string): Promise<SkillI
 }
 
 export async function loadSkillContent(skill: SkillInfo): Promise<string> {
-  const text = await readWorkspaceFile(skill.path).catch(() => '');
+  if (!isTauriRuntime()) return '';
+  const text = await invoke<string>('read_skill_file_safe', { path: skill.path }).catch(() => '');
   return (text ?? '').slice(0, 40_000);
 }
 

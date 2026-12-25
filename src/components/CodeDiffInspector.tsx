@@ -63,8 +63,14 @@ export function CodeDiffInspector() {
         <div className="flex shrink-0 items-center gap-1.5">
           {inspector.mode === 'diff' && inspector.messageId && inspector.editId ? (
             <>
+              {inspector.editStatus === 'accepted' ? (
+                <span className="text-[11px] font-medium text-[var(--success)]">Kept</span>
+              ) : inspector.editStatus === 'rejected' ? (
+                <span className="text-[11px] font-medium text-[var(--danger)]">Reverted</span>
+              ) : null}
               <button
                 type="button"
+                disabled={inspector.editStatus === 'accepted' && !inspector.isDirty}
                 onClick={() =>
                   void acceptFileEdit(
                     inspector.messageId!,
@@ -73,7 +79,7 @@ export function CodeDiffInspector() {
                     inspector.modifiedContent,
                   )
                 }
-                className="inline-flex items-center gap-1 rounded-md bg-[var(--accent)] px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-[var(--accent-hover)]"
+                className="inline-flex items-center gap-1 rounded-md bg-[var(--accent)] px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
               >
                 <Check className="h-3 w-3" />
                 Apply
@@ -111,6 +117,8 @@ export function CodeDiffInspector() {
             language={inspector.language}
             original={inspector.originalContent}
             modified={inspector.modifiedContent}
+            originalModelPath={`nexus-diff-original://file/${inspector.relativePath}`}
+            modifiedModelPath={`nexus-diff-modified://file/${inspector.relativePath}`}
             theme={monacoTheme}
             onMount={handleDiffMount}
             options={{
@@ -130,6 +138,7 @@ export function CodeDiffInspector() {
         ) : (
           <Editor
             height="100%"
+            path={`nexus-file://file/${inspector.path.replace(/\\/g, '/')}`}
             language={inspector.language}
             value={inspector.modifiedContent}
             theme={monacoTheme}

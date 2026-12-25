@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default desktop capabilities for NexusAgent (fs, dialog, shell, http, store)",
+  "description": "Default desktop capabilities for NexusAgent (dialog, shell open, http fetch, store; file access goes through contained Rust commands)",
   "windows": [
     "main"
   ],
@@ -11,20 +11,6 @@
     "shell:default",
     "store:default",
     "fs:default",
-    "fs:allow-read-dir",
-    "fs:allow-read-text-file",
-    "fs:allow-write-text-file",
-    "fs:allow-mkdir",
-    "fs:allow-exists",
-    "fs:allow-stat",
-    {
-      "identifier": "fs:scope",
-      "allow": [
-        {
-          "path": "**"
-        }
-      ]
-    },
     {
       "identifier": "http:default",
       "allow": [
@@ -55,44 +41,120 @@
         {
           "url": "http://127.0.0.1:*/*"
         },
-        "http://[::1]:*",
-        "http://[::1]:*/*",
-        "http://192.168.*:*",
-        "http://192.168.*:*/*",
-        "http://10.*:*",
-        "http://10.*:*/*",
-        "http://172.16.*:*",
-        "http://172.16.*:*/*",
-        "http://172.17.*:*",
-        "http://172.17.*:*/*",
-        "http://172.18.*:*",
-        "http://172.18.*:*/*",
-        "http://172.19.*:*",
-        "http://172.19.*:*/*",
-        "http://172.20.*:*",
-        "http://172.20.*:*/*",
-        "http://172.21.*:*",
-        "http://172.21.*:*/*",
-        "http://172.22.*:*",
-        "http://172.22.*:*/*",
-        "http://172.23.*:*",
-        "http://172.23.*:*/*",
-        "http://172.24.*:*",
-        "http://172.24.*:*/*",
-        "http://172.25.*:*",
-        "http://172.25.*:*/*",
-        "http://172.26.*:*",
-        "http://172.26.*:*/*",
-        "http://172.27.*:*",
-        "http://172.27.*:*/*",
-        "http://172.28.*:*",
-        "http://172.28.*:*/*",
-        "http://172.29.*:*",
-        "http://172.29.*:*/*",
-        "http://172.30.*:*",
-        "http://172.30.*:*/*",
-        "http://172.31.*:*",
-        "http://172.31.*:*/*"
+        {
+          "url": "http://[::1]:*"
+        },
+        {
+          "url": "http://[::1]:*/*"
+        },
+        {
+          "url": "http://192.168.*:*"
+        },
+        {
+          "url": "http://192.168.*:*/*"
+        },
+        {
+          "url": "http://10.*:*"
+        },
+        {
+          "url": "http://10.*:*/*"
+        },
+        {
+          "url": "http://172.16.*:*"
+        },
+        {
+          "url": "http://172.16.*:*/*"
+        },
+        {
+          "url": "http://172.17.*:*"
+        },
+        {
+          "url": "http://172.17.*:*/*"
+        },
+        {
+          "url": "http://172.18.*:*"
+        },
+        {
+          "url": "http://172.18.*:*/*"
+        },
+        {
+          "url": "http://172.19.*:*"
+        },
+        {
+          "url": "http://172.19.*:*/*"
+        },
+        {
+          "url": "http://172.20.*:*"
+        },
+        {
+          "url": "http://172.20.*:*/*"
+        },
+        {
+          "url": "http://172.21.*:*"
+        },
+        {
+          "url": "http://172.21.*:*/*"
+        },
+        {
+          "url": "http://172.22.*:*"
+        },
+        {
+          "url": "http://172.22.*:*/*"
+        },
+        {
+          "url": "http://172.23.*:*"
+        },
+        {
+          "url": "http://172.23.*:*/*"
+        },
+        {
+          "url": "http://172.24.*:*"
+        },
+        {
+          "url": "http://172.24.*:*/*"
+        },
+        {
+          "url": "http://172.25.*:*"
+        },
+        {
+          "url": "http://172.25.*:*/*"
+        },
+        {
+          "url": "http://172.26.*:*"
+        },
+        {
+          "url": "http://172.26.*:*/*"
+        },
+        {
+          "url": "http://172.27.*:*"
+        },
+        {
+          "url": "http://172.27.*:*/*"
+        },
+        {
+          "url": "http://172.28.*:*"
+        },
+        {
+          "url": "http://172.28.*:*/*"
+        },
+        {
+          "url": "http://172.29.*:*"
+        },
+        {
+          "url": "http://172.29.*:*/*"
+        },
+        {
+          "url": "http://172.30.*:*"
+        },
+        {
+          "url": "http://172.30.*:*/*"
+        },
+        {
+          "url": "http://172.31.*:*"
+        },
+        {
+          "url": "http://172.31.*:*/*"
+        }
       ]
     },
     "shell:allow-open"

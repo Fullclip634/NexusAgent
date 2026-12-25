@@ -140,9 +140,25 @@ function findNextTagOutsideCode(
  * and <artifact> live-preview items. Gracefully handles unclosed tags while streaming
  * and ignores tags that appear inside Markdown fenced or inline code blocks.
  */
+function findClosingTag(
+  raw: string,
+  tagName: string,
+  innerStart: number,
+): { index: number; length: number } | null {
+  const sub = raw.slice(innerStart);
+  const lineStartRe = new RegExp(`^</${tagName}\\s*>`, 'gim');
+  const m = lineStartRe.exec(sub);
+  if (m) return { index: innerStart + m.index, length: m[0].length };
+  const anyRe = new RegExp(`</${tagName}\\s*>`, 'i');
+  const m2 = anyRe.exec(sub);
+  if (m2) return { index: innerStart + m2.index, length: m2[0].length };
+  return null;
+}
+
 export function parseAssistantContent(
   raw: string,
   messageId: string,
+  isStreaming = true,
 ): ParsedSegment[] {
   const segments: ParsedSegment[] = [];
   let cursor = 0;
@@ -171,11 +187,18 @@ export function parseAssistantContent(
     const tagName = match[1].toLowerCase();
     const attrs = match[2] ?? '';
     const innerStart = matchStart + match[0].length;
-    const closeRegex = new RegExp(`</${tagName}\\s*>`, 'i');
-    const closeMatch = closeRegex.exec(raw.slice(innerStart));
+    const closeInfo = findClosingTag(raw, tagName, innerStart);
 
-    const isOpen = !closeMatch;
-    const innerEnd = closeMatch ? innerStart + closeMatch.index : raw.length;
+    if (!closeInfo && !isStreaming) {
+      const rest = raw.slice(matchStart);
+      if (rest.trim().length > 0) {
+        segments.push({ type: 'markdown', content: rest });
+      }
+      break;
+    }
+
+    const isOpen = !closeInfo;
+    const innerEnd = closeInfo ? closeInfo.index : raw.length;
     const body = stripLeadingNewline(raw.slice(innerStart, innerEnd));
 
     if (tagName === 'thinking' || tagName === 'think') {
@@ -210,7 +233,7 @@ export function parseAssistantContent(
       });
     }
 
-    cursor = closeMatch ? innerEnd + closeMatch[0].length : raw.length;
+    cursor = closeInfo ? innerEnd + closeInfo.length : raw.length;
   }
 
   return segments;

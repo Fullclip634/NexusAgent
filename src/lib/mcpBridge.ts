@@ -19,60 +19,10 @@ export interface McpServerToolsReport {
   error?: string | null;
 }
 
-export interface ParsedMcpToolCall {
-  serverId: string;
-  toolName: string;
-  arguments: Record<string, unknown>;
-  rawBlock: string;
-}
-
-const TOOL_CALL_REGEX = /<mcp_tool_call\b([^>]*)>([\s\S]*?)<\/mcp_tool_call>/gi;
-const ATTR_REGEX = /(\w+)="([^"]*)"/g;
-
-export function parseMcpToolCalls(text: string): ParsedMcpToolCall[] {
-  const calls: ParsedMcpToolCall[] = [];
-  TOOL_CALL_REGEX.lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = TOOL_CALL_REGEX.exec(text)) !== null) {
-    const attrs: Record<string, string> = {};
-    ATTR_REGEX.lastIndex = 0;
-    let attr: RegExpExecArray | null;
-    while ((attr = ATTR_REGEX.exec(match[1])) !== null) {
-      attrs[attr[1]] = attr[2];
-    }
-    const serverId = attrs.server?.trim();
-    const toolName = attrs.tool?.trim();
-    if (!serverId || !toolName) continue;
-    const body = match[2].trim();
-    let args: Record<string, unknown> = {};
-    if (body) {
-      try {
-        const parsed = JSON.parse(body) as unknown;
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          args = parsed as Record<string, unknown>;
-        } else {
-          continue;
-        }
-      } catch {
-        continue;
-      }
-    }
-    calls.push({
-      serverId,
-      toolName,
-      arguments: args,
-      rawBlock: match[0],
-    });
-  }
-  return calls;
-}
-
-/**
- * Formats MCP tool results from the MCP `content` block format into readable text.
- */
 export function formatMcpToolResult(raw: unknown): {
   text: string;
   isError: boolean;
+  images?: Array<{ data: string; mimeType: string }>;
 } {
   if (!raw || typeof raw !== 'object') {
     return { text: String(raw ?? ''), isError: false };
@@ -83,12 +33,16 @@ export function formatMcpToolResult(raw: unknown): {
     structuredContent?: unknown;
   };
   const parts: string[] = [];
+  const images: Array<{ data: string; mimeType: string }> = [];
   if (Array.isArray(obj.content)) {
     for (const block of obj.content) {
       if (block.type === 'text' && typeof block.text === 'string') {
         parts.push(block.text);
+      } else if (block.type === 'image' && typeof block.data === 'string' && block.data) {
+        images.push({ data: block.data, mimeType: block.mimeType || 'image/png' });
+        parts.push(`[Image returned: ${block.mimeType ?? 'image/png'}]`);
       } else if (block.type === 'image') {
-        parts.push(`[Image content omitted: ${block.mimeType ?? 'image'}]`);
+        parts.push(`[Image block missing data: ${block.mimeType ?? 'image'}]`);
       } else if (block.text) {
         parts.push(block.text);
       } else {
@@ -100,36 +54,13 @@ export function formatMcpToolResult(raw: unknown): {
     parts.push(JSON.stringify(obj.structuredContent, null, 2));
   }
   const text = parts.join('\n') || JSON.stringify(raw, null, 2);
-  // Keep tool responses bounded in conversation context.
   const clipped =
     text.length > 24_000 ? `${text.slice(0, 24_000)}\n...[truncated]` : text;
-  return { text: clipped, isError: Boolean(obj.isError) };
-}
-
-export function buildMcpToolsPrompt(tools: McpToolInfo[]): string {
-  if (tools.length === 0) return '';
-  const summaries = tools.slice(0, 60).map((tool) => ({
-    server: tool.serverId,
-    serverName: tool.serverName,
-    tool: tool.name,
-    description: tool.description.slice(0, 300),
-    inputSchema: tool.inputSchema,
-  }));
-  return [
-    'You have access to external MCP (Model Context Protocol) tools.',
-    'When you need to use an MCP tool, emit ONE OR MORE tool-call blocks in this exact format, and then STOP and wait for the tool result:',
-    '<mcp_tool_call server="server_id" tool="tool_name">{"arg": "value"}</mcp_tool_call>',
-    'Rules:',
-    '- Use the exact `server` (server id) and `tool` names from the list below.',
-    '- The tag body must be a single valid JSON object matching the tool inputSchema (or {} if no arguments).',
-    '- Do not fabricate tool results. After emitting tool-call blocks, stop your message so the system can execute them and return the results.',
-    'Available MCP tools (JSON):',
-    JSON.stringify(summaries, null, 2),
-  ].join('\n');
-}
-
-export function isMcpBridgeSupported(): boolean {
-  return isTauriRuntime();
+  return {
+    text: clipped,
+    isError: Boolean(obj.isError),
+    ...(images.length > 0 ? { images } : {}),
+  };
 }
 
 export async function testMcpServer(

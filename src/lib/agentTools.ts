@@ -1,19 +1,25 @@
 import { invoke } from '@tauri-apps/api/core';
 import {
+  deleteWorkspaceFile,
   flattenTreePaths,
+  listDirectoryChildren,
   loadWorkspaceTree,
   readWorkspaceFileByRelative,
   resolveWorkspacePath,
+  revertWorkspaceFile,
   writeWorkspaceFile,
 } from './tauriBridge';
 import { callMcpTool, formatMcpToolResult, type McpToolInfo } from './mcpBridge';
-import { applyFilePatch, parsePatchInput } from './agentPatch';
+import { applyFilePatch, parsePatchInput, type FilePatch } from './agentPatch';
 import {
+  describeGrantScope,
   evaluatePermission,
   getToolRisk,
   summarizeToolApproval,
   type PermissionMode,
 } from './permissions';
+import { computeDiffStats, createId } from './diffUtils';
+import { toErrorMessage } from './errors';
 import type { ModifiedWorkspaceFile } from '../types';
 import type { AgentToolDefinition } from '../providers/types';
 
@@ -24,12 +30,14 @@ export interface ApprovalRequest {
   title: string;
   detail: string;
   filesSummary?: string[];
+  grantScopeLabel?: string;
 }
 
 export interface ToolExecutionOutput {
   content: string;
   isError?: boolean;
   modifiedFiles?: ModifiedWorkspaceFile[];
+  images?: Array<{ data: string; mimeType: string }>;
 }
 
 export interface AgentToolContext {
@@ -58,8 +66,14 @@ export function getBuiltinToolDefinitions(mode: PermissionMode): AgentToolDefini
     },
     {
       name: 'list_files',
-      description: 'List workspace file and folder paths (up to 400 entries).',
-      parameters: { type: 'object', properties: {} },
+      description: 'List workspace file and folder paths. Optional relative directory path and max results.',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: 'Optional subdirectory relative to workspace root' },
+          max_results: { type: 'number', description: 'Maximum entries (default 400, max 2000)' },
+        },
+      },
     },
     {
       name: 'search_files',
@@ -82,11 +96,11 @@ export function getBuiltinToolDefinitions(mode: PermissionMode): AgentToolDefini
     {
       name: 'apply_patch',
       description:
-        'Apply a unified diff patch to one or more existing or new workspace files. Use standard --- a/path, +++ b/path, @@ -l,c +l,c @@ hunks with exact context lines (or Codex *** Begin Patch format). Prefer this over write_file for modifying existing files.',
+        'Apply patches to workspace files (unified diff or Codex *** Begin Patch envelopes with Update File, Add File, Delete File, Move to). Multiple sections for the same file are composed together atomically.',
       parameters: {
         type: 'object',
         properties: {
-          patch: { type: 'string', description: 'The unified diff patch text' },
+          patch: { type: 'string', description: 'The patch text' },
         },
         required: ['patch'],
       },
@@ -101,6 +115,17 @@ export function getBuiltinToolDefinitions(mode: PermissionMode): AgentToolDefini
           content: { type: 'string', description: 'Complete file content' },
         },
         required: ['path', 'content'],
+      },
+    },
+    {
+      name: 'delete_file',
+      description: 'Delete a file inside the workspace (permission checked).',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: 'Path relative to workspace root' },
+        },
+        required: ['path'],
       },
     },
     {
@@ -124,10 +149,10 @@ function sanitizeToolSegment(raw: string): string {
   return clean || 'tool';
 }
 
-export function buildMcpToolRegistry(serversTools: McpToolInfo[]) {
+export function buildMcpToolRegistry(serversTools: McpToolInfo[], maxTools = 200) {
   const tools: AgentToolDefinition[] = [];
   const map = new Map<string, { serverId: string; toolName: string }>();
-  for (const t of serversTools.slice(0, 80)) {
+  for (const t of serversTools.slice(0, maxTools)) {
     let name = `mcp__${sanitizeToolSegment(t.serverId)}__${sanitizeToolSegment(t.name)}`;
     if (name.length > 60) name = name.slice(0, 60);
     while (map.has(name)) name = `${name.slice(0, 56)}_${map.size}`;
@@ -151,11 +176,14 @@ export function grantKeyForTool(
   toolName: string,
   risk: ReturnType<typeof getToolRisk>,
   mcpServerId?: string,
+  workspaceKey?: string | null,
 ): string {
-  if (mcpServerId) return `mcp:${mcpServerId}`;
-  if (risk === 'write') return 'workspace:write';
-  if (toolName === 'run_command') return 'workspace:run_command';
-  return `tool:${toolName}`;
+  let base: string;
+  if (mcpServerId) base = `mcp:${mcpServerId}`;
+  else if (risk === 'write') base = 'workspace:write';
+  else if (toolName === 'run_command') base = 'workspace:run_command';
+  else base = `tool:${toolName}`;
+  return workspaceKey ? `${base}@${workspaceKey}` : base;
 }
 
 async function requestToolPermission(
@@ -168,7 +196,7 @@ async function requestToolPermission(
 ): Promise<{ allowed: boolean; reason?: string }> {
   const isMcp = Boolean(mcpInfo) || toolName.startsWith('mcp__');
   const risk = getToolRisk(toolName, args, isMcp);
-  const key = grantKeyForTool(toolName, risk, mcpInfo?.serverId);
+  const key = grantKeyForTool(toolName, risk, mcpInfo?.serverId, ctx.workspacePath);
   const decision = evaluatePermission(mode, risk, ctx.sessionGrants.has(key));
 
   if (decision === 'deny') {
@@ -177,7 +205,7 @@ async function requestToolPermission(
       reason:
         mode === 'plan'
           ? `Blocked: Plan mode is read-only. Cannot run ${toolName} while Plan mode is active. Provide a plan instead.`
-          : `Blocked by permission policy.`,
+          : 'Blocked by permission policy.',
     };
   }
   if (decision === 'auto') return { allowed: true };
@@ -188,6 +216,7 @@ async function requestToolPermission(
     title: approvalOverride?.title ?? summary.title,
     detail: approvalOverride?.detail ?? summary.detail,
     filesSummary: approvalOverride?.filesSummary,
+    grantScopeLabel: describeGrantScope(toolName, risk, mcpInfo?.serverId),
   });
   if (choice === 'deny') {
     return {
@@ -197,6 +226,245 @@ async function requestToolPermission(
   }
   if (choice === 'always') ctx.sessionGrants.add(key);
   return { allowed: true };
+}
+
+interface FileWriteOp {
+  kind: 'write' | 'delete';
+  rel: string;
+  original: string | null;
+  next: string;
+  isNew: boolean;
+}
+
+interface PatchPathState {
+  rel: string;
+  diskOriginal: string | null;
+  working: string;
+  deleted: boolean;
+  moveTarget?: string;
+}
+
+function normalizeRelKey(p: string): string {
+  return p.replace(/\\/g, '/').replace(/^\.\//, '').trim();
+}
+
+async function preparePatchOps(root: string, patchText: string) {
+  const parsed = parsePatchInput(patchText);
+  if (parsed.length === 0) {
+    return { error: 'No valid file sections found in patch.' };
+  }
+
+  const states = new Map<string, PatchPathState>();
+  const order: string[] = [];
+  const errors: string[] = [];
+
+  const getState = async (fp: FilePatch): Promise<PatchPathState> => {
+    const key = normalizeRelKey(fp.path);
+    resolveWorkspacePath(root, key);
+    const existing = states.get(key);
+    if (existing) return existing;
+    const disk = await readWorkspaceFileByRelative(root, key);
+    const created: PatchPathState = {
+      rel: key,
+      diskOriginal: disk,
+      working: disk ?? '',
+      deleted: false,
+    };
+    states.set(key, created);
+    order.push(key);
+    return created;
+  };
+
+  for (const fp of parsed) {
+    try {
+      const st = await getState(fp);
+      if (fp.operation === 'delete') {
+        if (fp.hunks.length > 0) {
+          const res = applyFilePatch(st.working, { ...fp, operation: 'update' });
+          if (!res.ok) {
+            errors.push(res.error);
+            continue;
+          }
+        }
+        st.deleted = true;
+        continue;
+      }
+
+      if (fp.operation === 'move' && fp.movePath) {
+        resolveWorkspacePath(root, fp.movePath);
+        st.moveTarget = normalizeRelKey(fp.movePath);
+      }
+
+      const effectivePatch = {
+        ...fp,
+        isNew: st.diskOriginal === null && st.working === '',
+        operation: 'update' as const,
+      };
+      const res = applyFilePatch(st.working, effectivePatch);
+      if (!res.ok) {
+        errors.push(res.error);
+        continue;
+      }
+      st.working = res.content;
+      st.deleted = false;
+    } catch (e) {
+      errors.push(toErrorMessage(e, `Invalid path ${fp.path}`));
+    }
+  }
+
+  if (errors.length > 0) {
+    return { error: errors.join('\n') };
+  }
+
+  const ops: FileWriteOp[] = [];
+  const pushWrite = async (relRaw: string, next: string) => {
+    const rel = normalizeRelKey(relRaw);
+    resolveWorkspacePath(root, rel);
+    const st = states.get(rel);
+    const original = st
+      ? st.diskOriginal
+      : await readWorkspaceFileByRelative(root, rel).catch(() => null);
+    const idx = ops.findIndex((o) => o.rel === rel);
+    const op: FileWriteOp = {
+      kind: 'write',
+      rel,
+      original: original ?? null,
+      next,
+      isNew: original === null,
+    };
+    if (idx >= 0) ops.splice(idx, 1);
+    ops.push(op);
+  };
+  const pushDelete = (relRaw: string) => {
+    const rel = normalizeRelKey(relRaw);
+    const st = states.get(rel);
+    const original = st ? st.diskOriginal : null;
+    if (original === null) return;
+    const idx = ops.findIndex((o) => o.rel === rel);
+    const op: FileWriteOp = { kind: 'delete', rel, original, next: '', isNew: false };
+    if (idx >= 0) ops.splice(idx, 1);
+    ops.push(op);
+  };
+
+  for (const key of order) {
+    const st = states.get(key)!;
+    if (st.deleted) {
+      pushDelete(st.rel);
+      continue;
+    }
+    if (st.moveTarget && st.moveTarget !== st.rel) {
+      pushDelete(st.rel);
+      await pushWrite(st.moveTarget, st.working);
+      continue;
+    }
+    if (st.working !== (st.diskOriginal ?? '')) {
+      await pushWrite(st.rel, st.working);
+    }
+  }
+
+  return { ops };
+}
+
+async function executeApplyPatch(
+  root: string,
+  args: Record<string, unknown>,
+  ctx: AgentToolContext,
+): Promise<ToolExecutionOutput> {
+  const patchText = String(args.patch ?? '');
+  if (!patchText.trim()) return { content: 'patch text is empty.', isError: true };
+
+  let prep: Awaited<ReturnType<typeof preparePatchOps>>;
+  try {
+    prep = await preparePatchOps(root, patchText);
+  } catch (e) {
+    return {
+      content: `Patch preflight failed (0 files written): ${toErrorMessage(e)}`,
+      isError: true,
+    };
+  }
+
+  if ('error' in prep && prep.error) {
+    return {
+      content: `Patch NOT applied (0 files written — preflight failed):\n${prep.error}\nUse read_file to get exact current file content and try again.`,
+      isError: true,
+    };
+  }
+
+  const ops = (prep as { ops: FileWriteOp[] }).ops;
+  if (ops.length === 0) {
+    return { content: 'Patch produced no net file changes (files on disk already match).' };
+  }
+
+  const summaryDetail = ops
+    .map((o) => {
+      const st = computeDiffStats(o.original ?? '', o.kind === 'delete' ? '' : o.next);
+      return `${o.kind === 'delete' ? '[delete] ' : ''}${o.rel} (+${st.additions} / -${st.deletions})`;
+    })
+    .join('\n');
+
+  const perm = await requestToolPermission('apply_patch', args, ctx.permissionMode, ctx, null, {
+    title: `Apply patch to ${ops.length} file(s)`,
+    detail: `${summaryDetail}\n\n${patchText.slice(0, 1200)}`,
+    filesSummary: summaryDetail.split('\n'),
+  });
+  if (!perm.allowed) return { content: perm.reason ?? 'Denied.', isError: true };
+
+  const applied: FileWriteOp[] = [];
+  try {
+    for (const op of ops) {
+      if (op.kind === 'delete') {
+        await deleteWorkspaceFile(root, op.rel);
+      } else {
+        await writeWorkspaceFile(root, op.rel, op.next);
+      }
+      applied.push(op);
+    }
+  } catch (writeErr) {
+    const rollbackFailures: FileWriteOp[] = [];
+    for (const done of [...applied].reverse()) {
+      try {
+        await revertWorkspaceFile(root, done.rel, done.original ?? '', done.original === null);
+      } catch {
+        rollbackFailures.push(done);
+      }
+    }
+    const unrecovered: ModifiedWorkspaceFile[] = rollbackFailures.map((op) => ({
+      relativePath: op.rel,
+      status: op.kind === 'delete' ? 'D' : op.isNew ? '??' : 'M',
+      originalContent: op.original ?? '',
+      currentContent: op.kind === 'delete' ? '' : op.next,
+      isNew: op.isNew,
+      isDeleted: op.kind === 'delete',
+    }));
+    return {
+      content: `Patch write failed: ${toErrorMessage(writeErr)}. Rolled back ${applied.length - rollbackFailures.length} of ${applied.length} written file(s).${
+        rollbackFailures.length > 0
+          ? ` WARNING: ${rollbackFailures.map((f) => f.rel).join(', ')} could not be rolled back and are still modified.`
+          : ' Workspace files are back to their pre-patch state.'
+      }`,
+      isError: true,
+      ...(unrecovered.length > 0 ? { modifiedFiles: unrecovered } : {}),
+    };
+  }
+
+  const modifiedMap = new Map<string, ModifiedWorkspaceFile>();
+  for (const op of ops) {
+    const isDelete = op.kind === 'delete';
+    const existing = modifiedMap.get(op.rel);
+    modifiedMap.set(op.rel, {
+      relativePath: op.rel,
+      status: isDelete ? 'D' : op.isNew ? '??' : 'M',
+      originalContent: existing ? existing.originalContent : (op.original ?? ''),
+      currentContent: isDelete ? '' : op.next,
+      isNew: existing ? Boolean(existing.isNew) : op.isNew,
+      isDeleted: isDelete,
+    });
+  }
+
+  return {
+    content: `Applied patch successfully to:\n${summaryDetail}`,
+    modifiedFiles: [...modifiedMap.values()],
+  };
 }
 
 export async function executeAgentTool(
@@ -218,7 +486,11 @@ export async function executeAgentTool(
       if (!perm.allowed) return { content: perm.reason ?? 'Denied.', isError: true };
       const raw = await callMcpTool(mcpInfo.serverId, mcpInfo.toolName, args);
       const formatted = formatMcpToolResult(raw);
-      return { content: formatted.text, isError: formatted.isError };
+      return {
+        content: formatted.text,
+        isError: formatted.isError,
+        ...(formatted.images && formatted.images.length > 0 ? { images: formatted.images } : {}),
+      };
     }
 
     switch (toolName) {
@@ -238,8 +510,18 @@ export async function executeAgentTool(
 
       case 'list_files': {
         if (!ctx.workspacePath) return { content: 'Select a workspace folder first.', isError: true };
+        const maxResults = Math.min(2000, Math.max(1, Number(args.max_results) || 400));
+        const sub = String(args.path ?? '').trim();
+        if (sub && sub !== '.') {
+          resolveWorkspacePath(ctx.workspacePath, sub);
+          const children = await listDirectoryChildren(ctx.workspacePath, sub);
+          const lines = children
+            .slice(0, maxResults)
+            .map((c) => (c.isDir ? `${c.relativePath}/` : c.relativePath));
+          return { content: lines.join('\n') || '(directory is empty)' };
+        }
         const tree = await loadWorkspaceTree(ctx.workspacePath);
-        const paths = flattenTreePaths(tree, 400);
+        const paths = flattenTreePaths(tree, maxResults);
         return { content: paths.join('\n') || '(workspace has no files)' };
       }
 
@@ -262,89 +544,7 @@ export async function executeAgentTool(
 
       case 'apply_patch': {
         if (!ctx.workspacePath) return { content: 'Select a workspace folder first.', isError: true };
-        const patchText = String(args.patch ?? '');
-        if (!patchText.trim()) return { content: 'patch text is empty.', isError: true };
-        const parsed = parsePatchInput(patchText);
-        if (parsed.length === 0) {
-          return { content: 'No valid file hunks found in patch.', isError: true };
-        }
-
-        // Atomic preflight: apply all patches in memory first; write nothing if any file fails.
-        const prepared: Array<{
-          rel: string;
-          original: string;
-          next: string;
-          isNew: boolean;
-          additions: number;
-          deletions: number;
-        }> = [];
-        const errors: string[] = [];
-        for (const fp of parsed) {
-          try {
-            resolveWorkspacePath(ctx.workspacePath, fp.path);
-          } catch (e) {
-            errors.push(e instanceof Error ? e.message : `Invalid path ${fp.path}`);
-            continue;
-          }
-          const disk = await readWorkspaceFileByRelative(ctx.workspacePath, fp.path).catch(() => null);
-          if (disk === null && !fp.isNew) {
-            // Existing-file hunk mismatch on a missing file: only allow if no non-add lines expected
-            const hasContext = fp.hunks.some((h) =>
-              h.lines.some((l) => l.type === ' ' || l.type === '-'),
-            );
-            if (hasContext) {
-              errors.push(`File ${fp.path} does not exist on disk.`);
-              continue;
-            }
-          }
-          const res = applyFilePatch(disk ?? '', fp);
-          if (!res.ok) {
-            errors.push(res.error);
-          } else {
-            prepared.push({
-              rel: fp.path,
-              original: disk ?? '',
-              next: res.content,
-              isNew: disk === null,
-              additions: res.additions,
-              deletions: res.deletions,
-            });
-          }
-        }
-
-        if (errors.length > 0) {
-          return {
-            content: `Patch NOT applied (0 files written — atomic preflight failed):\n${errors.join('\n')}\nUse read_file to get exact current file content and try again.`,
-            isError: true,
-          };
-        }
-
-        const summaryDetail = prepared
-          .map((p) => `${p.rel} (+${p.additions} / -${p.deletions})`)
-          .join('\n');
-        const perm = await requestToolPermission(toolName, args, ctx.permissionMode, ctx, null, {
-          title: `Apply patch to ${prepared.length} file(s)`,
-          detail: `${summaryDetail}\n\n${patchText.slice(0, 1200)}`,
-          filesSummary: summaryDetail.split('\n'),
-        });
-        if (!perm.allowed) return { content: perm.reason ?? 'Denied.', isError: true };
-
-        const modifiedFiles: ModifiedWorkspaceFile[] = [];
-        for (const p of prepared) {
-          await writeWorkspaceFile(ctx.workspacePath, p.rel, p.next);
-          modifiedFiles.push({
-            relativePath: p.rel,
-            status: p.isNew ? '??' : 'M',
-            originalContent: p.original,
-            currentContent: p.next,
-            isNew: p.isNew,
-            isDeleted: false,
-          });
-        }
-        return {
-          content: `Applied patch successfully to:\n${summaryDetail}`,
-          modifiedFiles,
-        };
+        return executeApplyPatch(ctx.workspacePath, args, ctx);
       }
 
       case 'write_file': {
@@ -353,8 +553,8 @@ export async function executeAgentTool(
         const content = String(args.content ?? '');
         if (!rel) return { content: 'path is required.', isError: true };
         resolveWorkspacePath(ctx.workspacePath, rel);
-        const prev = await readWorkspaceFileByRelative(ctx.workspacePath, rel).catch(() => null);
-        const perm = await requestToolPermission(toolName, args, ctx.permissionMode, ctx);
+        const prev = await readWorkspaceFileByRelative(ctx.workspacePath, rel);
+        const perm = await requestToolPermission('write_file', args, ctx.permissionMode, ctx);
         if (!perm.allowed) return { content: perm.reason ?? 'Denied.', isError: true };
         await writeWorkspaceFile(ctx.workspacePath, rel, content);
         return {
@@ -372,30 +572,67 @@ export async function executeAgentTool(
         };
       }
 
+      case 'delete_file': {
+        if (!ctx.workspacePath) return { content: 'Select a workspace folder first.', isError: true };
+        const rel = String(args.path ?? '').trim();
+        if (!rel) return { content: 'path is required.', isError: true };
+        resolveWorkspacePath(ctx.workspacePath, rel);
+        const prev = await readWorkspaceFileByRelative(ctx.workspacePath, rel);
+        if (prev === null) return { content: `File not found: ${rel}`, isError: true };
+        const perm = await requestToolPermission('delete_file', args, ctx.permissionMode, ctx);
+        if (!perm.allowed) return { content: perm.reason ?? 'Denied.', isError: true };
+        await deleteWorkspaceFile(ctx.workspacePath, rel);
+        return {
+          content: `Deleted ${rel}.`,
+          modifiedFiles: [
+            {
+              relativePath: rel,
+              status: 'D',
+              originalContent: prev,
+              currentContent: '',
+              isNew: false,
+              isDeleted: true,
+            },
+          ],
+        };
+      }
+
       case 'run_command': {
         if (!ctx.workspacePath) return { content: 'Select a workspace folder first.', isError: true };
         const command = String(args.command ?? '').trim();
         if (!command) return { content: 'command is required.', isError: true };
-        const perm = await requestToolPermission(toolName, args, ctx.permissionMode, ctx);
+        const perm = await requestToolPermission('run_command', args, ctx.permissionMode, ctx);
         if (!perm.allowed) return { content: perm.reason ?? 'Denied.', isError: true };
-        const result = await invoke<{
+        const runId = createId('shell');
+        const onAbort = () => {
+          void invoke('cancel_agent_shell', { runId }).catch(() => undefined);
+        };
+        ctx.signal?.addEventListener('abort', onAbort, { once: true });
+        let result: {
           exitCode: number | null;
           stdout: string;
           stderr: string;
           timedOut: boolean;
-        }>('agent_run_command', {
-          command,
-          workspacePath: ctx.workspacePath,
-          timeoutMs: Number(args.timeout_ms) || 120_000,
-        });
+          cancelled?: boolean;
+        };
+        try {
+          result = await invoke('agent_run_command', {
+            command,
+            workspacePath: ctx.workspacePath,
+            timeoutMs: Number(args.timeout_ms) || 120_000,
+            runId,
+          });
+        } finally {
+          ctx.signal?.removeEventListener('abort', onAbort);
+        }
         const parts = [
-          `Exit code: ${result.timedOut ? 'TIMED OUT' : result.exitCode ?? 'unknown'}`,
+          `Exit code: ${result.cancelled ? 'CANCELLED' : result.timedOut ? 'TIMED OUT' : result.exitCode ?? 'unknown'}`,
           result.stdout.trim() ? `STDOUT:\n${result.stdout}` : '',
           result.stderr.trim() ? `STDERR:\n${result.stderr}` : '',
         ].filter(Boolean);
         return {
-          content: parts.join('\n\n'),
-          isError: result.timedOut || (result.exitCode !== null && result.exitCode !== 0),
+          content: parts.join('\n\n') || '(no output)',
+          isError: Boolean(result.cancelled) || result.timedOut || (result.exitCode !== null && result.exitCode !== 0),
         };
       }
 
@@ -404,7 +641,7 @@ export async function executeAgentTool(
     }
   } catch (err) {
     return {
-      content: `Tool error (${toolName}): ${err instanceof Error ? err.message : String(err)}`,
+      content: `Tool error (${toolName}): ${toErrorMessage(err, String(err))}`,
       isError: true,
     };
   }

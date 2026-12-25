@@ -12,6 +12,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { parseAssistantContent } from '../lib/parser';
+import { openExternalUrlSafe } from '../lib/tauriBridge';
 import { getPresetLabel, getProvider } from '../providers';
 import { useAppStore } from '../store/useAppStore';
 import type { ChatMessage } from '../types';
@@ -41,6 +42,28 @@ const MarkdownView = memo(function MarkdownView({ content }: { content: string }
         components={{
           pre({ children }) {
             return <>{children}</>;
+          },
+          a({ href, children }) {
+            const targetUrl = href ?? '';
+            const isExternal = /^https?:\/\//i.test(targetUrl) || targetUrl.startsWith('mailto:');
+            if (!isExternal) {
+              return <span className="text-[var(--accent-text)]">{children}</span>;
+            }
+            return (
+              <a
+                href={targetUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  void openExternalUrlSafe(targetUrl).catch(() => undefined);
+                }}
+                className="text-[var(--accent-text)] underline underline-offset-2"
+              >
+                {children}
+              </a>
+            );
           },
           code({ className, children, ...rest }) {
             const match = /language-([\w-]+)/.exec(className ?? '');
@@ -82,7 +105,7 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
   const segments = useMemo(
     () =>
       message.role === 'assistant'
-        ? parseAssistantContent(message.content, message.id)
+        ? parseAssistantContent(message.content, message.id, message.isStreaming)
         : [],
     [message.content, message.id, message.role],
   );
@@ -255,7 +278,9 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
         {message.detectedFiles && message.detectedFiles.length > 0 && (
           <div className="mt-3">
             <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              Files Modified by CLI
+              {message.providerId && message.providerId.endsWith('-cli')
+                ? 'Files Modified by CLI'
+                : 'Files Modified by Agent Tools'}
             </div>
             {message.detectedFiles.map((file, idx) => {
               const editId = `${message.id}-cli-file-${idx}`;
@@ -270,7 +295,8 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
                   originalContent={file.originalContent}
                   status={state?.status ?? 'pending'}
                   errorMessage={state?.errorMessage}
-                  isCliModified
+                  isCliModified={Boolean(message.providerId?.endsWith('-cli'))}
+                  alreadyOnDisk
                   isNew={file.isNew}
                   isDeleted={file.isDeleted}
                 />

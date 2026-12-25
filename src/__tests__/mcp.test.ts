@@ -1,65 +1,34 @@
-import { describe, expect, it } from 'vitest';
-import {
-  buildMcpToolsPrompt,
-  formatMcpToolResult,
-  parseMcpToolCalls,
-  type McpToolInfo,
-} from '../lib/mcpBridge';
+import { describe, expect, it, vi } from 'vitest';
+import { formatMcpToolResult, type McpToolInfo } from '../lib/mcpBridge';
+import { buildMcpToolRegistry, executeAgentTool } from '../lib/agentTools';
+
+const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
+
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: invokeMock,
+  Resource: class Resource {},
+  convertFileSrc: (p: string) => p,
+}));
 
 const sampleTools: McpToolInfo[] = [
   {
     serverId: 'mcp-1',
     serverName: 'Memory',
+    name: 'create-entities',
+    description: 'Create entities',
+    inputSchema: { type: 'object', properties: { entities: { type: 'array' } } },
+  },
+  {
+    serverId: 'mcp-1',
+    serverName: 'Memory',
     name: 'create_entities',
-    description: 'Create new entities in the knowledge graph',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        entities: { type: 'array' },
-      },
-      required: ['entities'],
-    },
+    description: 'Collision candidate',
+    inputSchema: { type: 'object' },
   },
 ];
 
-describe('MCP tool bridge helpers', () => {
-  it('parses single and multiple well-formed mcp_tool_call blocks', () => {
-    const text = [
-      'Let me look that up.',
-      '<mcp_tool_call server="mcp-1" tool="create_entities">{"entities": [{"name": "Ada"}]}</mcp_tool_call>',
-      '<mcp_tool_call server="s2" tool="ping">{}</mcp_tool_call>',
-    ].join('\n');
-
-    const calls = parseMcpToolCalls(text);
-    expect(calls).toHaveLength(2);
-    expect(calls[0]).toMatchObject({
-      serverId: 'mcp-1',
-      toolName: 'create_entities',
-      arguments: { entities: [{ name: 'Ada' }] },
-    });
-    expect(calls[1]).toMatchObject({
-      serverId: 's2',
-      toolName: 'ping',
-      arguments: {},
-    });
-  });
-
-  it('ignores malformed JSON, arrays, missing attributes, and empty bodies with non-JSON', () => {
-    const bad = [
-      '<mcp_tool_call server="mcp-1" tool="x">{not json}</mcp_tool_call>',
-      '<mcp_tool_call server="mcp-1" tool="x">[1,2,3]</mcp_tool_call>',
-      '<mcp_tool_call tool="x">{"a":1}</mcp_tool_call>',
-      '<mcp_tool_call server="mcp-1" tool="x"></mcp_tool_call>',
-      '<mcp_tool_call server="mcp-1" tool="x">   </mcp_tool_call>',
-    ].join('\n');
-
-    const calls = parseMcpToolCalls(bad);
-    // Only the two empty-body calls are valid (empty object arguments).
-    expect(calls).toHaveLength(2);
-    expect(calls.every((c) => Object.keys(c.arguments).length === 0)).toBe(true);
-  });
-
-  it('formats MCP content blocks and structured content cleanly with size cap', () => {
+describe('native MCP registry and tool bridge', () => {
+  it('formats MCP text, structured, and image content blocks', () => {
     expect(
       formatMcpToolResult({
         content: [{ type: 'text', text: 'hello' }, { type: 'text', text: 'world' }],
@@ -70,19 +39,75 @@ describe('MCP tool bridge helpers', () => {
       formatMcpToolResult({ isError: true, content: [{ type: 'text', text: 'boom' }] }),
     ).toEqual({ text: 'boom', isError: true });
 
+    const withImg = formatMcpToolResult({
+      content: [
+        { type: 'text', text: 'shot taken' },
+        { type: 'image', data: 'BASE64', mimeType: 'image/png' },
+      ],
+    });
+    expect(withImg.images).toEqual([{ data: 'BASE64', mimeType: 'image/png' }]);
+    expect(withImg.text).toContain('[Image returned: image/png]');
+
     const big = formatMcpToolResult({
       content: [{ type: 'text', text: 'a'.repeat(30_000) }],
     });
-    expect(big.text.length).toBeLessThan(25_000);
     expect(big.text.endsWith('...[truncated]')).toBe(true);
   });
 
-  it('builds a prompt with exact server and tool identifiers and schemas', () => {
-    const prompt = buildMcpToolsPrompt(sampleTools);
-    expect(prompt).toContain('mcp_tool_call');
-    expect(prompt).toContain('mcp-1');
-    expect(prompt).toContain('create_entities');
-    expect(prompt).toContain('entities');
-    expect(buildMcpToolsPrompt([])).toBe('');
+  it('builds collision-free native tool names and maps them back to server tools', () => {
+    const reg = buildMcpToolRegistry(sampleTools);
+    expect(reg.tools).toHaveLength(2);
+    const names = reg.tools.map((t) => t.name);
+    expect(new Set(names).size).toBe(2);
+    expect(reg.lookup(names[0])).toEqual({ serverId: 'mcp-1', toolName: 'create-entities' });
+    expect(reg.lookup(names[1])).toEqual({ serverId: 'mcp-1', toolName: 'create_entities' });
+    expect(reg.lookup('missing')).toBeNull();
+  });
+
+  it('enforces Plan mode denial on MCP tools without calling the MCP server', async () => {
+    invokeMock.mockReset();
+    const reg = buildMcpToolRegistry(sampleTools);
+    const toolName = reg.tools[0].name;
+    const out = await executeAgentTool(
+      toolName,
+      { entities: [] },
+      {
+        workspacePath: '/repo',
+        permissionMode: 'plan',
+        sessionGrants: new Set<string>(),
+        requestApproval: async () => 'allow',
+        lookupMcpTool: reg.lookup,
+      },
+    );
+    expect(out.isError).toBe(true);
+    expect(out.content).toContain('Plan mode');
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it('executes allowed MCP tool calls and returns image blocks', async () => {
+    invokeMock.mockReset();
+    invokeMock.mockResolvedValueOnce({
+      content: [{ type: 'image', data: 'IMG', mimeType: 'image/png' }],
+    });
+    const reg = buildMcpToolRegistry(sampleTools);
+    const toolName = reg.tools[1].name;
+    const out = await executeAgentTool(
+      toolName,
+      {},
+      {
+        workspacePath: '/repo',
+        permissionMode: 'full_auto',
+        sessionGrants: new Set<string>(),
+        requestApproval: async () => 'allow',
+        lookupMcpTool: reg.lookup,
+      },
+    );
+    expect(invokeMock).toHaveBeenCalledWith('mcp_call_tool', {
+      serverId: 'mcp-1',
+      toolName: 'create_entities',
+      arguments: {},
+    });
+    expect(out.isError).toBe(false);
+    expect(out.images).toEqual([{ data: 'IMG', mimeType: 'image/png' }]);
   });
 });

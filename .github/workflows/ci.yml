@@ -21,15 +21,22 @@ jobs:
       - run: npm run build
 
   rust:
-    name: Rust / Tauri (check & test)
-    runs-on: ubuntu-latest
+    name: Rust / Tauri (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
       - name: Install Linux Tauri dependencies
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -38,6 +45,9 @@ jobs:
             librsvg2-dev \
             libssl-dev \
             pkg-config
+      - name: Check formatting
+        working-directory: src-tauri
+        run: cargo fmt --all -- --check
       - name: Check and test Rust backend
         working-directory: src-tauri
         run: cargo test --locked

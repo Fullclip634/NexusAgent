@@ -20,6 +20,7 @@ interface InlineDiffCardProps {
   errorMessage?: string;
   isStreaming?: boolean;
   isCliModified?: boolean;
+  alreadyOnDisk?: boolean;
   isNew?: boolean;
   isDeleted?: boolean;
 }
@@ -30,10 +31,11 @@ export function InlineDiffCard({
   path,
   proposedContent,
   status,
-  originalContent = '',
+  originalContent,
   errorMessage,
   isStreaming,
   isCliModified,
+  alreadyOnDisk,
   isNew,
   isDeleted,
 }: InlineDiffCardProps) {
@@ -41,9 +43,11 @@ export function InlineDiffCard({
   const acceptFileEdit = useAppStore((s) => s.acceptFileEdit);
   const rejectFileEdit = useAppStore((s) => s.rejectFileEdit);
 
+  const hasExplicitOriginal = originalContent !== undefined;
+  const baseOriginal = originalContent ?? '';
   const stats = useMemo(
-    () => computeDiffStats(originalContent, proposedContent),
-    [originalContent, proposedContent],
+    () => computeDiffStats(baseOriginal, proposedContent),
+    [baseOriginal, proposedContent],
   );
 
   return (
@@ -77,12 +81,12 @@ export function InlineDiffCard({
               <span className="text-[var(--danger)]">-{stats.deletions}</span>
               {status === 'accepted' && (
                 <span className="ml-1 inline-flex items-center gap-1 rounded bg-[var(--success-soft)] px-1.5 py-0.5 font-sans text-[10.5px] font-medium text-[var(--success)]">
-                  <Check className="h-2.5 w-2.5" /> {isCliModified ? 'Kept' : 'Applied'}
+                  <Check className="h-2.5 w-2.5" /> {alreadyOnDisk ? 'Kept' : 'Applied'}
                 </span>
               )}
               {status === 'rejected' && (
                 <span className="ml-1 inline-flex items-center gap-1 rounded bg-[var(--danger-soft)] px-1.5 py-0.5 font-sans text-[10.5px] font-medium text-[var(--danger)]">
-                  <X className="h-2.5 w-2.5" /> {isCliModified ? 'Reverted' : 'Rejected'}
+                  <X className="h-2.5 w-2.5" /> {alreadyOnDisk ? 'Reverted' : 'Rejected'}
                 </span>
               )}
               {status === 'error' && (
@@ -104,7 +108,8 @@ export function InlineDiffCard({
                 editId,
                 relativePath: path,
                 proposedContent,
-                fallbackOriginal: originalContent,
+                fallbackOriginal: baseOriginal,
+                preferDiskOriginal: !isCliModified && !hasExplicitOriginal,
               })
             }
             className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-50"
@@ -123,7 +128,7 @@ export function InlineDiffCard({
               className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-2.5 py-1.5 text-[12px] font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50"
             >
               <Check className="h-3.5 w-3.5" />
-              {isCliModified ? 'Keep Change' : 'Accept & Write to Disk'}
+              {alreadyOnDisk ? 'Keep Change' : 'Accept & Write to Disk'}
             </button>
           )}
 
@@ -135,7 +140,7 @@ export function InlineDiffCard({
               className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--danger)]/40 hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] disabled:opacity-50"
             >
               <X className="h-3.5 w-3.5" />
-              {isCliModified ? 'Revert' : 'Reject'}
+              {alreadyOnDisk ? 'Revert' : 'Reject'}
             </button>
           )}
         </div>

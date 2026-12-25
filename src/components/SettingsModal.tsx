@@ -101,6 +101,7 @@ export function SettingsModal() {
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (useAppStore.getState().pendingApproval) return;
         setSettingsOpen(false);
       }
     };

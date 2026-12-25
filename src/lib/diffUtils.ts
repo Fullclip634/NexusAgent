@@ -61,22 +61,31 @@ export interface DiffStats {
 
 /**
  * Computes line-level addition/deletion counts for inline diff cards.
- * Uses a trimmed LCS approach capped for large files so scrolling stays 60fps.
+ * Uses an LCS approach capped for large files so scrolling stays smooth.
  */
+function splitContentLines(text: string): string[] {
+  if (!text) return [];
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  if (text.endsWith('\n') && lines[lines.length - 1] === '') {
+    lines.pop();
+  }
+  return lines;
+}
+
 export function computeDiffStats(
   original: string,
   modified: string,
 ): DiffStats {
   if (!original) {
-    const lines = modified ? modified.split(/\r?\n/).length : 0;
+    const lines = modified ? splitContentLines(modified).length : 0;
     return { additions: lines, deletions: 0 };
   }
   if (original === modified) {
     return { additions: 0, deletions: 0 };
   }
 
-  const a = original.split(/\r?\n/);
-  const b = modified.split(/\r?\n/);
+  const a = splitContentLines(original);
+  const b = splitContentLines(modified);
 
   if (a.length * b.length > 160_000) {
     const setA = new Set(a);

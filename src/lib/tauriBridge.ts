@@ -1,14 +1,9 @@
 import { invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
-import {
-  exists,
-  mkdir,
-  readDir,
-  readTextFile,
-  writeTextFile,
-} from '@tauri-apps/plugin-fs';
+import { open as shellOpen } from '@tauri-apps/plugin-shell';
 import { fetch as tauriFetch } from '@tauri-apps/plugin-http';
 import type { WorkspaceNode } from '../types';
+import { toErrorMessage } from './errors';
 
 export function isTauriRuntime(): boolean {
   return (
@@ -17,10 +12,6 @@ export function isTauriRuntime(): boolean {
   );
 }
 
-/**
- * Uses Tauri's HTTP plugin inside the desktop app to avoid WebView CORS errors,
- * and falls back cleanly to standard `window.fetch` in browser dev/preview mode.
- */
 export async function apiFetch(
   input: string,
   init?: RequestInit,
@@ -48,17 +39,6 @@ export async function pickWorkspaceFolder(): Promise<string | null> {
   return null;
 }
 
-const IGNORED_DIRS = new Set([
-  '.git',
-  'node_modules',
-  'target',
-  'dist',
-  'build',
-  '.next',
-  '__pycache__',
-  '.venv',
-]);
-
 function joinPath(base: string, child: string): string {
   const sep = base.includes('\\') ? '\\' : '/';
   const cleanBase = base.replace(/[\\/]+$/, '');
@@ -70,17 +50,22 @@ export function resolveWorkspacePath(
   workspaceRoot: string,
   relativePath: string,
 ): string {
-  const normalizedRel = relativePath.replace(/\\/g, '/').replace(/^\/+/, '');
+  const trimmed = relativePath.trim();
+  if (!trimmed || trimmed === '.') {
+    throw new Error(`Invalid relative path (empty path): ${relativePath}`);
+  }
+  const normalizedRel = trimmed.replace(/\\/g, '/');
   if (normalizedRel.split('/').includes('..')) {
     throw new Error(`Invalid relative path (parent traversal rejected): ${relativePath}`);
   }
+  if (normalizedRel.startsWith('/')) {
+    throw new Error(`Invalid relative path (absolute paths rejected): ${relativePath}`);
+  }
+  const firstSegment = normalizedRel.split('/')[0] ?? '';
+  if (firstSegment.includes(':')) {
+    throw new Error(`Invalid relative path (drive prefixes rejected): ${relativePath}`);
+  }
   return joinPath(workspaceRoot, normalizedRel);
-}
-
-function getParentDir(filePath: string): string | null {
-  const idx = Math.max(filePath.lastIndexOf('/'), filePath.lastIndexOf('\\'));
-  if (idx <= 0) return null;
-  return filePath.slice(0, idx);
 }
 
 export async function loadWorkspaceTree(
@@ -89,38 +74,21 @@ export async function loadWorkspaceTree(
   if (!isTauriRuntime()) {
     return [];
   }
-  try {
-    return await invoke<WorkspaceNode[]>('scan_workspace', {
-      root: workspaceRoot,
-      maxDepth: 5,
-    });
-  } catch {
-    // Fallback to direct plugin-fs shallow read if command is unavailable
-    const entries = await readDir(workspaceRoot);
-    return entries
-      .filter((entry) => !(entry.isDirectory && IGNORED_DIRS.has(entry.name)))
-      .map((entry) => ({
-        name: entry.name,
-        path: joinPath(workspaceRoot, entry.name),
-        relativePath: entry.name,
-        isDir: entry.isDirectory,
-        children: entry.isDirectory ? [] : undefined,
-      }))
-      .sort((a, b) =>
-        a.isDir === b.isDir
-          ? a.name.toLowerCase().localeCompare(b.name.toLowerCase())
-          : a.isDir
-            ? -1
-            : 1,
-      );
-  }
+  return invoke<WorkspaceNode[]>('scan_workspace', {
+    root: workspaceRoot,
+    maxDepth: 5,
+  });
 }
 
-export async function readWorkspaceFile(fullPath: string): Promise<string> {
-  if (!isTauriRuntime()) {
-    throw new Error('Reading local files requires the Tauri desktop runtime.');
-  }
-  return readTextFile(fullPath);
+export async function listDirectoryChildren(
+  workspaceRoot: string,
+  relativePath: string,
+): Promise<WorkspaceNode[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<WorkspaceNode[]>('list_workspace_dir_children', {
+    workspacePath: workspaceRoot,
+    relativePath,
+  });
 }
 
 export async function readWorkspaceFileByRelative(
@@ -128,10 +96,18 @@ export async function readWorkspaceFileByRelative(
   relativePath: string,
 ): Promise<string | null> {
   if (!isTauriRuntime()) return null;
-  const fullPath = resolveWorkspacePath(workspaceRoot, relativePath);
-  const fileExists = await exists(fullPath);
-  if (!fileExists) return null;
-  return readTextFile(fullPath);
+  resolveWorkspacePath(workspaceRoot, relativePath);
+  try {
+    return await invoke<string>('read_workspace_file_safe', {
+      workspacePath: workspaceRoot,
+      relativePath,
+      maxBytes: 2_000_000,
+    });
+  } catch (err) {
+    const msg = toErrorMessage(err, '');
+    if (/does not exist|not found|not a file/i.test(msg)) return null;
+    throw err;
+  }
 }
 
 export async function writeWorkspaceFile(
@@ -143,15 +119,26 @@ export async function writeWorkspaceFile(
     throw new Error('Writing files to disk requires the Tauri desktop runtime.');
   }
   const fullPath = resolveWorkspacePath(workspaceRoot, relativePath);
-  const parentDir = getParentDir(fullPath);
-  if (parentDir) {
-    const dirExists = await exists(parentDir);
-    if (!dirExists) {
-      await mkdir(parentDir, { recursive: true });
-    }
-  }
-  await writeTextFile(fullPath, content);
+  await invoke('write_workspace_file_safe', {
+    workspacePath: workspaceRoot,
+    relativePath,
+    content,
+  });
   return fullPath;
+}
+
+export async function deleteWorkspaceFile(
+  workspaceRoot: string,
+  relativePath: string,
+): Promise<void> {
+  if (!isTauriRuntime()) {
+    throw new Error('Deleting files requires the Tauri desktop runtime.');
+  }
+  resolveWorkspacePath(workspaceRoot, relativePath);
+  await invoke('delete_workspace_file_safe', {
+    workspacePath: workspaceRoot,
+    relativePath,
+  });
 }
 
 export async function revertWorkspaceFile(
@@ -182,12 +169,29 @@ export async function getRuntimeInfo(): Promise<{
     return {
       os: 'browser',
       arch: 'web',
-      version: '0.1.0',
+      version: __APP_VERSION__,
       cliWrappersSupported: false,
       mcpTransportSupported: false,
     };
   }
   return invoke('get_runtime_info');
+}
+
+export async function openExternalUrlSafe(rawUrl: string): Promise<void> {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error('Invalid URL.');
+  }
+  if (!['http:', 'https:', 'mailto:'].includes(parsed.protocol)) {
+    throw new Error(`Unsupported link protocol: ${parsed.protocol}`);
+  }
+  if (isTauriRuntime()) {
+    await shellOpen(parsed.toString());
+  } else {
+    window.open(parsed.toString(), '_blank', 'noopener,noreferrer');
+  }
 }
 
 export function flattenTreePaths(nodes: WorkspaceNode[], limit = 160): string[] {
