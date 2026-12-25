@@ -770,6 +770,7 @@ fn looks_like_stale_session_error(stderr: &str) -> bool {
 fn is_valid_session_id(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 128
+        && s.chars().next().map(|c| c.is_ascii_alphanumeric()).unwrap_or(false)
         && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
