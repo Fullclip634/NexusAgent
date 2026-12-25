@@ -1,0 +1,129 @@
+import {
+  Moon,
+  PanelLeft,
+  PanelRight,
+  Settings,
+  Sun,
+  TerminalSquare,
+} from 'lucide-react';
+import { getProvider, isCliProvider } from '../providers';
+import { useAppStore } from '../store/useAppStore';
+
+export function TitleBar() {
+  const isSidebarOpen = useAppStore((s) => s.isSidebarOpen);
+  const isDrawerOpen = useAppStore((s) => s.isDrawerOpen);
+  const setSidebarOpen = useAppStore((s) => s.setSidebarOpen);
+  const setDrawerOpen = useAppStore((s) => s.setDrawerOpen);
+  const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
+  const settings = useAppStore((s) => s.settings);
+  const toggleTheme = useAppStore((s) => s.toggleTheme);
+  const activeThread = useAppStore((s) =>
+    s.threads.find((t) => t.id === s.activeThreadId),
+  );
+  const workspacePath = useAppStore((s) => s.workspacePath);
+
+  const folderName = workspacePath?.split(/[\\/]/).filter(Boolean).pop();
+  const provider = activeThread ? getProvider(activeThread.providerId) : null;
+  const usingCli = activeThread ? isCliProvider(activeThread.providerId) : false;
+
+  return (
+    <header
+      id="nexus-titlebar"
+      className="flex h-11 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-2.5 select-none"
+    >
+      <div className="flex min-w-0 items-center gap-2">
+        <button
+          id="toggle-sidebar-btn"
+          type="button"
+          onClick={() => setSidebarOpen(!isSidebarOpen)}
+          className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+          title={isSidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
+        >
+          <PanelLeft className="h-4 w-4" />
+        </button>
+
+        <div className="flex items-center gap-2 pl-0.5">
+          <div className="flex h-5 w-5 items-center justify-center rounded bg-[var(--bg-elevated)] ring-1 ring-[var(--border-strong)]">
+            <img src="/nexus-icon.svg" alt="" className="h-4 w-4 rounded-sm" />
+          </div>
+          <span className="text-[13px] font-semibold tracking-tight text-[var(--text-primary)]">
+            NexusAgent
+          </span>
+        </div>
+
+        <span className="text-[var(--text-muted)]">/</span>
+
+        <span className="truncate text-[13px] text-[var(--text-secondary)] max-w-[260px]">
+          {activeThread?.title ?? 'Untitled'}
+        </span>
+
+        {folderName && (
+          <span className="hidden sm:inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
+            <TerminalSquare className="h-3 w-3 text-[var(--accent)]" />
+            {folderName}
+          </span>
+        )}
+      </div>
+
+      <div className="flex items-center gap-1">
+        {provider && activeThread && (
+          <span className="hidden md:inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium text-[var(--text-muted)]">
+            <span className="text-[var(--text-secondary)]">{provider.shortName}</span>
+            <span>·</span>
+            <span className="font-mono text-[10.5px]">
+              {usingCli ? 'Subscription CLI' : activeThread.model}
+            </span>
+          </span>
+        )}
+
+        <button
+          id="mode-indicator-btn"
+          type="button"
+          onClick={() => setSettingsOpen(true)}
+          className="hidden sm:inline-flex h-7 items-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+          title="Configure prompt mode and API providers"
+        >
+          {settings.promptMode === 'agentic' ? 'Agentic Mode' : 'Chat Mode'}
+        </button>
+
+        <button
+          id="toggle-theme-btn"
+          type="button"
+          onClick={toggleTheme}
+          className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+          title={settings.theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+        >
+          {settings.theme === 'dark' ? (
+            <Sun className="h-3.5 w-3.5" />
+          ) : (
+            <Moon className="h-3.5 w-3.5" />
+          )}
+        </button>
+
+        <button
+          id="header-settings-btn"
+          type="button"
+          onClick={() => setSettingsOpen(true)}
+          className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+          title="Settings"
+        >
+          <Settings className="h-3.5 w-3.5" />
+        </button>
+
+        <button
+          id="toggle-drawer-btn"
+          type="button"
+          onClick={() => setDrawerOpen(!isDrawerOpen)}
+          className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
+            isDrawerOpen
+              ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+              : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
+          }`}
+          title={isDrawerOpen ? 'Hide artifact & diff drawer' : 'Show artifact & diff drawer'}
+        >
+          <PanelRight className="h-4 w-4" />
+        </button>
+      </div>
+    </header>
+  );
+}

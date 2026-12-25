@@ -1,0 +1,297 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-serif: "Newsreader", Georgia, Cambria, serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+:root,
+html.dark {
+  --bg-sidebar: #111110;
+  --bg-canvas: #171715;
+  --bg-drawer: #141412;
+  --bg-elevated: #1f1f1c;
+  --bg-elevated-hover: #262622;
+  --bg-input: #1c1c19;
+  --bg-code: #121210;
+  --bg-user-bubble: #23221e;
+
+  --text-primary: #eceae4;
+  --text-secondary: #a8a49a;
+  --text-muted: #767268;
+
+  --border-subtle: rgba(255, 255, 255, 0.075);
+  --border-strong: rgba(255, 255, 255, 0.14);
+
+  --accent: #d97757;
+  --accent-hover: #e38667;
+  --accent-soft: rgba(217, 119, 87, 0.14);
+  --accent-text: #f0a187;
+
+  --success: #5da87a;
+  --success-soft: rgba(93, 168, 122, 0.14);
+  --danger: #d96b6b;
+  --danger-soft: rgba(217, 107, 107, 0.14);
+
+  --shadow-popover: 0 14px 36px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.09);
+  --hljs-keyword: #e08d72;
+  --hljs-string: #90c49a;
+  --hljs-number: #d8b57c;
+  --hljs-func: #7fb2d4;
+  --hljs-comment: #6e6a61;
+  --hljs-type: #d9c282;
+  color-scheme: dark;
+}
+
+html.light {
+  --bg-sidebar: #f3f1ea;
+  --bg-canvas: #faf9f5;
+  --bg-drawer: #f5f3ec;
+  --bg-elevated: #ffffff;
+  --bg-elevated-hover: #f0ede4;
+  --bg-input: #ffffff;
+  --bg-code: #f0eee7;
+  --bg-user-bubble: #ece9e0;
+
+  --text-primary: #1c1b18;
+  --text-secondary: #5a574f;
+  --text-muted: #8a867c;
+
+  --border-subtle: rgba(28, 27, 24, 0.09);
+  --border-strong: rgba(28, 27, 24, 0.16);
+
+  --accent: #b85636;
+  --accent-hover: #a1492c;
+  --accent-soft: rgba(184, 86, 54, 0.10);
+  --accent-text: #9e4528;
+
+  --success: #2f7d4e;
+  --success-soft: rgba(47, 125, 78, 0.10);
+  --danger: #b84242;
+  --danger-soft: rgba(184, 66, 66, 0.10);
+
+  --shadow-popover: 0 12px 30px rgba(28, 27, 24, 0.14), 0 0 0 1px rgba(28, 27, 24, 0.08);
+  --hljs-keyword: #a84226;
+  --hljs-string: #2e6f44;
+  --hljs-number: #8d6115;
+  --hljs-func: #245c85;
+  --hljs-comment: #858075;
+  --hljs-type: #7a5813;
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Refined minimalist scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+/* Resizable panel handle */
+.panel-resize-handle {
+  position: relative;
+  width: 1px;
+  background: var(--border-subtle);
+  transition: background-color 140ms ease;
+  flex-shrink: 0;
+}
+
+.panel-resize-handle::after {
+  content: "";
+  position: absolute;
+  inset: 0 -3px;
+  z-index: 10;
+  cursor: col-resize;
+}
+
+.panel-resize-handle:hover,
+.panel-resize-handle[data-resize-handle-state="drag"],
+.panel-resize-handle[data-resize-handle-state="hover"] {
+  background: var(--accent);
+}
+
+/* Prose / Markdown styling */
+.nexus-prose {
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--text-primary);
+}
+
+.nexus-prose > *:first-child {
+  margin-top: 0;
+}
+
+.nexus-prose > *:last-child {
+  margin-bottom: 0;
+}
+
+.nexus-prose p {
+  margin: 0.6em 0;
+}
+
+.nexus-prose h1,
+.nexus-prose h2,
+.nexus-prose h3,
+.nexus-prose h4 {
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--text-primary);
+  margin: 1.2em 0 0.45em;
+  line-height: 1.3;
+}
+
+.nexus-prose h1 { font-size: 1.35em; }
+.nexus-prose h2 { font-size: 1.18em; }
+.nexus-prose h3 { font-size: 1.05em; }
+
+.nexus-prose ul,
+.nexus-prose ol {
+  margin: 0.55em 0;
+  padding-left: 1.4em;
+}
+
+.nexus-prose ul { list-style-type: disc; }
+.nexus-prose ol { list-style-type: decimal; }
+
+.nexus-prose li {
+  margin: 0.25em 0;
+}
+
+.nexus-prose blockquote {
+  border-left: 2px solid var(--border-strong);
+  padding-left: 0.9em;
+  margin: 0.7em 0;
+  color: var(--text-secondary);
+}
+
+.nexus-prose hr {
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  margin: 1.2em 0;
+}
+
+.nexus-prose a {
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.nexus-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.8em 0;
+  font-size: 13px;
+}
+
+.nexus-prose th,
+.nexus-prose td {
+  border: 1px solid var(--border-subtle);
+  padding: 6px 10px;
+  text-align: left;
+}
+
+.nexus-prose th {
+  background: var(--bg-elevated);
+  font-weight: 600;
+}
+
+.nexus-inline-code {
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  padding: 0.1em 0.38em;
+  color: var(--text-primary);
+}
+
+/* highlight.js warm editorial tokens */
+.hljs {
+  background: transparent;
+  color: var(--text-primary);
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-built_in,
+.hljs-literal {
+  color: var(--hljs-keyword);
+}
+.hljs-string,
+.hljs-attr,
+.hljs-regexp,
+.hljs-symbol {
+  color: var(--hljs-string);
+}
+.hljs-number,
+.hljs-variable.constant_,
+.hljs-meta {
+  color: var(--hljs-number);
+}
+.hljs-title,
+.hljs-title.function_,
+.hljs-section {
+  color: var(--hljs-func);
+}
+.hljs-comment,
+.hljs-quote {
+  color: var(--hljs-comment);
+  font-style: italic;
+}
+.hljs-type,
+.hljs-title.class_,
+.hljs-name {
+  color: var(--hljs-type);
+}
+
+/* Subtle keyframes */
+@keyframes fadeSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-in {
+  animation: fadeSlideIn 160ms ease-out;
+}

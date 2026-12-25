@@ -1,0 +1,151 @@
+export type ThemeMode = 'dark' | 'light';
+
+export type CliToolKey = 'claude' | 'codex' | 'antigravity';
+
+export type CliProviderId = 'claude-cli' | 'codex-cli' | 'antigravity-cli';
+
+export type ApiProviderId = 'anthropic' | 'openai' | 'gemini' | 'custom';
+
+export type ProviderId = CliProviderId | ApiProviderId;
+
+export type OpenAIApiStyle = 'chat_completions' | 'responses';
+
+export type PromptMode = 'agentic' | 'chat';
+
+export type DrawerTab = 'preview' | 'inspector';
+
+export type FileEditStatus = 'pending' | 'accepted' | 'rejected' | 'error';
+
+export type ArtifactType = 'html' | 'svg' | 'markdown';
+
+export interface CliStatus {
+  provider: CliToolKey;
+  binaryName: string;
+  resolvedPath: string | null;
+  installed: boolean;
+  version: string | null;
+  loginCommand: string;
+  authHint: string;
+}
+
+export interface CliProviderSettings {
+  binaryPath: string;
+  customArgs: string;
+}
+
+export interface ModifiedWorkspaceFile {
+  relativePath: string;
+  status: string;
+  originalContent: string;
+  currentContent: string;
+}
+
+export interface ModelPreset {
+  id: string;
+  label: string;
+  providerId: ProviderId;
+  contextWindow?: string;
+  supportsThinking?: boolean;
+  defaultApiStyle?: OpenAIApiStyle;
+  isCli?: boolean;
+}
+
+export interface ProviderSettings {
+  apiKey: string;
+  baseUrl: string;
+  customModel: string;
+  openAiApiStyle?: OpenAIApiStyle;
+}
+
+export interface AppSettings {
+  theme: ThemeMode;
+  promptMode: PromptMode;
+  temperature: number;
+  maxTokens: number;
+  customSystemPrompt: string;
+  cliProviders: Record<CliToolKey, CliProviderSettings>;
+  providers: Record<ApiProviderId, ProviderSettings>;
+}
+
+export interface WorkspaceNode {
+  name: string;
+  path: string;
+  relativePath: string;
+  isDir: boolean;
+  children?: WorkspaceNode[];
+}
+
+export interface AttachedFile {
+  path: string;
+  relativePath: string;
+  name: string;
+  content: string;
+  size: number;
+}
+
+export interface FileEditProposal {
+  id: string;
+  path: string;
+  proposedContent: string;
+  originalContent?: string;
+  status: FileEditStatus;
+  errorMessage?: string;
+  appliedAt?: number;
+}
+
+export interface ArtifactItem {
+  id: string;
+  title: string;
+  type: ArtifactType;
+  content: string;
+  language?: string;
+  messageId: string;
+  createdAt: number;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  thinking?: string;
+  attachments?: AttachedFile[];
+  providerId?: ProviderId;
+  model?: string;
+  createdAt: number;
+  isStreaming?: boolean;
+  error?: string;
+  fileEditStatuses?: Record<
+    string,
+    { status: FileEditStatus; errorMessage?: string; originalContent?: string }
+  >;
+  detectedFiles?: ModifiedWorkspaceFile[];
+}
+
+export interface Thread {
+  id: string;
+  title: string;
+  providerId: ProviderId;
+  model: string;
+  messages: ChatMessage[];
+  workspacePath: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface InspectorState {
+  mode: 'file' | 'diff';
+  path: string;
+  relativePath: string;
+  language: string;
+  originalContent: string;
+  modifiedContent: string;
+  editId?: string;
+  messageId?: string;
+  isDirty?: boolean;
+}
+
+export interface ToastItem {
+  id: string;
+  kind: 'info' | 'success' | 'error';
+  message: string;
+}

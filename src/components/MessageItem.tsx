@@ -1,0 +1,245 @@
+import { isValidElement, useMemo, type ReactNode } from 'react';
+import ReactMarkdown from 'react-markdown';
+import rehypeHighlight from 'rehype-highlight';
+import remarkGfm from 'remark-gfm';
+import {
+  AlertCircle,
+  ExternalLink,
+  FileCode2,
+  Paperclip,
+  Sparkles,
+} from 'lucide-react';
+import { parseAssistantContent } from '../lib/parser';
+import { getPresetLabel, getProvider } from '../providers';
+import { useAppStore } from '../store/useAppStore';
+import type { ChatMessage } from '../types';
+import { CodeBlock } from './CodeBlock';
+import { InlineDiffCard } from './InlineDiffCard';
+import { ThinkingBlock } from './ThinkingBlock';
+
+function extractNodeText(node: ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') {
+    return String(node);
+  }
+  if (Array.isArray(node)) {
+    return node.map(extractNodeText).join('');
+  }
+  if (isValidElement<{ children?: ReactNode }>(node)) {
+    return extractNodeText(node.props.children);
+  }
+  return '';
+}
+
+function MarkdownView({ content }: { content: string }) {
+  return (
+    <div className="nexus-prose">
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        rehypePlugins={[rehypeHighlight]}
+        components={{
+          pre({ children }) {
+            return <>{children}</>;
+          },
+          code({ className, children, ...rest }) {
+            const match = /language-([\w-]+)/.exec(className ?? '');
+            const raw = extractNodeText(children).replace(/\n$/, '');
+            const isBlock = Boolean(match) || raw.includes('\n');
+            if (!isBlock) {
+              return (
+                <code className="nexus-inline-code" {...rest}>
+                  {children}
+                </code>
+              );
+            }
+            return (
+              <CodeBlock language={match?.[1]} rawCode={raw}>
+                <code className={className} {...rest}>
+                  {children}
+                </code>
+              </CodeBlock>
+            );
+          },
+        }}
+      >
+        {content}
+      </ReactMarkdown>
+    </div>
+  );
+}
+
+interface MessageItemProps {
+  message: ChatMessage;
+}
+
+export function MessageItem({ message }: MessageItemProps) {
+  const openArtifact = useAppStore((s) => s.openArtifact);
+
+  const segments = useMemo(
+    () =>
+      message.role === 'assistant'
+        ? parseAssistantContent(message.content, message.id)
+        : [],
+    [message.content, message.id, message.role],
+  );
+
+  if (message.role === 'user') {
+    return (
+      <div className="flex justify-end animate-fade-in">
+        <div className="max-w-[82%] rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-user-bubble)] px-4 py-2.5 text-[14px] leading-relaxed text-[var(--text-primary)]">
+          <MarkdownView content={message.content} />
+          {message.attachments && message.attachments.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1.5 border-t border-[var(--border-subtle)] pt-2">
+              {message.attachments.map((file) => (
+                <span
+                  key={file.path}
+                  className="inline-flex items-center gap-1 rounded-md bg-[var(--bg-canvas)] px-2 py-0.5 font-mono text-[11px] text-[var(--text-secondary)]"
+                >
+                  <Paperclip className="h-2.5 w-2.5 text-[var(--accent)]" />
+                  {file.relativePath}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const provider = message.providerId ? getProvider(message.providerId) : null;
+  const modelLabel =
+    message.providerId && message.model
+      ? getPresetLabel(message.providerId, message.model)
+      : 'Assistant';
+
+  return (
+    <article className="flex flex-col gap-1 animate-fade-in">
+      <div className="mb-1 flex items-center gap-2 text-[12px] text-[var(--text-muted)]">
+        <span className="flex h-5 w-5 items-center justify-center rounded-md bg-[var(--accent-soft)] text-[var(--accent)]">
+          <Sparkles className="h-3 w-3" />
+        </span>
+        <span className="font-medium text-[var(--text-secondary)]">
+          {provider ? `${provider.shortName} · ${modelLabel}` : modelLabel}
+        </span>
+        {message.isStreaming && (
+          <span className="text-[11px] text-[var(--text-muted)]">streaming…</span>
+        )}
+      </div>
+
+      <div className="pl-7">
+        {message.thinking && (
+          <ThinkingBlock
+            content={message.thinking}
+            isStreaming={message.isStreaming && !message.content}
+          />
+        )}
+
+        {segments.map((segment, index) => {
+          if (segment.type === 'thinking') {
+            return (
+              <ThinkingBlock
+                key={`think-${index}`}
+                content={segment.content}
+                isStreaming={segment.isOpen && message.isStreaming}
+              />
+            );
+          }
+
+          if (segment.type === 'file_edit') {
+            const state = message.fileEditStatuses?.[segment.id];
+            return (
+              <InlineDiffCard
+                key={segment.id}
+                messageId={message.id}
+                editId={segment.id}
+                path={segment.path}
+                proposedContent={segment.content}
+                status={state?.status ?? 'pending'}
+                originalContent={state?.originalContent}
+                errorMessage={state?.errorMessage}
+                isStreaming={segment.isOpen && message.isStreaming}
+              />
+            );
+          }
+
+          if (segment.type === 'artifact') {
+            return (
+              <button
+                key={segment.id}
+                type="button"
+                onClick={() =>
+                  openArtifact({
+                    id: segment.id,
+                    title: segment.title,
+                    type: segment.artifactType,
+                    content: segment.content,
+                    messageId: message.id,
+                    createdAt: message.createdAt,
+                  })
+                }
+                className="my-3 flex w-full items-center justify-between gap-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-left transition-colors hover:border-[var(--accent)]/60 hover:bg-[var(--bg-elevated-hover)]"
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent)]">
+                    <FileCode2 className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="truncate text-[13px] font-medium text-[var(--text-primary)]">
+                      {segment.title}
+                    </div>
+                    <div className="text-[11px] text-[var(--text-muted)] uppercase tracking-wide">
+                      {segment.artifactType} artifact ·{' '}
+                      {segment.isOpen && message.isStreaming
+                        ? 'generating…'
+                        : 'click to preview'}
+                    </div>
+                  </div>
+                </div>
+                <ExternalLink className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
+              </button>
+            );
+          }
+
+          return <MarkdownView key={`md-${index}`} content={segment.content} />;
+        })}
+
+        {message.detectedFiles && message.detectedFiles.length > 0 && (
+          <div className="mt-3">
+            <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              Files Modified by CLI
+            </div>
+            {message.detectedFiles.map((file, idx) => {
+              const editId = `${message.id}-cli-file-${idx}`;
+              const state = message.fileEditStatuses?.[editId];
+              return (
+                <InlineDiffCard
+                  key={editId}
+                  messageId={message.id}
+                  editId={editId}
+                  path={file.relativePath}
+                  proposedContent={file.currentContent}
+                  originalContent={file.originalContent}
+                  status={state?.status ?? 'pending'}
+                  errorMessage={state?.errorMessage}
+                />
+              );
+            })}
+          </div>
+        )}
+
+        {message.isStreaming && !message.content && !message.thinking && (
+          <div className="flex items-center gap-1.5 py-1.5 text-[12.5px] text-[var(--text-muted)]">
+            <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)] animate-pulse" />
+            <span>Running agent…</span>
+          </div>
+        )}
+
+        {message.error && (
+          <div className="mt-2 flex items-start gap-2 rounded-lg border border-[var(--danger)]/30 bg-[var(--danger-soft)] px-3.5 py-2.5 text-[12.5px] text-[var(--danger)]">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span className="leading-snug">{message.error}</span>
+          </div>
+        )}
+      </div>
+    </article>
+  );
+}

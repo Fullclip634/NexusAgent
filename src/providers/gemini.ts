@@ -1,0 +1,115 @@
+import { apiFetch } from '../lib/tauriBridge';
+import { extractHttpError, readSseStream } from './sse';
+import type {
+  AgentProvider,
+  ModelConfig,
+  ProviderMessage,
+  StreamChunk,
+  WorkspaceContext,
+} from './types';
+
+function normalizeBaseUrl(baseUrl: string): string {
+  return (
+    baseUrl.trim() || 'https://generativelanguage.googleapis.com/v1beta'
+  ).replace(/\/+$/, '');
+}
+
+export const geminiProvider: AgentProvider = {
+  id: 'gemini',
+  displayName: 'Antigravity / Gemini',
+  shortName: 'Gemini',
+  capabilities: {
+    streaming: true,
+    nativeThinking: true,
+    supportsCustomBaseUrl: true,
+    transport: 'http',
+  },
+
+  async sendMessage(
+    messages: ProviderMessage[],
+    modelConfig: ModelConfig,
+    workspaceContext: WorkspaceContext,
+    onChunk: (chunk: StreamChunk) => void,
+  ): Promise<void> {
+    if (!modelConfig.apiKey.trim()) {
+      throw new Error(
+        'Missing Gemini API key. Open Settings to add your Google AI Studio key.',
+      );
+    }
+
+    const baseUrl = normalizeBaseUrl(modelConfig.baseUrl);
+    const modelPath = modelConfig.model.startsWith('models/')
+      ? modelConfig.model.slice('models/'.length)
+      : modelConfig.model;
+    const url = `${baseUrl}/models/${encodeURIComponent(modelPath)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(modelConfig.apiKey.trim())}`;
+
+    const contents = messages
+      .filter((m) => m.role === 'user' || m.role === 'assistant')
+      .map((m) => ({
+        role: m.role === 'assistant' ? 'model' : 'user',
+        parts: [{ text: m.content }],
+      }));
+
+    const response = await apiFetch(url, {
+      method: 'POST',
+      signal: workspaceContext.signal,
+      headers: {
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        systemInstruction: {
+          parts: [{ text: modelConfig.systemPrompt }],
+        },
+        contents,
+        generationConfig: {
+          temperature: modelConfig.temperature,
+          maxOutputTokens: modelConfig.maxTokens || 4096,
+        },
+      }),
+    });
+
+    if (!response.ok) {
+      throw new Error(await extractHttpError(response));
+    }
+    if (!response.body) {
+      throw new Error('Gemini API returned an empty response body.');
+    }
+
+    await readSseStream(
+      response.body,
+      (event) => {
+        if (!event.data || event.data === '[DONE]') return;
+        try {
+          const payload = JSON.parse(event.data) as {
+            error?: { message?: string };
+            candidates?: Array<{
+              content?: {
+                parts?: Array<{ text?: string; thought?: boolean }>;
+              };
+            }>;
+          };
+
+          if (payload.error?.message) {
+            onChunk({ type: 'error', error: payload.error.message });
+            return;
+          }
+
+          const parts = payload.candidates?.[0]?.content?.parts ?? [];
+          for (const part of parts) {
+            if (!part.text) continue;
+            if (part.thought) {
+              onChunk({ type: 'thinking', delta: part.text });
+            } else {
+              onChunk({ type: 'text', delta: part.text });
+            }
+          }
+        } catch {
+          // Ignore malformed keep-alive events
+        }
+      },
+      workspaceContext.signal,
+    );
+
+    onChunk({ type: 'done' });
+  },
+};

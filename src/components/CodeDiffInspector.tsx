@@ -1,0 +1,132 @@
+import Editor, { DiffEditor } from '@monaco-editor/react';
+import { Check, FileCode2, Save, X } from 'lucide-react';
+import { useAppStore } from '../store/useAppStore';
+
+export function CodeDiffInspector() {
+  const inspector = useAppStore((s) => s.inspector);
+  const theme = useAppStore((s) => s.settings.theme);
+  const updateInspectorModified = useAppStore((s) => s.updateInspectorModified);
+  const saveInspectorFile = useAppStore((s) => s.saveInspectorFile);
+  const acceptFileEdit = useAppStore((s) => s.acceptFileEdit);
+  const rejectFileEdit = useAppStore((s) => s.rejectFileEdit);
+
+  if (!inspector) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center px-6 text-center">
+        <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--bg-elevated)] text-[var(--text-muted)]">
+          <FileCode2 className="h-4 w-4" />
+        </div>
+        <h3 className="text-[13.5px] font-medium text-[var(--text-primary)]">
+          Code &amp; Diff Inspector
+        </h3>
+        <p className="mt-1.5 max-w-[260px] text-[12px] leading-relaxed text-[var(--text-muted)]">
+          Click any file in the workspace tree or click{' '}
+          <span className="text-[var(--text-secondary)]">View Diff</span> on a
+          proposed AI edit to open it in Monaco.
+        </p>
+      </div>
+    );
+  }
+
+  const monacoTheme = theme === 'dark' ? 'vs-dark' : 'vs';
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3 py-2">
+        <div className="min-w-0">
+          <div className="truncate font-mono text-[12px] font-medium text-[var(--text-primary)]">
+            {inspector.relativePath}
+          </div>
+          <div className="text-[10.5px] uppercase tracking-wider text-[var(--text-muted)]">
+            {inspector.mode === 'diff' ? 'Diff Review' : inspector.language}
+            {inspector.isDirty ? ' · modified' : ''}
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          {inspector.mode === 'diff' && inspector.messageId && inspector.editId ? (
+            <>
+              <button
+                type="button"
+                onClick={() =>
+                  void acceptFileEdit(
+                    inspector.messageId!,
+                    inspector.editId!,
+                    inspector.relativePath,
+                    inspector.modifiedContent,
+                  )
+                }
+                className="inline-flex items-center gap-1 rounded-md bg-[var(--accent)] px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-[var(--accent-hover)]"
+              >
+                <Check className="h-3 w-3" />
+                Apply
+              </button>
+              <button
+                type="button"
+                aria-label="Reject proposed edit"
+                title="Reject proposed edit"
+                onClick={() =>
+                  rejectFileEdit(inspector.messageId!, inspector.editId!)
+                }
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 py-1 text-[11.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--danger)]"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              disabled={!inspector.isDirty}
+              onClick={() => void saveInspectorFile()}
+              className="inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated-hover)] disabled:opacity-45"
+            >
+              <Save className="h-3 w-3" />
+              Save
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="min-h-0 flex-1">
+        {inspector.mode === 'diff' ? (
+          <DiffEditor
+            height="100%"
+            language={inspector.language}
+            original={inspector.originalContent}
+            modified={inspector.modifiedContent}
+            theme={monacoTheme}
+            options={{
+              readOnly: true,
+              renderSideBySide: false,
+              wordWrap: 'on',
+              diffWordWrap: 'on',
+              minimap: { enabled: false },
+              fontSize: 12.5,
+              lineHeight: 20,
+              fontFamily: '"JetBrains Mono", ui-monospace, monospace',
+              scrollBeyondLastLine: false,
+              automaticLayout: true,
+            }}
+          />
+        ) : (
+          <Editor
+            height="100%"
+            language={inspector.language}
+            value={inspector.modifiedContent}
+            theme={monacoTheme}
+            onChange={(value) => updateInspectorModified(value ?? '')}
+            options={{
+              minimap: { enabled: false },
+              fontSize: 12.5,
+              lineHeight: 20,
+              fontFamily: '"JetBrains Mono", ui-monospace, monospace',
+              scrollBeyondLastLine: false,
+              automaticLayout: true,
+              tabSize: 2,
+            }}
+          />
+        )}
+      </div>
+    </div>
+  );
+}

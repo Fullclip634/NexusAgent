@@ -1,0 +1,279 @@
+import { useState } from 'react';
+import {
+  Check,
+  FolderOpen,
+  MessageSquarePlus,
+  Pencil,
+  RefreshCw,
+  Settings,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { formatRelativeTime } from '../lib/diffUtils';
+import { isTauriRuntime } from '../lib/tauriBridge';
+import { useAppStore } from '../store/useAppStore';
+import { CliStatusPanel } from './CliStatusPanel';
+import { FileTree } from './FileTree';
+
+export function LeftSidebar() {
+  const threads = useAppStore((s) => s.threads);
+  const activeThreadId = useAppStore((s) => s.activeThreadId);
+  const workspacePath = useAppStore((s) => s.workspacePath);
+  const fileTree = useAppStore((s) => s.fileTree);
+  const isLoadingTree = useAppStore((s) => s.isLoadingTree);
+
+  const createThread = useAppStore((s) => s.createThread);
+  const selectThread = useAppStore((s) => s.selectThread);
+  const renameThread = useAppStore((s) => s.renameThread);
+  const deleteThread = useAppStore((s) => s.deleteThread);
+  const selectWorkspaceFolder = useAppStore((s) => s.selectWorkspaceFolder);
+  const refreshWorkspaceTree = useAppStore((s) => s.refreshWorkspaceTree);
+  const clearWorkspace = useAppStore((s) => s.clearWorkspace);
+  const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
+
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [draftTitle, setDraftTitle] = useState('');
+  const [activeSection, setActiveSection] = useState<'threads' | 'workspace'>('threads');
+
+  const folderName = workspacePath?.split(/[\\/]/).filter(Boolean).pop();
+
+  const beginRename = (id: string, currentTitle: string) => {
+    setEditingId(id);
+    setDraftTitle(currentTitle);
+  };
+
+  const commitRename = () => {
+    if (editingId && draftTitle.trim()) {
+      renameThread(editingId, draftTitle.trim());
+    }
+    setEditingId(null);
+    setDraftTitle('');
+  };
+
+  return (
+    <aside
+      id="left-sidebar"
+      className="flex h-full flex-col bg-[var(--bg-sidebar)] text-[var(--text-primary)]"
+    >
+      {/* Primary action */}
+      <div className="shrink-0 p-2.5 pb-2">
+        <button
+          id="new-thread-btn"
+          type="button"
+          onClick={createThread}
+          className="flex w-full items-center justify-center gap-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3 py-2 text-[13px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-elevated-hover)]"
+        >
+          <MessageSquarePlus className="h-3.5 w-3.5 text-[var(--accent)]" />
+          New Thread
+        </button>
+      </div>
+
+      {/* Live local CLI detection & login panel */}
+      <CliStatusPanel />
+
+      {/* Compact section switch */}
+      <div className="shrink-0 px-2.5 pb-2">
+        <div className="grid grid-cols-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 text-[12px]">
+          <button
+            id="sidebar-tab-threads"
+            type="button"
+            onClick={() => setActiveSection('threads')}
+            className={`rounded-md py-1 font-medium transition-colors ${
+              activeSection === 'threads'
+                ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
+                : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
+            }`}
+          >
+            Threads ({threads.length})
+          </button>
+          <button
+            id="sidebar-tab-workspace"
+            type="button"
+            onClick={() => setActiveSection('workspace')}
+            className={`rounded-md py-1 font-medium transition-colors ${
+              activeSection === 'workspace'
+                ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
+                : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
+            }`}
+          >
+            Workspace
+          </button>
+        </div>
+      </div>
+
+      {/* Main scroll area */}
+      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+        {activeSection === 'threads' ? (
+          <div className="space-y-0.5">
+            {threads.map((thread) => {
+              const isActive = thread.id === activeThreadId;
+              const isEditing = editingId === thread.id;
+
+              return (
+                <div
+                  key={thread.id}
+                  className={`group relative rounded-lg transition-colors ${
+                    isActive
+                      ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
+                      : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/60 hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {isEditing ? (
+                    <div className="flex items-center gap-1 px-2 py-1.5">
+                      <input
+                        autoFocus
+                        value={draftTitle}
+                        onChange={(e) => setDraftTitle(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') commitRename();
+                          if (e.key === 'Escape') setEditingId(null);
+                        }}
+                        className="min-w-0 flex-1 rounded bg-[var(--bg-input)] px-1.5 py-0.5 text-[12.5px] text-[var(--text-primary)] outline-none ring-1 ring-[var(--accent)]"
+                      />
+                      <button
+                        type="button"
+                        onClick={commitRename}
+                        className="rounded p-1 text-[var(--success)] hover:bg-[var(--bg-canvas)]"
+                        title="Save title"
+                      >
+                        <Check className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingId(null)}
+                        className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-canvas)]"
+                        title="Cancel"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex items-center justify-between px-2.5 py-2">
+                      <button
+                        type="button"
+                        onClick={() => selectThread(thread.id)}
+                        className="min-w-0 flex-1 text-left"
+                      >
+                        <div className="truncate text-[13px] font-medium leading-tight">
+                          {thread.title}
+                        </div>
+                        <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+                          <span className="truncate">{thread.model}</span>
+                          <span>·</span>
+                          <span className="shrink-0">{formatRelativeTime(thread.updatedAt)}</span>
+                        </div>
+                      </button>
+
+                      <div className="ml-1 flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            beginRename(thread.id, thread.title);
+                          }}
+                          className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]"
+                          title="Rename thread"
+                        >
+                          <Pencil className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            deleteThread(thread.id);
+                          }}
+                          className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
+                          title="Delete thread"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="flex flex-col">
+            <div className="flex items-center gap-1.5 px-0.5 pb-2">
+              <button
+                id="pick-workspace-btn"
+                type="button"
+                onClick={() => void selectWorkspaceFolder()}
+                className="flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-2 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--text-primary)]"
+              >
+                <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                <span className="truncate">
+                  {folderName ? `Switch: ${folderName}` : 'Open Project Folder'}
+                </span>
+              </button>
+              {workspacePath && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void refreshWorkspaceTree()}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+                    title="Refresh file tree"
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${isLoadingTree ? 'animate-spin' : ''}`}
+                    />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={clearWorkspace}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--text-muted)] transition-colors hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
+                    title="Close workspace"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </>
+              )}
+            </div>
+
+            {workspacePath ? (
+              <>
+                <div
+                  className="mb-1 truncate px-1.5 font-mono text-[10.5px] text-[var(--text-muted)]"
+                  title={workspacePath}
+                >
+                  {workspacePath}
+                </div>
+                <FileTree nodes={fileTree} />
+              </>
+            ) : (
+              <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 text-[12px] leading-relaxed text-[var(--text-muted)]">
+                {isTauriRuntime() ? (
+                  <p>
+                    Pick a local repository folder to browse files, inspect them in
+                    Monaco, attach context, and apply AI diff edits directly to disk.
+                  </p>
+                ) : (
+                  <p>
+                    Running in browser preview mode. Native folder picker and disk
+                    writes are active when launched via{' '}
+                    <code className="nexus-inline-code">npm run tauri dev</code>.
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Bottom Settings trigger */}
+      <div className="shrink-0 border-t border-[var(--border-subtle)] p-2">
+        <button
+          id="sidebar-settings-btn"
+          type="button"
+          onClick={() => setSettingsOpen(true)}
+          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-[12.5px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+        >
+          <Settings className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+          <span>CLI Paths &amp; Settings</span>
+        </button>
+      </div>
+    </aside>
+  );
+}

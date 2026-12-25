@@ -1,0 +1,437 @@
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  ArrowUp,
+  Check,
+  ChevronDown,
+  FileCode2,
+  KeyRound,
+  Paperclip,
+  Square,
+  Terminal,
+  X,
+} from 'lucide-react';
+import {
+  API_PROVIDER_ORDER,
+  CLI_PROVIDER_ORDER,
+  getCliToolKey,
+  getPresetLabel,
+  getProvider,
+  isCliProvider,
+  MODEL_PRESETS,
+} from '../providers';
+import { useAppStore } from '../store/useAppStore';
+import type { ProviderId, WorkspaceNode } from '../types';
+
+function flattenFiles(nodes: WorkspaceNode[]): WorkspaceNode[] {
+  const files: WorkspaceNode[] = [];
+  const walk = (list: WorkspaceNode[]) => {
+    for (const node of list) {
+      if (node.isDir) {
+        if (node.children) walk(node.children);
+      } else {
+        files.push(node);
+      }
+    }
+  };
+  walk(nodes);
+  return files;
+}
+
+export function ComposerBar() {
+  const [draft, setDraft] = useState('');
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
+  const [attachSearch, setAttachSearch] = useState('');
+  const [customModelInput, setCustomModelInput] = useState('');
+
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const modelMenuRef = useRef<HTMLDivElement>(null);
+  const attachMenuRef = useRef<HTMLDivElement>(null);
+
+  const activeThread = useAppStore((s) =>
+    s.threads.find((t) => t.id === s.activeThreadId),
+  );
+  const settings = useAppStore((s) => s.settings);
+  const cliStatuses = useAppStore((s) => s.cliStatuses);
+  const isStreaming = useAppStore((s) => s.isStreaming);
+  const fileTree = useAppStore((s) => s.fileTree);
+  const workspacePath = useAppStore((s) => s.workspacePath);
+  const attachedFiles = useAppStore((s) => s.attachedFiles);
+
+  const sendMessage = useAppStore((s) => s.sendMessage);
+  const stopStreaming = useAppStore((s) => s.stopStreaming);
+  const setThreadModel = useAppStore((s) => s.setThreadModel);
+  const attachFileFromTree = useAppStore((s) => s.attachFileFromTree);
+  const removeAttachment = useAppStore((s) => s.removeAttachment);
+  const selectWorkspaceFolder = useAppStore((s) => s.selectWorkspaceFolder);
+
+  const allFiles = useMemo(() => flattenFiles(fileTree), [fileTree]);
+  const filteredFiles = useMemo(() => {
+    const query = attachSearch.trim().toLowerCase();
+    if (!query) return allFiles.slice(0, 40);
+    return allFiles
+      .filter((f) => f.relativePath.toLowerCase().includes(query))
+      .slice(0, 40);
+  }, [allFiles, attachSearch]);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
+  }, [draft]);
+
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (modelMenuRef.current && !modelMenuRef.current.contains(target)) {
+        setModelMenuOpen(false);
+      }
+      if (attachMenuRef.current && !attachMenuRef.current.contains(target)) {
+        setAttachMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, []);
+
+  const handleSubmit = () => {
+    if (!draft.trim() || isStreaming) return;
+    const text = draft;
+    setDraft('');
+    void sendMessage(text);
+  };
+
+  const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      handleSubmit();
+    }
+  };
+
+  const currentProviderId: ProviderId = activeThread?.providerId ?? 'claude-cli';
+  const currentModel = activeThread?.model ?? 'claude-cli';
+  const currentProvider = getProvider(currentProviderId);
+  const currentIsCli = isCliProvider(currentProviderId);
+  const currentLabel = currentIsCli
+    ? currentProvider.displayName
+    : getPresetLabel(currentProviderId, currentModel);
+
+  const applyCustomModel = () => {
+    const clean = customModelInput.trim();
+    if (!clean) return;
+    setThreadModel('custom', clean);
+    setCustomModelInput('');
+    setModelMenuOpen(false);
+  };
+
+  return (
+    <div className="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 pb-4 pt-3">
+      <div className="mx-auto w-full max-w-3xl">
+        <div className="relative rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-input)] transition-colors focus-within:border-[var(--accent)]/60">
+          {/* Attached workspace files */}
+          {attachedFiles.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 border-b border-[var(--border-subtle)] px-3.5 py-2">
+              {attachedFiles.map((file) => (
+                <span
+                  key={file.path}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-0.5 font-mono text-[11px] text-[var(--text-secondary)]"
+                >
+                  <FileCode2 className="h-3 w-3 text-[var(--accent)]" />
+                  <span className="max-w-[180px] truncate">{file.relativePath}</span>
+                  <button
+                    type="button"
+                    onClick={() => removeAttachment(file.path)}
+                    className="rounded text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    title="Remove attachment"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+
+          {/* Auto-expanding textarea */}
+          <textarea
+            id="composer-textarea"
+            ref={textareaRef}
+            rows={1}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={handleKeyDown}
+            placeholder={
+              currentIsCli
+                ? `Message ${currentProvider.shortName} inside your workspace…`
+                : 'Ask NexusAgent to code, explain, or propose edits…'
+            }
+            className="block max-h-[180px] min-h-[42px] w-full resize-none bg-transparent px-4 pt-3 pb-1.5 text-[14px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+          />
+
+          {/* Bottom controls bar */}
+          <div className="flex items-center justify-between gap-2 px-2.5 pb-2.5 pt-1">
+            <div className="flex items-center gap-1.5">
+              {/* Context Attachment Button */}
+              <div className="relative" ref={attachMenuRef}>
+                <button
+                  id="attach-context-btn"
+                  type="button"
+                  onClick={() => setAttachMenuOpen((v) => !v)}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-transparent px-2.5 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-subtle)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+                  title="Attach workspace files to prompt"
+                >
+                  <Paperclip className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Context</span>
+                </button>
+
+                {attachMenuOpen && (
+                  <div className="absolute bottom-10 left-0 z-40 w-72 overflow-hidden rounded-xl bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in">
+                    {!workspacePath ? (
+                      <div className="p-3 text-[12px] text-[var(--text-secondary)]">
+                        <p className="mb-2 leading-relaxed">
+                          Open a workspace folder first to attach files as prompt context.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAttachMenuOpen(false);
+                            void selectWorkspaceFolder();
+                          }}
+                          className="w-full rounded-lg bg-[var(--accent)] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[var(--accent-hover)]"
+                        >
+                          Select Folder
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="border-b border-[var(--border-subtle)] p-2">
+                          <input
+                            autoFocus
+                            value={attachSearch}
+                            onChange={(e) => setAttachSearch(e.target.value)}
+                            placeholder="Filter workspace files…"
+                            className="w-full rounded-lg bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none ring-1 ring-[var(--border-subtle)] focus:ring-[var(--accent)]"
+                          />
+                        </div>
+                        <div className="max-h-56 overflow-y-auto p-1">
+                          {filteredFiles.length === 0 ? (
+                            <p className="px-2.5 py-3 text-center text-[12px] text-[var(--text-muted)]">
+                              No matching files
+                            </p>
+                          ) : (
+                            filteredFiles.map((file) => {
+                              const already = attachedFiles.some(
+                                (a) => a.path === file.path,
+                              );
+                              return (
+                                <button
+                                  key={file.path}
+                                  type="button"
+                                  onClick={() => {
+                                    void attachFileFromTree(file);
+                                    setAttachMenuOpen(false);
+                                    setAttachSearch('');
+                                  }}
+                                  className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]"
+                                >
+                                  <span className="truncate font-mono">
+                                    {file.relativePath}
+                                  </span>
+                                  {already && (
+                                    <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                                  )}
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Unified Agent & Auth Switcher */}
+              <div className="relative" ref={modelMenuRef}>
+                <button
+                  id="model-switcher-btn"
+                  type="button"
+                  onClick={() => setModelMenuOpen((v) => !v)}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)]"
+                >
+                  {currentIsCli ? (
+                    <Terminal className="h-3 w-3 text-[var(--accent)]" />
+                  ) : (
+                    <KeyRound className="h-3 w-3 text-[var(--accent)]" />
+                  )}
+                  <span className="max-w-[205px] truncate">{currentLabel}</span>
+                  <ChevronDown className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                </button>
+
+                {modelMenuOpen && (
+                  <div
+                    id="model-switcher-menu"
+                    className="absolute bottom-10 left-0 z-40 w-[340px] overflow-hidden rounded-xl bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in"
+                  >
+                    <div className="max-h-96 overflow-y-auto p-1.5">
+                      {/* Subscription CLIs */}
+                      <div className="mb-1.5">
+                        <div className="flex items-center gap-1.5 px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                          <Terminal className="h-3 w-3 text-[var(--accent)]" />
+                          <span>Subscription CLIs</span>
+                        </div>
+                        {CLI_PROVIDER_ORDER.map((providerId) => {
+                          const provider = getProvider(providerId);
+                          const toolKey = getCliToolKey(providerId);
+                          const status = cliStatuses.find(
+                            (s) => s.provider === toolKey,
+                          );
+                          const selected = currentProviderId === providerId;
+                          return (
+                            <button
+                              key={providerId}
+                              type="button"
+                              onClick={() => {
+                                setThreadModel(providerId, providerId);
+                                setModelMenuOpen(false);
+                              }}
+                              className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[12.5px] transition-colors ${
+                                selected
+                                  ? 'bg-[var(--accent-soft)] text-[var(--text-primary)]'
+                                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]'
+                              }`}
+                            >
+                              <span className="flex min-w-0 items-center gap-2 font-medium">
+                                <span
+                                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                                    status?.installed
+                                      ? 'bg-[var(--success)]'
+                                      : 'bg-[var(--text-muted)]/60'
+                                  }`}
+                                />
+                                <span className="truncate">{provider.displayName}</span>
+                              </span>
+                              <span className="ml-2 flex shrink-0 items-center gap-1.5 text-[10.5px] text-[var(--text-muted)]">
+                                <span>{status?.installed ? 'Ready' : 'Not Found'}</span>
+                                {selected && (
+                                  <Check className="h-3.5 w-3.5 text-[var(--accent)]" />
+                                )}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="my-1.5 border-t border-[var(--border-subtle)]" />
+
+                      {/* Direct API / Local Ollama */}
+                      <div>
+                        <div className="flex items-center gap-1.5 px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                          <KeyRound className="h-3 w-3 text-[var(--accent)]" />
+                          <span>Direct API / Local Ollama (Optional)</span>
+                        </div>
+                        {API_PROVIDER_ORDER.map((providerId) => {
+                          const models = MODEL_PRESETS.filter(
+                            (m) => m.providerId === providerId,
+                          );
+                          const configured =
+                            providerId === 'custom' ||
+                            Boolean(settings.providers[providerId].apiKey.trim());
+                          return (
+                            <div key={providerId} className="mb-1 last:mb-0">
+                              <div className="flex items-center justify-between px-2.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
+                                <span>{getProvider(providerId).displayName}</span>
+                                {!configured && <span>no key</span>}
+                              </div>
+                              {models.map((preset) => {
+                                const selected =
+                                  currentProviderId === preset.providerId &&
+                                  currentModel === preset.id;
+                                return (
+                                  <button
+                                    key={`${preset.providerId}-${preset.id}`}
+                                    type="button"
+                                    onClick={() => {
+                                      setThreadModel(preset.providerId, preset.id);
+                                      setModelMenuOpen(false);
+                                    }}
+                                    className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[12.5px] transition-colors ${
+                                      selected
+                                        ? 'bg-[var(--accent-soft)] text-[var(--text-primary)]'
+                                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]'
+                                    }`}
+                                  >
+                                    <span className="truncate font-medium">
+                                      {preset.label}
+                                    </span>
+                                    <span className="ml-2 flex shrink-0 items-center gap-1.5 text-[10.5px] text-[var(--text-muted)]">
+                                      {preset.contextWindow && (
+                                        <span>{preset.contextWindow}</span>
+                                      )}
+                                      {selected && (
+                                        <Check className="h-3.5 w-3.5 text-[var(--accent)]" />
+                                      )}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 p-2">
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          value={customModelInput}
+                          onChange={(e) => setCustomModelInput(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') applyCustomModel();
+                          }}
+                          placeholder="Custom Ollama / API model ID"
+                          className="min-w-0 flex-1 rounded-lg bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none ring-1 ring-[var(--border-subtle)] focus:ring-[var(--accent)]"
+                        />
+                        <button
+                          type="button"
+                          onClick={applyCustomModel}
+                          className="rounded-lg bg-[var(--bg-elevated)] px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--text-primary)] ring-1 ring-[var(--border-strong)] hover:bg-[var(--bg-elevated-hover)]"
+                        >
+                          Use
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Send / Stop button */}
+            {isStreaming ? (
+              <button
+                id="stop-stream-btn"
+                type="button"
+                onClick={stopStreaming}
+                className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--text-primary)] text-[var(--bg-canvas)] transition-opacity hover:opacity-90"
+                title="Stop running agent / stream"
+              >
+                <Square className="h-3.5 w-3.5 fill-current" />
+              </button>
+            ) : (
+              <button
+                id="send-message-btn"
+                type="button"
+                disabled={!draft.trim()}
+                onClick={handleSubmit}
+                className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--accent)] text-white transition-colors hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:bg-[var(--bg-elevated)] disabled:text-[var(--text-muted)]"
+                title="Send message (Enter)"
+              >
+                <ArrowUp className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
