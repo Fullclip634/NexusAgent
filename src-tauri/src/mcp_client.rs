@@ -15,6 +15,32 @@ use tokio::sync::{oneshot, Mutex};
 const INIT_TIMEOUT_MS: u64 = 45_000;
 const REQUEST_TIMEOUT_MS: u64 = 30_000;
 const TOOL_CALL_TIMEOUT_MS: u64 = 120_000;
+const SESSION_KEY_SEP: &str = "\u{1f}";
+
+fn canonical_workspace_key(workspace_path: Option<&str>) -> String {
+    let Some(raw) = workspace_path.map(str::trim).filter(|p| !p.is_empty()) else {
+        return "<default>".to_string();
+    };
+    let norm = match std::fs::canonicalize(raw) {
+        Ok(p) => p.to_string_lossy().replace('\\', "/"),
+        Err(_) => raw.replace('\\', "/").trim_end_matches('/').to_string(),
+    };
+    #[cfg(windows)]
+    {
+        norm.to_lowercase()
+    }
+    #[cfg(not(windows))]
+    {
+        norm
+    }
+}
+
+fn session_key(server_id: &str, workspace_path: Option<&str>) -> String {
+    format!(
+        "{server_id}{SESSION_KEY_SEP}{}",
+        canonical_workspace_key(workspace_path)
+    )
+}
 
 fn truncate_utf8_front(s: &mut String, max_bytes: usize, keep_bytes: usize) {
     if s.len() <= max_bytes {
@@ -76,6 +102,7 @@ type PendingMap = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>
 struct McpSession {
     server_id: String,
     server_name: String,
+    workspace_key: String,
     signature: String,
     next_id: AtomicU64,
     writer: Arc<Mutex<ChildStdin>>,
@@ -279,7 +306,6 @@ async fn spawn_session(
     let child_arc = Arc::new(Mutex::new(child));
     let last_stderr = Arc::new(StdMutex::new(String::new()));
 
-    // Drain stderr so the pipe never fills up, and keep a short tail for diagnostics.
     {
         let stderr_buf = last_stderr.clone();
         tokio::spawn(async move {
@@ -296,8 +322,6 @@ async fn spawn_session(
         });
     }
 
-    // Reader loop: route JSON-RPC responses by ID and reject unsupported
-    // server-initiated requests with -32601 so servers never hang waiting on us.
     {
         let pending_reader = pending.clone();
         let writer_reader = writer.clone();
@@ -368,6 +392,7 @@ async fn spawn_session(
     let session = Arc::new(McpSession {
         server_id: spec.id.clone(),
         server_name: spec.name.clone(),
+        workspace_key: canonical_workspace_key(workspace),
         signature: spec.signature()?,
         next_id: AtomicU64::new(0),
         writer,
@@ -376,7 +401,6 @@ async fn spawn_session(
         last_stderr,
     });
 
-    // Perform MCP lifecycle handshake.
     let init_result = session
         .request(
             "initialize",
@@ -426,22 +450,27 @@ impl McpClientState {
         spec: &McpServerSpec,
         workspace_path: Option<&str>,
     ) -> Result<Arc<McpSession>, String> {
+        let key = session_key(&spec.id, workspace_path);
         let signature = spec.signature()?;
-        {
-            let map = self.sessions.lock().await;
-            if let Some(existing) = map.get(&spec.id) {
-                if existing.signature == signature {
+        // Remove only the stale session for THIS (server, workspace) key — never
+        // tear down sessions belonging to other workspaces.
+        let replaced = {
+            let mut map = self.sessions.lock().await;
+            match map.get(&key) {
+                Some(existing) if existing.signature == signature => {
                     return Ok(existing.clone());
                 }
+                Some(_) => map.remove(&key),
+                None => None,
             }
+        };
+        if let Some(old) = replaced {
+            old.shutdown().await;
         }
-
-        // Drop any stale session for the same ID before connecting fresh.
-        self.disconnect(&spec.id).await;
 
         let fresh = spawn_session(spec, workspace_path).await?;
         let mut map = self.sessions.lock().await;
-        if let Some(existing) = map.get(&spec.id) {
+        if let Some(existing) = map.get(&key) {
             if existing.signature == signature {
                 let existing_cloned = existing.clone();
                 drop(map);
@@ -449,23 +478,39 @@ impl McpClientState {
                 return Ok(existing_cloned);
             }
         }
-        map.insert(spec.id.clone(), fresh.clone());
+        map.insert(key, fresh.clone());
         Ok(fresh)
     }
 
-    pub async fn disconnect(&self, server_id: &str) {
+    async fn disconnect_key(&self, key: &str) {
         let removed = {
             let mut map = self.sessions.lock().await;
-            map.remove(server_id)
+            map.remove(key)
         };
         if let Some(session) = removed {
             session.shutdown().await;
         }
     }
+
+    /// Disconnects all sessions for a server ID across every workspace.
+    pub async fn disconnect(&self, server_id: &str) {
+        let removed: Vec<Arc<McpSession>> = {
+            let mut map = self.sessions.lock().await;
+            let keys: Vec<String> = map
+                .iter()
+                .filter(|(_, s)| s.server_id == server_id)
+                .map(|(k, _)| k.clone())
+                .collect();
+            keys.into_iter().filter_map(|k| map.remove(&k)).collect()
+        };
+        for session in removed {
+            session.shutdown().await;
+        }
+    }
 }
 
-fn enabled_only(servers: &[McpServerSpec]) -> Vec<&McpServerSpec> {
-    servers.iter().filter(|s| s.enabled).collect()
+fn enabled_only(servers: &[McpServerSpec]) -> Vec<McpServerSpec> {
+    servers.iter().filter(|s| s.enabled).cloned().collect()
 }
 
 /// Spawns a temporary MCP server process, runs the handshake, lists its tools,
@@ -482,40 +527,61 @@ pub async fn mcp_test_server(
 }
 
 /// Connects (or reuses live persistent sessions) for every enabled MCP server
-/// and returns each server's tools or connection error independently.
+/// concurrently (preserving server order) and returns tools or errors per server.
 #[tauri::command]
 pub async fn mcp_list_tools(
     state: State<'_, McpClientState>,
     servers: Vec<McpServerSpec>,
     workspace_path: Option<String>,
 ) -> Result<Vec<McpServerToolsReport>, String> {
-    let mut reports = Vec::new();
+    let mut handles = Vec::new();
     for spec in enabled_only(&servers) {
-        match state.get_or_connect(spec, workspace_path.as_deref()).await {
-            Ok(session) => match session.list_all_tools().await {
-                Ok(tools) => reports.push(McpServerToolsReport {
-                    server_id: spec.id.clone(),
-                    server_name: spec.name.clone(),
-                    tools,
-                    error: None,
-                }),
-                Err(err) => {
-                    // A failed tools/list on a cached session likely means a dead process;
-                    // drop it so the next run reconnects cleanly.
-                    state.disconnect(&spec.id).await;
-                    reports.push(McpServerToolsReport {
+        let state_clone = state.inner().clone();
+        let ws = workspace_path.clone();
+        let server_id = spec.id.clone();
+        let server_name = spec.name.clone();
+        let handle = tokio::spawn(async move {
+            let report = match state_clone.get_or_connect(&spec, ws.as_deref()).await {
+                Ok(session) => match session.list_all_tools().await {
+                    Ok(tools) => McpServerToolsReport {
                         server_id: spec.id.clone(),
                         server_name: spec.name.clone(),
-                        tools: Vec::new(),
-                        error: Some(err),
-                    });
-                }
-            },
+                        tools,
+                        error: None,
+                    },
+                    Err(err) => {
+                        // Drop only this workspace's cached session on dead process.
+                        let key = session_key(&spec.id, ws.as_deref());
+                        state_clone.disconnect_key(&key).await;
+                        McpServerToolsReport {
+                            server_id: spec.id.clone(),
+                            server_name: spec.name.clone(),
+                            tools: Vec::new(),
+                            error: Some(err),
+                        }
+                    }
+                },
+                Err(err) => McpServerToolsReport {
+                    server_id: spec.id.clone(),
+                    server_name: spec.name.clone(),
+                    tools: Vec::new(),
+                    error: Some(err),
+                },
+            };
+            report
+        });
+        handles.push((server_id, server_name, handle));
+    }
+
+    let mut reports = Vec::with_capacity(handles.len());
+    for (server_id, server_name, handle) in handles {
+        match handle.await {
+            Ok(report) => reports.push(report),
             Err(err) => reports.push(McpServerToolsReport {
-                server_id: spec.id.clone(),
-                server_name: spec.name.clone(),
+                server_id,
+                server_name,
                 tools: Vec::new(),
-                error: Some(err),
+                error: Some(format!("MCP task join failed: {err}")),
             }),
         }
     }
@@ -528,10 +594,18 @@ pub async fn mcp_call_tool(
     server_id: String,
     tool_name: String,
     arguments: Option<Value>,
+    workspace_path: Option<String>,
 ) -> Result<Value, String> {
+    let key = session_key(&server_id, workspace_path.as_deref());
     let session = {
         let map = state.sessions.lock().await;
-        map.get(&server_id).cloned()
+        map.get(&key).cloned().or_else(|| {
+            map.values()
+                .find(|s| {
+                    s.server_id == server_id && s.workspace_key == canonical_workspace_key(None)
+                })
+                .cloned()
+        })
     };
     let Some(session) = session else {
         return Err(format!(
@@ -569,30 +643,42 @@ pub async fn mcp_disconnect_all(state: State<'_, McpClientState>) -> Result<(), 
 mod tests {
     use super::*;
 
-    #[test]
-    fn spec_signature_changes_when_command_or_args_change() {
-        let a = McpServerSpec {
+    fn sample_spec() -> McpServerSpec {
+        McpServerSpec {
             id: "s1".to_string(),
             name: "Memory".to_string(),
             command: "npx".to_string(),
             args: vec!["-y".to_string(), "server-memory".to_string()],
             env: None,
             enabled: true,
-        };
+        }
+    }
+
+    #[test]
+    fn spec_signature_changes_when_command_or_args_change() {
+        let a = sample_spec();
         let mut b = a.clone();
         assert_eq!(a.signature().unwrap(), b.signature().unwrap());
         b.args.push("--extra".to_string());
         assert_ne!(a.signature().unwrap(), b.signature().unwrap());
         let mut disabled = a.clone();
         disabled.enabled = false;
-        // `enabled` is excluded from signature so toggling doesn't break tool cache identity
         assert_eq!(a.signature().unwrap(), disabled.signature().unwrap());
     }
 
     #[test]
+    fn session_keys_are_distinct_per_workspace() {
+        let k1 = session_key("s1", Some("C:/repo-a"));
+        let k2 = session_key("s1", Some("C:/repo-b"));
+        let k_default = session_key("s1", None);
+        assert_ne!(k1, k2);
+        assert_ne!(k1, k_default);
+        assert!(k1.starts_with("s1"));
+        assert_eq!(k1, session_key("s1", Some("C:/repo-a/")));
+    }
+
+    #[test]
     fn truncate_utf8_front_handles_multibyte_boundaries_without_panicking() {
-        // 4-byte emoji repeated 1500 times = 6000 bytes; 6000 - 2048 = 3952 (exact boundary)
-        // Add 1 ASCII byte prefix so 6001 - 2048 = 3953 (lands inside a 4-byte emoji!).
         let mut s = String::from("a");
         s.push_str(&"🚀".repeat(1500));
         truncate_utf8_front(&mut s, 4096, 2048);

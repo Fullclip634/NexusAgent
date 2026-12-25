@@ -484,7 +484,7 @@ export async function executeAgentTool(
       }
       const perm = await requestToolPermission(toolName, args, ctx.permissionMode, ctx, mcpInfo);
       if (!perm.allowed) return { content: perm.reason ?? 'Denied.', isError: true };
-      const raw = await callMcpTool(mcpInfo.serverId, mcpInfo.toolName, args);
+      const raw = await callMcpTool(mcpInfo.serverId, mcpInfo.toolName, args, ctx.workspacePath);
       const formatted = formatMcpToolResult(raw);
       return {
         content: formatted.text,
@@ -495,9 +495,18 @@ export async function executeAgentTool(
 
     switch (toolName) {
       case 'read_file': {
-        if (!ctx.workspacePath) return { content: 'Select a workspace folder first.', isError: true };
         const rel = String(args.path ?? '').trim();
         if (!rel) return { content: 'path is required.', isError: true };
+        const normRel = rel.replace(/\\/g, '/');
+        const isAbsSkillPath =
+          /(^|\/)skills\/[^/]+\/SKILL\.md$/i.test(normRel) &&
+          (normRel.startsWith('/') || /^[a-zA-Z]:\//.test(normRel));
+        if (isAbsSkillPath) {
+          const skillText = await invoke<string>('read_skill_file_safe', { path: rel });
+          const clipped = skillText.slice(0, 60_000);
+          return { content: clipped || '(empty skill file)' };
+        }
+        if (!ctx.workspacePath) return { content: 'Select a workspace folder first.', isError: true };
         const text = await readWorkspaceFileByRelative(ctx.workspacePath, rel);
         if (text === null) return { content: `File not found: ${rel}`, isError: true };
         const lines = text.split(/\r?\n/);

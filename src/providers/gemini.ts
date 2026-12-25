@@ -1,5 +1,5 @@
-import { apiFetch } from '../lib/tauriBridge';
 import { extractHttpError, readSseStream } from './sse';
+import { apiFetchWithRetry } from './retry';
 import type {
   AgentProvider,
   ModelConfig,
@@ -22,12 +22,13 @@ function normalizeBaseUrl(baseUrl: string): string {
 
 export const geminiProvider: AgentProvider = {
   id: 'gemini',
-  displayName: 'Antigravity / Gemini',
+  displayName: 'Gemini (API)',
   shortName: 'Gemini',
   capabilities: {
     streaming: true,
     nativeThinking: true,
     supportsCustomBaseUrl: true,
+    supportsVision: true,
     transport: 'http',
   },
 
@@ -47,30 +48,41 @@ export const geminiProvider: AgentProvider = {
     const modelPath = modelConfig.model.startsWith('models/')
       ? modelConfig.model.slice('models/'.length)
       : modelConfig.model;
-    const url = `${baseUrl}/models/${encodeURIComponent(modelPath)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(modelConfig.apiKey.trim())}`;
+    const url = `${baseUrl}/models/${encodeURIComponent(modelPath)}:streamGenerateContent?alt=sse`;
 
     const contents = formatGeminiContents(messages);
 
-    const response = await apiFetch(url, {
-      method: 'POST',
-      signal: workspaceContext.signal,
-      headers: {
-        'content-type': 'application/json',
+    const response = await apiFetchWithRetry(
+      url,
+      {
+        method: 'POST',
+        signal: workspaceContext.signal,
+        headers: {
+          'content-type': 'application/json',
+          'x-goog-api-key': modelConfig.apiKey.trim(),
+        },
+        body: JSON.stringify({
+          systemInstruction: {
+            parts: [{ text: modelConfig.systemPrompt }],
+          },
+          contents,
+          generationConfig: {
+            temperature: modelConfig.temperature,
+            maxOutputTokens: modelConfig.maxTokens || 16_384,
+          },
+          ...(toGeminiToolDefs(modelConfig.tools ?? [])
+            ? { tools: toGeminiToolDefs(modelConfig.tools ?? []) }
+            : {}),
+        }),
       },
-      body: JSON.stringify({
-        systemInstruction: {
-          parts: [{ text: modelConfig.systemPrompt }],
-        },
-        contents,
-        generationConfig: {
-          temperature: modelConfig.temperature,
-          maxOutputTokens: modelConfig.maxTokens || 4096,
-        },
-        ...(toGeminiToolDefs(modelConfig.tools ?? [])
-          ? { tools: toGeminiToolDefs(modelConfig.tools ?? []) }
-          : {}),
-      }),
-    });
+      {
+        onRetry: (_attempt, delayMs, reason) =>
+          onChunk({
+            type: 'thinking',
+            delta: `[Retry] ${reason} — retrying in ${(delayMs / 1000).toFixed(1)}s…\n`,
+          }),
+      },
+    );
 
     if (!response.ok) {
       throw new Error(await extractHttpError(response));
@@ -80,55 +92,118 @@ export const geminiProvider: AgentProvider = {
     }
 
     let sawError = false;
+    let blockedFinish: string | null = null;
     const allToolCalls: ToolCallRequest[] = [];
 
     await readSseStream(
       response.body,
       (event) => {
         if (!event.data || event.data === '[DONE]') return;
-        try {
-          const payload = JSON.parse(event.data) as {
-            error?: { message?: string };
-            candidates?: Array<{
-              content?: {
-                parts?: Array<{
-                  text?: string;
-                  thought?: boolean;
-                  functionCall?: { name?: string; args?: Record<string, unknown> };
-                }>;
-              };
-            }>;
+        let payload: {
+          error?: { message?: string };
+          promptFeedback?: { blockReason?: string };
+          usageMetadata?: {
+            promptTokenCount?: number;
+            candidatesTokenCount?: number;
+            totalTokenCount?: number;
+            cachedContentTokenCount?: number;
           };
-
-          if (payload.error?.message) {
-            sawError = true;
-            onChunk({ type: 'error', error: payload.error.message });
-            return;
-          }
-
-          const parts = payload.candidates?.[0]?.content?.parts ?? [];
-          const fc = extractGeminiFunctionCalls(parts, allToolCalls.length);
-          if (fc.length) allToolCalls.push(...fc);
-          for (const part of parts) {
-            if (!part.text) continue;
-            if (part.thought) {
-              onChunk({ type: 'thinking', delta: part.text });
-            } else {
-              onChunk({ type: 'text', delta: part.text });
-            }
-          }
+          candidates?: Array<{
+            finishReason?: string;
+            content?: {
+              parts?: Array<{
+                text?: string;
+                thought?: boolean;
+                thoughtSignature?: string;
+                functionCall?: { name?: string; args?: Record<string, unknown> };
+              }>;
+            };
+          }>;
+        };
+        try {
+          payload = JSON.parse(event.data);
         } catch {
-          // Ignore malformed keep-alive events
+          return;
+        }
+
+        if (payload.error?.message) {
+          sawError = true;
+          onChunk({ type: 'error', error: payload.error.message });
+          return;
+        }
+
+        if (payload.promptFeedback?.blockReason) {
+          sawError = true;
+          onChunk({
+            type: 'error',
+            error: `Gemini blocked the prompt (${payload.promptFeedback.blockReason}).`,
+          });
+          return;
+        }
+
+        if (payload.usageMetadata) {
+          const u = payload.usageMetadata;
+          onChunk({
+            type: 'usage',
+            usage: {
+              inputTokens: u.promptTokenCount,
+              outputTokens: u.candidatesTokenCount,
+              totalTokens: u.totalTokenCount,
+              cachedTokens: u.cachedContentTokenCount,
+            },
+          });
+        }
+
+        const candidate = payload.candidates?.[0];
+        const fr = candidate?.finishReason;
+        if (
+          fr &&
+          ['SAFETY', 'RECITATION', 'BLOCKLIST', 'PROHIBITED_CONTENT', 'IMAGE_SAFETY', 'SPII'].includes(fr)
+        ) {
+          blockedFinish = fr;
+        }
+
+        const parts = candidate?.content?.parts ?? [];
+        const fc = extractGeminiFunctionCalls(parts, allToolCalls.length);
+        if (fc.length) allToolCalls.push(...fc);
+        for (const part of parts) {
+          if (!part.text) continue;
+          if (part.thought) {
+            onChunk({ type: 'thinking', delta: part.text });
+          } else {
+            onChunk({ type: 'text', delta: part.text });
+          }
         }
       },
       workspaceContext.signal,
     );
 
-    if (!sawError) {
-      if (allToolCalls.length > 0) {
-        onChunk({ type: 'tool_calls', toolCalls: allToolCalls });
-      }
-      onChunk({ type: 'done' });
+    if (sawError || workspaceContext.signal?.aborted) return;
+
+    if (blockedFinish) {
+      onChunk({
+        type: 'error',
+        error: `Gemini stopped generation with finish reason ${blockedFinish}.`,
+      });
+      return;
     }
+
+    if (allToolCalls.length > 0) {
+      onChunk({ type: 'tool_calls', toolCalls: allToolCalls });
+    }
+    onChunk({ type: 'done' });
+  },
+
+  async listModels(baseUrl: string, apiKey: string): Promise<string[]> {
+    const cleanBase = normalizeBaseUrl(baseUrl);
+    const res = await apiFetchWithRetry(`${cleanBase}/models`, {
+      method: 'GET',
+      headers: { 'x-goog-api-key': apiKey.trim() },
+    }, { maxRetries: 1 });
+    if (!res.ok) throw new Error(await extractHttpError(res));
+    const json = (await res.json()) as { models?: Array<{ name?: string }> };
+    return (json.models ?? [])
+      .map((m) => (m.name ?? '').replace(/^models\//, ''))
+      .filter((n) => Boolean(n));
   },
 };

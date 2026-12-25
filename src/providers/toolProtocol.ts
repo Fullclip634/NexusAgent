@@ -34,9 +34,6 @@ export function makeToolCall(
   return { id, name, arguments: argsOrRaw };
 }
 
-// ---------------------------------------------------------------------------
-// OpenAI Chat Completions
-// ---------------------------------------------------------------------------
 export function toOpenAiToolDefs(tools: AgentToolDefinition[]) {
   return tools.map((t) => ({
     type: 'function' as const,
@@ -51,6 +48,7 @@ export function toOpenAiToolDefs(tools: AgentToolDefinition[]) {
 export function formatOpenAiChatMessages(
   messages: ProviderMessage[],
   systemPrompt: string,
+  supportsVision = false,
 ) {
   const out: Record<string, unknown>[] = [];
   if (systemPrompt) out.push({ role: 'system', content: systemPrompt });
@@ -58,10 +56,26 @@ export function formatOpenAiChatMessages(
   for (const m of messages) {
     if (m.role !== 'user' && m.role !== 'assistant') continue;
     if (m.toolResults?.length) {
+      // OpenAI Chat Completions tool messages accept text content only;
+      // deliver image payloads in a subsequent user message instead.
+      const visionImages: Array<{ data: string; mimeType: string }> = [];
       for (const r of m.toolResults) {
         out.push({ role: 'tool', tool_call_id: r.toolCallId, content: r.content });
+        if (supportsVision && r.images?.length) visionImages.push(...r.images);
       }
-      if (m.content.trim()) out.push({ role: 'user', content: m.content });
+      if (m.content.trim() || visionImages.length > 0) {
+        const content: unknown =
+          visionImages.length > 0
+            ? [
+                { type: 'text', text: m.content.trim() || 'Tool result images:' },
+                ...visionImages.map((img) => ({
+                  type: 'image_url',
+                  image_url: { url: `data:${img.mimeType};base64,${img.data}` },
+                })),
+              ]
+            : m.content;
+        out.push({ role: 'user', content });
+      }
       continue;
     }
     if (m.role === 'assistant' && m.toolCalls?.length) {
@@ -73,6 +87,19 @@ export function formatOpenAiChatMessages(
           type: 'function',
           function: { name: tc.name, arguments: JSON.stringify(tc.arguments ?? {}) },
         })),
+      });
+      continue;
+    }
+    if (m.role === 'user' && supportsVision && m.attachedImages?.length) {
+      out.push({
+        role: 'user',
+        content: [
+          ...(m.content ? [{ type: 'text', text: m.content }] : []),
+          ...m.attachedImages.map((img) => ({
+            type: 'image_url',
+            image_url: { url: `data:${img.mimeType};base64,${img.data}` },
+          })),
+        ],
       });
       continue;
     }
@@ -112,9 +139,6 @@ export function finalizeOpenAiToolCalls(
     );
 }
 
-// ---------------------------------------------------------------------------
-// OpenAI Responses API
-// ---------------------------------------------------------------------------
 export function toResponsesToolDefs(tools: AgentToolDefinition[]) {
   return tools.map((t) => ({
     type: 'function' as const,
@@ -124,18 +148,32 @@ export function toResponsesToolDefs(tools: AgentToolDefinition[]) {
   }));
 }
 
-export function formatResponsesInput(messages: ProviderMessage[]) {
+export function formatResponsesInput(
+  messages: ProviderMessage[],
+  supportsVision = false,
+) {
   const out: Record<string, unknown>[] = [];
   for (const m of messages) {
     if (m.role !== 'user' && m.role !== 'assistant') continue;
     if (m.toolResults?.length) {
       for (const r of m.toolResults) {
+        const output =
+          supportsVision && r.images?.length
+            ? [
+                { type: 'input_text', text: r.content },
+                ...r.images.map((img) => ({
+                  type: 'input_image',
+                  image_url: `data:${img.mimeType};base64,${img.data}`,
+                })),
+              ]
+            : r.content;
         out.push({
           type: 'function_call_output',
           call_id: r.toolCallId,
-          output: r.content,
+          output,
         });
       }
+      if (m.content.trim()) out.push({ role: 'user', content: m.content });
       continue;
     }
     if (m.role === 'assistant' && m.toolCalls?.length) {
@@ -148,6 +186,19 @@ export function formatResponsesInput(messages: ProviderMessage[]) {
           arguments: JSON.stringify(tc.arguments ?? {}),
         });
       }
+      continue;
+    }
+    if (m.role === 'user' && supportsVision && m.attachedImages?.length) {
+      out.push({
+        role: 'user',
+        content: [
+          ...(m.content ? [{ type: 'input_text', text: m.content }] : []),
+          ...m.attachedImages.map((img) => ({
+            type: 'input_image',
+            image_url: `data:${img.mimeType};base64,${img.data}`,
+          })),
+        ],
+      });
       continue;
     }
     out.push({ role: m.role, content: m.content });
@@ -181,9 +232,6 @@ export function extractResponsesOutputToolCalls(
   return calls;
 }
 
-// ---------------------------------------------------------------------------
-// Anthropic Messages API
-// ---------------------------------------------------------------------------
 export function toAnthropicToolDefs(tools: AgentToolDefinition[]) {
   return tools.map((t) => ({
     name: t.name,
@@ -192,28 +240,74 @@ export function toAnthropicToolDefs(tools: AgentToolDefinition[]) {
   }));
 }
 
-export function formatAnthropicMessages(messages: ProviderMessage[]) {
+function buildAnthropicThinkingBlocks(m: ProviderMessage): Record<string, unknown>[] {
+  if (!m.thinkingBlocks?.length) return [];
+  const out: Record<string, unknown>[] = [];
+  for (const b of m.thinkingBlocks) {
+    if (b.type === 'redacted_thinking' && b.data) {
+      out.push({ type: 'redacted_thinking', data: b.data });
+    } else if (b.type !== 'redacted_thinking' && (b.text || b.signature)) {
+      out.push({
+        type: 'thinking',
+        thinking: b.text ?? '',
+        ...(b.signature ? { signature: b.signature } : {}),
+      });
+    }
+  }
+  return out;
+}
+
+export function formatAnthropicMessages(
+  messages: ProviderMessage[],
+  supportsVision = false,
+) {
   const out: Array<{ role: string; content: unknown }> = [];
   for (const m of messages) {
     if (m.role !== 'user' && m.role !== 'assistant') continue;
     if (m.toolResults?.length) {
-      const blocks: Record<string, unknown>[] = m.toolResults.map((r) => ({
-        type: 'tool_result',
-        tool_use_id: r.toolCallId,
-        content: r.content,
-        ...(r.isError ? { is_error: true } : {}),
-      }));
+      const blocks: Record<string, unknown>[] = m.toolResults.map((r) => {
+        const toolContent =
+          supportsVision && r.images?.length
+            ? [
+                { type: 'text', text: r.content },
+                ...r.images.map((img) => ({
+                  type: 'image',
+                  source: { type: 'base64', media_type: img.mimeType, data: img.data },
+                })),
+              ]
+            : r.content;
+        return {
+          type: 'tool_result',
+          tool_use_id: r.toolCallId,
+          content: toolContent,
+          ...(r.isError ? { is_error: true } : {}),
+        };
+      });
       if (m.content.trim()) blocks.push({ type: 'text', text: m.content });
       out.push({ role: 'user', content: blocks });
       continue;
     }
-    if (m.role === 'assistant' && m.toolCalls?.length) {
-      const blocks: Record<string, unknown>[] = [];
+    if (m.role === 'assistant' && (m.toolCalls?.length || m.thinkingBlocks?.length)) {
+      const blocks: Record<string, unknown>[] = buildAnthropicThinkingBlocks(m);
       if (m.content) blocks.push({ type: 'text', text: m.content });
-      for (const tc of m.toolCalls) {
+      for (const tc of m.toolCalls ?? []) {
         blocks.push({ type: 'tool_use', id: tc.id, name: tc.name, input: tc.arguments });
       }
-      out.push({ role: 'assistant', content: blocks });
+      out.push({ role: 'assistant', content: blocks.length ? blocks : [{ type: 'text', text: '' }] });
+      continue;
+    }
+    // Include user-attached images (vision) for multimodal turns.
+    if (m.role === 'user' && m.attachedImages?.length) {
+      out.push({
+        role: 'user',
+        content: [
+          ...(m.content ? [{ type: 'text', text: m.content }] : []),
+          ...m.attachedImages.map((img) => ({
+            type: 'image',
+            source: { type: 'base64', media_type: img.mimeType, data: img.data },
+          })),
+        ],
+      });
       continue;
     }
     out.push({ role: m.role, content: m.content });
@@ -254,9 +348,6 @@ export function createAnthropicToolAccumulator() {
   };
 }
 
-// ---------------------------------------------------------------------------
-// Google Gemini API
-// ---------------------------------------------------------------------------
 export function toGeminiToolDefs(tools: AgentToolDefinition[]) {
   if (tools.length === 0) return undefined;
   return [
@@ -283,12 +374,25 @@ export function formatGeminiContents(messages: ProviderMessage[]) {
               response: r.isError ? { error: r.content } : { output: r.content },
             },
           });
+          if (r.images?.length) {
+            for (const img of r.images) {
+              parts.push({
+                inlineData: { mimeType: img.mimeType, data: img.data },
+              });
+            }
+          }
         }
       }
       if (m.content) parts.push({ text: m.content });
+      for (const img of m.attachedImages ?? []) {
+        parts.push({ inlineData: { mimeType: img.mimeType, data: img.data } });
+      }
       if (m.toolCalls?.length) {
         for (const tc of m.toolCalls) {
-          parts.push({ functionCall: { name: tc.name, args: tc.arguments ?? {} } });
+          parts.push({
+            functionCall: { name: tc.name, args: tc.arguments ?? {} },
+            ...(tc.thoughtSignature ? { thoughtSignature: tc.thoughtSignature } : {}),
+          });
         }
       }
       return {
@@ -299,19 +403,22 @@ export function formatGeminiContents(messages: ProviderMessage[]) {
 }
 
 export function extractGeminiFunctionCalls(
-  parts: Array<{ functionCall?: { name?: string; args?: Record<string, unknown> } }>,
+  parts: Array<{
+    functionCall?: { name?: string; args?: Record<string, unknown> };
+    thoughtSignature?: string;
+  }>,
   offset: number,
 ): ToolCallRequest[] {
   const result: ToolCallRequest[] = [];
   for (const part of parts) {
     if (part.functionCall?.name) {
-      result.push(
-        makeToolCall(
-          `gemini_call_${offset + result.length}_${Date.now()}`,
-          part.functionCall.name,
-          part.functionCall.args ?? {},
-        ),
+      const call = makeToolCall(
+        `gemini_call_${offset + result.length}_${Date.now()}`,
+        part.functionCall.name,
+        part.functionCall.args ?? {},
       );
+      if (part.thoughtSignature) call.thoughtSignature = part.thoughtSignature;
+      result.push(call);
     }
   }
   return result;

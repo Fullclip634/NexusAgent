@@ -182,6 +182,7 @@ pub fn list_workspace_skills(workspace_path: String) -> Result<Vec<SkillInfo>, S
             "user",
             &mut results,
         );
+        scan_skills_dir(&home_path.join(".codex/skills"), None, "user", &mut results);
     }
 
     Ok(results)

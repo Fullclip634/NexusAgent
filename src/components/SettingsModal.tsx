@@ -18,7 +18,10 @@ import {
 import { isTauriRuntime } from '../lib/tauriBridge';
 import { createId } from '../lib/diffUtils';
 import { disconnectMcpServer, testMcpServer } from '../lib/mcpBridge';
-import { persistApiKey } from '../lib/keychain';
+import {
+  persistApiKey,
+  persistMcpServerEnvSecrets,
+} from '../lib/keychain';
 import { apiFetch } from '../lib/tauriBridge';
 import { checkLatestRelease, type UpdateCheckResult } from '../lib/updateCheck';
 import { PERMISSION_MODE_LABELS } from '../lib/permissions';
@@ -92,10 +95,16 @@ export function SettingsModal() {
   const [mcpName, setMcpName] = useState('');
   const [mcpCommand, setMcpCommand] = useState('');
   const [mcpArgs, setMcpArgs] = useState('');
+  const [mcpEnvText, setMcpEnvText] = useState('');
+  const [editingMcpId, setEditingMcpId] = useState<string | null>(null);
   const [testingMcpId, setTestingMcpId] = useState<string | null>(null);
   const [mcpResults, setMcpResults] = useState<
     Record<string, { toolNames: string[]; error?: string }>
   >({});
+
+  useEffect(() => {
+    setDiscoveredModels([]);
+  }, [selectedTab]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -115,25 +124,77 @@ export function SettingsModal() {
     selectedTab !== 'clis' && selectedTab !== 'mcp' && selectedTab !== 'general';
   const activeProviderCfg = isApiTab ? settings.providers[selectedTab] : null;
 
-  const handleAddMcpServer = () => {
+  const parseEnvText = (raw: string): Record<string, string> => {
+    const env: Record<string, string> = {};
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const eq = trimmed.indexOf('=');
+      if (eq <= 0) continue;
+      const key = trimmed.slice(0, eq).trim();
+      const value = trimmed.slice(eq + 1).trim();
+      if (key) env[key] = value;
+    }
+    return env;
+  };
+
+  const handleAddMcpServer = async () => {
     const name = mcpName.trim();
     const command = mcpCommand.trim();
     if (!name || !command) {
       pushToast('error', 'MCP server name and command are both required.');
       return;
     }
-    const server = {
-      id: createId('mcp'),
+    const existing = editingMcpId
+      ? settings.mcpServers.find((s) => s.id === editingMcpId)
+      : undefined;
+    const draft = {
+      id: existing?.id ?? createId('mcp'),
       name,
       command,
       args: splitCustomArgs(mcpArgs) ?? [],
-      enabled: true,
+      env: parseEnvText(mcpEnvText),
+      envKeys: existing?.envKeys,
+      enabled: existing?.enabled ?? true,
     };
-    updateSettings({ mcpServers: [...settings.mcpServers, server] });
-    setMcpName('');
-    setMcpCommand('');
-    setMcpArgs('');
-    pushToast('info', `Added MCP server "${name}". Use Test to verify it starts.`);
+    try {
+      const persistedMeta = await persistMcpServerEnvSecrets(draft, existing?.env);
+      const mergedServer = { ...draft, ...persistedMeta };
+      void disconnectMcpServer(draft.id);
+      if (existing) {
+        updateSettings({
+          mcpServers: settings.mcpServers.map((s) =>
+            s.id === existing.id ? mergedServer : s,
+          ),
+        });
+      } else {
+        updateSettings({ mcpServers: [...settings.mcpServers, mergedServer] });
+      }
+      setEditingMcpId(null);
+      setMcpName('');
+      setMcpCommand('');
+      setMcpArgs('');
+      setMcpEnvText('');
+      pushToast(
+        existing ? 'success' : 'info',
+        existing
+          ? `Updated MCP server "${name}".`
+          : `Added MCP server "${name}". Secrets saved in OS keychain.`,
+      );
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Failed to save MCP secrets.');
+    }
+  };
+
+  const handleStartEditMcp = (serverId: string) => {
+    const server = settings.mcpServers.find((s) => s.id === serverId);
+    if (!server) return;
+    setEditingMcpId(server.id);
+    setMcpName(server.name);
+    setMcpCommand(server.command);
+    setMcpArgs(server.args.join(' '));
+    const entries = Object.entries(server.env ?? {});
+    setMcpEnvText(entries.map(([k, v]) => `${k}=${v}`).join('\n'));
   };
 
   const handleCheckUpdates = async () => {
@@ -548,6 +609,15 @@ export function SettingsModal() {
                           </button>
                           <button
                             type="button"
+                            aria-label={`Edit ${server.name}`}
+                            title="Edit server"
+                            onClick={() => handleStartEditMcp(server.id)}
+                            className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
                             aria-label={`Remove ${server.name}`}
                             title="Remove server"
                             onClick={() => {
@@ -598,7 +668,7 @@ export function SettingsModal() {
 
                 <div className="space-y-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] p-3.5">
                   <div className="text-[12.5px] font-semibold text-[var(--text-primary)]">
-                    Add MCP Server (stdio)
+                    {editingMcpId ? 'Edit MCP Server' : 'Add MCP Server (stdio)'}
                   </div>
                   <div className="grid gap-2 sm:grid-cols-2">
                     <input
@@ -623,14 +693,38 @@ export function SettingsModal() {
                     placeholder="Arguments (e.g. -y @modelcontextprotocol/server-memory)"
                     className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                   />
-                  <button
-                    type="button"
-                    onClick={handleAddMcpServer}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[var(--accent-hover)]"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    Add Server
-                  </button>
+                  <textarea
+                    value={mcpEnvText}
+                    onChange={(e) => setMcpEnvText(e.target.value)}
+                    rows={2}
+                    placeholder="Environment secrets (KEY=VALUE per line, stored in OS keychain)"
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                  />
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleAddMcpServer()}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[var(--accent-hover)]"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      {editingMcpId ? 'Save Changes' : 'Add Server'}
+                    </button>
+                    {editingMcpId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingMcpId(null);
+                          setMcpName('');
+                          setMcpCommand('');
+                          setMcpArgs('');
+                          setMcpEnvText('');
+                        }}
+                        className="rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-[12px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      >
+                        Cancel
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {!isTauriRuntime() && (
@@ -777,8 +871,8 @@ export function SettingsModal() {
                     <input
                       type="number"
                       min={256}
-                      max={32768}
-                      step={256}
+                      max={131072}
+                      step={1024}
                       value={settings.maxTokens}
                       onChange={(e) =>
                         updateSettings({
@@ -942,19 +1036,17 @@ export function SettingsModal() {
                     <label className="text-[12px] font-medium text-[var(--text-primary)]">
                       Default Custom Model Override
                     </label>
-                    {(selectedTab === 'openai' || selectedTab === 'custom') && (
-                      <button
-                        type="button"
-                        disabled={loadingModels}
-                        onClick={() => void handleFetchModels(selectedTab)}
-                        className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[var(--accent-text)] hover:bg-[var(--accent-soft)] disabled:opacity-50"
-                      >
-                        <RefreshCw
-                          className={`h-3 w-3 ${loadingModels ? 'animate-spin' : ''}`}
-                        />
-                        Fetch Models
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      disabled={loadingModels}
+                      onClick={() => void handleFetchModels(selectedTab)}
+                      className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[var(--accent-text)] hover:bg-[var(--accent-soft)] disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={`h-3 w-3 ${loadingModels ? 'animate-spin' : ''}`}
+                      />
+                      {loadingModels ? 'Fetching…' : 'Fetch Models'}
+                    </button>
                   </div>
                   <input
                     type="text"

@@ -1,6 +1,7 @@
 import { apiFetch } from '../lib/tauriBridge';
 import type { ProviderId } from '../types';
 import { extractHttpError, readSseStream } from './sse';
+import { apiFetchWithRetry } from './retry';
 import type {
   AgentProvider,
   ModelConfig,
@@ -22,6 +23,10 @@ import {
 
 function normalizeBaseUrl(baseUrl: string, defaultUrl: string): string {
   return (baseUrl.trim() || defaultUrl).replace(/\/+$/, '');
+}
+
+function isOpenAiReasoningModel(model: string): boolean {
+  return /^(o1|o3|o4|o5|gpt-5)/i.test(model.trim());
 }
 
 async function listCompatibleModels(
@@ -49,6 +54,8 @@ async function streamChatCompletions(
   workspaceContext: WorkspaceContext,
   onChunk: (chunk: StreamChunk) => void,
   defaultBaseUrl: string,
+  includeUsageStream: boolean,
+  supportsVision: boolean,
 ): Promise<void> {
   const baseUrl = normalizeBaseUrl(modelConfig.baseUrl, defaultBaseUrl);
   const headers: Record<string, string> = {
@@ -58,26 +65,47 @@ async function streamChatCompletions(
     headers.authorization = `Bearer ${modelConfig.apiKey.trim()}`;
   }
 
+  const reasoningModel = isOpenAiReasoningModel(modelConfig.model);
   const formattedMessages = formatOpenAiChatMessages(
     messages,
     modelConfig.systemPrompt,
+    supportsVision,
   );
 
-  const response = await apiFetch(`${baseUrl}/chat/completions`, {
-    method: 'POST',
-    signal: workspaceContext.signal,
-    headers,
-    body: JSON.stringify({
-      model: modelConfig.model,
-      messages: formattedMessages,
-      temperature: modelConfig.temperature,
-      max_tokens: modelConfig.maxTokens || 4096,
-      stream: true,
-      ...(modelConfig.tools?.length
-        ? { tools: toOpenAiToolDefs(modelConfig.tools), tool_choice: 'auto' }
-        : {}),
-    }),
-  });
+  const body: Record<string, unknown> = {
+    model: modelConfig.model,
+    messages: formattedMessages,
+    stream: true,
+  };
+  if (reasoningModel) {
+    body.max_completion_tokens = modelConfig.maxTokens || 16_384;
+    if (modelConfig.reasoningEffort) body.reasoning_effort = modelConfig.reasoningEffort;
+  } else {
+    body.temperature = modelConfig.temperature;
+    body.max_tokens = modelConfig.maxTokens || 16_384;
+  }
+  if (includeUsageStream) body.stream_options = { include_usage: true };
+  if (modelConfig.tools?.length) {
+    body.tools = toOpenAiToolDefs(modelConfig.tools);
+    body.tool_choice = 'auto';
+  }
+
+  const response = await apiFetchWithRetry(
+    `${baseUrl}/chat/completions`,
+    {
+      method: 'POST',
+      signal: workspaceContext.signal,
+      headers,
+      body: JSON.stringify(body),
+    },
+    {
+      onRetry: (_attempt, delayMs, reason) =>
+        onChunk({
+          type: 'thinking',
+          delta: `[Retry] ${reason} — retrying in ${(delayMs / 1000).toFixed(1)}s…\n`,
+        }),
+    },
+  );
 
   if (!response.ok) {
     throw new Error(await extractHttpError(response));
@@ -87,58 +115,78 @@ async function streamChatCompletions(
   }
 
   let sawError = false;
+  let finishReason: string | undefined;
   const toolCallAcc = new Map<number, { id: string; name: string; args: string }>();
 
   await readSseStream(
     response.body,
     (event) => {
       if (!event.data || event.data === '[DONE]') return;
+      let payload: {
+        error?: { message?: string };
+        usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+        choices?: Array<{
+          finish_reason?: string | null;
+          delta?: {
+            content?: string | null;
+            reasoning_content?: string | null;
+            reasoning?: string | null;
+            tool_calls?: OpenAiToolCallDelta[];
+          };
+        }>;
+      };
       try {
-        const payload = JSON.parse(event.data) as {
-          error?: { message?: string };
-          choices?: Array<{
-            delta?: {
-              content?: string | null;
-              reasoning_content?: string | null;
-              reasoning?: string | null;
-              tool_calls?: OpenAiToolCallDelta[];
-            };
-          }>;
-        };
-
-        if (payload.error?.message) {
-          sawError = true;
-          onChunk({ type: 'error', error: payload.error.message });
-          return;
-        }
-
-        const delta = payload.choices?.[0]?.delta;
-        if (!delta) return;
-
-        const reasoning = delta.reasoning_content ?? delta.reasoning;
-        if (reasoning) {
-          onChunk({ type: 'thinking', delta: reasoning });
-        }
-        if (delta.content) {
-          onChunk({ type: 'text', delta: delta.content });
-        }
-        if (delta.tool_calls?.length) {
-          mergeOpenAiToolCallDelta(toolCallAcc, delta.tool_calls);
-        }
+        payload = JSON.parse(event.data);
       } catch {
-        // Ignore partial non-JSON chunks
+        return;
+      }
+
+      if (payload.error?.message) {
+        sawError = true;
+        onChunk({ type: 'error', error: payload.error.message });
+        return;
+      }
+
+      if (payload.usage) {
+        onChunk({
+          type: 'usage',
+          usage: {
+            inputTokens: payload.usage.prompt_tokens,
+            outputTokens: payload.usage.completion_tokens,
+            totalTokens: payload.usage.total_tokens,
+          },
+        });
+      }
+
+      const choice = payload.choices?.[0];
+      if (!choice) return;
+      if (choice.finish_reason) finishReason = choice.finish_reason;
+      const delta = choice.delta;
+      if (!delta) return;
+
+      const reasoning = delta.reasoning_content ?? delta.reasoning;
+      if (reasoning) onChunk({ type: 'thinking', delta: reasoning });
+      if (delta.content) onChunk({ type: 'text', delta: delta.content });
+      if (delta.tool_calls?.length) {
+        mergeOpenAiToolCallDelta(toolCallAcc, delta.tool_calls);
       }
     },
     workspaceContext.signal,
   );
 
-  if (!sawError) {
-    const toolCalls = finalizeOpenAiToolCalls(toolCallAcc);
-    if (toolCalls.length > 0) {
-      onChunk({ type: 'tool_calls', toolCalls });
-    }
-    onChunk({ type: 'done' });
+  if (sawError || workspaceContext.signal?.aborted) return;
+
+  const toolCalls = finalizeOpenAiToolCalls(toolCallAcc);
+  if (toolCalls.length > 0) {
+    onChunk({ type: 'tool_calls', toolCalls });
   }
+  if (finishReason === 'length') {
+    onChunk({
+      type: 'text',
+      delta: '\n\n*[Response truncated at the output token limit (`length`). Increase Max Output Tokens in Settings or ask to continue.]*',
+    });
+  }
+  onChunk({ type: 'done' });
 }
 
 async function streamResponsesApi(
@@ -147,6 +195,7 @@ async function streamResponsesApi(
   workspaceContext: WorkspaceContext,
   onChunk: (chunk: StreamChunk) => void,
   defaultBaseUrl: string,
+  supportsVision: boolean,
 ): Promise<void> {
   const baseUrl = normalizeBaseUrl(modelConfig.baseUrl, defaultBaseUrl);
   const headers: Record<string, string> = {
@@ -156,23 +205,41 @@ async function streamResponsesApi(
     headers.authorization = `Bearer ${modelConfig.apiKey.trim()}`;
   }
 
-  const input = formatResponsesInput(messages);
+  const input = formatResponsesInput(messages, supportsVision);
 
-  const response = await apiFetch(`${baseUrl}/responses`, {
-    method: 'POST',
-    signal: workspaceContext.signal,
-    headers,
-    body: JSON.stringify({
-      model: modelConfig.model,
-      instructions: modelConfig.systemPrompt,
-      input,
-      max_output_tokens: modelConfig.maxTokens || 4096,
-      stream: true,
-      ...(modelConfig.tools?.length
-        ? { tools: toResponsesToolDefs(modelConfig.tools), tool_choice: 'auto' }
-        : {}),
-    }),
-  });
+  const body: Record<string, unknown> = {
+    model: modelConfig.model,
+    instructions: modelConfig.systemPrompt,
+    input,
+    max_output_tokens: modelConfig.maxTokens || 16_384,
+    stream: true,
+  };
+  if (modelConfig.reasoningEffort) {
+    body.reasoning = { effort: modelConfig.reasoningEffort, summary: 'auto' };
+  } else if (isOpenAiReasoningModel(modelConfig.model)) {
+    body.reasoning = { summary: 'auto' };
+  }
+  if (modelConfig.tools?.length) {
+    body.tools = toResponsesToolDefs(modelConfig.tools);
+    body.tool_choice = 'auto';
+  }
+
+  const response = await apiFetchWithRetry(
+    `${baseUrl}/responses`,
+    {
+      method: 'POST',
+      signal: workspaceContext.signal,
+      headers,
+      body: JSON.stringify(body),
+    },
+    {
+      onRetry: (_attempt, delayMs, reason) =>
+        onChunk({
+          type: 'thinking',
+          delta: `[Retry] ${reason} — retrying in ${(delayMs / 1000).toFixed(1)}s…\n`,
+        }),
+    },
+  );
 
   if (!response.ok) {
     throw new Error(await extractHttpError(response));
@@ -182,62 +249,93 @@ async function streamResponsesApi(
   }
 
   let sawError = false;
+  let incompleteReason: string | null = null;
   const functionCalls = new Map<string, ToolCallRequest>();
 
   await readSseStream(
     response.body,
     (event) => {
       if (!event.data || event.data === '[DONE]') return;
-      try {
-        const payload = JSON.parse(event.data) as {
-          type?: string;
-          delta?: string;
+      let payload: {
+        type?: string;
+        delta?: string;
+        error?: { message?: string };
+        response?: {
+          status?: string;
           error?: { message?: string };
-          response?: { error?: { message?: string }; output?: unknown };
-          item?: unknown;
+          incomplete_details?: { reason?: string };
+          output?: unknown;
+          usage?: { input_tokens?: number; output_tokens?: number; total_tokens?: number };
         };
+        item?: unknown;
+      };
+      try {
+        payload = JSON.parse(event.data);
+      } catch {
+        return;
+      }
 
-        if (payload.type === 'error' || event.event === 'error') {
-          sawError = true;
-          onChunk({
-            type: 'error',
-            error:
-              payload.error?.message ||
-              payload.response?.error?.message ||
-              'Responses API streaming error.',
-          });
-          return;
+      if (payload.type === 'error' || event.event === 'error') {
+        sawError = true;
+        onChunk({
+          type: 'error',
+          error:
+            payload.error?.message ||
+            payload.response?.error?.message ||
+            'Responses API streaming error.',
+        });
+        return;
+      }
+
+      if (payload.type === 'response.output_text.delta' && payload.delta) {
+        onChunk({ type: 'text', delta: payload.delta });
+      } else if (
+        (payload.type === 'response.reasoning_summary_text.delta' ||
+          payload.type === 'response.reasoning_text.delta') &&
+        payload.delta
+      ) {
+        onChunk({ type: 'thinking', delta: payload.delta });
+      } else if (payload.type === 'response.output_item.done' && payload.item) {
+        for (const call of extractResponsesOutputToolCalls([payload.item])) {
+          functionCalls.set(call.id, call);
         }
-
-        if (payload.type === 'response.output_text.delta' && payload.delta) {
-          onChunk({ type: 'text', delta: payload.delta });
-        } else if (
-          payload.type === 'response.reasoning_summary_text.delta' &&
-          payload.delta
-        ) {
-          onChunk({ type: 'thinking', delta: payload.delta });
-        } else if (payload.type === 'response.output_item.done' && payload.item) {
-          for (const call of extractResponsesOutputToolCalls([payload.item])) {
-            functionCalls.set(call.id, call);
-          }
-        } else if (payload.type === 'response.completed' && payload.response?.output) {
+      } else if (payload.type === 'response.completed' && payload.response) {
+        if (payload.response.output) {
           for (const call of extractResponsesOutputToolCalls(payload.response.output)) {
             if (!functionCalls.has(call.id)) functionCalls.set(call.id, call);
           }
         }
-      } catch {
-        // Ignore unparseable metadata frames
+        if (payload.response.usage) {
+          onChunk({
+            type: 'usage',
+            usage: {
+              inputTokens: payload.response.usage.input_tokens,
+              outputTokens: payload.response.usage.output_tokens,
+              totalTokens: payload.response.usage.total_tokens,
+            },
+          });
+        }
+        if (payload.response.status === 'incomplete') {
+          incompleteReason =
+            payload.response.incomplete_details?.reason || 'incomplete';
+        }
       }
     },
     workspaceContext.signal,
   );
 
-  if (!sawError) {
-    if (functionCalls.size > 0) {
-      onChunk({ type: 'tool_calls', toolCalls: [...functionCalls.values()] });
-    }
-    onChunk({ type: 'done' });
+  if (sawError || workspaceContext.signal?.aborted) return;
+
+  if (functionCalls.size > 0) {
+    onChunk({ type: 'tool_calls', toolCalls: [...functionCalls.values()] });
   }
+  if (incompleteReason) {
+    onChunk({
+      type: 'text',
+      delta: `\n\n*[Response incomplete (${incompleteReason} — output budget may have been consumed by reasoning tokens). Increase Max Output Tokens or ask to continue.]*`,
+    });
+  }
+  onChunk({ type: 'done' });
 }
 
 function createOpenAICompatibleProvider(options: {
@@ -253,9 +351,10 @@ function createOpenAICompatibleProvider(options: {
     shortName: options.shortName,
     capabilities: {
       streaming: true,
-      nativeThinking: true,
+      nativeThinking: options.id !== 'custom',
       supportsCustomBaseUrl: true,
       supportsResponsesApi: true,
+      supportsVision: options.id === 'openai',
       transport: 'http',
     },
 
@@ -283,6 +382,7 @@ function createOpenAICompatibleProvider(options: {
           workspaceContext,
           onChunk,
           options.defaultBaseUrl,
+          options.id === 'openai',
         );
         return;
       }
@@ -293,6 +393,8 @@ function createOpenAICompatibleProvider(options: {
         workspaceContext,
         onChunk,
         options.defaultBaseUrl,
+        options.id === 'openai',
+        options.id === 'openai',
       );
     },
 
@@ -302,7 +404,7 @@ function createOpenAICompatibleProvider(options: {
 
 export const openaiProvider = createOpenAICompatibleProvider({
   id: 'openai',
-  displayName: 'Codex / OpenAI',
+  displayName: 'OpenAI (API)',
   shortName: 'OpenAI',
   defaultBaseUrl: 'https://api.openai.com/v1',
   requireApiKey: true,

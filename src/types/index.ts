@@ -75,6 +75,8 @@ export interface McpServerConfig {
   command: string;
   args: string[];
   env?: Record<string, string>;
+  /** Names of env vars whose secret values live in the OS keychain. */
+  envKeys?: string[];
   enabled: boolean;
 }
 

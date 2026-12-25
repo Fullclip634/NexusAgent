@@ -1,10 +1,11 @@
-import { apiFetch } from '../lib/tauriBridge';
 import { extractHttpError, readSseStream } from './sse';
+import { apiFetchWithRetry } from './retry';
 import type {
   AgentProvider,
   ModelConfig,
   ProviderMessage,
   StreamChunk,
+  ThinkingBlockData,
   WorkspaceContext,
 } from './types';
 import {
@@ -17,6 +18,26 @@ function normalizeBaseUrl(baseUrl: string): string {
   return (baseUrl.trim() || 'https://api.anthropic.com').replace(/\/+$/, '');
 }
 
+function buildThinkingParam(
+  model: string,
+  maxTokens: number,
+): Record<string, unknown> | null {
+  const m = model.toLowerCase();
+  if (m.includes('haiku-3-5') || m.includes('claude-3')) return null;
+  const supportsAdaptive = /claude-(?:opus|sonnet)-(?:4-[6-9]|[5-9](?:-|$))/.test(m);
+  if (supportsAdaptive) {
+    return { type: 'adaptive', display: 'summarized' };
+  }
+  const supportsLegacy = /claude-(?:sonnet|opus)-4(?:-5|\.5|1)?|claude-haiku-4-5/.test(m) || m.includes('sonnet-4') || m.includes('opus-4');
+  if (supportsLegacy && maxTokens >= 4096) {
+    const budget = Math.min(16_000, Math.max(1_024, Math.floor(maxTokens / 2)));
+    if (budget < maxTokens) {
+      return { type: 'enabled', budget_tokens: budget };
+    }
+  }
+  return null;
+}
+
 export const anthropicProvider: AgentProvider = {
   id: 'anthropic',
   displayName: 'Claude (Anthropic)',
@@ -25,6 +46,7 @@ export const anthropicProvider: AgentProvider = {
     streaming: true,
     nativeThinking: true,
     supportsCustomBaseUrl: true,
+    supportsVision: true,
     transport: 'http',
   },
 
@@ -45,29 +67,59 @@ export const anthropicProvider: AgentProvider = {
       ? `${baseUrl}/messages`
       : `${baseUrl}/v1/messages`;
 
-    const formattedMessages = formatAnthropicMessages(messages);
+    const formattedMessages = formatAnthropicMessages(messages, true);
+    const maxTokens = modelConfig.maxTokens || 16_384;
+    const thinkingParam = buildThinkingParam(modelConfig.model, maxTokens);
 
-    const response = await apiFetch(endpoint, {
-      method: 'POST',
-      signal: workspaceContext.signal,
-      headers: {
-        'content-type': 'application/json',
-        'x-api-key': modelConfig.apiKey.trim(),
-        'anthropic-version': '2023-06-01',
-        'anthropic-dangerous-direct-browser-access': 'true',
+    const toolDefs = modelConfig.tools?.length
+      ? toAnthropicToolDefs(modelConfig.tools)
+      : [];
+    if (toolDefs.length > 0) {
+      (toolDefs[toolDefs.length - 1] as Record<string, unknown>).cache_control = {
+        type: 'ephemeral',
+      };
+    }
+
+    const body: Record<string, unknown> = {
+      model: modelConfig.model,
+      max_tokens: maxTokens,
+      system: [
+        {
+          type: 'text',
+          text: modelConfig.systemPrompt,
+          cache_control: { type: 'ephemeral' },
+        },
+      ],
+      messages: formattedMessages,
+      stream: true,
+    };
+    if (thinkingParam) {
+      body.thinking = thinkingParam;
+    } else {
+      body.temperature = modelConfig.temperature;
+    }
+    if (toolDefs.length > 0) body.tools = toolDefs;
+
+    const response = await apiFetchWithRetry(
+      endpoint,
+      {
+        method: 'POST',
+        signal: workspaceContext.signal,
+        headers: {
+          'content-type': 'application/json',
+          'x-api-key': modelConfig.apiKey.trim(),
+          'anthropic-version': '2023-06-01',
+        },
+        body: JSON.stringify(body),
       },
-      body: JSON.stringify({
-        model: modelConfig.model,
-        max_tokens: modelConfig.maxTokens || 4096,
-        temperature: modelConfig.temperature,
-        system: modelConfig.systemPrompt,
-        messages: formattedMessages,
-        stream: true,
-        ...(modelConfig.tools?.length
-          ? { tools: toAnthropicToolDefs(modelConfig.tools) }
-          : {}),
-      }),
-    });
+      {
+        onRetry: (_attempt, delayMs, reason) =>
+          onChunk({
+            type: 'thinking',
+            delta: `[Retry] ${reason} — retrying in ${(delayMs / 1000).toFixed(1)}s…\n`,
+          }),
+      },
+    );
 
     if (!response.ok) {
       throw new Error(await extractHttpError(response));
@@ -79,53 +131,132 @@ export const anthropicProvider: AgentProvider = {
 
     let sawError = false;
     const toolAcc = createAnthropicToolAccumulator();
+    const thinkingAcc = new Map<number, { text: string; signature: string; data?: string; redacted?: boolean }>();
 
     await readSseStream(
       response.body,
       (event) => {
         if (!event.data || event.data === '[DONE]') return;
-        try {
-          const payload = JSON.parse(event.data) as {
+        let payload: {
+          type?: string;
+          index?: number;
+          content_block?: {
             type?: string;
-            index?: number;
-            content_block?: { type?: string; id?: string; name?: string };
-            delta?: { type?: string; text?: string; thinking?: string; partial_json?: string };
-            error?: { message?: string };
+            id?: string;
+            name?: string;
+            thinking?: string;
+            signature?: string;
+            data?: string;
           };
-          toolAcc.handle(payload);
+          delta?: {
+            type?: string;
+            text?: string;
+            thinking?: string;
+            signature?: string;
+            partial_json?: string;
+          };
+          usage?: { output_tokens?: number; input_tokens?: number };
+          error?: { message?: string };
+        };
+        try {
+          payload = JSON.parse(event.data);
+        } catch {
+          return;
+        }
+        toolAcc.handle(payload);
 
-          if (event.event === 'error' || payload.type === 'error') {
-            sawError = true;
-            onChunk({
-              type: 'error',
-              error: payload.error?.message || 'Anthropic streaming error.',
+        if (event.event === 'error' || payload.type === 'error') {
+          sawError = true;
+          onChunk({
+            type: 'error',
+            error: payload.error?.message || 'Anthropic streaming error.',
+          });
+          return;
+        }
+
+        if (payload.type === 'content_block_start') {
+          const cb = payload.content_block;
+          if (cb?.type === 'thinking' || cb?.type === 'redacted_thinking') {
+            thinkingAcc.set(payload.index ?? 0, {
+              text: cb.thinking ?? '',
+              signature: cb.signature ?? '',
+              ...(cb.type === 'redacted_thinking'
+                ? { data: cb.data ?? '', redacted: true }
+                : {}),
             });
-            return;
           }
+        }
 
-          if (payload.type === 'content_block_delta' && payload.delta) {
-            if (payload.delta.type === 'text_delta' && payload.delta.text) {
-              onChunk({ type: 'text', delta: payload.delta.text });
-            } else if (
-              payload.delta.type === 'thinking_delta' &&
-              payload.delta.thinking
-            ) {
+        if (payload.type === 'content_block_delta' && payload.delta) {
+          const idx = payload.index ?? 0;
+          if (payload.delta.type === 'text_delta' && payload.delta.text) {
+            onChunk({ type: 'text', delta: payload.delta.text });
+          } else if (payload.delta.type === 'thinking_delta') {
+            const entry = thinkingAcc.get(idx) ?? { text: '', signature: '' };
+            if (payload.delta.thinking) {
+              entry.text += payload.delta.thinking;
               onChunk({ type: 'thinking', delta: payload.delta.thinking });
             }
+            thinkingAcc.set(idx, entry);
+          } else if (payload.delta.type === 'signature_delta' && payload.delta.signature) {
+            const entry = thinkingAcc.get(idx) ?? { text: '', signature: '' };
+            entry.signature += payload.delta.signature;
+            thinkingAcc.set(idx, entry);
           }
-        } catch {
-          // Ignore malformed keep-alive SSE payloads
+        }
+
+        if (payload.type === 'message_start') {
+          const msgUsage = (payload as { message?: { usage?: { input_tokens?: number } } }).message?.usage;
+          if (msgUsage?.input_tokens !== undefined) {
+            onChunk({ type: 'usage', usage: { inputTokens: msgUsage.input_tokens } });
+          }
+        }
+
+        if (payload.type === 'message_delta' && payload.usage) {
+          onChunk({
+            type: 'usage',
+            usage: { outputTokens: payload.usage.output_tokens },
+          });
         }
       },
       workspaceContext.signal,
     );
 
-    if (!sawError) {
-      const toolCalls = toolAcc.finish();
-      if (toolCalls.length > 0) {
-        onChunk({ type: 'tool_calls', toolCalls });
-      }
-      onChunk({ type: 'done' });
+    if (sawError || workspaceContext.signal?.aborted) return;
+
+    const thinkingBlocks: ThinkingBlockData[] = [...thinkingAcc.entries()]
+      .sort(([a], [b]) => a - b)
+      .map(([, v]) =>
+        v.redacted
+          ? { type: 'redacted_thinking', text: '', data: v.data ?? '' }
+          : { type: 'thinking', text: v.text, signature: v.signature },
+      )
+      .filter((b) => b.type === 'redacted_thinking' || Boolean(b.signature));
+
+    const toolCalls = toolAcc.finish();
+    if (toolCalls.length > 0) {
+      onChunk({ type: 'tool_calls', toolCalls });
     }
+    onChunk({
+      type: 'done',
+      ...(thinkingBlocks.length > 0 ? { thinkingBlocks } : {}),
+    } as StreamChunk);
+  },
+
+  async listModels(baseUrl: string, apiKey: string): Promise<string[]> {
+    const cleanBase = normalizeBaseUrl(baseUrl);
+    const endpoint = cleanBase.endsWith('/v1')
+      ? `${cleanBase}/models`
+      : `${cleanBase}/v1/models`;
+    const res = await apiFetchWithRetry(endpoint, {
+      method: 'GET',
+      headers: {
+        'x-api-key': apiKey.trim(),
+        'anthropic-version': '2023-06-01',
+      },
+    }, { maxRetries: 1 });
+    if (!res.ok) throw new Error(await extractHttpError(res));
+    const json = (await res.json()) as { data?: Array<{ id?: string }> };
+    return (json.data ?? []).map((m) => m.id).filter((id): id is string => Boolean(id));
   },
 };

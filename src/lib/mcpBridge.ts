@@ -91,11 +91,13 @@ export async function callMcpTool(
   serverId: string,
   toolName: string,
   args: Record<string, unknown>,
+  workspacePath?: string | null,
 ): Promise<unknown> {
   return invoke<unknown>('mcp_call_tool', {
     serverId,
     toolName,
     arguments: args,
+    workspacePath: workspacePath ?? null,
   });
 }
 

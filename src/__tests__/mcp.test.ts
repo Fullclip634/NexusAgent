@@ -106,6 +106,7 @@ describe('native MCP registry and tool bridge', () => {
       serverId: 'mcp-1',
       toolName: 'create_entities',
       arguments: {},
+      workspacePath: '/repo',
     });
     expect(out.isError).toBe(false);
     expect(out.images).toEqual([{ data: 'IMG', mimeType: 'image/png' }]);

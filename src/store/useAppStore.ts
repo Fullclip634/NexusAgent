@@ -38,6 +38,7 @@ import type {
 import {
   API_PROVIDER_IDS,
   getKeychainBackend,
+  loadMcpServerEnvSecrets,
   loadStoredApiKey,
   persistApiKey,
   resolveInitialApiKey,
@@ -93,7 +94,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   theme: 'dark',
   promptMode: 'agentic',
   temperature: 0.2,
-  maxTokens: 4096,
+  maxTokens: 16384,
   customSystemPrompt: '',
   permissionMode: 'auto_edit',
   mcpServers: [],
@@ -441,6 +442,17 @@ export const useAppStore = create<AppState>((set, get) => ({
         await persistApiKey(id, resolved.apiKey).catch(() => undefined);
       }
     }
+
+    // Load MCP env secret values from the OS keychain into memory (never persisted to disk).
+    mergedSettings.mcpServers = await Promise.all(
+      mergedSettings.mcpServers.map(async (server) => {
+        const env = await loadMcpServerEnvSecrets(server);
+        return {
+          ...server,
+          ...(Object.keys(env).length > 0 ? { env } : {}),
+        };
+      }),
+    );
 
     applyThemeClass(mergedSettings.theme);
 
@@ -1319,6 +1331,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           }
 
           let roundText = '';
+          let roundThinkingBlocks: import('../providers/types').ThinkingBlockData[] = [];
           let roundHadError = false;
           let roundToolCalls: ToolCallRequest[] = [];
           const modelCfg: ModelConfig = {
@@ -1349,6 +1362,8 @@ export const useAppStore = create<AppState>((set, get) => ({
                   updateAssistant((m) => ({ ...m, error: chunk.error }));
                 } else if (chunk.type === 'usage' && chunk.usage) {
                   updateAssistant((m) => ({ ...m, tokenUsage: chunk.usage }));
+                } else if (chunk.type === 'done' && chunk.thinkingBlocks?.length) {
+                  roundThinkingBlocks = chunk.thinkingBlocks;
                 }
               },
             );
@@ -1380,7 +1395,14 @@ export const useAppStore = create<AppState>((set, get) => ({
           // Native tool execution round: pair every tool_call_id with a result.
           conversationMessages = [
             ...conversationMessages,
-            { role: 'assistant', content: roundText, toolCalls: roundToolCalls },
+            {
+              role: 'assistant',
+              content: roundText,
+              toolCalls: roundToolCalls,
+              ...(roundThinkingBlocks.length > 0
+                ? { thinkingBlocks: roundThinkingBlocks }
+                : {}),
+            },
           ];
           updateAssistant((m) => ({
             ...m,
@@ -1417,6 +1439,7 @@ export const useAppStore = create<AppState>((set, get) => ({
               name: call.name,
               content: out.content,
               isError: out.isError,
+              ...(out.images && out.images.length > 0 ? { images: out.images } : {}),
             });
             if (out.modifiedFiles?.length) {
               modifiedInRound.push(...out.modifiedFiles);

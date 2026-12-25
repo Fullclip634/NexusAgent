@@ -284,7 +284,7 @@ pub(crate) async fn run_shell_inner(
             std_cmd.arg("/d").arg("/s");
             std_cmd.raw_arg(format!("/c \"{}\"", command));
             std_cmd.creation_flags(CREATE_NO_WINDOW);
-            Command::from_std(std_cmd)
+            Command::from(std_cmd)
         }
         #[cfg(not(windows))]
         {

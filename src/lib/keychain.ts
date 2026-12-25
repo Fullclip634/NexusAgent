@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { isTauriRuntime } from './tauriBridge';
-import type { ApiProviderId, AppSettings } from '../types';
+import type { ApiProviderId, AppSettings, McpServerConfig } from '../types';
 
 const BROWSER_KEY_PREFIX = 'nexus-agent-api-key:';
 
@@ -12,8 +12,9 @@ export const API_PROVIDER_IDS: ApiProviderId[] = [
 ];
 
 /**
- * Strips API keys before persisting settings to `plugin-store` or `localStorage`
- * so plaintext secrets are never written to `nexus-agent-state.json`.
+ * Strips API keys AND MCP env secret values before persisting settings to
+ * `plugin-store` or `localStorage` so plaintext secrets never hit disk.
+ * Only env variable names (`envKeys`) are persisted alongside server config.
  */
 export function sanitizeSettingsForPersistence(
   settings: AppSettings,
@@ -26,7 +27,25 @@ export function sanitizeSettingsForPersistence(
       gemini: { ...settings.providers.gemini, apiKey: '' },
       custom: { ...settings.providers.custom, apiKey: '' },
     },
+    mcpServers: settings.mcpServers.map((server) => {
+      const { env, ...rest } = server;
+      const keys = Array.from(
+        new Set([...(server.envKeys ?? []), ...Object.keys(env ?? {})]),
+      ).filter((k) => k.trim().length > 0);
+      return {
+        ...rest,
+        ...(keys.length > 0 ? { envKeys: keys } : {}),
+      };
+    }),
   };
+}
+
+function cleanAccountPart(value: string): string {
+  return value.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48);
+}
+
+export function mcpEnvAccount(serverId: string, envKey: string): string {
+  return `mcp:${cleanAccountPart(serverId)}:${cleanAccountPart(envKey)}`;
 }
 
 /**
@@ -46,40 +65,99 @@ export function resolveInitialApiKey(
   return { apiKey: '', needsMigration: Boolean(legacyPlaintext) };
 }
 
-export async function loadStoredApiKey(
-  providerId: ApiProviderId,
-): Promise<string | null> {
+export async function loadSecretAccount(account: string): Promise<string | null> {
   if (!isTauriRuntime()) {
     try {
-      return window.localStorage.getItem(`${BROWSER_KEY_PREFIX}${providerId}`);
+      return window.localStorage.getItem(`${BROWSER_KEY_PREFIX}${account}`);
     } catch {
       return null;
     }
   }
   try {
-    return await invoke<string | null>('get_api_key', { account: providerId });
+    return await invoke<string | null>('get_api_key', { account });
   } catch {
     return null;
   }
 }
 
-export async function persistApiKey(
-  providerId: ApiProviderId,
-  apiKey: string,
+export async function persistSecretAccount(
+  account: string,
+  secret: string,
 ): Promise<void> {
   if (!isTauriRuntime()) {
     try {
-      if (apiKey) {
-        window.localStorage.setItem(`${BROWSER_KEY_PREFIX}${providerId}`, apiKey);
+      if (secret) {
+        window.localStorage.setItem(`${BROWSER_KEY_PREFIX}${account}`, secret);
       } else {
-        window.localStorage.removeItem(`${BROWSER_KEY_PREFIX}${providerId}`);
+        window.localStorage.removeItem(`${BROWSER_KEY_PREFIX}${account}`);
       }
     } catch {
       // Ignore browser storage quota errors in preview mode
     }
     return;
   }
-  await invoke('set_api_key', { account: providerId, secret: apiKey });
+  await invoke('set_api_key', { account, secret });
+}
+
+export async function loadStoredApiKey(
+  providerId: ApiProviderId,
+): Promise<string | null> {
+  return loadSecretAccount(providerId);
+}
+
+export async function persistApiKey(
+  providerId: ApiProviderId,
+  apiKey: string,
+): Promise<void> {
+  return persistSecretAccount(providerId, apiKey);
+}
+
+/** Persists MCP env values into the OS keychain and returns cleaned metadata. */
+export async function persistMcpServerEnvSecrets(
+  server: McpServerConfig,
+  oldEnv?: Record<string, string>,
+): Promise<{ env?: Record<string, string>; envKeys?: string[] }> {
+  const nextEnv = server.env ?? {};
+  const oldKeys = new Set([
+    ...(server.envKeys ?? []),
+    ...Object.keys(oldEnv ?? {}),
+  ]);
+  for (const oldKey of oldKeys) {
+    if (!(oldKey in nextEnv)) {
+      await persistSecretAccount(mcpEnvAccount(server.id, oldKey), '').catch(
+        () => undefined,
+      );
+    }
+  }
+  const liveEnv: Record<string, string> = {};
+  const envKeys: string[] = [];
+  for (const [k, v] of Object.entries(nextEnv)) {
+    if (!k.trim()) continue;
+    envKeys.push(k);
+    if (v) {
+      await persistSecretAccount(mcpEnvAccount(server.id, k), v);
+      liveEnv[k] = v;
+    } else {
+      await persistSecretAccount(mcpEnvAccount(server.id, k), '');
+    }
+  }
+  return {
+    ...(Object.keys(liveEnv).length > 0 ? { env: liveEnv } : {}),
+    ...(envKeys.length > 0 ? { envKeys } : {}),
+  };
+}
+
+/** Loads MCP env secret values from the OS keychain into memory for a run. */
+export async function loadMcpServerEnvSecrets(
+  server: McpServerConfig,
+): Promise<Record<string, string>> {
+  const env: Record<string, string> = { ...(server.env ?? {}) };
+  for (const key of server.envKeys ?? []) {
+    if (env[key] !== undefined && env[key] !== '') continue;
+    const value = await loadSecretAccount(mcpEnvAccount(server.id, key));
+    if (value !== null && value !== '') env[key] = value;
+  }
+  return env;
 }
 
 export async function getKeychainBackend(): Promise<{

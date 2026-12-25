@@ -28,7 +28,7 @@ export function buildSkillsCatalogBlock(skills: SkillInfo[]): string {
   const lines = skills.slice(0, 60).map((s) => {
     const ref = s.relativePath
       ? `Read with read_file path="${s.relativePath}"`
-      : `User skill at ${s.path}`;
+      : `User skill — read with read_file path="${s.path}"`;
     return `- ${s.name}: ${s.description || 'Custom agent skill'} (${ref})`;
   });
   return [

@@ -17,7 +17,7 @@ export async function apiFetch(
   init?: RequestInit,
 ): Promise<Response> {
   if (isTauriRuntime()) {
-    return tauriFetch(input, init);
+      return tauriFetch(input, { ...init, connectTimeout: 30_000 });
   }
   return window.fetch(input, init);
 }

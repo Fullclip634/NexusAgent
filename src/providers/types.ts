@@ -46,6 +46,7 @@ export interface ProviderMessage {
   content: string;
   thinking?: string;
   thinkingBlocks?: ThinkingBlockData[];
+  attachedImages?: Array<{ data: string; mimeType: string }>;
   toolCalls?: ToolCallRequest[];
   toolResults?: ToolResultMessage[];
 }
@@ -102,6 +103,7 @@ export interface StreamChunk {
   toolCalls?: ToolCallRequest[];
   sessionId?: string;
   usage?: TokenUsageInfo;
+  thinkingBlocks?: ThinkingBlockData[];
 }
 
 export interface ProviderCapabilities {
