@@ -1,5 +1,6 @@
 import '../lib/monacoSetup';
-import Editor, { DiffEditor } from '@monaco-editor/react';
+import { useEffect, useRef } from 'react';
+import Editor, { DiffEditor, type DiffOnMount } from '@monaco-editor/react';
 import { Check, FileCode2, Save, X } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 
@@ -10,6 +11,21 @@ export function CodeDiffInspector() {
   const saveInspectorFile = useAppStore((s) => s.saveInspectorFile);
   const acceptFileEdit = useAppStore((s) => s.acceptFileEdit);
   const rejectFileEdit = useAppStore((s) => s.rejectFileEdit);
+  const diffSubRef = useRef<{ dispose: () => void } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      diffSubRef.current?.dispose();
+    };
+  }, []);
+
+  const handleDiffMount: DiffOnMount = (editor) => {
+    diffSubRef.current?.dispose();
+    const modified = editor.getModifiedEditor();
+    diffSubRef.current = modified.onDidChangeModelContent(() => {
+      updateInspectorModified(modified.getValue());
+    });
+  };
 
   if (!inspector) {
     return (
@@ -96,8 +112,10 @@ export function CodeDiffInspector() {
             original={inspector.originalContent}
             modified={inspector.modifiedContent}
             theme={monacoTheme}
+            onMount={handleDiffMount}
             options={{
-              readOnly: true,
+              readOnly: false,
+              originalEditable: false,
               renderSideBySide: false,
               wordWrap: 'on',
               diffWordWrap: 'on',

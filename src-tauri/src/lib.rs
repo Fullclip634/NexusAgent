@@ -1,7 +1,11 @@
+mod agent_tools;
 mod cli_runner;
 mod keyring_store;
 mod mcp_client;
+mod skills;
 
+use agent_tools::{agent_run_command, agent_search_files};
+use skills::list_workspace_skills;
 use cli_runner::{
     cancel_agent_cli, detect_cli_tools, launch_cli_login, run_agent_cli, CliRunnerState,
 };
@@ -230,6 +234,9 @@ pub fn run() {
             mcp_call_tool,
             mcp_disconnect,
             mcp_disconnect_all,
+            agent_search_files,
+            agent_run_command,
+            list_workspace_skills,
         ])
         .build(tauri::generate_context!())
         .expect("error while building NexusAgent");

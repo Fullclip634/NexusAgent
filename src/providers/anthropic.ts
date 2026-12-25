@@ -7,6 +7,11 @@ import type {
   StreamChunk,
   WorkspaceContext,
 } from './types';
+import {
+  createAnthropicToolAccumulator,
+  formatAnthropicMessages,
+  toAnthropicToolDefs,
+} from './toolProtocol';
 
 function normalizeBaseUrl(baseUrl: string): string {
   return (baseUrl.trim() || 'https://api.anthropic.com').replace(/\/+$/, '');
@@ -40,12 +45,7 @@ export const anthropicProvider: AgentProvider = {
       ? `${baseUrl}/messages`
       : `${baseUrl}/v1/messages`;
 
-    const formattedMessages = messages
-      .filter((m) => m.role === 'user' || m.role === 'assistant')
-      .map((m) => ({
-        role: m.role,
-        content: m.content,
-      }));
+    const formattedMessages = formatAnthropicMessages(messages);
 
     const response = await apiFetch(endpoint, {
       method: 'POST',
@@ -63,6 +63,9 @@ export const anthropicProvider: AgentProvider = {
         system: modelConfig.systemPrompt,
         messages: formattedMessages,
         stream: true,
+        ...(modelConfig.tools?.length
+          ? { tools: toAnthropicToolDefs(modelConfig.tools) }
+          : {}),
       }),
     });
 
@@ -75,6 +78,7 @@ export const anthropicProvider: AgentProvider = {
     }
 
     let sawError = false;
+    const toolAcc = createAnthropicToolAccumulator();
 
     await readSseStream(
       response.body,
@@ -83,9 +87,12 @@ export const anthropicProvider: AgentProvider = {
         try {
           const payload = JSON.parse(event.data) as {
             type?: string;
-            delta?: { type?: string; text?: string; thinking?: string };
+            index?: number;
+            content_block?: { type?: string; id?: string; name?: string };
+            delta?: { type?: string; text?: string; thinking?: string; partial_json?: string };
             error?: { message?: string };
           };
+          toolAcc.handle(payload);
 
           if (event.event === 'error' || payload.type === 'error') {
             sawError = true;
@@ -114,6 +121,10 @@ export const anthropicProvider: AgentProvider = {
     );
 
     if (!sawError) {
+      const toolCalls = toolAcc.finish();
+      if (toolCalls.length > 0) {
+        onChunk({ type: 'tool_calls', toolCalls });
+      }
       onChunk({ type: 'done' });
     }
   },

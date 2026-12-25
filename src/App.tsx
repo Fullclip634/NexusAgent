@@ -4,6 +4,7 @@ import { CenterPane } from './components/CenterPane';
 import { LeftSidebar } from './components/LeftSidebar';
 import { RightDrawer } from './components/RightDrawer';
 import { SettingsModal } from './components/SettingsModal';
+import { ApprovalModal } from './components/ApprovalModal';
 import { TitleBar } from './components/TitleBar';
 import { ToastStack } from './components/ToastStack';
 import { useAppStore } from './store/useAppStore';
@@ -60,6 +61,7 @@ export function App() {
       </div>
 
       <SettingsModal />
+      <ApprovalModal />
       <ToastStack />
     </div>
   );

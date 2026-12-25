@@ -9,10 +9,32 @@ export type { McpServerConfig };
 
 export type ProviderTransport = 'http' | 'cli' | 'mcp';
 
+export interface AgentToolDefinition {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+}
+
+export interface ToolCallRequest {
+  id: string;
+  name: string;
+  arguments: Record<string, unknown>;
+  rawArguments?: string;
+}
+
+export interface ToolResultMessage {
+  toolCallId: string;
+  name: string;
+  content: string;
+  isError?: boolean;
+}
+
 export interface ProviderMessage {
   role: 'user' | 'assistant' | 'system';
   content: string;
   thinking?: string;
+  toolCalls?: ToolCallRequest[];
+  toolResults?: ToolResultMessage[];
 }
 
 export interface ModelConfig {
@@ -30,6 +52,10 @@ export interface ModelConfig {
   sessionId?: string;
   /** Enabled MCP servers attached to the run (native config or tool-call bridge). */
   mcpServers?: McpServerConfig[];
+  /** Native function-calling tool definitions (Direct API providers). */
+  tools?: AgentToolDefinition[];
+  /** Persistent Claude CLI session ID for `--resume`. */
+  cliSessionId?: string;
 }
 
 export interface WorkspaceContext {
@@ -42,13 +68,22 @@ export interface WorkspaceContext {
   signal?: AbortSignal;
 }
 
-export type StreamChunkType = 'text' | 'thinking' | 'modified_files' | 'done' | 'error';
+export type StreamChunkType =
+  | 'text'
+  | 'thinking'
+  | 'modified_files'
+  | 'tool_calls'
+  | 'session_id'
+  | 'done'
+  | 'error';
 
 export interface StreamChunk {
   type: StreamChunkType;
   delta?: string;
   error?: string;
   modifiedFiles?: ModifiedWorkspaceFile[];
+  toolCalls?: ToolCallRequest[];
+  sessionId?: string;
 }
 
 export interface ProviderCapabilities {

@@ -759,6 +759,20 @@ async fn collect_modified_files(
     results
 }
 
+fn looks_like_stale_session_error(stderr: &str) -> bool {
+    let s = stderr.to_lowercase();
+    s.contains("no conversation found")
+        || s.contains("session not found")
+        || s.contains("session does not exist")
+        || s.contains("could not find session")
+}
+
+fn is_valid_session_id(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 128
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
 fn write_claude_mcp_config(
     servers: &[crate::mcp_client::McpServerSpec],
     session_id: &str,
@@ -813,6 +827,7 @@ pub async fn run_agent_cli(
     custom_binary: Option<String>,
     args_override: Option<Vec<String>>,
     mcp_servers: Option<Vec<crate::mcp_client::McpServerSpec>>,
+    claude_session_id: Option<String>,
 ) -> Result<CliRunResult, String> {
     let spec = provider_spec(&provider)?;
     let binary = resolve_binary(spec.default_bin, custom_binary.as_deref()).ok_or_else(|| {
@@ -875,6 +890,20 @@ pub async fn run_agent_cli(
             if !full_args.iter().any(|a| a == "--mcp-config") {
                 full_args.push("--mcp-config".to_string());
                 full_args.push(cfg_path.to_string_lossy().to_string());
+            }
+        }
+        // Resume persistent Claude sessions on the primary variant only so
+        // fallback variants automatically recover if the session is stale.
+        if provider == "claude" && idx == 0 {
+            if let Some(sid) = claude_session_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| is_valid_session_id(s))
+            {
+                if !full_args.iter().any(|a| a == "--resume") {
+                    full_args.push("--resume".to_string());
+                    full_args.push(sid.to_string());
+                }
             }
         }
         let mut cmd = configure_command(&binary, &full_args);
@@ -994,10 +1023,13 @@ pub async fn run_agent_cli(
             break;
         }
 
+        let stale_session = idx == 0
+            && claude_session_id.is_some()
+            && looks_like_stale_session_error(&stderr_text);
         let can_retry = idx + 1 < variants.len()
             && !saw_stdout
             && final_exit_code.unwrap_or(1) != 0
-            && looks_like_flag_error(&stderr_text);
+            && (looks_like_flag_error(&stderr_text) || stale_session);
 
         if can_retry {
             used_fallback = true;
@@ -1148,6 +1180,16 @@ mod tests {
             Some(("R".to_string(), "new.ts".to_string()))
         );
         assert_eq!(parse_porcelain_line("??"), None);
+    }
+
+    #[test]
+    fn validates_claude_session_ids() {
+        assert!(is_valid_session_id("abc-123_DEF"));
+        assert!(!is_valid_session_id(""));
+        assert!(!is_valid_session_id("-evil-flag"));
+        assert!(!is_valid_session_id("a b"));
+        assert!(looks_like_stale_session_error("Error: No conversation found with session ID"));
+        assert!(!looks_like_stale_session_error("Rate limit exceeded"));
     }
 
     #[test]

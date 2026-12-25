@@ -6,10 +6,17 @@ import {
   FileCode2,
   KeyRound,
   Paperclip,
+  Shield,
   Square,
   Terminal,
   X,
 } from 'lucide-react';
+import { PERMISSION_MODE_LABELS } from '../lib/permissions';
+import {
+  formatTokenCount,
+  parseContextWindowSize,
+} from '../lib/slashCommands';
+import type { PermissionMode } from '../types';
 import {
   API_PROVIDER_ORDER,
   CLI_PROVIDER_ORDER,
@@ -64,6 +71,9 @@ export function ComposerBar() {
   const attachFileFromTree = useAppStore((s) => s.attachFileFromTree);
   const removeAttachment = useAppStore((s) => s.removeAttachment);
   const selectWorkspaceFolder = useAppStore((s) => s.selectWorkspaceFolder);
+  const updateSettings = useAppStore((s) => s.updateSettings);
+  const compactActiveThread = useAppStore((s) => s.compactActiveThread);
+  const isCompacting = useAppStore((s) => s.isCompacting);
 
   const allFiles = useMemo(() => flattenFiles(fileTree), [fileTree]);
   const filteredFiles = useMemo(() => {
@@ -106,8 +116,19 @@ export function ComposerBar() {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       handleSubmit();
+      return;
+    }
+    if (e.key === 'ArrowUp' && draft === '' && activeThread) {
+      const lastUser = [...activeThread.messages]
+        .reverse()
+        .find((m) => m.role === 'user' && !m.isCompactSummary);
+      if (lastUser) {
+        e.preventDefault();
+        setDraft(lastUser.content);
+      }
     }
   };
+
 
   const currentProviderId: ProviderId = activeThread?.providerId ?? 'claude-cli';
   const currentModel = activeThread?.model ?? 'claude-cli';
@@ -117,6 +138,19 @@ export function ComposerBar() {
     ? currentProvider.displayName
     : getPresetLabel(currentProviderId, currentModel);
 
+  const contextStats = useMemo(() => {
+    const msgs = activeThread?.messages ?? [];
+    let chars = 0;
+    for (const m of msgs) chars += m.content.length + (m.thinking?.length ?? 0);
+    const tokens = Math.ceil(chars / 4);
+    const preset = MODEL_PRESETS.find(
+      (p) => p.providerId === currentProviderId && p.id === currentModel,
+    );
+    const windowSize = parseContextWindowSize(preset?.contextWindow, 200_000);
+    const pct = Math.min(100, Math.round((tokens / windowSize) * 100));
+    return { tokens, windowSize, pct };
+  }, [activeThread?.messages, currentProviderId, currentModel]);
+
   const applyCustomModel = () => {
     const clean = customModelInput.trim();
     if (!clean) return;
@@ -125,6 +159,21 @@ export function ComposerBar() {
     setCustomModelInput('');
     setModelMenuOpen(false);
   };
+
+  const slashSuggestions = useMemo(() => {
+    if (!draft.startsWith('/') || /\s/.test(draft)) return [];
+    const query = draft.slice(1).toLowerCase();
+    const all = [
+      { name: 'compact', hint: 'Summarize older turns to free context' },
+      { name: 'clear', hint: 'Clear this thread’s messages' },
+      { name: 'review', hint: 'Review code for bugs and security issues' },
+      { name: 'explain', hint: 'Explain how the code works' },
+      { name: 'test', hint: 'Write and run tests for code' },
+      { name: 'fix', hint: 'Diagnose and fix an issue' },
+      { name: 'help', hint: 'List all commands and tips' },
+    ];
+    return all.filter((c) => c.name.startsWith(query)).slice(0, 6);
+  }, [draft]);
 
   return (
     <div className="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 pb-4 pt-3">
@@ -149,6 +198,27 @@ export function ComposerBar() {
                     <X className="h-3 w-3" />
                   </button>
                 </span>
+              ))}
+            </div>
+          )}
+
+          {slashSuggestions.length > 0 && (
+            <div className="mx-2 mt-2 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] shadow-sm">
+              {slashSuggestions.map((cmd) => (
+                <button
+                  key={cmd.name}
+                  type="button"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    setDraft(cmd.name === 'skill-placeholder' ? '/' : `/${cmd.name} `);
+                  }}
+                  className="flex w-full items-center justify-between px-3 py-1.5 text-left text-[12px] hover:bg-[var(--bg-canvas)]"
+                >
+                  <span className="font-mono font-medium text-[var(--accent-text)]">
+                    /{cmd.name}
+                  </span>
+                  <span className="text-[11px] text-[var(--text-muted)]">{cmd.hint}</span>
+                </button>
               ))}
             </div>
           )}
@@ -250,6 +320,28 @@ export function ComposerBar() {
                     )}
                   </div>
                 )}
+              </div>
+
+              {/* Permission mode for workspace tools */}
+              <div
+                className="flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5"
+                title="Permission policy for built-in agent tools (Plan = read-only, Ask = confirm writes/shell, Auto-edit = auto files, ask shell, Full auto = no prompts)"
+              >
+                <Shield className="h-3 w-3 shrink-0 text-[var(--accent)]" />
+                <select
+                  aria-label="Agent permission mode"
+                  value={settings.permissionMode}
+                  onChange={(e) =>
+                    updateSettings({ permissionMode: e.target.value as PermissionMode })
+                  }
+                  className="h-8 max-w-[125px] cursor-pointer bg-transparent pr-1 text-[11.5px] font-medium text-[var(--text-primary)] outline-none"
+                >
+                  {(Object.keys(PERMISSION_MODE_LABELS) as PermissionMode[]).map((mode) => (
+                    <option key={mode} value={mode} className="bg-[var(--bg-elevated)] text-[var(--text-primary)]">
+                      {PERMISSION_MODE_LABELS[mode].split(' (')[0]}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               {/* Unified Agent & Auth Switcher */}
@@ -434,6 +526,37 @@ export function ComposerBar() {
                 <ArrowUp className="h-4 w-4" />
               </button>
             )}
+          </div>
+        </div>
+
+        {/* Context meter and quick compaction */}
+        <div className="mt-1.5 flex items-center justify-between gap-3 px-1 text-[10.5px] text-[var(--text-muted)]">
+          <div className="flex items-center gap-2">
+            <span>≈{formatTokenCount(contextStats.tokens)} / {formatTokenCount(contextStats.windowSize)} tokens ({contextStats.pct}%)</span>
+            <div className="h-1 w-16 overflow-hidden rounded-full bg-[var(--border-subtle)]">
+              <div
+                className={`h-full rounded-full ${
+                  contextStats.pct >= 85
+                    ? 'bg-[var(--danger)]'
+                    : contextStats.pct >= 65
+                      ? 'bg-amber-500'
+                      : 'bg-[var(--accent)]'
+                }`}
+                style={{ width: `${contextStats.pct}%` }}
+              />
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="hidden sm:inline">@file to attach · / for commands</span>
+            <button
+              type="button"
+              disabled={isCompacting || isStreaming}
+              onClick={() => void compactActiveThread()}
+              className="rounded px-1.5 py-0.5 font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-50"
+              title="Summarize older messages to free context space (/compact)"
+            >
+              {isCompacting ? 'Compacting…' : 'Compact'}
+            </button>
           </div>
         </div>
       </div>

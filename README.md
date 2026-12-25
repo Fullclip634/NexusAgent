@@ -4,6 +4,14 @@ A lightweight, unified desktop AI coding and chat workbench built with **Tauri v
 
 ## Features
 
+- **Native Agent Tool Runtime (v0.2.0)**
+  - Native function-calling loop across OpenAI (Chat Completions & Responses), Anthropic, and Gemini with built-in workspace tools (`read_file`, `list_files`, `search_files`, `apply_patch`, `write_file`, `run_command`) and enabled MCP tools registered as native tools.
+  - Atomic `apply_patch` engine (`src/lib/agentPatch.ts`) supporting unified diffs and Codex `*** Begin Patch` envelopes — all hunks are preflighted in memory before any file is written.
+  - Permission modes (**Plan**, **Ask**, **Auto-edit**, **Full-auto**) with an in-app tool approval modal (**Allow once / Always allow session / Deny**) and read-only shell command detection.
+  - Persistent **Claude CLI sessions** via captured `session_id` and `--resume` (with automatic fallback when a session expires).
+  - Project instructions (`AGENTS.md`, `CLAUDE.md`), `SKILL.md` skills discovery (`.agents/skills`, `.codex/skills`, `.claude/skills` + user folders) and `/skill-name` invocation.
+  - Slash commands (`/compact`, `/clear`, `/review`, `/explain`, `/test`, `/fix`, `/help`), `@file` inline mentions, context-window token meter, per-turn **Rollback** for tool-applied file changes, batch **Accept all / Reject all**, editable Monaco `DiffEditor`, 40ms batched streaming with memoized rendering, `ErrorBoundary`, and GitHub Release update checks.
+
 - **Local Subscription CLI Wrappers (`src-tauri/src/cli_runner.rs`)**
   - Live detection badges (**Installed / Not Found**) for `claude`, `codex`, and `antigravity` with Unix executable verification, version probing, custom binary path overrides (with native file picker), and auto re-detection.
   - One-click **Login** buttons that launch `claude login`, `codex login`, or `antigravity login` in an external terminal window (Windows, macOS, Linux) with shell-safe escaping.

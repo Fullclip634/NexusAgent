@@ -5,8 +5,14 @@ import type {
   ModelConfig,
   ProviderMessage,
   StreamChunk,
+  ToolCallRequest,
   WorkspaceContext,
 } from './types';
+import {
+  extractGeminiFunctionCalls,
+  formatGeminiContents,
+  toGeminiToolDefs,
+} from './toolProtocol';
 
 function normalizeBaseUrl(baseUrl: string): string {
   return (
@@ -43,12 +49,7 @@ export const geminiProvider: AgentProvider = {
       : modelConfig.model;
     const url = `${baseUrl}/models/${encodeURIComponent(modelPath)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(modelConfig.apiKey.trim())}`;
 
-    const contents = messages
-      .filter((m) => m.role === 'user' || m.role === 'assistant')
-      .map((m) => ({
-        role: m.role === 'assistant' ? 'model' : 'user',
-        parts: [{ text: m.content }],
-      }));
+    const contents = formatGeminiContents(messages);
 
     const response = await apiFetch(url, {
       method: 'POST',
@@ -65,6 +66,9 @@ export const geminiProvider: AgentProvider = {
           temperature: modelConfig.temperature,
           maxOutputTokens: modelConfig.maxTokens || 4096,
         },
+        ...(toGeminiToolDefs(modelConfig.tools ?? [])
+          ? { tools: toGeminiToolDefs(modelConfig.tools ?? []) }
+          : {}),
       }),
     });
 
@@ -76,6 +80,7 @@ export const geminiProvider: AgentProvider = {
     }
 
     let sawError = false;
+    const allToolCalls: ToolCallRequest[] = [];
 
     await readSseStream(
       response.body,
@@ -86,7 +91,11 @@ export const geminiProvider: AgentProvider = {
             error?: { message?: string };
             candidates?: Array<{
               content?: {
-                parts?: Array<{ text?: string; thought?: boolean }>;
+                parts?: Array<{
+                  text?: string;
+                  thought?: boolean;
+                  functionCall?: { name?: string; args?: Record<string, unknown> };
+                }>;
               };
             }>;
           };
@@ -98,6 +107,8 @@ export const geminiProvider: AgentProvider = {
           }
 
           const parts = payload.candidates?.[0]?.content?.parts ?? [];
+          const fc = extractGeminiFunctionCalls(parts, allToolCalls.length);
+          if (fc.length) allToolCalls.push(...fc);
           for (const part of parts) {
             if (!part.text) continue;
             if (part.thought) {
@@ -114,6 +125,9 @@ export const geminiProvider: AgentProvider = {
     );
 
     if (!sawError) {
+      if (allToolCalls.length > 0) {
+        onChunk({ type: 'tool_calls', toolCalls: allToolCalls });
+      }
       onChunk({ type: 'done' });
     }
   },

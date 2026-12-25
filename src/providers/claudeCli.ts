@@ -12,6 +12,7 @@ export interface ClaudeStreamState {
   currentMsgSawText: boolean;
   currentMsgSawThinking: boolean;
   streamedAnyText: boolean;
+  capturedSessionId?: string | null;
 }
 
 export function createClaudeStreamState(): ClaudeStreamState {
@@ -19,6 +20,7 @@ export function createClaudeStreamState(): ClaudeStreamState {
     currentMsgSawText: false,
     currentMsgSawThinking: false,
     streamedAnyText: false,
+    capturedSessionId: null,
   };
 }
 
@@ -57,7 +59,17 @@ export function handleClaudeJsonLine(
       content?: Array<{ type?: string; text?: string; thinking?: string }>;
       result?: string;
       delta?: { type?: string; text?: string; thinking?: string };
+      session_id?: string;
     };
+
+    if (
+      typeof obj.session_id === 'string' &&
+      obj.session_id.length > 0 &&
+      !state.capturedSessionId
+    ) {
+      state.capturedSessionId = obj.session_id;
+      onChunk({ type: 'session_id', sessionId: obj.session_id });
+    }
 
     if (obj.type === 'stream_event' && obj.event?.type === 'message_start') {
       state.currentMsgSawText = false;
@@ -178,6 +190,7 @@ export const claudeCliProvider: AgentProvider = {
       customBinary: modelConfig.cliBinaryPath,
       argsOverride: modelConfig.cliArgsOverride,
       mcpServers: modelConfig.mcpServers,
+      claudeSessionId: modelConfig.cliSessionId,
       signal: workspaceContext.signal,
       onStdout: (chunk) => {
         lineBuffer += chunk;

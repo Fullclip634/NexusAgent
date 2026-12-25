@@ -1,0 +1,312 @@
+import type {
+  AgentToolDefinition,
+  ProviderMessage,
+  ToolCallRequest,
+} from './types';
+
+export function safeParseArgs(raw?: string): Record<string, unknown> {
+  if (!raw || !raw.trim()) return {};
+  const parsed = JSON.parse(raw) as unknown;
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Tool arguments must be a JSON object.');
+  }
+  return parsed as Record<string, unknown>;
+}
+
+export function makeToolCall(
+  id: string,
+  name: string,
+  argsOrRaw: Record<string, unknown> | string,
+): ToolCallRequest {
+  if (typeof argsOrRaw === 'string') {
+    try {
+      return { id, name, arguments: safeParseArgs(argsOrRaw), rawArguments: argsOrRaw };
+    } catch {
+      return { id, name, arguments: {}, rawArguments: argsOrRaw };
+    }
+  }
+  return { id, name, arguments: argsOrRaw };
+}
+
+// ---------------------------------------------------------------------------
+// OpenAI Chat Completions
+// ---------------------------------------------------------------------------
+export function toOpenAiToolDefs(tools: AgentToolDefinition[]) {
+  return tools.map((t) => ({
+    type: 'function' as const,
+    function: {
+      name: t.name,
+      description: t.description,
+      parameters: t.parameters,
+    },
+  }));
+}
+
+export function formatOpenAiChatMessages(
+  messages: ProviderMessage[],
+  systemPrompt: string,
+) {
+  const out: Record<string, unknown>[] = [];
+  if (systemPrompt) out.push({ role: 'system', content: systemPrompt });
+
+  for (const m of messages) {
+    if (m.role !== 'user' && m.role !== 'assistant') continue;
+    if (m.toolResults?.length) {
+      for (const r of m.toolResults) {
+        out.push({ role: 'tool', tool_call_id: r.toolCallId, content: r.content });
+      }
+      if (m.content.trim()) out.push({ role: 'user', content: m.content });
+      continue;
+    }
+    if (m.role === 'assistant' && m.toolCalls?.length) {
+      out.push({
+        role: 'assistant',
+        content: m.content || null,
+        tool_calls: m.toolCalls.map((tc) => ({
+          id: tc.id,
+          type: 'function',
+          function: { name: tc.name, arguments: JSON.stringify(tc.arguments ?? {}) },
+        })),
+      });
+      continue;
+    }
+    out.push({ role: m.role, content: m.content });
+  }
+  return out;
+}
+
+export interface OpenAiToolCallDelta {
+  index?: number;
+  id?: string;
+  function?: { name?: string; arguments?: string };
+}
+
+export function mergeOpenAiToolCallDelta(
+  acc: Map<number, { id: string; name: string; args: string }>,
+  deltas: OpenAiToolCallDelta[],
+) {
+  for (const d of deltas) {
+    const idx = typeof d.index === 'number' ? d.index : 0;
+    const entry = acc.get(idx) ?? { id: '', name: '', args: '' };
+    if (d.id) entry.id = d.id;
+    if (d.function?.name) entry.name += d.function.name;
+    if (d.function?.arguments) entry.args += d.function.arguments;
+    acc.set(idx, entry);
+  }
+}
+
+export function finalizeOpenAiToolCalls(
+  acc: Map<number, { id: string; name: string; args: string }>,
+): ToolCallRequest[] {
+  return [...acc.entries()]
+    .sort(([a], [b]) => a - b)
+    .filter(([, v]) => Boolean(v.name))
+    .map(([idx, v]) =>
+      makeToolCall(v.id || `call_${idx}_${Date.now()}`, v.name, v.args || '{}'),
+    );
+}
+
+// ---------------------------------------------------------------------------
+// OpenAI Responses API
+// ---------------------------------------------------------------------------
+export function toResponsesToolDefs(tools: AgentToolDefinition[]) {
+  return tools.map((t) => ({
+    type: 'function' as const,
+    name: t.name,
+    description: t.description,
+    parameters: t.parameters,
+  }));
+}
+
+export function formatResponsesInput(messages: ProviderMessage[]) {
+  const out: Record<string, unknown>[] = [];
+  for (const m of messages) {
+    if (m.role !== 'user' && m.role !== 'assistant') continue;
+    if (m.toolResults?.length) {
+      for (const r of m.toolResults) {
+        out.push({
+          type: 'function_call_output',
+          call_id: r.toolCallId,
+          output: r.content,
+        });
+      }
+      continue;
+    }
+    if (m.role === 'assistant' && m.toolCalls?.length) {
+      if (m.content) out.push({ role: 'assistant', content: m.content });
+      for (const tc of m.toolCalls) {
+        out.push({
+          type: 'function_call',
+          call_id: tc.id,
+          name: tc.name,
+          arguments: JSON.stringify(tc.arguments ?? {}),
+        });
+      }
+      continue;
+    }
+    out.push({ role: m.role, content: m.content });
+  }
+  return out;
+}
+
+export function extractResponsesOutputToolCalls(
+  output: unknown,
+): ToolCallRequest[] {
+  if (!Array.isArray(output)) return [];
+  const calls: ToolCallRequest[] = [];
+  for (const item of output) {
+    const obj = item as {
+      type?: string;
+      call_id?: string;
+      id?: string;
+      name?: string;
+      arguments?: string;
+    };
+    if (obj?.type === 'function_call' && obj.name) {
+      calls.push(
+        makeToolCall(
+          obj.call_id || obj.id || `fc_${calls.length}`,
+          obj.name,
+          obj.arguments || '{}',
+        ),
+      );
+    }
+  }
+  return calls;
+}
+
+// ---------------------------------------------------------------------------
+// Anthropic Messages API
+// ---------------------------------------------------------------------------
+export function toAnthropicToolDefs(tools: AgentToolDefinition[]) {
+  return tools.map((t) => ({
+    name: t.name,
+    description: t.description,
+    input_schema: t.parameters,
+  }));
+}
+
+export function formatAnthropicMessages(messages: ProviderMessage[]) {
+  const out: Array<{ role: string; content: unknown }> = [];
+  for (const m of messages) {
+    if (m.role !== 'user' && m.role !== 'assistant') continue;
+    if (m.toolResults?.length) {
+      const blocks: Record<string, unknown>[] = m.toolResults.map((r) => ({
+        type: 'tool_result',
+        tool_use_id: r.toolCallId,
+        content: r.content,
+        ...(r.isError ? { is_error: true } : {}),
+      }));
+      if (m.content.trim()) blocks.push({ type: 'text', text: m.content });
+      out.push({ role: 'user', content: blocks });
+      continue;
+    }
+    if (m.role === 'assistant' && m.toolCalls?.length) {
+      const blocks: Record<string, unknown>[] = [];
+      if (m.content) blocks.push({ type: 'text', text: m.content });
+      for (const tc of m.toolCalls) {
+        blocks.push({ type: 'tool_use', id: tc.id, name: tc.name, input: tc.arguments });
+      }
+      out.push({ role: 'assistant', content: blocks });
+      continue;
+    }
+    out.push({ role: m.role, content: m.content });
+  }
+  return out;
+}
+
+export function createAnthropicToolAccumulator() {
+  const blocks = new Map<number, { id: string; name: string; json: string }>();
+  return {
+    handle(payload: {
+      type?: string;
+      index?: number;
+      content_block?: { type?: string; id?: string; name?: string };
+      delta?: { type?: string; partial_json?: string };
+    }) {
+      const idx = payload.index ?? 0;
+      if (payload.type === 'content_block_start' && payload.content_block?.type === 'tool_use') {
+        blocks.set(idx, {
+          id: payload.content_block.id || `toolu_${idx}_${Date.now()}`,
+          name: payload.content_block.name || '',
+          json: '',
+        });
+      } else if (
+        payload.type === 'content_block_delta' &&
+        payload.delta?.type === 'input_json_delta' &&
+        blocks.has(idx)
+      ) {
+        blocks.get(idx)!.json += payload.delta.partial_json ?? '';
+      }
+    },
+    finish(): ToolCallRequest[] {
+      return [...blocks.entries()]
+        .sort(([a], [b]) => a - b)
+        .filter(([, b]) => Boolean(b.name))
+        .map(([, b]) => makeToolCall(b.id, b.name, b.json || '{}'));
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Google Gemini API
+// ---------------------------------------------------------------------------
+export function toGeminiToolDefs(tools: AgentToolDefinition[]) {
+  if (tools.length === 0) return undefined;
+  return [
+    {
+      functionDeclarations: tools.map((t) => ({
+        name: t.name,
+        description: t.description,
+        parameters: t.parameters,
+      })),
+    },
+  ];
+}
+
+export function formatGeminiContents(messages: ProviderMessage[]) {
+  return messages
+    .filter((m) => m.role === 'user' || m.role === 'assistant')
+    .map((m) => {
+      const parts: Record<string, unknown>[] = [];
+      if (m.toolResults?.length) {
+        for (const r of m.toolResults) {
+          parts.push({
+            functionResponse: {
+              name: r.name,
+              response: r.isError ? { error: r.content } : { output: r.content },
+            },
+          });
+        }
+      }
+      if (m.content) parts.push({ text: m.content });
+      if (m.toolCalls?.length) {
+        for (const tc of m.toolCalls) {
+          parts.push({ functionCall: { name: tc.name, args: tc.arguments ?? {} } });
+        }
+      }
+      return {
+        role: m.role === 'assistant' ? 'model' : 'user',
+        parts: parts.length ? parts : [{ text: '' }],
+      };
+    });
+}
+
+export function extractGeminiFunctionCalls(
+  parts: Array<{ functionCall?: { name?: string; args?: Record<string, unknown> } }>,
+  offset: number,
+): ToolCallRequest[] {
+  const result: ToolCallRequest[] = [];
+  for (const part of parts) {
+    if (part.functionCall?.name) {
+      result.push(
+        makeToolCall(
+          `gemini_call_${offset + result.length}_${Date.now()}`,
+          part.functionCall.name,
+          part.functionCall.args ?? {},
+        ),
+      );
+    }
+  }
+  return result;
+}

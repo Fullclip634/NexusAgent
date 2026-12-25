@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+
 import { Code2, Eye, FileDiff, FolderOpen } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import { ComposerBar } from './ComposerBar';
@@ -33,9 +34,15 @@ export function CenterPane() {
   const scrollEndRef = useRef<HTMLDivElement>(null);
   const messages = activeThread?.messages ?? [];
   const lastContentLen = messages[messages.length - 1]?.content.length ?? 0;
+  const prevCountRef = useRef(messages.length);
 
   useEffect(() => {
-    scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    const grew = messages.length !== prevCountRef.current;
+    prevCountRef.current = messages.length;
+    scrollEndRef.current?.scrollIntoView({
+      behavior: grew ? 'smooth' : 'auto',
+      block: 'end',
+    });
   }, [messages.length, lastContentLen]);
 
   return (

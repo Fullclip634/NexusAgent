@@ -139,6 +139,7 @@ export async function executeCliStream(params: {
   customBinary?: string;
   argsOverride?: string[];
   mcpServers?: McpServerConfig[];
+  claudeSessionId?: string;
   signal?: AbortSignal;
   onStdout: (chunk: string) => void;
   onStderr: (chunk: string) => void;
@@ -193,6 +194,7 @@ export async function executeCliStream(params: {
       customBinary: params.customBinary?.trim() || null,
       argsOverride: params.argsOverride ?? null,
       mcpServers: params.mcpServers?.length ? params.mcpServers : null,
+      claudeSessionId: params.claudeSessionId?.trim() || null,
     });
 
     if (result.modifiedFiles.length > 0) {

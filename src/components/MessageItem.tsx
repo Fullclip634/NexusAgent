@@ -1,4 +1,4 @@
-import { isValidElement, useMemo, type ReactNode } from 'react';
+import { isValidElement, memo, useMemo, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import remarkGfm from 'remark-gfm';
@@ -6,7 +6,9 @@ import {
   AlertCircle,
   ExternalLink,
   FileCode2,
+  Layers,
   Paperclip,
+  RotateCcw,
   Sparkles,
 } from 'lucide-react';
 import { parseAssistantContent } from '../lib/parser';
@@ -30,7 +32,7 @@ function extractNodeText(node: ReactNode): string {
   return '';
 }
 
-function MarkdownView({ content }: { content: string }) {
+const MarkdownView = memo(function MarkdownView({ content }: { content: string }) {
   return (
     <div className="nexus-prose">
       <ReactMarkdown
@@ -65,14 +67,17 @@ function MarkdownView({ content }: { content: string }) {
       </ReactMarkdown>
     </div>
   );
-}
+});
 
 interface MessageItemProps {
   message: ChatMessage;
 }
 
-export function MessageItem({ message }: MessageItemProps) {
+export const MessageItem = memo(function MessageItem({ message }: MessageItemProps) {
   const openArtifact = useAppStore((s) => s.openArtifact);
+  const acceptAllFileEdits = useAppStore((s) => s.acceptAllFileEdits);
+  const rejectAllFileEdits = useAppStore((s) => s.rejectAllFileEdits);
+  const rollbackTurn = useAppStore((s) => s.rollbackTurn);
 
   const segments = useMemo(
     () =>
@@ -81,6 +86,18 @@ export function MessageItem({ message }: MessageItemProps) {
         : [],
     [message.content, message.id, message.role],
   );
+
+  if (message.role === 'user' && message.isCompactSummary) {
+    return (
+      <details className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 px-4 py-2.5 text-[12.5px] text-[var(--text-secondary)]">
+        <summary className="flex cursor-pointer items-center gap-2 font-medium text-[var(--text-primary)]">
+          <Layers className="h-3.5 w-3.5 text-[var(--accent)]" />
+          Compacted earlier conversation (click to view summary)
+        </summary>
+        <pre className="mt-2 whitespace-pre-wrap font-sans leading-relaxed">{message.content}</pre>
+      </details>
+    );
+  }
 
   if (message.role === 'user') {
     return (
@@ -104,6 +121,17 @@ export function MessageItem({ message }: MessageItemProps) {
       </div>
     );
   }
+
+  let pendingBatchCount = 0;
+  for (const seg of segments) {
+    if (seg.type !== 'file_edit') continue;
+    const st = message.fileEditStatuses?.[seg.id]?.status;
+    if (!st || st === 'pending') pendingBatchCount++;
+  }
+  (message.detectedFiles ?? []).forEach((_, idx) => {
+    const st = message.fileEditStatuses?.[`${message.id}-cli-file-${idx}`]?.status;
+    if (!st || st === 'pending') pendingBatchCount++;
+  });
 
   const provider = message.providerId ? getProvider(message.providerId) : null;
   const modelLabel =
@@ -131,6 +159,28 @@ export function MessageItem({ message }: MessageItemProps) {
             content={message.thinking}
             isStreaming={message.isStreaming && !message.content}
           />
+        )}
+
+        {!message.isStreaming && pendingBatchCount >= 2 && (
+          <div className="my-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-[11.5px] text-[var(--text-secondary)]">
+            <span>{pendingBatchCount} pending file change(s)</span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void acceptAllFileEdits(message.id)}
+                className="rounded bg-[var(--accent)] px-2 py-0.5 font-medium text-white hover:bg-[var(--accent-hover)]"
+              >
+                Accept all
+              </button>
+              <button
+                type="button"
+                onClick={() => void rejectAllFileEdits(message.id)}
+                className="rounded border border-[var(--border-strong)] px-2 py-0.5 font-medium hover:text-[var(--danger)]"
+              >
+                Reject all
+              </button>
+            </div>
+          </div>
         )}
 
         {segments.map((segment, index) => {
@@ -229,6 +279,21 @@ export function MessageItem({ message }: MessageItemProps) {
           </div>
         )}
 
+        {!message.isStreaming && (message.detectedFiles?.length ?? 0) > 0 && (
+          <div className="mt-2 flex items-center justify-end">
+            <button
+              type="button"
+              disabled={message.turnRolledBack}
+              onClick={() => void rollbackTurn(message.id)}
+              className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:border-[var(--danger)]/40 hover:text-[var(--danger)] disabled:opacity-60"
+              title="Restore pre-turn contents of files modified in this turn"
+            >
+              <RotateCcw className="h-2.5 w-2.5" />
+              {message.turnRolledBack ? 'Turn rolled back' : 'Rollback this turn'}
+            </button>
+          </div>
+        )}
+
         {message.isStreaming && !message.content && !message.thinking && (
           <div className="flex items-center gap-1.5 py-1.5 text-[12.5px] text-[var(--text-muted)]">
             <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)] animate-pulse" />
@@ -245,4 +310,4 @@ export function MessageItem({ message }: MessageItemProps) {
       </div>
     </article>
   );
-}
+});

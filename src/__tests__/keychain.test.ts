@@ -12,6 +12,7 @@ function makeSettings(): AppSettings {
     temperature: 0.2,
     maxTokens: 4096,
     customSystemPrompt: '',
+    permissionMode: 'auto_edit',
     mcpServers: [],
     cliProviders: {
       claude: { binaryPath: '', customArgs: '' },

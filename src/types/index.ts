@@ -12,6 +12,8 @@ export type OpenAIApiStyle = 'chat_completions' | 'responses';
 
 export type PromptMode = 'agentic' | 'chat';
 
+export type PermissionMode = 'plan' | 'ask' | 'auto_edit' | 'full_auto';
+
 export type DrawerTab = 'preview' | 'inspector';
 
 export type FileEditStatus = 'pending' | 'accepted' | 'rejected' | 'error';
@@ -74,6 +76,7 @@ export interface AppSettings {
   temperature: number;
   maxTokens: number;
   customSystemPrompt: string;
+  permissionMode: PermissionMode;
   mcpServers: McpServerConfig[];
   cliProviders: Record<CliToolKey, CliProviderSettings>;
   providers: Record<ApiProviderId, ProviderSettings>;
@@ -126,6 +129,8 @@ export interface ChatMessage {
   createdAt: number;
   isStreaming?: boolean;
   error?: string;
+  isCompactSummary?: boolean;
+  turnRolledBack?: boolean;
   fileEditStatuses?: Record<
     string,
     { status: FileEditStatus; errorMessage?: string; originalContent?: string }
@@ -141,6 +146,7 @@ export interface Thread {
   openAiApiStyle?: OpenAIApiStyle;
   messages: ChatMessage[];
   workspacePath: string | null;
+  cliSessionIds?: Partial<Record<ProviderId, string>>;
   createdAt: number;
   updatedAt: number;
 }
@@ -155,6 +161,7 @@ export interface InspectorState {
   editId?: string;
   messageId?: string;
   isDirty?: boolean;
+  proposedBaseline?: string;
 }
 
 export interface ToastItem {

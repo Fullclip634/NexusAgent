@@ -6,8 +6,19 @@ import type {
   ModelConfig,
   ProviderMessage,
   StreamChunk,
+  ToolCallRequest,
   WorkspaceContext,
 } from './types';
+import {
+  extractResponsesOutputToolCalls,
+  finalizeOpenAiToolCalls,
+  formatOpenAiChatMessages,
+  formatResponsesInput,
+  mergeOpenAiToolCallDelta,
+  toOpenAiToolDefs,
+  toResponsesToolDefs,
+  type OpenAiToolCallDelta,
+} from './toolProtocol';
 
 function normalizeBaseUrl(baseUrl: string, defaultUrl: string): string {
   return (baseUrl.trim() || defaultUrl).replace(/\/+$/, '');
@@ -47,12 +58,10 @@ async function streamChatCompletions(
     headers.authorization = `Bearer ${modelConfig.apiKey.trim()}`;
   }
 
-  const formattedMessages = [
-    { role: 'system', content: modelConfig.systemPrompt },
-    ...messages
-      .filter((m) => m.role === 'user' || m.role === 'assistant')
-      .map((m) => ({ role: m.role, content: m.content })),
-  ];
+  const formattedMessages = formatOpenAiChatMessages(
+    messages,
+    modelConfig.systemPrompt,
+  );
 
   const response = await apiFetch(`${baseUrl}/chat/completions`, {
     method: 'POST',
@@ -64,6 +73,9 @@ async function streamChatCompletions(
       temperature: modelConfig.temperature,
       max_tokens: modelConfig.maxTokens || 4096,
       stream: true,
+      ...(modelConfig.tools?.length
+        ? { tools: toOpenAiToolDefs(modelConfig.tools), tool_choice: 'auto' }
+        : {}),
     }),
   });
 
@@ -75,6 +87,7 @@ async function streamChatCompletions(
   }
 
   let sawError = false;
+  const toolCallAcc = new Map<number, { id: string; name: string; args: string }>();
 
   await readSseStream(
     response.body,
@@ -88,6 +101,7 @@ async function streamChatCompletions(
               content?: string | null;
               reasoning_content?: string | null;
               reasoning?: string | null;
+              tool_calls?: OpenAiToolCallDelta[];
             };
           }>;
         };
@@ -108,6 +122,9 @@ async function streamChatCompletions(
         if (delta.content) {
           onChunk({ type: 'text', delta: delta.content });
         }
+        if (delta.tool_calls?.length) {
+          mergeOpenAiToolCallDelta(toolCallAcc, delta.tool_calls);
+        }
       } catch {
         // Ignore partial non-JSON chunks
       }
@@ -116,6 +133,10 @@ async function streamChatCompletions(
   );
 
   if (!sawError) {
+    const toolCalls = finalizeOpenAiToolCalls(toolCallAcc);
+    if (toolCalls.length > 0) {
+      onChunk({ type: 'tool_calls', toolCalls });
+    }
     onChunk({ type: 'done' });
   }
 }
@@ -135,12 +156,7 @@ async function streamResponsesApi(
     headers.authorization = `Bearer ${modelConfig.apiKey.trim()}`;
   }
 
-  const input = messages
-    .filter((m) => m.role === 'user' || m.role === 'assistant')
-    .map((m) => ({
-      role: m.role,
-      content: m.content,
-    }));
+  const input = formatResponsesInput(messages);
 
   const response = await apiFetch(`${baseUrl}/responses`, {
     method: 'POST',
@@ -152,6 +168,9 @@ async function streamResponsesApi(
       input,
       max_output_tokens: modelConfig.maxTokens || 4096,
       stream: true,
+      ...(modelConfig.tools?.length
+        ? { tools: toResponsesToolDefs(modelConfig.tools), tool_choice: 'auto' }
+        : {}),
     }),
   });
 
@@ -163,6 +182,7 @@ async function streamResponsesApi(
   }
 
   let sawError = false;
+  const functionCalls = new Map<string, ToolCallRequest>();
 
   await readSseStream(
     response.body,
@@ -173,7 +193,8 @@ async function streamResponsesApi(
           type?: string;
           delta?: string;
           error?: { message?: string };
-          response?: { error?: { message?: string } };
+          response?: { error?: { message?: string }; output?: unknown };
+          item?: unknown;
         };
 
         if (payload.type === 'error' || event.event === 'error') {
@@ -195,6 +216,14 @@ async function streamResponsesApi(
           payload.delta
         ) {
           onChunk({ type: 'thinking', delta: payload.delta });
+        } else if (payload.type === 'response.output_item.done' && payload.item) {
+          for (const call of extractResponsesOutputToolCalls([payload.item])) {
+            functionCalls.set(call.id, call);
+          }
+        } else if (payload.type === 'response.completed' && payload.response?.output) {
+          for (const call of extractResponsesOutputToolCalls(payload.response.output)) {
+            if (!functionCalls.has(call.id)) functionCalls.set(call.id, call);
+          }
         }
       } catch {
         // Ignore unparseable metadata frames
@@ -204,6 +233,9 @@ async function streamResponsesApi(
   );
 
   if (!sawError) {
+    if (functionCalls.size > 0) {
+      onChunk({ type: 'tool_calls', toolCalls: [...functionCalls.values()] });
+    }
     onChunk({ type: 'done' });
   }
 }

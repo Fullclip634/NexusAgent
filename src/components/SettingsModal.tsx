@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
+import { open as openExternalUrl } from '@tauri-apps/plugin-shell';
 import {
   Blocks,
   Eye,
@@ -18,6 +19,9 @@ import { isTauriRuntime } from '../lib/tauriBridge';
 import { createId } from '../lib/diffUtils';
 import { disconnectMcpServer, testMcpServer } from '../lib/mcpBridge';
 import { persistApiKey } from '../lib/keychain';
+import { apiFetch } from '../lib/tauriBridge';
+import { checkLatestRelease, type UpdateCheckResult } from '../lib/updateCheck';
+import { PERMISSION_MODE_LABELS } from '../lib/permissions';
 import {
   API_PROVIDER_ORDER,
   CLI_TOOL_KEYS,
@@ -81,6 +85,8 @@ export function SettingsModal() {
   >('clis');
   const [showKey, setShowKey] = useState<Record<string, boolean>>({});
   const [loadingModels, setLoadingModels] = useState(false);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [discoveredModels, setDiscoveredModels] = useState<string[]>([]);
 
   const [mcpName, setMcpName] = useState('');
@@ -127,6 +133,32 @@ export function SettingsModal() {
     setMcpCommand('');
     setMcpArgs('');
     pushToast('info', `Added MCP server "${name}". Use Test to verify it starts.`);
+  };
+
+  const handleCheckUpdates = async () => {
+    setCheckingUpdates(true);
+    try {
+      const info = await checkLatestRelease(apiFetch);
+      setUpdateInfo(info);
+      if (!info) {
+        pushToast('error', 'Could not reach GitHub Releases to check for updates.');
+      } else if (info.hasUpdate) {
+        pushToast('success', `Version ${info.version} is available!`);
+      } else {
+        pushToast('success', `You are up to date (v${__APP_VERSION__}).`);
+      }
+    } finally {
+      setCheckingUpdates(false);
+    }
+  };
+
+  const handleOpenReleasePage = async (url: string) => {
+    try {
+      if (isTauriRuntime()) await openExternalUrl(url);
+      else window.open(url, '_blank', 'noopener,noreferrer');
+    } catch {
+      pushToast('info', `Download at ${url}`);
+    }
   };
 
   const handleTestMcpServer = async (serverId: string) => {
@@ -606,6 +638,72 @@ export function SettingsModal() {
               </div>
             ) : selectedTab === 'general' ? (
               <div className="space-y-5">
+                <div>
+                  <label className="mb-1.5 block text-[12.5px] font-medium text-[var(--text-primary)]">
+                    Default Agent Permission Mode (workspace tools)
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(
+                      [
+                        ['plan', 'Read-only exploration; agent cannot edit files or run write commands.'],
+                        ['ask', 'Prompts before file writes and non-readonly shell commands.'],
+                        ['auto_edit', 'Auto-applies file patches; still asks before non-readonly shell commands.'],
+                        ['full_auto', 'Runs tools and shell commands without confirmation prompts.'],
+                      ] as Array<[import('../types').PermissionMode, string]>
+                    ).map(([mode, desc]) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => updateSettings({ permissionMode: mode })}
+                        className={`rounded-xl border p-3 text-left transition-colors ${
+                          settings.permissionMode === mode
+                            ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                            : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--border-strong)]'
+                        }`}
+                      >
+                        <div className="text-[12px] font-semibold text-[var(--text-primary)]">
+                          {PERMISSION_MODE_LABELS[mode]}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+                          {desc}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-3">
+                  <div>
+                    <div className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+                      NexusAgent v{__APP_VERSION__}
+                    </div>
+                    <div className="text-[11.5px] text-[var(--text-muted)]">
+                      {updateInfo?.hasUpdate
+                        ? `Update available: v${updateInfo.version}`
+                        : 'Automatic GitHub Release update checks'}
+                    </div>
+                  </div>
+                  {updateInfo?.hasUpdate ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleOpenReleasePage(updateInfo.url)}
+                      className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[var(--accent-hover)]"
+                    >
+                      Download v{updateInfo.version}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={checkingUpdates}
+                      onClick={() => void handleCheckUpdates()}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3 py-1.5 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--accent)] disabled:opacity-50"
+                    >
+                      <RefreshCw className={`h-3 w-3 ${checkingUpdates ? 'animate-spin' : ''}`} />
+                      Check for updates
+                    </button>
+                  )}
+                </div>
+
                 <div>
                   <label className="mb-1.5 block text-[12.5px] font-medium text-[var(--text-primary)]">
                     System Prompt Mode (CLIs &amp; Direct API)
