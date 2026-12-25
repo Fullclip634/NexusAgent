@@ -69,6 +69,7 @@ type PendingMap = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>
 
 struct McpSession {
     server_id: String,
+    server_name: String,
     signature: String,
     next_id: AtomicU64,
     writer: Arc<Mutex<ChildStdin>>,
@@ -175,6 +176,7 @@ impl McpSession {
                     }
                     tools.push(McpToolInfo {
                         server_id: self.server_id.clone(),
+                        server_name: self.server_name.clone(),
                         name,
                         description: item
                             .get("description")
@@ -358,6 +360,7 @@ async fn spawn_session(spec: &McpServerSpec, workspace: Option<&str>) -> Result<
 
     let session = Arc::new(McpSession {
         server_id: spec.id.clone(),
+        server_name: spec.name.clone(),
         signature: spec.signature()?,
         next_id: AtomicU64::new(0),
         writer,

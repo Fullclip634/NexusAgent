@@ -73,7 +73,7 @@ pub fn get_keychain_status() -> KeychainStatus {
             backend: if available {
                 "libsecret (secret-tool)".to_string()
             } else {
-                "Unavailable (install libsecret-tools)".to_string(),
+                "Unavailable (install libsecret-tools)".to_string()
             },
         }
     }
