@@ -1,25 +1,26 @@
 import { useEffect, useRef } from 'react';
 
-import { Code2, Eye, FileDiff, FolderOpen } from 'lucide-react';
+import { Code2, Eye, FileDiff, FolderOpen, Play } from 'lucide-react';
+import { createSampleArtifact } from '../lib/demoWorkspace';
 import { useAppStore } from '../store/useAppStore';
 import { ComposerBar } from './ComposerBar';
 import { MessageItem } from './MessageItem';
 
 const STARTER_PROMPTS = [
   {
-    icon: FileDiff,
-    label: 'Refactor with diff preview',
-    text: 'Refactor the attached module for clarity and error handling, outputting the complete updated file inside a <file_edit> block.',
-  },
-  {
-    icon: Eye,
-    label: 'Build an interactive HTML artifact',
-    text: 'Create a self-contained dark-mode Pomodoro timer HTML artifact with start/pause/reset controls inside an <artifact type="html"> block.',
-  },
-  {
     icon: Code2,
-    label: 'Architect a clean interface',
-    text: 'Design a minimal TypeScript plugin interface for registering local CLI coding agents and MCP servers with lifecycle hooks.',
+    label: 'Explain this project',
+    text: 'Explain the structure and architecture of this project. Point out the main entry points, core modules, and where I should start reading.',
+  },
+  {
+    icon: FileDiff,
+    label: 'Review for bugs & security',
+    text: 'Review the most important source files in this workspace for correctness bugs, security issues, and edge cases. Cite specific file paths and propose concrete fixes.',
+  },
+  {
+    icon: Play,
+    label: 'Run tests and fix failures',
+    text: 'Inspect the test setup in this project, run the existing test suite, and investigate any failures or gaps. Propose and apply fixes using workspace tools.',
   },
 ];
 
@@ -30,6 +31,7 @@ export function CenterPane() {
   const sendMessage = useAppStore((s) => s.sendMessage);
   const selectWorkspaceFolder = useAppStore((s) => s.selectWorkspaceFolder);
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
+  const openArtifact = useAppStore((s) => s.openArtifact);
 
   const scrollEndRef = useRef<HTMLDivElement>(null);
   const messages = activeThread?.messages ?? [];
@@ -57,12 +59,11 @@ export function CenterPane() {
               <img src="/nexus-icon.svg" alt="NexusAgent" className="h-8 w-8 rounded" />
             </div>
             <h1 className="font-serif text-[28px] font-normal tracking-tight text-[var(--text-primary)]">
-              Where should we start?
+              Start a new conversation
             </h1>
             <p className="mt-2 max-w-md text-[13.5px] leading-relaxed text-[var(--text-secondary)]">
-              Run Claude, Codex, and Antigravity via your existing CLI
-              subscriptions, or switch seamlessly to optional API keys and local
-              Ollama models.
+              Open a project folder and type your own request — or pick a model
+              (Claude, Codex, or Antigravity CLI subscriptions, or API / Ollama).
             </p>
 
             <div className="mt-7 grid w-full gap-2.5 sm:grid-cols-3 text-left">
@@ -98,7 +99,16 @@ export function CenterPane() {
                 onClick={() => setSettingsOpen(true)}
                 className="rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
               >
-                Configure API keys
+                Configure providers &amp; keys
+              </button>
+              <button
+                type="button"
+                onClick={() => openArtifact(createSampleArtifact())}
+                className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
+                title="Open a small sample artifact in the right preview drawer"
+              >
+                <Eye className="h-3.5 w-3.5" />
+                Try a sample preview
               </button>
             </div>
           </div>
