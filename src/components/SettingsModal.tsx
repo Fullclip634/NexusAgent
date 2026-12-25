@@ -518,15 +518,18 @@ export function SettingsModal() {
                         <div className="flex items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() =>
+                            onClick={() => {
+                              if (server.enabled) {
+                                void disconnectMcpServer(server.id);
+                              }
                               updateSettings({
                                 mcpServers: settings.mcpServers.map((s) =>
                                   s.id === server.id
                                     ? { ...s, enabled: !s.enabled }
                                     : s,
                                 ),
-                              })
-                            }
+                              });
+                            }}
                             className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                           >
                             {server.enabled ? 'Disable' : 'Enable'}
@@ -640,8 +643,11 @@ export function SettingsModal() {
               <div className="space-y-5">
                 <div>
                   <label className="mb-1.5 block text-[12.5px] font-medium text-[var(--text-primary)]">
-                    Default Agent Permission Mode (workspace tools)
+                    Default Agent Permission Mode (Direct API built-in &amp; MCP tools)
                   </label>
+                  <p className="mb-2 text-[11px] text-[var(--text-muted)]">
+                    Local CLI wrappers (Claude, Codex, Antigravity) follow their own permission settings and custom args.
+                  </p>
                   <div className="grid grid-cols-2 gap-2">
                     {(
                       [
@@ -680,7 +686,7 @@ export function SettingsModal() {
                     <div className="text-[11.5px] text-[var(--text-muted)]">
                       {updateInfo?.hasUpdate
                         ? `Update available: v${updateInfo.version}`
-                        : 'Automatic GitHub Release update checks'}
+                        : 'Check GitHub Releases for updates'}
                     </div>
                   </div>
                   {updateInfo?.hasUpdate ? (

@@ -85,9 +85,12 @@ fn walk_search(root: &Path, dir: &Path, needle_lower: &str, out: &mut Vec<Search
         if out.len() >= max {
             break;
         }
-        let Ok(meta) = std::fs::metadata(&path) else {
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
             continue;
         };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
         let name = path
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
@@ -134,7 +137,7 @@ async fn read_stream_capped<R>(mut reader: R) -> String
 where
     R: tokio::io::AsyncRead + Unpin,
 {
-    let mut out = String::new();
+    let mut out: Vec<u8> = Vec::new();
     let mut buf = [0u8; 4096];
     loop {
         match reader.read(&mut buf).await {
@@ -142,14 +145,13 @@ where
             Ok(n) => {
                 if out.len() < MAX_COMMAND_OUTPUT_CHARS {
                     let remaining = MAX_COMMAND_OUTPUT_CHARS - out.len();
-                    let slice = &buf[..n.min(remaining)];
-                    out.push_str(&String::from_utf8_lossy(slice));
+                    out.extend_from_slice(&buf[..n.min(remaining)]);
                 }
                 // Keep draining beyond the cap so the child never blocks on a full pipe.
             }
         }
     }
-    out
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 #[tauri::command]

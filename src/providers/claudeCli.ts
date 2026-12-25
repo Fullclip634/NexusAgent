@@ -217,6 +217,10 @@ export const claudeCliProvider: AgentProvider = {
       );
     }
 
+    if (result.usedFallback && !streamState.capturedSessionId) {
+      onChunk({ type: 'session_id', sessionId: '' });
+    }
+
     if (!streamState.streamedAnyText && !result.cancelled && result.exitCode === 0) {
       onChunk({
         type: 'text',

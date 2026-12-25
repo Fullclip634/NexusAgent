@@ -244,8 +244,12 @@ pub fn run() {
     let _ = app.run(|app_handle, event| {
         if matches!(event, tauri::RunEvent::Exit) {
             let state = app_handle.state::<McpClientState>().inner().clone();
-            tauri::async_runtime::spawn(async move {
-                state.shutdown_all().await;
+            tauri::async_runtime::block_on(async move {
+                let _ = tokio::time::timeout(
+                    std::time::Duration::from_secs(2),
+                    state.shutdown_all(),
+                )
+                .await;
             });
         }
     });

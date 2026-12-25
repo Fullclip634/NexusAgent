@@ -122,11 +122,21 @@ describe('apply_patch parser and engine', () => {
 describe('permission policy', () => {
   it('classifies only safe shell commands as read-only', () => {
     expect(isReadOnlyShellCommand('git status')).toBe(true);
+    expect(isReadOnlyShellCommand('git branch')).toBe(true);
+    expect(isReadOnlyShellCommand('git branch --show-current')).toBe(true);
+    expect(isReadOnlyShellCommand('git branch -a -v')).toBe(true);
     expect(isReadOnlyShellCommand('npm run build && rm -rf /')).toBe(false);
     expect(isReadOnlyShellCommand('cat package.json > out.txt')).toBe(false);
     expect(isReadOnlyShellCommand('ls | xargs rm')).toBe(false);
+    expect(isReadOnlyShellCommand('find . -delete')).toBe(false);
+    expect(isReadOnlyShellCommand('find . -exec rm {} +')).toBe(false);
+    expect(isReadOnlyShellCommand('git branch -D main')).toBe(false);
+    expect(isReadOnlyShellCommand('git branch new-branch')).toBe(false);
+    expect(isReadOnlyShellCommand('ls \nrm -rf /')).toBe(false);
+    expect(isReadOnlyShellCommand('git status\r\nwhoami')).toBe(false);
     expect(getToolRisk('run_command', { command: 'git diff' }, false)).toBe('read');
     expect(getToolRisk('run_command', { command: 'npm install foo' }, false)).toBe('command');
+    expect(getToolRisk('run_command', { command: 'find . -delete' }, false)).toBe('command');
   });
 
   it('enforces plan, ask, auto_edit, and full_auto policies', () => {
@@ -144,6 +154,8 @@ describe('permission policy', () => {
 describe('slash commands, context meter, mentions, and updates', () => {
   it('parses builtin and skill slash commands', () => {
     expect(parseSlashCommand('/compact')).toEqual({ kind: 'builtin', name: 'compact', args: '' });
+    expect(parseSlashCommand('/plan')).toEqual({ kind: 'builtin', name: 'plan', args: '' });
+    expect(parseSlashCommand('/plan check auth')).toEqual({ kind: 'builtin', name: 'plan', args: 'check auth' });
     expect(parseSlashCommand('/review src/api')).toEqual({ kind: 'builtin', name: 'review', args: 'src/api' });
     expect(parseSlashCommand('/my-skill do thing')).toEqual({ kind: 'skill', name: 'my-skill', args: 'do thing' });
     expect(parseSlashCommand('normal message')).toBeNull();

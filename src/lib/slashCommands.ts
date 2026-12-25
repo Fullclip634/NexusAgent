@@ -2,6 +2,7 @@ export type BuiltinSlashCommand =
   | 'clear'
   | 'compact'
   | 'help'
+  | 'plan'
   | 'review'
   | 'explain'
   | 'test'
@@ -17,6 +18,7 @@ const BUILTIN_SET = new Set<string>([
   'clear',
   'compact',
   'help',
+  'plan',
   'review',
   'explain',
   'test',

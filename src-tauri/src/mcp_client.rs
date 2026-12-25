@@ -16,6 +16,17 @@ const INIT_TIMEOUT_MS: u64 = 45_000;
 const REQUEST_TIMEOUT_MS: u64 = 30_000;
 const TOOL_CALL_TIMEOUT_MS: u64 = 120_000;
 
+fn truncate_utf8_front(s: &mut String, max_bytes: usize, keep_bytes: usize) {
+    if s.len() <= max_bytes {
+        return;
+    }
+    let mut drop_len = s.len().saturating_sub(keep_bytes);
+    while drop_len < s.len() && !s.is_char_boundary(drop_len) {
+        drop_len += 1;
+    }
+    s.drain(..drop_len);
+}
+
 fn default_enabled() -> bool {
     true
 }
@@ -281,10 +292,7 @@ async fn spawn_session(spec: &McpServerSpec, workspace: Option<&str>) -> Result<
                 }
                 if let Ok(mut s) = stderr_buf.lock() {
                     s.push_str(&String::from_utf8_lossy(&buf[..n]));
-                    if s.len() > 4096 {
-                        let drop_len = s.len() - 2048;
-                        s.drain(..drop_len);
-                    }
+                    truncate_utf8_front(&mut s, 4096, 2048);
                 }
             }
         });
@@ -580,5 +588,16 @@ mod tests {
         disabled.enabled = false;
         // `enabled` is excluded from signature so toggling doesn't break tool cache identity
         assert_eq!(a.signature().unwrap(), disabled.signature().unwrap());
+    }
+
+    #[test]
+    fn truncate_utf8_front_handles_multibyte_boundaries_without_panicking() {
+        // 4-byte emoji repeated 1500 times = 6000 bytes; 6000 - 2048 = 3952 (exact boundary)
+        // Add 1 ASCII byte prefix so 6001 - 2048 = 3953 (lands inside a 4-byte emoji!).
+        let mut s = String::from("a");
+        s.push_str(&"🚀".repeat(1500));
+        truncate_utf8_front(&mut s, 4096, 2048);
+        assert!(s.len() <= 2048);
+        assert!(s.chars().all(|c| c == '🚀'));
     }
 }

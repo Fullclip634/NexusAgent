@@ -21,14 +21,12 @@ const READ_ONLY_PREFIXES = [
   'tail',
   'findstr',
   'grep',
-  'find',
   'wc',
   'echo',
   'git status',
   'git diff',
   'git log',
   'git show',
-  'git branch',
   'git rev-parse',
   'git ls-files',
   'node -v',
@@ -40,15 +38,33 @@ const READ_ONLY_PREFIXES = [
   'python --version',
 ];
 
+const SAFE_GIT_BRANCH_FLAGS = new Set([
+  '--show-current',
+  '--list',
+  '-l',
+  '-a',
+  '--all',
+  '-r',
+  '--remotes',
+  '-v',
+  '-vv',
+  '--verbose',
+]);
+
 /**
  * Conservative check: a command is read-only only if it is a single command
- * with no shell operators, redirection, or command substitution.
+ * with no shell operators, redirection, command substitution, or newlines.
  */
 export function isReadOnlyShellCommand(command: string): boolean {
   const clean = command.trim();
   if (!clean) return false;
-  if (/[;|&<>`$()]/.test(clean)) return false;
+  if (/[;|&<>`$()\r\n\0]/.test(clean)) return false;
   const lower = clean.toLowerCase();
+  if (lower === 'git branch') return true;
+  if (lower.startsWith('git branch ')) {
+    const args = clean.slice('git branch '.length).trim().split(/\s+/).filter(Boolean);
+    return args.length > 0 && args.every((arg) => SAFE_GIT_BRANCH_FLAGS.has(arg));
+  }
   return READ_ONLY_PREFIXES.some(
     (prefix) => lower === prefix || lower.startsWith(`${prefix} `),
   );

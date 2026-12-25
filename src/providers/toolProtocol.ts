@@ -21,8 +21,14 @@ export function makeToolCall(
   if (typeof argsOrRaw === 'string') {
     try {
       return { id, name, arguments: safeParseArgs(argsOrRaw), rawArguments: argsOrRaw };
-    } catch {
-      return { id, name, arguments: {}, rawArguments: argsOrRaw };
+    } catch (err) {
+      return {
+        id,
+        name,
+        arguments: {},
+        rawArguments: argsOrRaw,
+        parseError: err instanceof Error ? err.message : 'Invalid JSON tool arguments.',
+      };
     }
   }
   return { id, name, arguments: argsOrRaw };

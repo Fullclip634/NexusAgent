@@ -774,6 +774,59 @@ fn is_valid_session_id(s: &str) -> bool {
         && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
+fn decode_utf8_streaming(pending: &mut Vec<u8>, chunk: &[u8], flush: bool) -> String {
+    pending.extend_from_slice(chunk);
+    let mut out = String::new();
+    loop {
+        match std::str::from_utf8(pending) {
+            Ok(valid) => {
+                out.push_str(valid);
+                pending.clear();
+                break;
+            }
+            Err(err) => {
+                let valid_up_to = err.valid_up_to();
+                if valid_up_to > 0 {
+                    out.push_str(&String::from_utf8_lossy(&pending[..valid_up_to]));
+                    pending.drain(..valid_up_to);
+                }
+                match err.error_len() {
+                    Some(invalid_len) => {
+                        out.push('\u{FFFD}');
+                        pending.drain(..invalid_len);
+                    }
+                    None => {
+                        if flush && !pending.is_empty() {
+                            out.push('\u{FFFD}');
+                            pending.clear();
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn should_retry_without_resume(
+    provider: &str,
+    idx: usize,
+    has_resume_id: bool,
+    already_retried_no_resume: bool,
+    saw_stdout: bool,
+    exit_code: Option<i32>,
+    stderr: &str,
+) -> bool {
+    provider == "claude"
+        && idx == 0
+        && has_resume_id
+        && !already_retried_no_resume
+        && !saw_stdout
+        && exit_code.unwrap_or(1) != 0
+        && looks_like_stale_session_error(stderr)
+}
+
 fn write_claude_mcp_config(
     servers: &[crate::mcp_client::McpServerSpec],
     session_id: &str,
@@ -809,7 +862,23 @@ fn write_claude_mcp_config(
         .collect();
     let path = std::env::temp_dir().join(format!("nexus-agent-mcp-{safe_session}.json"));
     let bytes = serde_json::to_vec_pretty(&root).ok()?;
-    std::fs::write(&path, bytes).ok()?;
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&path)
+            .ok()?;
+        file.write_all(&bytes).ok()?;
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(&path, bytes).ok()?;
+    }
     Some(path)
 }
 
@@ -884,8 +953,11 @@ pub async fn run_agent_cli(
     let mut final_exit_code: Option<i32> = None;
     let mut was_cancelled = false;
     let mut used_fallback = false;
+    let mut retried_without_resume = false;
+    let mut idx = 0;
 
-    for (idx, invocation) in variants.iter().enumerate() {
+    while idx < variants.len() {
+        let invocation = &variants[idx];
         let mut full_args = invocation.args.clone();
         if let Some(cfg_path) = mcp_config_file.as_ref() {
             if !full_args.iter().any(|a| a == "--mcp-config") {
@@ -894,8 +966,16 @@ pub async fn run_agent_cli(
             }
         }
         // Resume persistent Claude sessions on the primary variant only so
-        // fallback variants automatically recover if the session is stale.
-        if provider == "claude" && idx == 0 {
+        // retrying without `--resume` preserves `--output-format stream-json --verbose`.
+        let using_resume = provider == "claude"
+            && idx == 0
+            && !retried_without_resume
+            && claude_session_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| is_valid_session_id(s))
+                .is_some();
+        if using_resume {
             if let Some(sid) = claude_session_id
                 .as_deref()
                 .map(str::trim)
@@ -954,19 +1034,36 @@ pub async fn run_agent_cli(
             let mut saw_bytes = false;
             if let Some(mut reader) = stdout.take() {
                 let mut buf = [0u8; 4096];
+                let mut pending = Vec::new();
                 while let Ok(n) = reader.read(&mut buf).await {
                     if n == 0 {
                         break;
                     }
                     saw_bytes = true;
-                    let chunk = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let chunk = decode_utf8_streaming(&mut pending, &buf[..n], false);
+                    if !chunk.is_empty() {
+                        let _ = stdout_app.emit(
+                            "cli-stream",
+                            CliStreamPayload {
+                                session_id: stdout_sid.clone(),
+                                provider: stdout_prov.clone(),
+                                stream: "stdout".to_string(),
+                                chunk,
+                                exit_code: None,
+                                cancelled: false,
+                            },
+                        );
+                    }
+                }
+                let tail = decode_utf8_streaming(&mut pending, &[], true);
+                if !tail.is_empty() {
                     let _ = stdout_app.emit(
                         "cli-stream",
                         CliStreamPayload {
                             session_id: stdout_sid.clone(),
                             provider: stdout_prov.clone(),
                             stream: "stdout".to_string(),
-                            chunk,
+                            chunk: tail,
                             exit_code: None,
                             cancelled: false,
                         },
@@ -983,13 +1080,33 @@ pub async fn run_agent_cli(
             let mut collected = String::new();
             if let Some(mut reader) = stderr.take() {
                 let mut buf = [0u8; 4096];
+                let mut pending = Vec::new();
                 while let Ok(n) = reader.read(&mut buf).await {
                     if n == 0 {
                         break;
                     }
-                    let chunk = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let chunk = decode_utf8_streaming(&mut pending, &buf[..n], false);
+                    if !chunk.is_empty() {
+                        if collected.len() < 4096 {
+                            collected.push_str(&chunk);
+                        }
+                        let _ = stderr_app.emit(
+                            "cli-stream",
+                            CliStreamPayload {
+                                session_id: stderr_sid.clone(),
+                                provider: stderr_prov.clone(),
+                                stream: "stderr".to_string(),
+                                chunk,
+                                exit_code: None,
+                                cancelled: false,
+                            },
+                        );
+                    }
+                }
+                let tail = decode_utf8_streaming(&mut pending, &[], true);
+                if !tail.is_empty() {
                     if collected.len() < 4096 {
-                        collected.push_str(&chunk);
+                        collected.push_str(&tail);
                     }
                     let _ = stderr_app.emit(
                         "cli-stream",
@@ -997,7 +1114,7 @@ pub async fn run_agent_cli(
                             session_id: stderr_sid.clone(),
                             provider: stderr_prov.clone(),
                             stream: "stderr".to_string(),
-                            chunk,
+                            chunk: tail,
                             exit_code: None,
                             cancelled: false,
                         },
@@ -1024,16 +1141,39 @@ pub async fn run_agent_cli(
             break;
         }
 
-        let stale_session = idx == 0
-            && claude_session_id.is_some()
-            && looks_like_stale_session_error(&stderr_text);
+        if should_retry_without_resume(
+            &provider,
+            idx,
+            using_resume,
+            retried_without_resume,
+            saw_stdout,
+            final_exit_code,
+            &stderr_text,
+        ) {
+            retried_without_resume = true;
+            used_fallback = true;
+            let _ = app.emit(
+                "cli-stream",
+                CliStreamPayload {
+                    session_id: session_id.clone(),
+                    provider: provider.clone(),
+                    stream: "info".to_string(),
+                    chunk: "Previous Claude session expired — starting a fresh session…\n".to_string(),
+                    exit_code: None,
+                    cancelled: false,
+                },
+            );
+            continue;
+        }
+
         let can_retry = idx + 1 < variants.len()
             && !saw_stdout
             && final_exit_code.unwrap_or(1) != 0
-            && (looks_like_flag_error(&stderr_text) || stale_session);
+            && looks_like_flag_error(&stderr_text);
 
         if can_retry {
             used_fallback = true;
+            idx += 1;
             let _ = app.emit(
                 "cli-stream",
                 CliStreamPayload {
@@ -1277,5 +1417,61 @@ mod tests {
         assert!(deleted.is_deleted);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn decode_utf8_streaming_reassembles_split_multibyte_chars() {
+        let emoji = "hi 🚀!".as_bytes();
+        let mut pending = Vec::new();
+        // Split right through the 4-byte rocket emoji (bytes 3..7).
+        let part1 = decode_utf8_streaming(&mut pending, &emoji[..5], false);
+        let part2 = decode_utf8_streaming(&mut pending, &emoji[5..], true);
+        assert_eq!(format!("{part1}{part2}"), "hi 🚀!");
+        assert!(pending.is_empty());
+
+        // Trailing truncated bytes flush as replacement char at EOF.
+        let mut trunc = Vec::new();
+        assert_eq!(decode_utf8_streaming(&mut trunc, &[0xF0, 0x9F], false), "");
+        assert_eq!(decode_utf8_streaming(&mut trunc, &[], true), "\u{FFFD}");
+    }
+
+    #[test]
+    fn should_retry_without_resume_only_once_on_stale_claude_session() {
+        assert!(should_retry_without_resume(
+            "claude",
+            0,
+            true,
+            false,
+            false,
+            Some(1),
+            "Error: No conversation found with session ID abc",
+        ));
+        assert!(!should_retry_without_resume(
+            "claude",
+            0,
+            true,
+            true,
+            false,
+            Some(1),
+            "Error: No conversation found",
+        ));
+        assert!(!should_retry_without_resume(
+            "claude",
+            1,
+            true,
+            false,
+            false,
+            Some(1),
+            "Error: No conversation found",
+        ));
+        assert!(!should_retry_without_resume(
+            "codex",
+            0,
+            true,
+            false,
+            false,
+            Some(1),
+            "Error: No conversation found",
+        ));
     }
 }

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { PERMISSION_MODE_LABELS } from '../lib/permissions';
 import {
+  estimateTextTokens,
   formatTokenCount,
   parseContextWindowSize,
 } from '../lib/slashCommands';
@@ -140,16 +141,21 @@ export function ComposerBar() {
 
   const contextStats = useMemo(() => {
     const msgs = activeThread?.messages ?? [];
-    let chars = 0;
-    for (const m of msgs) chars += m.content.length + (m.thinking?.length ?? 0);
-    const tokens = Math.ceil(chars / 4);
+    let tokens = 0;
+    for (const m of msgs) {
+      tokens += estimateTextTokens(m.content) + estimateTextTokens(m.thinking ?? '');
+      if (m.attachments) {
+        for (const a of m.attachments) tokens += estimateTextTokens(a.content);
+      }
+    }
+    for (const a of attachedFiles) tokens += estimateTextTokens(a.content);
     const preset = MODEL_PRESETS.find(
       (p) => p.providerId === currentProviderId && p.id === currentModel,
     );
     const windowSize = parseContextWindowSize(preset?.contextWindow, 200_000);
     const pct = Math.min(100, Math.round((tokens / windowSize) * 100));
     return { tokens, windowSize, pct };
-  }, [activeThread?.messages, currentProviderId, currentModel]);
+  }, [activeThread?.messages, attachedFiles, currentProviderId, currentModel]);
 
   const applyCustomModel = () => {
     const clean = customModelInput.trim();
@@ -166,6 +172,7 @@ export function ComposerBar() {
     const all = [
       { name: 'compact', hint: 'Summarize older turns to free context' },
       { name: 'clear', hint: 'Clear this thread’s messages' },
+      { name: 'plan', hint: 'Switch to Plan (read-only) mode' },
       { name: 'review', hint: 'Review code for bugs and security issues' },
       { name: 'explain', hint: 'Explain how the code works' },
       { name: 'test', hint: 'Write and run tests for code' },
@@ -210,7 +217,7 @@ export function ComposerBar() {
                   type="button"
                   onMouseDown={(e) => {
                     e.preventDefault();
-                    setDraft(cmd.name === 'skill-placeholder' ? '/' : `/${cmd.name} `);
+                    setDraft(`/${cmd.name} `);
                   }}
                   className="flex w-full items-center justify-between px-3 py-1.5 text-left text-[12px] hover:bg-[var(--bg-canvas)]"
                 >
@@ -325,7 +332,7 @@ export function ComposerBar() {
               {/* Permission mode for workspace tools */}
               <div
                 className="flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5"
-                title="Permission policy for built-in agent tools (Plan = read-only, Ask = confirm writes/shell, Auto-edit = auto files, ask shell, Full auto = no prompts)"
+                title="Permission policy for Direct API built-in & MCP tools (Plan = read-only, Ask = confirm writes/shell, Auto-edit = auto files, ask shell, Full auto = no prompts). CLI wrappers use their own permission settings."
               >
                 <Shield className="h-3 w-3 shrink-0 text-[var(--accent)]" />
                 <select

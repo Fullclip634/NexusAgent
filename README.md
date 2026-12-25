@@ -28,7 +28,7 @@ A lightweight, unified desktop AI coding and chat workbench built with **Tauri v
 - **Model Context Protocol (MCP) Support (`src-tauri/src/mcp_client.rs`)**
   - Native stdio MCP client (JSON-RPC 2.0, initialize handshake, paginated `tools/list`, `tools/call`) written with zero extra Rust crates; keeps persistent sessions for reuse and cleans up child process trees on shutdown or disconnect.
   - **MCP Servers** tab in Settings to add/remove, enable/disable, and **Test & List Tools** for servers such as `npx -y @modelcontextprotocol/server-memory`.
-  - Claude CLI receives enabled servers natively via temporary `--mcp-config <file>` JSON. Direct API providers (OpenAI, Anthropic, Gemini, Ollama/Custom) use a bounded multi-round `<mcp_tool_call>` tool-execution loop (up to 4 rounds, 4 calls per round, 24 KB result cap).
+  - Claude CLI receives enabled servers natively via temporary `--mcp-config <file>` JSON. Direct API providers (OpenAI, Anthropic, Gemini, Ollama/Custom) register enabled MCP tools as native function-calling tools alongside built-in workspace tools (up to 12 rounds, 24 KB MCP result cap); endpoints that do not support native tools fall back to standard prompt mode.
 - **OS Keychain Credential Vault (`src-tauri/src/keyring_store.rs`)**
   - API keys are stored in **Windows Credential Manager**, **macOS Keychain** (`security`), or **Linux libsecret** (`secret-tool`) via Tauri commands — never written to `nexus-agent-state.json` or `localStorage` in desktop mode.
   - Automatically migrates legacy plaintext keys from `settings_v1` into the OS keychain on startup and scrubs the persisted JSON. Keys stay in memory for active requests and are debounced/flushed to the keychain as you edit them.

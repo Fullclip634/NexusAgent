@@ -874,6 +874,27 @@ export const useAppStore = create<AppState>((set, get) => ({
       await get().compactActiveThread();
       return;
     }
+    if (slash?.kind === 'builtin' && slash.name === 'plan') {
+      get().updateSettings({ permissionMode: 'plan' });
+      if (!slash.args) {
+        const planMsg: ChatMessage = {
+          id: createId('msg'),
+          role: 'assistant',
+          providerId: activeThread.providerId,
+          model: activeThread.model,
+          content: 'Switched permission mode to **Plan (read-only)** for built-in and MCP tools. Send a prompt (or use `/plan <task>`) to explore safely before editing.',
+          createdAt: Date.now(),
+        };
+        const next = threads.map((t) =>
+          t.id === activeThreadId
+            ? { ...t, messages: [...t.messages, planMsg], updatedAt: Date.now() }
+            : t,
+        );
+        set({ threads: next });
+        persistThreads(next, activeThreadId);
+        return;
+      }
+    }
     if (slash?.kind === 'builtin' && slash.name === 'help') {
       const helpMsg: ChatMessage = {
         id: createId('msg'),
@@ -884,7 +905,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           '### NexusAgent commands',
           '- `/clear` — clear this thread’s messages (keeps thread & settings)',
           '- `/compact` — summarize older turns to free context space',
-          '- `/plan` — explain how to switch to Plan mode in the permission selector',
+          '- `/plan [task]` — switch to Plan (read-only) mode for built-in and MCP tools',
           '- `/review [focus]` — code review of workspace files',
           '- `/explain [focus]` — explain code architecture and flow',
           '- `/test [focus]` — write or improve tests and run them',
@@ -905,10 +926,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     let effectivePrompt = trimmedInput;
-    if (slash?.kind === 'builtin') {
+    if (slash?.kind === 'builtin' && slash.name === 'plan') {
+      effectivePrompt = slash.args;
+    } else if (slash?.kind === 'builtin') {
       effectivePrompt = expandSlashPrompt(slash.name, slash.args);
     } else if (slash?.kind === 'skill') {
-      const skills = workspacePath ? await loadWorkspaceSkills(workspacePath) : [];
+      const skills = await loadWorkspaceSkills(workspacePath ?? '');
       const skill = findSkillByName(skills, slash.name);
       if (!skill) {
         get().pushToast('error', `Skill "${slash.name}" not found in workspace or user skill folders.`);
@@ -1116,7 +1139,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             content: m.id === userMsg.id ? effectivePrompt : m.content,
           }));
 
-        const latestClaudeIdHolder: { id?: string } = { id: claudeResumeId };
+        const latestClaudeIdHolder: { id?: string | null } = { id: claudeResumeId };
         await adapter.sendMessage(
           cliConversation,
           {
@@ -1141,8 +1164,8 @@ export const useAppStore = create<AppState>((set, get) => ({
             } else if (chunk.type === 'thinking' && chunk.delta) {
               bufferedThinking += chunk.delta;
               scheduleFlush();
-            } else if (chunk.type === 'session_id' && chunk.sessionId) {
-              latestClaudeIdHolder.id = chunk.sessionId;
+            } else if (chunk.type === 'session_id' && chunk.sessionId !== undefined) {
+              latestClaudeIdHolder.id = chunk.sessionId || null;
             } else if (chunk.type === 'modified_files' && chunk.modifiedFiles) {
               flushBuffered();
               updateAssistant((m) => ({ ...m, detectedFiles: chunk.modifiedFiles }));
@@ -1154,14 +1177,16 @@ export const useAppStore = create<AppState>((set, get) => ({
           },
         );
         flushBuffered();
-        if (providerId === 'claude-cli' && latestClaudeIdHolder.id) {
-          const savedSid = latestClaudeIdHolder.id;
+        if (providerId === 'claude-cli' && latestClaudeIdHolder.id !== claudeResumeId) {
+          const savedSid = latestClaudeIdHolder.id || undefined;
           set((state) => ({
-            threads: state.threads.map((t) =>
-              t.id === activeThreadId
-                ? { ...t, cliSessionIds: { ...t.cliSessionIds, [providerId]: savedSid } }
-                : t,
-            ),
+            threads: state.threads.map((t) => {
+              if (t.id !== activeThreadId) return t;
+              const nextIds = { ...t.cliSessionIds };
+              if (savedSid) nextIds[providerId] = savedSid;
+              else delete nextIds[providerId];
+              return { ...t, cliSessionIds: nextIds };
+            }),
           }));
         }
       } else {
@@ -1180,9 +1205,11 @@ export const useAppStore = create<AppState>((set, get) => ({
             return { role: m.role, content };
           });
 
-        const builtinDefs = workspacePath
-          ? getBuiltinToolDefinitions(settings.permissionMode)
-          : [];
+        const activePermissionMode = get().settings.permissionMode;
+        const builtinDefs =
+          workspacePath && settings.promptMode === 'agentic'
+            ? getBuiltinToolDefinitions(activePermissionMode)
+            : [];
         let mcpRegistry = buildMcpToolRegistry([]);
 
         if (enabledMcpServers.length > 0) {
@@ -1207,7 +1234,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         if (useNativeTools) {
           updateAssistant((m) => ({
             ...m,
-            thinking: `${m.thinking ?? ''}[Agent] Native tool mode: ${toolDefs.length} tool(s) available · permission mode: ${settings.permissionMode}\n`,
+            thinking: `${m.thinking ?? ''}[Agent] Native tool mode: ${toolDefs.length} tool(s) available · permission mode: ${activePermissionMode}\n`,
           }));
         }
 
@@ -1226,7 +1253,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
         const toolCtx = {
           workspacePath,
-          permissionMode: settings.permissionMode,
+          permissionMode: activePermissionMode,
           sessionGrants,
           requestApproval,
           lookupMcpTool: mcpRegistry.lookup,
@@ -1322,6 +1349,19 @@ export const useAppStore = create<AppState>((set, get) => ({
               });
               continue;
             }
+            if (call.parseError) {
+              results.push({
+                toolCallId: call.id,
+                name: call.name,
+                content: `Invalid JSON arguments for ${call.name}: ${call.parseError}`,
+                isError: true,
+              });
+              updateAssistant((m) => ({
+                ...m,
+                thinking: `${m.thinking ?? ''}  → ${call.name}: invalid JSON arguments\n`,
+              }));
+              continue;
+            }
             const out = await executeAgentTool(call.name, call.arguments, toolCtx);
             results.push({
               toolCallId: call.id,
@@ -1391,10 +1431,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
     } finally {
       flushBuffered();
-      if (approvalResolver) get().resolveApproval('deny');
-      activeAbortController = null;
-      activeCliSessionId = null;
-      set({ isStreaming: false });
+      const isOwner = activeAbortController === controller;
+      if (isOwner) {
+        if (approvalResolver) get().resolveApproval('deny');
+        activeAbortController = null;
+        set({ isStreaming: false });
+      }
+      if (sessionId && activeCliSessionId === sessionId) {
+        activeCliSessionId = null;
+      }
       persistThreads(get().threads, get().activeThreadId);
     }
   },
@@ -1409,7 +1454,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       activeAbortController.abort();
       activeAbortController = null;
     }
-    set({ isStreaming: false });
+    set({ isStreaming: false, isCompacting: false });
   },
 
   resolveApproval: (choice) => {
@@ -1451,6 +1496,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ isCompacting: true });
     get().pushToast('info', 'Compacting earlier conversation history…');
     const controller = new AbortController();
+    const compactSessionId = createId('compact');
+    activeAbortController = controller;
+    if (isCliProvider(thread.providerId)) {
+      activeCliSessionId = compactSessionId;
+    }
     try {
       const adapter = getProvider(thread.providerId);
       const isCli = isCliProvider(thread.providerId);
@@ -1470,13 +1520,14 @@ export const useAppStore = create<AppState>((set, get) => ({
           openAiApiStyle: thread.openAiApiStyle ?? apiCfg?.openAiApiStyle,
           cliBinaryPath: cliCfg?.binaryPath,
           cliArgsOverride: splitCustomArgs(cliCfg?.customArgs),
-          sessionId: createId('compact'),
+          sessionId: compactSessionId,
         },
         { workspacePath: thread.workspacePath, fileTreeSummary: [], attachedFiles: [], signal: controller.signal },
         (chunk) => {
           if (chunk.type === 'text' && chunk.delta) summary += chunk.delta;
         },
       );
+      if (controller.signal.aborted) return;
       if (!summary.trim()) throw new Error('Compaction returned an empty summary.');
       const summaryMsg: ChatMessage = {
         id: createId('summary'),
@@ -1495,9 +1546,17 @@ export const useAppStore = create<AppState>((set, get) => ({
       persistThreads(nextThreads, get().activeThreadId);
       get().pushToast('success', 'Conversation compacted.');
     } catch (err) {
-      get().pushToast('error', err instanceof Error ? err.message : 'Compaction failed.');
+      if (!controller.signal.aborted) {
+        get().pushToast('error', err instanceof Error ? err.message : 'Compaction failed.');
+      }
     } finally {
-      set({ isCompacting: false });
+      if (activeAbortController === controller) {
+        activeAbortController = null;
+        set({ isCompacting: false });
+      }
+      if (activeCliSessionId === compactSessionId) {
+        activeCliSessionId = null;
+      }
     }
   },
 
@@ -1516,7 +1575,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
     let reverted = 0;
-    for (const f of targets) {
+    // Revert in reverse order so multiple edits to the same file restore its pre-turn state.
+    for (let i = targets.length - 1; i >= 0; i--) {
+      const f = targets[i];
       try {
         await revertWorkspaceFile(workspacePath, f.relativePath, f.originalContent, Boolean(f.isNew));
         reverted++;
@@ -1586,7 +1647,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       .filter((id) => {
         const st = msg.fileEditStatuses?.[id]?.status;
         return !st || st === 'pending';
-      });
+      })
+      .reverse();
     for (const id of cliIds) {
       await get().rejectFileEdit(messageId, id);
     }

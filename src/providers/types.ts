@@ -20,6 +20,7 @@ export interface ToolCallRequest {
   name: string;
   arguments: Record<string, unknown>;
   rawArguments?: string;
+  parseError?: string;
 }
 
 export interface ToolResultMessage {

@@ -19,7 +19,8 @@ fn clean_yaml_value(value: &str) -> String {
         .to_string()
 }
 
-/// Parses simple `---` YAML frontmatter (`name:`, `description:`) from a SKILL.md file.
+/// Parses simple `---` YAML frontmatter (`name:`, `description:`) from a SKILL.md file,
+/// including folded/literal multiline descriptions (`>` / `|`).
 pub(crate) fn parse_skill_frontmatter(content: &str) -> (Option<String>, Option<String>) {
     let normalized = content.replace("\r\n", "\n");
     let mut name: Option<String> = None;
@@ -28,7 +29,10 @@ pub(crate) fn parse_skill_frontmatter(content: &str) -> (Option<String>, Option<
     if let Some(rest) = normalized.strip_prefix("---\n") {
         if let Some(end) = rest.find("\n---") {
             let fm = &rest[..end];
-            for line in fm.lines() {
+            let fm_lines: Vec<&str> = fm.lines().collect();
+            let mut idx = 0;
+            while idx < fm_lines.len() {
+                let line = fm_lines[idx];
                 if let Some((key, val)) = line.split_once(':') {
                     match key.trim() {
                         "name" => {
@@ -38,14 +42,46 @@ pub(crate) fn parse_skill_frontmatter(content: &str) -> (Option<String>, Option<
                             }
                         }
                         "description" => {
-                            let v = clean_yaml_value(val);
-                            if !v.is_empty() {
-                                description = Some(v);
+                            let raw_val = val.trim();
+                            if matches!(raw_val, ">" | ">-" | "|" | "|-") {
+                                let mut block_lines = Vec::new();
+                                let mut next = idx + 1;
+                                while next < fm_lines.len() {
+                                    let cont = fm_lines[next];
+                                    if cont.starts_with(' ') || cont.starts_with('\t') {
+                                        block_lines.push(cont.trim());
+                                        next += 1;
+                                    } else if cont.trim().is_empty() {
+                                        block_lines.push("");
+                                        next += 1;
+                                    } else {
+                                        break;
+                                    }
+                                }
+                                let joiner = if raw_val.starts_with('|') { "\n" } else { " " };
+                                let combined = block_lines
+                                    .into_iter()
+                                    .filter(|l| !l.is_empty())
+                                    .collect::<Vec<_>>()
+                                    .join(joiner)
+                                    .trim()
+                                    .to_string();
+                                if !combined.is_empty() {
+                                    description = Some(combined);
+                                }
+                                idx = next;
+                                continue;
+                            } else {
+                                let v = clean_yaml_value(raw_val);
+                                if !v.is_empty() {
+                                    description = Some(v);
+                                }
                             }
                         }
                         _ => {}
                     }
                 }
+                idx += 1;
             }
         }
     }
@@ -119,19 +155,18 @@ fn scan_skills_dir(
 
 #[tauri::command]
 pub fn list_workspace_skills(workspace_path: String) -> Result<Vec<SkillInfo>, String> {
-    let root = PathBuf::from(&workspace_path);
-    if !root.is_dir() {
-        return Ok(Vec::new());
-    }
     let mut results = Vec::new();
-    // Workspace-scoped skills take precedence over user-global skills.
-    for rel_dir in [
-        ".agents/skills",
-        ".codex/skills",
-        ".claude/skills",
-    ] {
-        let clean_source = rel_dir.split('/').nth(1).unwrap_or("agents");
-        scan_skills_dir(&root.join(rel_dir), Some(&root), clean_source, &mut results);
+    let root = PathBuf::from(&workspace_path);
+    if !workspace_path.trim().is_empty() && root.is_dir() {
+        // Workspace-scoped skills take precedence over user-global skills.
+        for rel_dir in [
+            ".agents/skills",
+            ".codex/skills",
+            ".claude/skills",
+        ] {
+            let clean_source = rel_dir.split('/').nth(1).unwrap_or("agents");
+            scan_skills_dir(&root.join(rel_dir), Some(&root), clean_source, &mut results);
+        }
     }
 
     if let Ok(home) = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")) {
@@ -156,5 +191,14 @@ mod tests {
 
         let (h_name, _) = parse_skill_frontmatter("# Repo Convention\nUse pnpm.");
         assert_eq!(h_name.as_deref(), Some("Repo Convention"));
+
+        let folded = "---\nname: multi\ndescription: >\n  Line one\n  line two\n---\nBody";
+        let (m_name, m_desc) = parse_skill_frontmatter(folded);
+        assert_eq!(m_name.as_deref(), Some("multi"));
+        assert_eq!(m_desc.as_deref(), Some("Line one line two"));
+
+        let literal = "---\nname: lit\ndescription: |\n  First\n  Second\n---\nBody";
+        let (_, l_desc) = parse_skill_frontmatter(literal);
+        assert_eq!(l_desc.as_deref(), Some("First\nSecond"));
     }
 }

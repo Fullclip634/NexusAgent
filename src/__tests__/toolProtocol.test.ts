@@ -115,4 +115,15 @@ describe('native tool protocol formatters', () => {
     expect(toGeminiToolDefs(tools)?.[0]).toHaveProperty('functionDeclarations');
     expect(toGeminiToolDefs([])).toBeUndefined();
   });
+
+  it('records parseError for malformed JSON tool arguments', () => {
+    const acc = new Map<number, { id: string; name: string; args: string }>();
+    mergeOpenAiToolCallDelta(acc, [
+      { index: 0, id: 'call_bad', function: { name: 'write_file', arguments: '{not-json' } },
+    ]);
+    const calls = finalizeOpenAiToolCalls(acc);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].parseError).toBeTruthy();
+    expect(calls[0].arguments).toEqual({});
+  });
 });
