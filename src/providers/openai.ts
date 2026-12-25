@@ -74,6 +74,8 @@ async function streamChatCompletions(
     throw new Error('Provider returned an empty response stream.');
   }
 
+  let sawError = false;
+
   await readSseStream(
     response.body,
     (event) => {
@@ -91,6 +93,7 @@ async function streamChatCompletions(
         };
 
         if (payload.error?.message) {
+          sawError = true;
           onChunk({ type: 'error', error: payload.error.message });
           return;
         }
@@ -112,7 +115,9 @@ async function streamChatCompletions(
     workspaceContext.signal,
   );
 
-  onChunk({ type: 'done' });
+  if (!sawError) {
+    onChunk({ type: 'done' });
+  }
 }
 
 async function streamResponsesApi(
@@ -157,6 +162,8 @@ async function streamResponsesApi(
     throw new Error('OpenAI Responses API returned an empty stream.');
   }
 
+  let sawError = false;
+
   await readSseStream(
     response.body,
     (event) => {
@@ -170,6 +177,7 @@ async function streamResponsesApi(
         };
 
         if (payload.type === 'error' || event.event === 'error') {
+          sawError = true;
           onChunk({
             type: 'error',
             error:
@@ -195,7 +203,9 @@ async function streamResponsesApi(
     workspaceContext.signal,
   );
 
-  onChunk({ type: 'done' });
+  if (!sawError) {
+    onChunk({ type: 'done' });
+  }
 }
 
 function createOpenAICompatibleProvider(options: {

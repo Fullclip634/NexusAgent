@@ -43,12 +43,102 @@ function stripLeadingNewline(text: string): string {
   return text.replace(/^\r?\n/, '').replace(/\r?\n$/, '');
 }
 
-const OPEN_TAG_REGEX = /<(file_edit|artifact|thinking|think)\b([^>]*)>/i;
+const OPEN_TAG_REGEX = /^<(file_edit|artifact|thinking|think)\b([^>]*)>/i;
+
+function findNextTagOutsideCode(
+  raw: string,
+  start: number,
+): { index: number; match: RegExpExecArray } | null {
+  let i = start;
+  let atLineStart = start === 0 || raw[start - 1] === '\n';
+  let activeFence: { char: string; len: number } | null = null;
+
+  while (i < raw.length) {
+    const ch = raw[i];
+
+    // Track fenced code blocks (``` or ~~~) at the start of a line (up to 3 leading spaces).
+    if (atLineStart) {
+      let ws = i;
+      while (ws < raw.length && ws - i < 3 && raw[ws] === ' ') ws++;
+      const fenceChar = raw[ws];
+      if (fenceChar === '`' || fenceChar === '~') {
+        let end = ws;
+        while (end < raw.length && raw[end] === fenceChar) end++;
+        const len = end - ws;
+        if (len >= 3) {
+          if (!activeFence) {
+            activeFence = { char: fenceChar, len };
+          } else if (fenceChar === activeFence.char && len >= activeFence.len) {
+            let tail = end;
+            while (tail < raw.length && raw[tail] === ' ') tail++;
+            if (tail >= raw.length || raw[tail] === '\n' || raw[tail] === '\r') {
+              activeFence = null;
+            }
+          }
+          const nl = raw.indexOf('\n', end);
+          if (nl === -1) return null;
+          i = nl + 1;
+          atLineStart = true;
+          continue;
+        }
+      }
+    }
+
+    if (activeFence) {
+      const nl = raw.indexOf('\n', i);
+      if (nl === -1) return null;
+      i = nl + 1;
+      atLineStart = true;
+      continue;
+    }
+
+    // Skip inline code spans delimited by N backticks.
+    if (ch === '`') {
+      let tickEnd = i;
+      while (tickEnd < raw.length && raw[tickEnd] === '`') tickEnd++;
+      const tickCount = tickEnd - i;
+      const closeNeedle = '`'.repeat(tickCount);
+      let search = tickEnd;
+      let closed = false;
+      while (search < raw.length) {
+        const idx = raw.indexOf(closeNeedle, search);
+        if (idx === -1) break;
+        const beforeOk = raw[idx - 1] !== '`';
+        const afterOk = raw[idx + tickCount] !== '`';
+        if (beforeOk && afterOk) {
+          i = idx + tickCount;
+          atLineStart = false;
+          closed = true;
+          break;
+        }
+        search = idx + tickCount;
+      }
+      if (!closed) {
+        i = tickEnd;
+        atLineStart = false;
+      }
+      continue;
+    }
+
+    if (ch === '<') {
+      const match = OPEN_TAG_REGEX.exec(raw.slice(i));
+      if (match) {
+        return { index: i, match };
+      }
+    }
+
+    atLineStart = ch === '\n';
+    i++;
+  }
+
+  return null;
+}
 
 /**
  * Incrementally parses assistant message content into structured UI segments:
  * markdown text, collapsible thinking blocks, interactive <file_edit> diff cards,
- * and <artifact> live-preview items. Gracefully handles unclosed tags while streaming.
+ * and <artifact> live-preview items. Gracefully handles unclosed tags while streaming
+ * and ignores tags that appear inside Markdown fenced or inline code blocks.
  */
 export function parseAssistantContent(
   raw: string,
@@ -60,17 +150,17 @@ export function parseAssistantContent(
   let artifactIndex = 0;
 
   while (cursor < raw.length) {
-    const slice = raw.slice(cursor);
-    const match = OPEN_TAG_REGEX.exec(slice);
+    const found = findNextTagOutsideCode(raw, cursor);
 
-    if (!match) {
+    if (!found) {
+      const slice = raw.slice(cursor);
       if (slice.trim().length > 0) {
         segments.push({ type: 'markdown', content: slice });
       }
       break;
     }
 
-    const matchStart = cursor + match.index;
+    const { index: matchStart, match } = found;
     if (matchStart > cursor) {
       const before = raw.slice(cursor, matchStart);
       if (before.trim().length > 0) {

@@ -80,16 +80,21 @@ export async function cancelAgentCli(sessionId: string): Promise<boolean> {
 }
 
 /**
- * Formats the latest user request plus optional attached files and recent
- * conversation context into a single prompt passed to headless local CLIs.
+ * Formats the optional system prompt, recent conversation context, attached
+ * workspace files, and latest user request into a single prompt for headless CLIs.
  */
 export function buildCliPrompt(
   messages: ProviderMessage[],
   workspaceContext: WorkspaceContext,
+  systemPrompt?: string,
 ): string {
   const latestUser = [...messages].reverse().find((m) => m.role === 'user');
   const priorTurns = messages.slice(0, -1).slice(-6);
   const sections: string[] = [];
+
+  if (systemPrompt?.trim()) {
+    sections.push(systemPrompt.trim());
+  }
 
   if (priorTurns.length > 0) {
     const summary = priorTurns
@@ -195,6 +200,7 @@ export async function executeCliStream(params: {
         type: 'error',
         error: `\`${params.cliKey}\` exited with code ${result.exitCode}. If you are not signed in yet, click Login in the CLI Status panel.`,
       });
+      return result;
     }
 
     params.onChunk({ type: 'done' });

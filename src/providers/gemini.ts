@@ -75,6 +75,8 @@ export const geminiProvider: AgentProvider = {
       throw new Error('Gemini API returned an empty response body.');
     }
 
+    let sawError = false;
+
     await readSseStream(
       response.body,
       (event) => {
@@ -90,6 +92,7 @@ export const geminiProvider: AgentProvider = {
           };
 
           if (payload.error?.message) {
+            sawError = true;
             onChunk({ type: 'error', error: payload.error.message });
             return;
           }
@@ -110,6 +113,8 @@ export const geminiProvider: AgentProvider = {
       workspaceContext.signal,
     );
 
-    onChunk({ type: 'done' });
+    if (!sawError) {
+      onChunk({ type: 'done' });
+    }
   },
 };

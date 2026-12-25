@@ -120,7 +120,8 @@ export function ComposerBar() {
   const applyCustomModel = () => {
     const clean = customModelInput.trim();
     if (!clean) return;
-    setThreadModel('custom', clean);
+    const targetProvider = currentIsCli ? 'custom' : currentProviderId;
+    setThreadModel(targetProvider, clean);
     setCustomModelInput('');
     setModelMenuOpen(false);
   };
@@ -352,7 +353,11 @@ export function ComposerBar() {
                                     key={`${preset.providerId}-${preset.id}`}
                                     type="button"
                                     onClick={() => {
-                                      setThreadModel(preset.providerId, preset.id);
+                                      setThreadModel(
+                                        preset.providerId,
+                                        preset.id,
+                                        preset.defaultApiStyle,
+                                      );
                                       setModelMenuOpen(false);
                                     }}
                                     className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[12.5px] transition-colors ${
@@ -389,7 +394,7 @@ export function ComposerBar() {
                           onKeyDown={(e) => {
                             if (e.key === 'Enter') applyCustomModel();
                           }}
-                          placeholder="Custom Ollama / API model ID"
+                          placeholder={`Custom ${currentIsCli ? 'Ollama / API' : currentProvider.shortName} model ID`}
                           className="min-w-0 flex-1 rounded-lg bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none ring-1 ring-[var(--border-subtle)] focus:ring-[var(--accent)]"
                         />
                         <button

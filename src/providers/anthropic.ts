@@ -74,6 +74,8 @@ export const anthropicProvider: AgentProvider = {
       throw new Error('Anthropic API returned an empty response body.');
     }
 
+    let sawError = false;
+
     await readSseStream(
       response.body,
       (event) => {
@@ -86,6 +88,7 @@ export const anthropicProvider: AgentProvider = {
           };
 
           if (event.event === 'error' || payload.type === 'error') {
+            sawError = true;
             onChunk({
               type: 'error',
               error: payload.error?.message || 'Anthropic streaming error.',
@@ -110,6 +113,8 @@ export const anthropicProvider: AgentProvider = {
       workspaceContext.signal,
     );
 
-    onChunk({ type: 'done' });
+    if (!sawError) {
+      onChunk({ type: 'done' });
+    }
   },
 };

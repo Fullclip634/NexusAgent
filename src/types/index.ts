@@ -38,6 +38,8 @@ export interface ModifiedWorkspaceFile {
   status: string;
   originalContent: string;
   currentContent: string;
+  isNew?: boolean;
+  isDeleted?: boolean;
 }
 
 export interface ModelPreset {
@@ -126,6 +128,7 @@ export interface Thread {
   title: string;
   providerId: ProviderId;
   model: string;
+  openAiApiStyle?: OpenAIApiStyle;
   messages: ChatMessage[];
   workspacePath: string | null;
   createdAt: number;

@@ -1,12 +1,15 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import {
   Eye,
   EyeOff,
+  FolderOpen,
   LogIn,
   RefreshCw,
   Terminal,
   X,
 } from 'lucide-react';
+import { isTauriRuntime } from '../lib/tauriBridge';
 import {
   API_PROVIDER_ORDER,
   CLI_TOOL_KEYS,
@@ -28,8 +31,8 @@ const CLI_META: Record<
 > = {
   claude: {
     title: 'Claude Code CLI',
-    defaultCmd: 'claude -p "{{prompt}}" --output-format stream-json',
-    argsHint: '-p {{prompt}} --output-format stream-json',
+    defaultCmd: 'claude -p "{{prompt}}" --output-format stream-json --verbose',
+    argsHint: '-p {{prompt}} --output-format stream-json --verbose',
   },
   codex: {
     title: 'OpenAI Codex CLI',
@@ -52,6 +55,7 @@ export function SettingsModal() {
   const updateSettings = useAppStore((s) => s.updateSettings);
   const updateProviderSettings = useAppStore((s) => s.updateProviderSettings);
   const updateCliSettings = useAppStore((s) => s.updateCliSettings);
+  const setThreadModel = useAppStore((s) => s.setThreadModel);
   const detectClis = useAppStore((s) => s.detectClis);
   const launchLogin = useAppStore((s) => s.launchLogin);
   const pushToast = useAppStore((s) => s.pushToast);
@@ -61,10 +65,44 @@ export function SettingsModal() {
   const [loadingModels, setLoadingModels] = useState(false);
   const [discoveredModels, setDiscoveredModels] = useState<string[]>([]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSettingsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, setSettingsOpen]);
+
   if (!isOpen) return null;
 
   const isApiTab = selectedTab !== 'clis' && selectedTab !== 'general';
   const activeProviderCfg = isApiTab ? settings.providers[selectedTab] : null;
+
+  const handleBrowseBinary = async (key: CliToolKey) => {
+    if (!isTauriRuntime()) {
+      pushToast('info', 'File picker requires the Tauri desktop app.');
+      return;
+    }
+    try {
+      const picked = await openDialog({
+        multiple: false,
+        directory: false,
+        title: `Select ${CLI_META[key].title} Executable`,
+      });
+      if (typeof picked === 'string') {
+        updateCliSettings(key, { binaryPath: picked });
+        await detectClis();
+      }
+    } catch (err) {
+      pushToast(
+        'error',
+        err instanceof Error ? err.message : 'Unable to pick executable path.',
+      );
+    }
+  };
 
   const handleFetchModels = async (providerId: ApiProviderId) => {
     const adapter = getProvider(providerId);
@@ -268,19 +306,31 @@ export function SettingsModal() {
                           <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
                             Custom Binary Path (optional)
                           </label>
-                          <input
-                            type="text"
-                            value={cfg.binaryPath}
-                            onChange={(e) =>
-                              updateCliSettings(key, { binaryPath: e.target.value })
-                            }
-                            placeholder={status?.resolvedPath ?? `Auto-detect (${key})`}
-                            className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
-                          />
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={cfg.binaryPath}
+                              onChange={(e) =>
+                                updateCliSettings(key, { binaryPath: e.target.value })
+                              }
+                              onBlur={() => void detectClis()}
+                              placeholder={status?.resolvedPath ?? `Auto-detect (${key})`}
+                              className="min-w-0 flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => void handleBrowseBinary(key)}
+                              title="Browse for executable"
+                              aria-label={`Browse for ${meta.title} executable`}
+                              className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]"
+                            >
+                              <FolderOpen className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
                         </div>
                         <div>
                           <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
-                            Custom Args Override (use {'{{prompt}}'})
+                            Custom Args Override (use {'{{prompt}}'} or omit for stdin)
                           </label>
                           <input
                             type="text"
@@ -305,7 +355,7 @@ export function SettingsModal() {
               <div className="space-y-5">
                 <div>
                   <label className="mb-1.5 block text-[12.5px] font-medium text-[var(--text-primary)]">
-                    System Prompt Mode (Direct API)
+                    System Prompt Mode (CLIs &amp; Direct API)
                   </label>
                   <div className="grid grid-cols-2 gap-2">
                     <button
@@ -416,12 +466,13 @@ export function SettingsModal() {
                       <button
                         key={preset.label}
                         type="button"
-                        onClick={() =>
+                        onClick={() => {
                           updateProviderSettings('custom', {
                             baseUrl: preset.url,
                             customModel: preset.model,
-                          })
-                        }
+                          });
+                          setThreadModel('custom', preset.model);
+                        }}
                         className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]"
                       >
                         {preset.label}
@@ -541,9 +592,10 @@ export function SettingsModal() {
                         <button
                           key={modelId}
                           type="button"
-                          onClick={() =>
-                            updateProviderSettings(selectedTab, { customModel: modelId })
-                          }
+                          onClick={() => {
+                            updateProviderSettings(selectedTab, { customModel: modelId });
+                            setThreadModel(selectedTab, modelId);
+                          }}
                           className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-0.5 font-mono text-[11px] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]"
                         >
                           {modelId}
