@@ -19,6 +19,9 @@ interface InlineDiffCardProps {
   originalContent?: string;
   errorMessage?: string;
   isStreaming?: boolean;
+  isCliModified?: boolean;
+  isNew?: boolean;
+  isDeleted?: boolean;
 }
 
 export function InlineDiffCard({
@@ -30,6 +33,9 @@ export function InlineDiffCard({
   originalContent = '',
   errorMessage,
   isStreaming,
+  isCliModified,
+  isNew,
+  isDeleted,
 }: InlineDiffCardProps) {
   const openDiffInInspector = useAppStore((s) => s.openDiffInInspector);
   const acceptFileEdit = useAppStore((s) => s.acceptFileEdit);
@@ -55,18 +61,28 @@ export function InlineDiffCard({
               {isStreaming && (
                 <span className="text-[11px] text-[var(--text-muted)]">writing…</span>
               )}
+              {isNew && (
+                <span className="rounded bg-[var(--success-soft)] px-1.5 py-0.5 text-[10px] font-medium uppercase text-[var(--success)]">
+                  New
+                </span>
+              )}
+              {isDeleted && (
+                <span className="rounded bg-[var(--danger-soft)] px-1.5 py-0.5 text-[10px] font-medium uppercase text-[var(--danger)]">
+                  Deleted
+                </span>
+              )}
             </div>
             <div className="mt-0.5 flex items-center gap-2 font-mono text-[11px]">
               <span className="text-[var(--success)]">+{stats.additions}</span>
               <span className="text-[var(--danger)]">-{stats.deletions}</span>
               {status === 'accepted' && (
                 <span className="ml-1 inline-flex items-center gap-1 rounded bg-[var(--success-soft)] px-1.5 py-0.5 font-sans text-[10.5px] font-medium text-[var(--success)]">
-                  <Check className="h-2.5 w-2.5" /> Applied
+                  <Check className="h-2.5 w-2.5" /> {isCliModified ? 'Kept' : 'Applied'}
                 </span>
               )}
               {status === 'rejected' && (
                 <span className="ml-1 inline-flex items-center gap-1 rounded bg-[var(--danger-soft)] px-1.5 py-0.5 font-sans text-[10.5px] font-medium text-[var(--danger)]">
-                  <X className="h-2.5 w-2.5" /> Rejected
+                  <X className="h-2.5 w-2.5" /> {isCliModified ? 'Reverted' : 'Rejected'}
                 </span>
               )}
               {status === 'error' && (
@@ -107,7 +123,7 @@ export function InlineDiffCard({
               className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-2.5 py-1.5 text-[12px] font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50"
             >
               <Check className="h-3.5 w-3.5" />
-              Accept &amp; Write to Disk
+              {isCliModified ? 'Keep Change' : 'Accept & Write to Disk'}
             </button>
           )}
 
@@ -115,11 +131,11 @@ export function InlineDiffCard({
             <button
               type="button"
               disabled={isStreaming}
-              onClick={() => rejectFileEdit(messageId, editId)}
+              onClick={() => void rejectFileEdit(messageId, editId)}
               className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--danger)]/40 hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] disabled:opacity-50"
             >
               <X className="h-3.5 w-3.5" />
-              Reject
+              {isCliModified ? 'Revert' : 'Reject'}
             </button>
           )}
         </div>

@@ -220,6 +220,9 @@ export function MessageItem({ message }: MessageItemProps) {
                   originalContent={file.originalContent}
                   status={state?.status ?? 'pending'}
                   errorMessage={state?.errorMessage}
+                  isCliModified
+                  isNew={file.isNew}
+                  isDeleted={file.isDeleted}
                 />
               );
             })}

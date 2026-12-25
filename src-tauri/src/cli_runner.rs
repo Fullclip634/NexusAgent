@@ -1,16 +1,22 @@
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, State};
-use tokio::io::AsyncReadExt;
-use tokio::process::Command;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::process::{Child, Command};
 use tokio::sync::{watch, Mutex};
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+/// Threshold above which prompts are piped over stdin to avoid OS arg-length limits.
+const STDIN_PROMPT_THRESHOLD_BYTES: usize = 8_000;
+const MAX_TRACKED_FILE_BYTES: u64 = 250_000;
+const MAX_DIRTY_SNAPSHOT_FILES: usize = 30;
+const MAX_MODIFIED_RESULTS: usize = 12;
 
 #[derive(Clone, Default)]
 pub struct CliRunnerState {
@@ -41,13 +47,15 @@ pub struct CliStreamPayload {
     pub cancelled: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ModifiedFileInfo {
     pub relative_path: String,
     pub status: String,
     pub original_content: String,
     pub current_content: String,
+    pub is_new: bool,
+    pub is_deleted: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -66,6 +74,18 @@ struct ProviderSpec {
     default_bin: &'static str,
     login_args: &'static [&'static str],
     auth_hint: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CliInvocation {
+    args: Vec<String>,
+    stdin_prompt: Option<String>,
+}
+
+#[derive(Debug, Default)]
+struct WorkspaceSnapshot {
+    statuses: HashMap<String, String>,
+    contents: HashMap<String, String>,
 }
 
 fn provider_spec(provider: &str) -> Result<ProviderSpec, String> {
@@ -144,10 +164,28 @@ fn common_search_dirs() -> Vec<PathBuf> {
     dirs
 }
 
+fn is_executable_file(path: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
 fn resolve_binary(binary_name: &str, custom_path: Option<&str>) -> Option<PathBuf> {
     if let Some(custom) = custom_path.map(str::trim).filter(|s| !s.is_empty()) {
         let p = PathBuf::from(custom);
-        if p.is_file() {
+        if is_executable_file(&p) {
             return Some(p);
         }
         // Also allow a bare command name entered in custom path settings
@@ -155,7 +193,7 @@ fn resolve_binary(binary_name: &str, custom_path: Option<&str>) -> Option<PathBu
             for dir in common_search_dirs() {
                 for candidate in candidate_filenames(custom) {
                     let full = dir.join(candidate);
-                    if full.is_file() {
+                    if is_executable_file(&full) {
                         return Some(full);
                     }
                 }
@@ -167,7 +205,7 @@ fn resolve_binary(binary_name: &str, custom_path: Option<&str>) -> Option<PathBu
     for dir in common_search_dirs() {
         for candidate in candidate_filenames(binary_name) {
             let full = dir.join(candidate);
-            if full.is_file() {
+            if is_executable_file(&full) {
                 return Some(full);
             }
         }
@@ -205,6 +243,47 @@ fn configure_command(binary: &Path, args: &[String]) -> Command {
     cmd.creation_flags(CREATE_NO_WINDOW);
 
     cmd
+}
+
+async fn kill_process_tree(child: &mut Child) {
+    #[cfg(unix)]
+    if let Some(pid) = child.id() {
+        let mut kill_cmd = Command::new("kill");
+        kill_cmd
+            .args(["-TERM", &format!("-{pid}")])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let _ = kill_cmd.status().await;
+
+        let exited = tokio::time::timeout(Duration::from_millis(300), child.wait()).await;
+        if exited.is_err() {
+            let mut force_cmd = Command::new("kill");
+            force_cmd
+                .args(["-KILL", &format!("-{pid}")])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            let _ = force_cmd.status().await;
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+        }
+        return;
+    }
+
+    #[cfg(windows)]
+    if let Some(pid) = child.id() {
+        let mut tk = Command::new("taskkill");
+        tk.args(["/T", "/F", "/PID", &pid.to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW);
+        let _ = tk.status().await;
+    }
+
+    let _ = child.kill().await;
+    let _ = child.wait().await;
 }
 
 async fn probe_version(binary: &Path) -> Option<String> {
@@ -273,6 +352,24 @@ pub async fn detect_cli_tools(
     Ok(vec![claude, codex, antigravity])
 }
 
+fn quote_posix_shell(value: &str) -> String {
+    if value.is_empty() {
+        return "''".to_string();
+    }
+    if value
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "-_./:@".contains(c))
+    {
+        return value.to_string();
+    }
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+#[cfg(target_os = "windows")]
+fn quote_windows_cmd(value: &str) -> String {
+    format!("\"{}\"", value.replace('"', "\"\"").replace('%', "%%"))
+}
+
 /// Launches the provider CLI login flow in an external terminal window so the
 /// user can complete interactive subscription / OAuth sign-in.
 #[tauri::command]
@@ -284,70 +381,68 @@ pub async fn launch_cli_login(
     let bin = resolve_binary(spec.default_bin, custom_path.as_deref())
         .map(|p| p.to_string_lossy().to_string())
         .unwrap_or_else(|| spec.default_bin.to_string());
-    let full_cmd = format!("{} {}", quote_shell_if_needed(&bin), spec.login_args.join(" "));
 
     #[cfg(target_os = "windows")]
     {
+        let login_args = spec.login_args.join(" ");
+        let quoted_bin = quote_windows_cmd(&bin);
+        let full_cmd = format!("{quoted_bin} {login_args}");
         let mut cmd = std::process::Command::new("cmd");
-        cmd.args([
-            "/C",
-            "start",
-            "",
-            "cmd",
-            "/K",
-            &format!("\"{bin}\" {}", spec.login_args.join(" ")),
-        ]);
+        cmd.args(["/C", "start", "", "cmd", "/K", &full_cmd]);
         cmd.spawn()
             .map_err(|e| format!("Failed to open terminal. Run manually: {full_cmd} ({e})"))?;
         return Ok(format!("Opened terminal for `{full_cmd}`"));
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(not(target_os = "windows"))]
     {
-        let escaped = full_cmd.replace('\\', "\\\\").replace('"', "\\\"");
-        let script = format!("tell application \"Terminal\" to do script \"{escaped}\"");
-        std::process::Command::new("osascript")
-            .args(["-e", &script])
-            .spawn()
-            .map_err(|e| format!("Failed to open Terminal.app. Run manually: {full_cmd} ({e})"))?;
-        return Ok(format!("Opened Terminal for `{full_cmd}`"));
-    }
+        let quoted_args: Vec<String> = spec
+            .login_args
+            .iter()
+            .map(|a| quote_posix_shell(a))
+            .collect();
+        let full_cmd = format!("{} {}", quote_posix_shell(&bin), quoted_args.join(" "));
 
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        let sh_cmd = format!("{full_cmd}; echo; read -r -p 'Press Enter to close...'");
-        let xfce_cmd = format!("sh -c \"{sh_cmd}\"");
-        let candidates: Vec<(&str, Vec<&str>)> = vec![
-            ("x-terminal-emulator", vec!["-e", "sh", "-c", &sh_cmd]),
-            ("gnome-terminal", vec!["--", "sh", "-c", &sh_cmd]),
-            ("konsole", vec!["-e", "sh", "-c", &sh_cmd]),
-            ("xfce4-terminal", vec!["-e", &xfce_cmd]),
-            ("alacritty", vec!["-e", "sh", "-c", &sh_cmd]),
-            ("kitty", vec!["sh", "-c", &sh_cmd]),
-            ("xterm", vec!["-e", "sh", "-c", &sh_cmd]),
-        ];
-
-        for (term, args) in candidates {
-            if resolve_binary(term, None).is_some() {
-                let mut cmd = std::process::Command::new(term);
-                cmd.args(&args);
-                if cmd.spawn().is_ok() {
-                    return Ok(format!("Opened {term} for `{full_cmd}`"));
-                }
-            }
+        #[cfg(target_os = "macos")]
+        {
+            let escaped = full_cmd.replace('\\', "\\\\").replace('"', "\\\"");
+            let script = format!("tell application \"Terminal\" to do script \"{escaped}\"");
+            std::process::Command::new("osascript")
+                .args(["-e", &script])
+                .spawn()
+                .map_err(|e| {
+                    format!("Failed to open Terminal.app. Run manually: {full_cmd} ({e})")
+                })?;
+            return Ok(format!("Opened Terminal for `{full_cmd}`"));
         }
 
-        Err(format!(
-            "No terminal emulator found on this system. Please run `{full_cmd}` in your terminal."
-        ))
-    }
-}
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            let sh_cmd = format!("{full_cmd}; echo; read -r -p 'Press Enter to close...'");
+            let candidates: Vec<(&str, Vec<&str>)> = vec![
+                ("x-terminal-emulator", vec!["-e", "sh", "-c", &sh_cmd]),
+                ("gnome-terminal", vec!["--", "sh", "-c", &sh_cmd]),
+                ("konsole", vec!["-e", "sh", "-c", &sh_cmd]),
+                ("xfce4-terminal", vec!["-x", "sh", "-c", &sh_cmd]),
+                ("alacritty", vec!["-e", "sh", "-c", &sh_cmd]),
+                ("kitty", vec!["sh", "-c", &sh_cmd]),
+                ("xterm", vec!["-e", "sh", "-c", &sh_cmd]),
+            ];
 
-fn quote_shell_if_needed(value: &str) -> String {
-    if value.contains(' ') {
-        format!("\"{value}\"")
-    } else {
-        value.to_string()
+            for (term, args) in candidates {
+                if resolve_binary(term, None).is_some() {
+                    let mut cmd = std::process::Command::new(term);
+                    cmd.args(&args);
+                    if cmd.spawn().is_ok() {
+                        return Ok(format!("Opened {term} for `{full_cmd}`"));
+                    }
+                }
+            }
+
+            Err(format!(
+                "No terminal emulator found on this system. Please run `{full_cmd}` in your terminal."
+            ))
+        }
     }
 }
 
@@ -355,33 +450,142 @@ fn build_cli_arg_variants(
     provider: &str,
     prompt: &str,
     args_override: Option<&[String]>,
-) -> Vec<Vec<String>> {
+) -> Vec<CliInvocation> {
+    let use_stdin = prompt.len() > STDIN_PROMPT_THRESHOLD_BYTES;
+
     if let Some(custom_args) = args_override.filter(|a| !a.is_empty()) {
+        let has_placeholder = custom_args.iter().any(|a| a.contains("{{prompt}}"));
         let substituted: Vec<String> = custom_args
             .iter()
             .map(|a| a.replace("{{prompt}}", prompt))
             .collect();
-        return vec![substituted, vec![prompt.to_string()]];
+        let primary = CliInvocation {
+            args: substituted,
+            stdin_prompt: if has_placeholder {
+                None
+            } else {
+                Some(prompt.to_string())
+            },
+        };
+        let fallback = CliInvocation {
+            args: if use_stdin {
+                Vec::new()
+            } else {
+                vec![prompt.to_string()]
+            },
+            stdin_prompt: if use_stdin {
+                Some(prompt.to_string())
+            } else {
+                None
+            },
+        };
+        return vec![primary, fallback];
     }
 
     match provider {
-        "claude" => vec![
-            vec![
-                "-p".to_string(),
-                prompt.to_string(),
-                "--output-format".to_string(),
-                "stream-json".to_string(),
-            ],
-            vec!["-p".to_string(), prompt.to_string()],
-        ],
-        "codex" => vec![
-            vec!["exec".to_string(), prompt.to_string()],
-            vec!["--quiet".to_string(), prompt.to_string()],
-        ],
-        _ => vec![
-            vec!["-p".to_string(), prompt.to_string()],
-            vec![prompt.to_string()],
-        ],
+        "claude" => {
+            if use_stdin {
+                vec![
+                    CliInvocation {
+                        args: vec![
+                            "-p".to_string(),
+                            "--output-format".to_string(),
+                            "stream-json".to_string(),
+                            "--verbose".to_string(),
+                        ],
+                        stdin_prompt: Some(prompt.to_string()),
+                    },
+                    CliInvocation {
+                        args: vec![
+                            "-p".to_string(),
+                            "--output-format".to_string(),
+                            "stream-json".to_string(),
+                        ],
+                        stdin_prompt: Some(prompt.to_string()),
+                    },
+                    CliInvocation {
+                        args: vec!["-p".to_string()],
+                        stdin_prompt: Some(prompt.to_string()),
+                    },
+                ]
+            } else {
+                vec![
+                    CliInvocation {
+                        args: vec![
+                            "-p".to_string(),
+                            prompt.to_string(),
+                            "--output-format".to_string(),
+                            "stream-json".to_string(),
+                            "--verbose".to_string(),
+                        ],
+                        stdin_prompt: None,
+                    },
+                    CliInvocation {
+                        args: vec![
+                            "-p".to_string(),
+                            prompt.to_string(),
+                            "--output-format".to_string(),
+                            "stream-json".to_string(),
+                        ],
+                        stdin_prompt: None,
+                    },
+                    CliInvocation {
+                        args: vec!["-p".to_string(), prompt.to_string()],
+                        stdin_prompt: None,
+                    },
+                ]
+            }
+        }
+        "codex" => {
+            if use_stdin {
+                vec![
+                    CliInvocation {
+                        args: vec!["exec".to_string(), "-".to_string()],
+                        stdin_prompt: Some(prompt.to_string()),
+                    },
+                    CliInvocation {
+                        args: vec!["--quiet".to_string()],
+                        stdin_prompt: Some(prompt.to_string()),
+                    },
+                ]
+            } else {
+                vec![
+                    CliInvocation {
+                        args: vec!["exec".to_string(), prompt.to_string()],
+                        stdin_prompt: None,
+                    },
+                    CliInvocation {
+                        args: vec!["--quiet".to_string(), prompt.to_string()],
+                        stdin_prompt: None,
+                    },
+                ]
+            }
+        }
+        _ => {
+            if use_stdin {
+                vec![
+                    CliInvocation {
+                        args: vec!["-p".to_string()],
+                        stdin_prompt: Some(prompt.to_string()),
+                    },
+                    CliInvocation {
+                        args: Vec::new(),
+                        stdin_prompt: Some(prompt.to_string()),
+                    },
+                ]
+            } else {
+                vec![
+                    CliInvocation {
+                        args: vec!["-p".to_string(), prompt.to_string()],
+                        stdin_prompt: None,
+                    },
+                    CliInvocation {
+                        args: vec![prompt.to_string()],
+                        stdin_prompt: None,
+                    },
+                ]
+            }
+        }
     }
 }
 
@@ -394,11 +598,31 @@ fn looks_like_flag_error(stderr: &str) -> bool {
         || lowered.contains("invalid option")
         || lowered.contains("no such subcommand")
         || lowered.contains("unknown command")
+        || lowered.contains("requires --verbose")
 }
 
-async fn git_status_snapshot(workspace_dir: &Path) -> Option<HashSet<String>> {
+fn parse_porcelain_line(line: &str) -> Option<(String, String)> {
+    let trimmed = line.trim_end();
+    if trimmed.len() < 4 {
+        return None;
+    }
+    let code = trimmed[..2].trim().to_string();
+    let raw_path = trimmed[3..].trim();
+    let relative = if let Some((_, rhs)) = raw_path.split_once(" -> ") {
+        rhs.trim()
+    } else {
+        raw_path
+    };
+    let clean_rel = relative.trim_matches('"').replace('\\', "/");
+    if clean_rel.is_empty() {
+        return None;
+    }
+    Some((code, clean_rel))
+}
+
+async fn git_status_entries(workspace_dir: &Path) -> Option<HashMap<String, String>> {
     let mut cmd = Command::new("git");
-    cmd.args(["status", "--porcelain"])
+    cmd.args(["status", "--porcelain", "-uall"])
         .current_dir(workspace_dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -406,7 +630,7 @@ async fn git_status_snapshot(workspace_dir: &Path) -> Option<HashSet<String>> {
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
 
-    let out = tokio::time::timeout(Duration::from_millis(1500), cmd.output())
+    let out = tokio::time::timeout(Duration::from_millis(2000), cmd.output())
         .await
         .ok()?
         .ok()?;
@@ -414,13 +638,35 @@ async fn git_status_snapshot(workspace_dir: &Path) -> Option<HashSet<String>> {
         return None;
     }
     let text = String::from_utf8_lossy(&out.stdout);
-    Some(
-        text.lines()
-            .map(str::trim_end)
-            .filter(|l| !l.is_empty())
-            .map(ToString::to_string)
-            .collect(),
-    )
+    let mut map = HashMap::new();
+    for line in text.lines() {
+        if let Some((code, rel)) = parse_porcelain_line(line) {
+            map.insert(rel, code);
+        }
+    }
+    Some(map)
+}
+
+async fn read_text_if_small(path: &Path) -> Option<String> {
+    let meta = tokio::fs::metadata(path).await.ok()?;
+    if !meta.is_file() || meta.len() > MAX_TRACKED_FILE_BYTES {
+        return None;
+    }
+    tokio::fs::read_to_string(path).await.ok()
+}
+
+async fn take_workspace_snapshot(workspace_dir: &Path) -> Option<WorkspaceSnapshot> {
+    let statuses = git_status_entries(workspace_dir).await?;
+    let mut contents = HashMap::new();
+
+    for rel in statuses.keys().take(MAX_DIRTY_SNAPSHOT_FILES) {
+        let full = workspace_dir.join(rel);
+        if let Some(text) = read_text_if_small(&full).await {
+            contents.insert(rel.clone(), text);
+        }
+    }
+
+    Some(WorkspaceSnapshot { statuses, contents })
 }
 
 async fn git_show_head(workspace_dir: &Path, relative_path: &str) -> String {
@@ -444,55 +690,63 @@ async fn git_show_head(workspace_dir: &Path, relative_path: &str) -> String {
 
 async fn collect_modified_files(
     workspace_dir: &Path,
-    before: Option<HashSet<String>>,
+    before: Option<WorkspaceSnapshot>,
 ) -> Vec<ModifiedFileInfo> {
-    let Some(after) = git_status_snapshot(workspace_dir).await else {
+    let Some(after_statuses) = git_status_entries(workspace_dir).await else {
         return Vec::new();
     };
-    let before_set = before.unwrap_or_default();
+    let before_snap = before.unwrap_or_default();
     let mut results = Vec::new();
 
-    for line in after {
-        if before_set.contains(&line) || line.len() < 4 {
-            continue;
-        }
-        let code = line[..2].trim().to_string();
-        let raw_path = line[3..].trim();
-        let relative = if let Some((_, rhs)) = raw_path.split_once(" -> ") {
-            rhs.trim()
-        } else {
-            raw_path
-        };
-        let clean_rel = relative.trim_matches('"').replace('\\', "/");
+    for (clean_rel, code) in after_statuses {
         let full_path = workspace_dir.join(&clean_rel);
-        if !full_path.is_file() {
-            continue;
-        }
-        let Ok(meta) = tokio::fs::metadata(&full_path).await else {
-            continue;
+        let is_deleted = code == "D" || !full_path.exists();
+        let current_content = if is_deleted {
+            String::new()
+        } else {
+            let Some(text) = read_text_if_small(&full_path).await else {
+                continue;
+            };
+            text
         };
-        if meta.len() > 250_000 {
-            continue;
-        }
-        let Ok(current_content) = tokio::fs::read_to_string(&full_path).await else {
-            continue;
-        };
-        let original_content = if code == "??" {
+
+        let was_dirty_before = before_snap.statuses.contains_key(&clean_rel);
+        let original_content = if was_dirty_before {
+            if let Some(prev) = before_snap.contents.get(&clean_rel) {
+                if *prev == current_content {
+                    // File was already dirty and unchanged by this CLI run.
+                    continue;
+                }
+                prev.clone()
+            } else {
+                // Already dirty prior to run and too large / unreadable before; skip false diff.
+                continue;
+            }
+        } else if code == "??" {
             String::new()
         } else {
             git_show_head(workspace_dir, &clean_rel).await
         };
+
+        if original_content == current_content {
+            continue;
+        }
+
+        let is_new = !was_dirty_before && code == "??";
         results.push(ModifiedFileInfo {
             relative_path: clean_rel,
             status: code,
             original_content,
             current_content,
+            is_new,
+            is_deleted,
         });
-        if results.len() >= 12 {
+        if results.len() >= MAX_MODIFIED_RESULTS {
             break;
         }
     }
 
+    results.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
     results
 }
 
@@ -537,7 +791,7 @@ pub async fn run_agent_cli(
         .filter(|p| p.is_dir());
 
     let before_snapshot = match workspace_dir.as_deref() {
-        Some(dir) => git_status_snapshot(dir).await,
+        Some(dir) => take_workspace_snapshot(dir).await,
         None => None,
     };
 
@@ -546,14 +800,22 @@ pub async fn run_agent_cli(
     let mut was_cancelled = false;
     let mut used_fallback = false;
 
-    for (idx, args) in variants.iter().enumerate() {
-        let mut cmd = configure_command(&binary, args);
+    for (idx, invocation) in variants.iter().enumerate() {
+        let mut cmd = configure_command(&binary, &invocation.args);
         if let Some(dir) = &workspace_dir {
             cmd.current_dir(dir);
         }
-        cmd.stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        #[cfg(unix)]
+        {
+            cmd.process_group(0);
+        }
+        cmd.stdin(if invocation.stdin_prompt.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
 
         let mut child = match cmd.spawn() {
             Ok(c) => c,
@@ -562,6 +824,16 @@ pub async fn run_agent_cli(
                 return Err(format!("Failed to launch {}: {err}", binary.display()));
             }
         };
+
+        if let Some(prompt_text) = &invocation.stdin_prompt {
+            if let Some(mut stdin) = child.stdin.take() {
+                let bytes = prompt_text.as_bytes().to_vec();
+                tokio::spawn(async move {
+                    let _ = stdin.write_all(&bytes).await;
+                    let _ = stdin.shutdown().await;
+                });
+            }
+        }
 
         let mut stdout = child.stdout.take();
         let mut stderr = child.stderr.take();
@@ -630,8 +902,7 @@ pub async fn run_agent_cli(
             res = child.wait() => res.ok(),
             _ = cancel_rx.changed() => {
                 was_cancelled = true;
-                let _ = child.kill().await;
-                let _ = child.wait().await;
+                kill_process_tree(&mut child).await;
                 None
             }
         };
@@ -708,4 +979,167 @@ pub async fn cancel_agent_cli(
         return Ok(true);
     }
     Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn make_temp_dir(label: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("nexus_agent_cli_{label}_{nanos}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn git(dir: &Path, args: &[&str]) {
+        let status = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {:?} failed", args);
+    }
+
+    #[test]
+    fn quote_posix_shell_escapes_special_chars() {
+        assert_eq!(quote_posix_shell("claude"), "claude");
+        assert_eq!(quote_posix_shell("/usr/local/bin/my cli"), "'/usr/local/bin/my cli'");
+        assert_eq!(quote_posix_shell("a'b$(whoami)"), "'a'\\''b$(whoami)'");
+        assert_eq!(quote_posix_shell(""), "''");
+    }
+
+    #[test]
+    fn build_cli_arg_variants_handles_claude_verbose_and_stdin() {
+        let small = build_cli_arg_variants("claude", "hello", None);
+        assert_eq!(
+            small[0],
+            CliInvocation {
+                args: vec![
+                    "-p".to_string(),
+                    "hello".to_string(),
+                    "--output-format".to_string(),
+                    "stream-json".to_string(),
+                    "--verbose".to_string(),
+                ],
+                stdin_prompt: None,
+            }
+        );
+
+        let large_prompt = "x".repeat(STDIN_PROMPT_THRESHOLD_BYTES + 10);
+        let large = build_cli_arg_variants("claude", &large_prompt, None);
+        assert_eq!(large[0].stdin_prompt.as_deref(), Some(large_prompt.as_str()));
+        assert!(!large[0].args.contains(&large_prompt));
+    }
+
+    #[test]
+    fn build_cli_arg_variants_preserves_prompt_when_override_omits_placeholder() {
+        let custom = vec!["--model".to_string(), "fast".to_string()];
+        let variants = build_cli_arg_variants("codex", "fix bug", Some(&custom));
+        assert_eq!(variants[0].args, custom);
+        assert_eq!(variants[0].stdin_prompt.as_deref(), Some("fix bug"));
+
+        let with_ph = vec!["exec".to_string(), "{{prompt}}".to_string()];
+        let variants_ph = build_cli_arg_variants("codex", "fix bug", Some(&with_ph));
+        assert_eq!(variants_ph[0].args, vec!["exec".to_string(), "fix bug".to_string()]);
+        assert_eq!(variants_ph[0].stdin_prompt, None);
+    }
+
+    #[test]
+    fn parse_porcelain_line_handles_mod_untracked_and_rename() {
+        assert_eq!(
+            parse_porcelain_line(" M src/app.ts"),
+            Some(("M".to_string(), "src/app.ts".to_string()))
+        );
+        assert_eq!(
+            parse_porcelain_line("?? \"new file.ts\""),
+            Some(("??".to_string(), "new file.ts".to_string()))
+        );
+        assert_eq!(
+            parse_porcelain_line("R  old.ts -> new.ts"),
+            Some(("R".to_string(), "new.ts".to_string()))
+        );
+        assert_eq!(parse_porcelain_line("??"), None);
+    }
+
+    #[test]
+    fn looks_like_flag_error_matches_verbose_and_unknown_flags() {
+        assert!(looks_like_flag_error("error: unknown option '--foo'"));
+        assert!(looks_like_flag_error("Error: --print with stream-json requires --verbose"));
+        assert!(!looks_like_flag_error("Authentication failed: please login"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolve_binary_requires_executable_permission() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = make_temp_dir("exec");
+        let bin = dir.join("fake-cli");
+        std::fs::write(&bin, "#!/bin/sh\necho ok\n").unwrap();
+
+        let mut perms = std::fs::metadata(&bin).unwrap().permissions();
+        perms.set_mode(0o644);
+        std::fs::set_permissions(&bin, perms).unwrap();
+        assert_eq!(resolve_binary("fake-cli", Some(bin.to_str().unwrap())), None);
+
+        let mut perms = std::fs::metadata(&bin).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&bin, perms).unwrap();
+        assert_eq!(
+            resolve_binary("fake-cli", Some(bin.to_str().unwrap())),
+            Some(bin.clone())
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn collects_new_deleted_and_already_dirty_modified_files() {
+        let dir = make_temp_dir("gitdiff");
+        git(&dir, &["init"]);
+        git(&dir, &["config", "user.email", "test@example.com"]);
+        git(&dir, &["config", "user.name", "Test"]);
+
+        std::fs::write(dir.join("dirty.txt"), "v1\n").unwrap();
+        std::fs::write(dir.join("remove_me.txt"), "bye\n").unwrap();
+        git(&dir, &["add", "."]);
+        git(&dir, &["commit", "-m", "init"]);
+
+        // Make dirty.txt already modified BEFORE taking snapshot.
+        std::fs::write(dir.join("dirty.txt"), "v2\n").unwrap();
+        let snap = take_workspace_snapshot(&dir).await;
+
+        // Simulate CLI edits: update dirty.txt again, create new.txt, delete remove_me.txt.
+        std::fs::write(dir.join("dirty.txt"), "v3\n").unwrap();
+        std::fs::write(dir.join("new.txt"), "hello\n").unwrap();
+        std::fs::remove_file(dir.join("remove_me.txt")).unwrap();
+
+        let diffs = collect_modified_files(&dir, snap).await;
+        assert_eq!(diffs.len(), 3);
+
+        let dirty = diffs.iter().find(|d| d.relative_path == "dirty.txt").unwrap();
+        assert_eq!(dirty.original_content, "v2\n");
+        assert_eq!(dirty.current_content, "v3\n");
+        assert!(!dirty.is_new);
+        assert!(!dirty.is_deleted);
+
+        let created = diffs.iter().find(|d| d.relative_path == "new.txt").unwrap();
+        assert_eq!(created.original_content, "");
+        assert_eq!(created.current_content, "hello\n");
+        assert!(created.is_new);
+
+        let deleted = diffs.iter().find(|d| d.relative_path == "remove_me.txt").unwrap();
+        assert_eq!(deleted.original_content, "bye\n");
+        assert_eq!(deleted.current_content, "");
+        assert!(deleted.is_deleted);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

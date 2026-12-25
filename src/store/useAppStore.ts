@@ -9,6 +9,7 @@ import {
   pickWorkspaceFolder,
   readWorkspaceFile,
   readWorkspaceFileByRelative,
+  revertWorkspaceFile,
   writeWorkspaceFile,
 } from '../lib/tauriBridge';
 import {
@@ -22,6 +23,7 @@ import {
   getProvider,
   isCliProvider,
   launchCliLogin,
+  MODEL_PRESETS,
   splitCustomArgs,
 } from '../providers';
 import type {
@@ -36,6 +38,7 @@ import type {
   DrawerTab,
   FileEditStatus,
   InspectorState,
+  OpenAIApiStyle,
   ProviderId,
   ProviderSettings,
   ThemeMode,
@@ -173,7 +176,11 @@ interface AppState {
   selectThread: (threadId: string) => void;
   renameThread: (threadId: string, title: string) => void;
   deleteThread: (threadId: string) => void;
-  setThreadModel: (providerId: ProviderId, model: string) => void;
+  setThreadModel: (
+    providerId: ProviderId,
+    model: string,
+    apiStyle?: OpenAIApiStyle,
+  ) => void;
 
   sendMessage: (text: string) => Promise<void>;
   stopStreaming: () => void;
@@ -184,7 +191,7 @@ interface AppState {
     relativePath: string,
     content: string,
   ) => Promise<void>;
-  rejectFileEdit: (messageId: string, editId: string) => void;
+  rejectFileEdit: (messageId: string, editId: string) => Promise<void>;
 
   pushToast: (kind: ToastItem['kind'], message: string) => void;
   dismissToast: (id: string) => void;
@@ -413,7 +420,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       const selected = await pickWorkspaceFolder();
       if (!selected) return;
-      set({ workspacePath: selected, attachedFiles: [] });
+      const activeId = get().activeThreadId;
+      const nextThreads = get().threads.map((t) =>
+        t.id === activeId ? { ...t, workspacePath: selected } : t,
+      );
+      set({ workspacePath: selected, threads: nextThreads, attachedFiles: [] });
+      persistThreads(nextThreads, activeId);
       void writePersistedValue(STORAGE_KEY_WORKSPACE, selected);
       await get().refreshWorkspaceTree();
       get().pushToast('success', `Opened workspace: ${selected.split(/[\\/]/).pop()}`);
@@ -621,11 +633,21 @@ export const useAppStore = create<AppState>((set, get) => ({
     const thread = get().threads.find((t) => t.id === threadId);
     if (!thread) return;
     const artifact = collectInitialArtifact(thread);
+    const shouldSwitchWorkspace =
+      Boolean(thread.workspacePath) &&
+      thread.workspacePath !== get().workspacePath;
+
     set({
       activeThreadId: threadId,
       attachedFiles: [],
-      activeArtifact: artifact ?? get().activeArtifact,
+      activeArtifact: artifact,
+      drawerTab: artifact ? 'preview' : 'inspector',
+      ...(shouldSwitchWorkspace ? { workspacePath: thread.workspacePath } : {}),
     });
+    if (shouldSwitchWorkspace && thread.workspacePath) {
+      void writePersistedValue(STORAGE_KEY_WORKSPACE, thread.workspacePath);
+      void get().refreshWorkspaceTree();
+    }
     persistThreads(get().threads, threadId);
   },
 
@@ -662,10 +684,20 @@ export const useAppStore = create<AppState>((set, get) => ({
     persistThreads(remaining, nextActive);
   },
 
-  setThreadModel: (providerId, model) => {
+  setThreadModel: (providerId, model, apiStyle) => {
+    const matchedPreset = MODEL_PRESETS.find(
+      (p) => p.providerId === providerId && p.id === model,
+    );
+    const resolvedApiStyle = apiStyle ?? matchedPreset?.defaultApiStyle;
     const nextThreads = get().threads.map((t) =>
       t.id === get().activeThreadId
-        ? { ...t, providerId, model, updatedAt: Date.now() }
+        ? {
+            ...t,
+            providerId,
+            model,
+            openAiApiStyle: resolvedApiStyle,
+            updatedAt: Date.now(),
+          }
         : t,
     );
     set({ threads: nextThreads });
@@ -757,10 +789,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       signal: controller.signal,
     };
 
+    // Pass attachedFiles: [] here so files are included once (in historyMessages for API mode,
+    // and in buildCliPrompt for CLI mode) rather than duplicated in the system prompt.
     const systemPrompt = buildEffectiveSystemPrompt(
       settings.promptMode,
       settings.customSystemPrompt,
-      workspaceContext,
+      { ...workspaceContext, attachedFiles: [] },
     );
 
     const historyMessages = nextThreads
@@ -813,7 +847,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           temperature: settings.temperature,
           maxTokens: settings.maxTokens,
           systemPrompt,
-          openAiApiStyle: apiCfg?.openAiApiStyle,
+          openAiApiStyle: activeThread.openAiApiStyle ?? apiCfg?.openAiApiStyle,
           cliBinaryPath: cliCfg?.binaryPath,
           cliArgsOverride: splitCustomArgs(cliCfg?.customArgs),
           sessionId,
@@ -852,7 +886,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const finishedMsg = finishedThread?.messages.find(
         (m) => m.id === assistantMsgId,
       );
-      if (finishedMsg) {
+      if (finishedMsg && !finishedMsg.error && !controller.signal.aborted) {
         const artifacts = extractArtifacts(finishedMsg.content, finishedMsg.id);
         if (artifacts.length > 0) {
           const latest = artifacts[artifacts.length - 1];
@@ -900,7 +934,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   acceptFileEdit: async (messageId, editId, relativePath, content) => {
-    const workspacePath = get().workspacePath;
+    const ownerThread = get().threads.find((t) =>
+      t.messages.some((m) => m.id === messageId),
+    );
+    const ownerThreadId = ownerThread?.id ?? get().activeThreadId;
+    const ownerMessage = ownerThread?.messages.find((m) => m.id === messageId);
+    const workspacePath = ownerThread?.workspacePath ?? get().workspacePath;
+
     if (!workspacePath) {
       get().pushToast(
         'error',
@@ -909,13 +949,18 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
 
+    const cliPrefix = `${messageId}-cli-file-`;
+    const cliFile = editId.startsWith(cliPrefix)
+      ? ownerMessage?.detectedFiles?.[Number(editId.slice(cliPrefix.length))]
+      : undefined;
+
     const setStatus = (
       status: FileEditStatus,
       errorMessage?: string,
       originalContent?: string,
     ) => {
       const nextThreads: Thread[] = get().threads.map((t) =>
-        t.id === get().activeThreadId
+        t.id === ownerThreadId
           ? {
               ...t,
               messages: t.messages.map((m) => {
@@ -942,14 +987,29 @@ export const useAppStore = create<AppState>((set, get) => ({
     };
 
     try {
+      if (cliFile?.isDeleted) {
+        await revertWorkspaceFile(workspacePath, relativePath, '', true);
+        setStatus('accepted', undefined, cliFile.originalContent);
+        await get().refreshWorkspaceTree();
+        get().pushToast('success', `Kept deletion of ${relativePath}`);
+        return;
+      }
+
       const prevDisk = await readWorkspaceFileByRelative(
         workspacePath,
         relativePath,
       ).catch(() => null);
       await writeWorkspaceFile(workspacePath, relativePath, content);
-      setStatus('accepted', undefined, prevDisk ?? '');
+      setStatus(
+        'accepted',
+        undefined,
+        cliFile ? cliFile.originalContent : (prevDisk ?? ''),
+      );
       await get().refreshWorkspaceTree();
-      get().pushToast('success', `Wrote ${relativePath} to disk`);
+      get().pushToast(
+        'success',
+        cliFile ? `Kept changes in ${relativePath}` : `Wrote ${relativePath} to disk`,
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to write file.';
       setStatus('error', msg);
@@ -957,30 +1017,71 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  rejectFileEdit: (messageId, editId) => {
-    const nextThreads: Thread[] = get().threads.map((t) =>
-      t.id === get().activeThreadId
-        ? {
-            ...t,
-            messages: t.messages.map((m) => {
-              if (m.id !== messageId) return m;
-              const prevEntry = m.fileEditStatuses?.[editId];
-              return {
-                ...m,
-                fileEditStatuses: {
-                  ...m.fileEditStatuses,
-                  [editId]: {
-                    status: 'rejected' as const,
-                    originalContent: prevEntry?.originalContent,
-                  },
-                },
-              };
-            }),
-          }
-        : t,
+  rejectFileEdit: async (messageId, editId) => {
+    const ownerThread = get().threads.find((t) =>
+      t.messages.some((m) => m.id === messageId),
     );
-    set({ threads: nextThreads });
-    persistThreads(nextThreads, get().activeThreadId);
+    const ownerThreadId = ownerThread?.id ?? get().activeThreadId;
+    const ownerMessage = ownerThread?.messages.find((m) => m.id === messageId);
+    const workspacePath = ownerThread?.workspacePath ?? get().workspacePath;
+
+    const cliPrefix = `${messageId}-cli-file-`;
+    const cliFile = editId.startsWith(cliPrefix)
+      ? ownerMessage?.detectedFiles?.[Number(editId.slice(cliPrefix.length))]
+      : undefined;
+
+    const setStatus = (status: FileEditStatus, errorMessage?: string) => {
+      const nextThreads: Thread[] = get().threads.map((t) =>
+        t.id === ownerThreadId
+          ? {
+              ...t,
+              messages: t.messages.map((m) => {
+                if (m.id !== messageId) return m;
+                const prevEntry = m.fileEditStatuses?.[editId];
+                return {
+                  ...m,
+                  fileEditStatuses: {
+                    ...m.fileEditStatuses,
+                    [editId]: {
+                      status,
+                      errorMessage,
+                      originalContent: prevEntry?.originalContent,
+                    },
+                  },
+                };
+              }),
+            }
+          : t,
+      );
+      set({ threads: nextThreads });
+      persistThreads(nextThreads, get().activeThreadId);
+    };
+
+    if (cliFile && workspacePath) {
+      try {
+        await revertWorkspaceFile(
+          workspacePath,
+          cliFile.relativePath,
+          cliFile.originalContent,
+          Boolean(cliFile.isNew),
+        );
+        setStatus('rejected');
+        await get().refreshWorkspaceTree();
+        get().pushToast(
+          'info',
+          cliFile.isNew
+            ? `Removed new file ${cliFile.relativePath}`
+            : `Reverted ${cliFile.relativePath} on disk`,
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Failed to revert file.';
+        setStatus('error', msg);
+        get().pushToast('error', msg);
+      }
+      return;
+    }
+
+    setStatus('rejected');
     get().pushToast('info', 'Marked proposed edit as rejected');
   },
 

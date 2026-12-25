@@ -6,16 +6,19 @@ import { useAppStore } from '../store/useAppStore';
 
 export function ArtifactPreview() {
   const artifact = useAppStore((s) => s.activeArtifact);
+  const theme = useAppStore((s) => s.settings.theme);
   const [view, setView] = useState<'preview' | 'source'>('preview');
   const [copied, setCopied] = useState(false);
+
+  const previewBg = theme === 'light' ? '#faf9f5' : '#171715';
 
   const srcDoc = useMemo(() => {
     if (!artifact) return '';
     if (artifact.type === 'svg') {
-      return `<!doctype html><html><head><meta charset="utf-8"/><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#171715;padding:24px;box-sizing:border-box;}svg{max-width:100%;height:auto;}</style></head><body>${artifact.content}</body></html>`;
+      return `<!doctype html><html><head><meta charset="utf-8"/><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:${previewBg};padding:24px;box-sizing:border-box;}svg{max-width:100%;height:auto;}</style></head><body>${artifact.content}</body></html>`;
     }
     return artifact.content;
-  }, [artifact]);
+  }, [artifact, previewBg]);
 
   if (!artifact) {
     return (
@@ -115,7 +118,8 @@ export function ArtifactPreview() {
             title={artifact.title}
             sandbox="allow-scripts"
             srcDoc={srcDoc}
-            className="h-full w-full border-0 bg-[#171715]"
+            style={{ backgroundColor: previewBg }}
+            className="h-full w-full border-0"
           />
         )}
       </div>

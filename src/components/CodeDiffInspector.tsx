@@ -66,7 +66,7 @@ export function CodeDiffInspector() {
                 aria-label="Reject proposed edit"
                 title="Reject proposed edit"
                 onClick={() =>
-                  rejectFileEdit(inspector.messageId!, inspector.editId!)
+                  void rejectFileEdit(inspector.messageId!, inspector.editId!)
                 }
                 className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 py-1 text-[11.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--danger)]"
               >

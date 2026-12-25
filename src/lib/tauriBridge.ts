@@ -154,24 +154,37 @@ export async function writeWorkspaceFile(
   return fullPath;
 }
 
+export async function revertWorkspaceFile(
+  workspaceRoot: string,
+  relativePath: string,
+  originalContent: string,
+  deleteFile: boolean,
+): Promise<void> {
+  if (!isTauriRuntime()) {
+    throw new Error('Reverting files on disk requires the Tauri desktop runtime.');
+  }
+  await invoke('revert_workspace_file', {
+    workspacePath: workspaceRoot,
+    relativePath,
+    originalContent,
+    deleteFile,
+  });
+}
+
 export async function getRuntimeInfo(): Promise<{
   os: string;
   arch: string;
   version: string;
-  phase2Hooks: {
-    cliWrappersSupported: boolean;
-    mcpTransportSupported: boolean;
-  };
+  cliWrappersSupported: boolean;
+  mcpTransportSupported: boolean;
 }> {
   if (!isTauriRuntime()) {
     return {
       os: 'browser',
       arch: 'web',
       version: '0.1.0',
-      phase2Hooks: {
-        cliWrappersSupported: false,
-        mcpTransportSupported: false,
-      },
+      cliWrappersSupported: false,
+      mcpTransportSupported: false,
     };
   }
   return invoke('get_runtime_info');

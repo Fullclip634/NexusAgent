@@ -26,7 +26,7 @@ export const antigravityCliProvider: AgentProvider = {
     workspaceContext: WorkspaceContext,
     onChunk: (chunk: StreamChunk) => void,
   ): Promise<void> {
-    const prompt = buildCliPrompt(messages, workspaceContext);
+    const prompt = buildCliPrompt(messages, workspaceContext, modelConfig.systemPrompt);
     const sessionId = modelConfig.sessionId ?? createId('cli-antigravity');
 
     await executeCliStream({
