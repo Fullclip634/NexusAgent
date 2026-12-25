@@ -20,6 +20,13 @@ export type FileEditStatus = 'pending' | 'accepted' | 'rejected' | 'error';
 
 export type ArtifactType = 'html' | 'svg' | 'markdown';
 
+export interface TokenUsageInfo {
+  inputTokens?: number;
+  outputTokens?: number;
+  totalTokens?: number;
+  cachedTokens?: number;
+}
+
 export interface CliStatus {
   provider: CliToolKey;
   binaryName: string;
@@ -50,6 +57,7 @@ export interface ModelPreset {
   providerId: ProviderId;
   contextWindow?: string;
   supportsThinking?: boolean;
+  supportsVision?: boolean;
   defaultApiStyle?: OpenAIApiStyle;
   isCli?: boolean;
 }
@@ -96,6 +104,7 @@ export interface AttachedFile {
   name: string;
   content: string;
   size: number;
+  mimeType?: string;
 }
 
 export interface FileEditProposal {
@@ -130,7 +139,9 @@ export interface ChatMessage {
   isStreaming?: boolean;
   error?: string;
   isCompactSummary?: boolean;
+  localOnly?: boolean;
   turnRolledBack?: boolean;
+  tokenUsage?: TokenUsageInfo;
   fileEditStatuses?: Record<
     string,
     { status: FileEditStatus; errorMessage?: string; originalContent?: string }

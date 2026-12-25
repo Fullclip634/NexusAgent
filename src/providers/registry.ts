@@ -99,7 +99,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
     id: 'antigravity-cli',
     label: 'Antigravity (Subscription CLI)',
     providerId: 'antigravity-cli',
-    supportsThinking: true,
+    supportsThinking: false,
     isCli: true,
   },
 

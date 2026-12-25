@@ -24,6 +24,12 @@ export function createClaudeStreamState(): ClaudeStreamState {
   };
 }
 
+interface UsageShape {
+  input_tokens?: number;
+  output_tokens?: number;
+  cache_read_input_tokens?: number;
+}
+
 export function handleClaudeJsonLine(
   line: string,
   state: ClaudeStreamState,
@@ -39,46 +45,85 @@ export function handleClaudeJsonLine(
     return;
   }
 
-  try {
-    const obj = JSON.parse(trimmed) as {
+  let obj: {
+    type?: string;
+    subtype?: string;
+    is_error?: boolean;
+    event?: {
       type?: string;
-      subtype?: string;
-      event?: {
-        type?: string;
-        delta?: { type?: string; text?: string; thinking?: string };
-      };
-      message?: {
-        content?: Array<{
-          type?: string;
-          text?: string;
-          thinking?: string;
-          name?: string;
-          input?: unknown;
-        }>;
-      };
-      content?: Array<{ type?: string; text?: string; thinking?: string }>;
-      result?: string;
       delta?: { type?: string; text?: string; thinking?: string };
-      session_id?: string;
+      message?: { usage?: UsageShape };
+      usage?: UsageShape;
     };
+    message?: {
+      usage?: UsageShape;
+      content?: Array<{
+        type?: string;
+        text?: string;
+        thinking?: string;
+        name?: string;
+        input?: unknown;
+      }>;
+    };
+    content?: Array<{ type?: string; text?: string; thinking?: string }>;
+    result?: string;
+    delta?: { type?: string; text?: string; thinking?: string };
+    usage?: UsageShape;
+    session_id?: string;
+    error?: string | { message?: string };
+  };
 
-    if (
-      typeof obj.session_id === 'string' &&
-      obj.session_id.length > 0 &&
-      !state.capturedSessionId
-    ) {
-      state.capturedSessionId = obj.session_id;
-      onChunk({ type: 'session_id', sessionId: obj.session_id });
-    }
-
-    if (obj.type === 'stream_event' && obj.event?.type === 'message_start') {
-      state.currentMsgSawText = false;
-      state.currentMsgSawThinking = false;
+  try {
+    obj = JSON.parse(trimmed) as typeof obj;
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+      state.streamedAnyText = true;
+      emitFallback(`${line}\n`);
       return;
     }
+  } catch {
+    state.streamedAnyText = true;
+    emitFallback(`${line}\n`);
+    return;
+  }
 
-    // Unwrap stream_event envelopes used by `claude --output-format stream-json`
-    if (obj.type === 'stream_event' && obj.event?.delta) {
+  const emitUsage = (u?: UsageShape) => {
+    if (!u || typeof u !== 'object') return;
+    if (
+      u.input_tokens !== undefined ||
+      u.output_tokens !== undefined ||
+      u.cache_read_input_tokens !== undefined
+    ) {
+      onChunk({
+        type: 'usage',
+        usage: {
+          inputTokens: u.input_tokens,
+          outputTokens: u.output_tokens,
+          cachedTokens: u.cache_read_input_tokens,
+          totalTokens:
+            (u.input_tokens ?? 0) + (u.output_tokens ?? 0) || undefined,
+        },
+      });
+    }
+  };
+
+  if (
+    typeof obj.session_id === 'string' &&
+    obj.session_id.length > 0 &&
+    !state.capturedSessionId
+  ) {
+    state.capturedSessionId = obj.session_id;
+    onChunk({ type: 'session_id', sessionId: obj.session_id });
+  }
+
+  if (obj.type === 'stream_event') {
+    if (obj.event?.type === 'message_start') {
+      state.currentMsgSawText = false;
+      state.currentMsgSawThinking = false;
+      emitUsage(obj.event.message?.usage);
+      return;
+    }
+    if (obj.event?.usage) emitUsage(obj.event.usage);
+    if (obj.event?.delta) {
       const delta = obj.event.delta;
       if (delta.type === 'text_delta' && delta.text) {
         state.currentMsgSawText = true;
@@ -90,66 +135,89 @@ export function handleClaudeJsonLine(
       }
       return;
     }
+    return;
+  }
 
-    if (obj.type === 'content_block_delta' && obj.delta) {
-      if (obj.delta.type === 'text_delta' && obj.delta.text) {
-        state.currentMsgSawText = true;
+  if (obj.type === 'content_block_delta' && obj.delta) {
+    if (obj.delta.type === 'text_delta' && obj.delta.text) {
+      state.currentMsgSawText = true;
+      state.streamedAnyText = true;
+      onChunk({ type: 'text', delta: obj.delta.text });
+    } else if (obj.delta.type === 'thinking_delta' && obj.delta.thinking) {
+      state.currentMsgSawThinking = true;
+      onChunk({ type: 'thinking', delta: obj.delta.thinking });
+    }
+    return;
+  }
+
+  if (obj.type === 'assistant' && Array.isArray(obj.message?.content)) {
+    for (const block of obj.message.content) {
+      if (block.type === 'thinking' && block.thinking && !state.currentMsgSawThinking) {
+        onChunk({ type: 'thinking', delta: `${block.thinking}\n` });
+      } else if (block.type === 'tool_use' && block.name) {
+        const inputPreview =
+          typeof block.input === 'object' && block.input !== null
+            ? JSON.stringify(block.input).slice(0, 220)
+            : '';
+        onChunk({
+          type: 'thinking',
+          delta: `[Tool] ${block.name}${inputPreview ? ` ${inputPreview}` : ''}\n`,
+        });
+      } else if (block.type === 'text' && block.text && !state.currentMsgSawText) {
         state.streamedAnyText = true;
-        onChunk({ type: 'text', delta: obj.delta.text });
-      } else if (obj.delta.type === 'thinking_delta' && obj.delta.thinking) {
-        state.currentMsgSawThinking = true;
-        onChunk({ type: 'thinking', delta: obj.delta.thinking });
+        onChunk({ type: 'text', delta: block.text });
       }
+    }
+    state.currentMsgSawText = false;
+    state.currentMsgSawThinking = false;
+    return;
+  }
+
+  if (obj.type === 'result') {
+    if (obj.usage) emitUsage(obj.usage);
+    const isError = Boolean(obj.is_error) || (obj.subtype ? obj.subtype.startsWith('error') : false);
+    if (isError) {
+      const msg =
+        (typeof obj.result === 'string' && obj.result) ||
+        (typeof obj.error === 'string' ? obj.error : obj.error?.message) ||
+        `Claude CLI reported an error (${obj.subtype || 'unknown'}).`;
+      onChunk({ type: 'error', error: msg });
       return;
     }
-
-    if (obj.type === 'assistant' && Array.isArray(obj.message?.content)) {
-      for (const block of obj.message.content) {
-        if (block.type === 'thinking' && block.thinking && !state.currentMsgSawThinking) {
-          onChunk({ type: 'thinking', delta: `${block.thinking}\n` });
-        } else if (block.type === 'tool_use' && block.name) {
-          const inputPreview =
-            typeof block.input === 'object' && block.input !== null
-              ? JSON.stringify(block.input).slice(0, 220)
-              : '';
-          onChunk({
-            type: 'thinking',
-            delta: `[Tool] ${block.name}${inputPreview ? ` ${inputPreview}` : ''}\n`,
-          });
-        } else if (block.type === 'text' && block.text && !state.currentMsgSawText) {
-          state.streamedAnyText = true;
-          onChunk({ type: 'text', delta: block.text });
-        }
-      }
-      // Reset per-message flags so subsequent turns in multi-turn tool runs emit cleanly
-      state.currentMsgSawText = false;
-      state.currentMsgSawThinking = false;
-      return;
-    }
-
-    if (obj.type === 'user' && Array.isArray(obj.content)) {
-      return;
-    }
-
-    if (obj.type === 'system' && obj.subtype === 'init') {
-      onChunk({ type: 'thinking', delta: '[Claude CLI] Session initialized\n' });
-      return;
-    }
-
-    if (
-      obj.type === 'result' &&
-      !state.streamedAnyText &&
-      typeof obj.result === 'string' &&
-      obj.result.trim()
-    ) {
+    if (!state.streamedAnyText && typeof obj.result === 'string' && obj.result.trim()) {
       state.streamedAnyText = true;
       onChunk({ type: 'text', delta: obj.result });
-      return;
     }
-  } catch {
-    state.streamedAnyText = true;
-    emitFallback(`${line}\n`);
+    return;
   }
+
+  // Known internal protocol frames that never represent user-facing answer text.
+  const knownInternalTypes = new Set([
+    'user',
+    'system',
+    'ping',
+    'rate_limit_event',
+    'tool_progress',
+    'auth_status',
+    'hook_started',
+    'hook_response',
+    'content_block_start',
+    'content_block_stop',
+    'message_start',
+    'message_delta',
+    'message_stop',
+  ]);
+  if (obj.type && knownInternalTypes.has(obj.type)) {
+    if (obj.type === 'system' && obj.subtype === 'init') {
+      onChunk({ type: 'thinking', delta: '[Claude CLI] Session initialized\n' });
+    }
+    return;
+  }
+
+  // Valid JSON that is NOT a known CLI envelope (e.g. model plain-text JSON answer
+  // when fallback plain mode ran) must be surfaced as text, never dropped.
+  state.streamedAnyText = true;
+  emitFallback(`${line}\n`);
 }
 
 export const claudeCliProvider: AgentProvider = {
@@ -170,7 +238,13 @@ export const claudeCliProvider: AgentProvider = {
     workspaceContext: WorkspaceContext,
     onChunk: (chunk: StreamChunk) => void,
   ): Promise<void> {
-    const prompt = buildCliPrompt(messages, workspaceContext, modelConfig.systemPrompt);
+    const isResume = Boolean(modelConfig.cliSessionId?.trim());
+    const prompt = buildCliPrompt(
+      messages,
+      workspaceContext,
+      modelConfig.systemPrompt,
+      { isResume },
+    );
     const sessionId = modelConfig.sessionId ?? createId('cli-claude');
     let lineBuffer = '';
     const streamState = createClaudeStreamState();
@@ -190,7 +264,8 @@ export const claudeCliProvider: AgentProvider = {
       customBinary: modelConfig.cliBinaryPath,
       argsOverride: modelConfig.cliArgsOverride,
       mcpServers: modelConfig.mcpServers,
-      claudeSessionId: modelConfig.cliSessionId,
+      permissionMode: modelConfig.permissionMode,
+      cliResumeId: modelConfig.cliSessionId,
       signal: workspaceContext.signal,
       onStdout: (chunk) => {
         lineBuffer += chunk;
@@ -221,10 +296,10 @@ export const claudeCliProvider: AgentProvider = {
       onChunk({ type: 'session_id', sessionId: '' });
     }
 
-    if (!streamState.streamedAnyText && !result.cancelled && result.exitCode === 0) {
+    if (!streamState.streamedAnyText && !result.cancelled && result.exitCode === 0 && !result.timedOut) {
       onChunk({
         type: 'text',
-        delta: 'Completed with no text output. Check Thought / Tool Execution logs or workspace diffs.',
+        delta: 'Completed with no text output. Check the tool activity / logs or workspace diffs.',
       });
     }
   },

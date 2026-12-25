@@ -1,11 +1,13 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { isTauriRuntime } from '../lib/tauriBridge';
+import { toErrorMessage } from '../lib/errors';
 import type {
   CliStatus,
   CliToolKey,
   McpServerConfig,
   ModifiedWorkspaceFile,
+  PermissionMode,
 } from '../types';
 import type { ProviderMessage, StreamChunk, WorkspaceContext } from './types';
 
@@ -23,6 +25,7 @@ export interface CliRunResult {
   provider: string;
   exitCode: number | null;
   cancelled: boolean;
+  timedOut?: boolean;
   usedFallback: boolean;
   modifiedFiles: ModifiedWorkspaceFile[];
 }
@@ -38,7 +41,7 @@ export async function detectCliTools(
         resolvedPath: null,
         installed: false,
         version: null,
-        loginCommand: 'claude login',
+        loginCommand: 'claude auth login',
         authHint: 'Run inside `npm run tauri dev` to detect local CLIs.',
       },
       {
@@ -52,11 +55,11 @@ export async function detectCliTools(
       },
       {
         provider: 'antigravity',
-        binaryName: 'antigravity',
+        binaryName: 'agy',
         resolvedPath: null,
         installed: false,
         version: null,
-        loginCommand: 'antigravity login',
+        loginCommand: 'agy login',
         authHint: 'Run inside `npm run tauri dev` to detect local CLIs.',
       },
     ];
@@ -69,8 +72,9 @@ export async function launchCliLogin(
   customPath?: string,
 ): Promise<string> {
   if (!isTauriRuntime()) {
+    const cmd = provider === 'claude' ? 'claude auth login' : `${provider === 'antigravity' ? 'agy' : provider} login`;
     throw new Error(
-      `External terminal login requires the Tauri desktop app. Run \`${provider} login\` in your terminal.`,
+      `External terminal login requires the Tauri desktop app. Run \`${cmd}\` in your terminal.`,
     );
   }
   return invoke<string>('launch_cli_login', {
@@ -84,24 +88,29 @@ export async function cancelAgentCli(sessionId: string): Promise<boolean> {
   return invoke<boolean>('cancel_agent_cli', { sessionId });
 }
 
-/**
- * Formats the optional system prompt, recent conversation context, attached
- * workspace files, and latest user request into a single prompt for headless CLIs.
- */
 export function buildCliPrompt(
   messages: ProviderMessage[],
   workspaceContext: WorkspaceContext,
   systemPrompt?: string,
+  options?: { isResume?: boolean },
 ): string {
-  const latestUser = [...messages].reverse().find((m) => m.role === 'user');
-  const priorTurns = messages.slice(0, -1).slice(-6);
+  const isResume = Boolean(options?.isResume);
+  let lastUserIdx = -1;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role === 'user') {
+      lastUserIdx = i;
+      break;
+    }
+  }
+  const latestUser = lastUserIdx >= 0 ? messages[lastUserIdx] : undefined;
+  const priorTurns = lastUserIdx >= 0 ? messages.slice(0, lastUserIdx).slice(-6) : [];
   const sections: string[] = [];
 
-  if (systemPrompt?.trim()) {
+  if (!isResume && systemPrompt?.trim()) {
     sections.push(systemPrompt.trim());
   }
 
-  if (priorTurns.length > 0) {
+  if (!isResume && priorTurns.length > 0) {
     const summary = priorTurns
       .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content.slice(0, 1200)}`)
       .join('\n\n');
@@ -139,7 +148,10 @@ export async function executeCliStream(params: {
   customBinary?: string;
   argsOverride?: string[];
   mcpServers?: McpServerConfig[];
+  permissionMode?: PermissionMode;
+  cliResumeId?: string;
   claudeSessionId?: string;
+  timeoutMs?: number;
   signal?: AbortSignal;
   onStdout: (chunk: string) => void;
   onStderr: (chunk: string) => void;
@@ -153,6 +165,8 @@ export async function executeCliStream(params: {
   }
 
   let unlisten: UnlistenFn | null = null;
+  let stderrTail = '';
+  const resumeId = (params.cliResumeId ?? params.claudeSessionId)?.trim() || null;
 
   const onAbort = () => {
     void cancelAgentCli(params.sessionId);
@@ -180,6 +194,7 @@ export async function executeCliStream(params: {
       if (payload.stream === 'stdout' && payload.chunk) {
         params.onStdout(payload.chunk);
       } else if (payload.stream === 'stderr' && payload.chunk) {
+        stderrTail = (stderrTail + payload.chunk).slice(-4000);
         params.onStderr(payload.chunk);
       } else if (payload.stream === 'info' && payload.chunk) {
         params.onInfo(payload.chunk);
@@ -194,7 +209,9 @@ export async function executeCliStream(params: {
       customBinary: params.customBinary?.trim() || null,
       argsOverride: params.argsOverride ?? null,
       mcpServers: params.mcpServers?.length ? params.mcpServers : null,
-      claudeSessionId: params.claudeSessionId?.trim() || null,
+      permissionMode: params.permissionMode ?? null,
+      cliResumeId: resumeId,
+      timeoutMs: params.timeoutMs ?? null,
     });
 
     if (result.modifiedFiles.length > 0) {
@@ -204,16 +221,33 @@ export async function executeCliStream(params: {
       });
     }
 
-    if (!result.cancelled && result.exitCode !== null && result.exitCode !== 0) {
+    if (!result.cancelled && result.timedOut) {
       params.onChunk({
         type: 'error',
-        error: `\`${params.cliKey}\` exited with code ${result.exitCode}. If you are not signed in yet, click Login in the CLI Status panel.`,
+        error: `\`${params.cliKey}\` timed out and was stopped.`,
       });
       return result;
     }
 
-    params.onChunk({ type: 'done' });
+    if (!result.cancelled && result.exitCode !== null && result.exitCode !== 0) {
+      const tail = stderrTail.trim();
+      const looksAuth = /not logged in|unauthorized|authentication failed|login required|invalid api key|401\b/i.test(tail);
+      const hint = looksAuth
+        ? ' Sign in using Login in the CLI Status panel.'
+        : '';
+      params.onChunk({
+        type: 'error',
+        error: `\`${params.cliKey}\` exited with code ${result.exitCode}.${tail ? `\n${tail}` : ''}${hint}`,
+      });
+      return result;
+    }
+
+    if (!result.cancelled) {
+      params.onChunk({ type: 'done' });
+    }
     return result;
+  } catch (err) {
+    throw new Error(toErrorMessage(err));
   } finally {
     if (params.signal) {
       params.signal.removeEventListener('abort', onAbort);

@@ -134,7 +134,10 @@ fn scan_skills_dir(
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_else(|| "skill".to_string());
         let name = fm_name.unwrap_or(fallback_name);
-        if results.iter().any(|s: &SkillInfo| s.name.eq_ignore_ascii_case(&name)) {
+        if results
+            .iter()
+            .any(|s: &SkillInfo| s.name.eq_ignore_ascii_case(&name))
+        {
             continue;
         }
         let relative_path = workspace_root.and_then(|root| {
@@ -159,11 +162,7 @@ pub fn list_workspace_skills(workspace_path: String) -> Result<Vec<SkillInfo>, S
     let root = PathBuf::from(&workspace_path);
     if !workspace_path.trim().is_empty() && root.is_dir() {
         // Workspace-scoped skills take precedence over user-global skills.
-        for rel_dir in [
-            ".agents/skills",
-            ".codex/skills",
-            ".claude/skills",
-        ] {
+        for rel_dir in [".agents/skills", ".codex/skills", ".claude/skills"] {
             let clean_source = rel_dir.split('/').nth(1).unwrap_or("agents");
             scan_skills_dir(&root.join(rel_dir), Some(&root), clean_source, &mut results);
         }
@@ -171,8 +170,18 @@ pub fn list_workspace_skills(workspace_path: String) -> Result<Vec<SkillInfo>, S
 
     if let Ok(home) = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")) {
         let home_path = PathBuf::from(home);
-        scan_skills_dir(&home_path.join(".agents/skills"), None, "user", &mut results);
-        scan_skills_dir(&home_path.join(".claude/skills"), None, "user", &mut results);
+        scan_skills_dir(
+            &home_path.join(".agents/skills"),
+            None,
+            "user",
+            &mut results,
+        );
+        scan_skills_dir(
+            &home_path.join(".claude/skills"),
+            None,
+            "user",
+            &mut results,
+        );
     }
 
     Ok(results)
@@ -184,7 +193,8 @@ mod tests {
 
     #[test]
     fn parses_skill_yaml_frontmatter_and_heading_fallback() {
-        let content = "---\nname: pdf-tools\ndescription: \"Extract PDF tables\"\n---\n# Body\nDo things.";
+        let content =
+            "---\nname: pdf-tools\ndescription: \"Extract PDF tables\"\n---\n# Body\nDo things.";
         let (name, desc) = parse_skill_frontmatter(content);
         assert_eq!(name.as_deref(), Some("pdf-tools"));
         assert_eq!(desc.as_deref(), Some("Extract PDF tables"));

@@ -65,6 +65,7 @@ pub struct CliRunResult {
     pub provider: String,
     pub exit_code: Option<i32>,
     pub cancelled: bool,
+    pub timed_out: bool,
     pub used_fallback: bool,
     pub modified_files: Vec<ModifiedFileInfo>,
 }
@@ -93,8 +94,8 @@ fn provider_spec(provider: &str) -> Result<ProviderSpec, String> {
         "claude" => Ok(ProviderSpec {
             id: "claude",
             default_bin: "claude",
-            login_args: &["login"],
-            auth_hint: "Run `claude login` to sign in with your Claude subscription.",
+            login_args: &["auth", "login"],
+            auth_hint: "Run `claude auth login` to sign in with your Claude subscription.",
         }),
         "codex" => Ok(ProviderSpec {
             id: "codex",
@@ -104,9 +105,9 @@ fn provider_spec(provider: &str) -> Result<ProviderSpec, String> {
         }),
         "antigravity" => Ok(ProviderSpec {
             id: "antigravity",
-            default_bin: "antigravity",
+            default_bin: "agy",
             login_args: &["login"],
-            auth_hint: "Run `antigravity login` (or configure custom CLI path in Settings).",
+            auth_hint: "Run `agy login` (or configure custom CLI path in Settings).",
         }),
         other => Err(format!("Unsupported CLI provider: {other}")),
     }
@@ -151,6 +152,7 @@ fn common_search_dirs() -> Vec<PathBuf> {
         {
             dirs.push(h.join("AppData").join("Roaming").join("npm"));
             dirs.push(h.join("AppData").join("Local").join("Programs"));
+            dirs.push(h.join("AppData").join("Local").join("agy").join("bin"));
         }
     }
 
@@ -211,6 +213,20 @@ pub(crate) fn resolve_binary(binary_name: &str, custom_path: Option<&str>) -> Op
         }
     }
     None
+}
+
+pub(crate) fn resolve_provider_binary(
+    provider: &str,
+    default_bin: &str,
+    custom: Option<&str>,
+) -> Option<PathBuf> {
+    resolve_binary(default_bin, custom).or_else(|| {
+        if provider == "antigravity" && custom.map(str::trim).unwrap_or("").is_empty() {
+            resolve_binary("antigravity", None)
+        } else {
+            None
+        }
+    })
 }
 
 pub(crate) fn configure_command(binary: &Path, args: &[String]) -> Command {
@@ -311,8 +327,12 @@ async fn probe_version(binary: &Path) -> Option<String> {
 
 async fn detect_one(provider: &str, custom_path: Option<&str>) -> CliStatus {
     let spec = provider_spec(provider).expect("valid static provider");
-    let resolved = resolve_binary(spec.default_bin, custom_path);
-    let login_command = format!("{} {}", spec.default_bin, spec.login_args.join(" "));
+    let resolved = resolve_provider_binary(provider, spec.default_bin, custom_path);
+    let bin_label = resolved
+        .as_ref()
+        .and_then(|p| p.file_stem().map(|s| s.to_string_lossy().to_string()))
+        .unwrap_or_else(|| spec.default_bin.to_string());
+    let login_command = format!("{} {}", bin_label, spec.login_args.join(" "));
 
     if let Some(path) = resolved {
         let version = probe_version(&path).await;
@@ -378,7 +398,7 @@ pub async fn launch_cli_login(
     custom_path: Option<String>,
 ) -> Result<String, String> {
     let spec = provider_spec(&provider)?;
-    let bin = resolve_binary(spec.default_bin, custom_path.as_deref())
+    let bin = resolve_provider_binary(&provider, spec.default_bin, custom_path.as_deref())
         .map(|p| p.to_string_lossy().to_string())
         .unwrap_or_else(|| spec.default_bin.to_string());
 
@@ -446,12 +466,46 @@ pub async fn launch_cli_login(
     }
 }
 
+fn claude_permission_args(mode: &str) -> Vec<String> {
+    match mode {
+        "plan" => vec!["--permission-mode".into(), "plan".into()],
+        "ask" => vec!["--permission-mode".into(), "default".into()],
+        "full_auto" => vec!["--permission-mode".into(), "bypassPermissions".into()],
+        _ => vec!["--permission-mode".into(), "acceptEdits".into()],
+    }
+}
+
+fn codex_sandbox_for_mode(mode: &str) -> &'static str {
+    if mode == "plan" {
+        "read-only"
+    } else {
+        "workspace-write"
+    }
+}
+
+fn agy_permission_args(mode: &str) -> Vec<String> {
+    match mode {
+        "plan" => vec!["--mode".into(), "plan".into()],
+        "ask" => vec!["--mode".into(), "default".into()],
+        "full_auto" => vec!["--dangerously-skip-permissions".into()],
+        _ => vec!["--mode".into(), "accept-edits".into()],
+    }
+}
+
+fn agy_user_ndjson(prompt: &str) -> String {
+    let val = serde_json::json!({
+        "event": "user",
+        "message": { "content": prompt }
+    });
+    format!("{}\n", val)
+}
+
 fn build_cli_arg_variants(
     provider: &str,
     prompt: &str,
     args_override: Option<&[String]>,
 ) -> Vec<CliInvocation> {
-    build_cli_arg_variants_with_mode(provider, prompt, args_override, false)
+    build_cli_arg_variants_with_mode(provider, prompt, args_override, false, None)
 }
 
 fn build_cli_arg_variants_with_mode(
@@ -459,8 +513,10 @@ fn build_cli_arg_variants_with_mode(
     prompt: &str,
     args_override: Option<&[String]>,
     force_stdin: bool,
+    permission_mode: Option<&str>,
 ) -> Vec<CliInvocation> {
     let use_stdin = force_stdin || prompt.len() > STDIN_PROMPT_THRESHOLD_BYTES;
+    let mode = permission_mode.unwrap_or("auto_edit");
 
     if let Some(custom_args) = args_override.filter(|a| !a.is_empty()) {
         let has_placeholder = custom_args.iter().any(|a| a.contains("{{prompt}}"));
@@ -493,106 +549,144 @@ fn build_cli_arg_variants_with_mode(
 
     match provider {
         "claude" => {
+            let perm = claude_permission_args(mode);
             if use_stdin {
+                let mut v1 = vec![
+                    "-p",
+                    "--output-format",
+                    "stream-json",
+                    "--verbose",
+                    "--include-partial-messages",
+                ];
+                let mut a1: Vec<String> = v1.drain(..).map(String::from).collect();
+                a1.extend(perm.clone());
+                let mut v2: Vec<String> = vec!["-p", "--output-format", "stream-json"]
+                    .into_iter()
+                    .map(String::from)
+                    .collect();
+                v2.extend(perm);
                 vec![
                     CliInvocation {
-                        args: vec![
-                            "-p".to_string(),
-                            "--output-format".to_string(),
-                            "stream-json".to_string(),
-                            "--verbose".to_string(),
-                        ],
+                        args: a1,
                         stdin_prompt: Some(prompt.to_string()),
                     },
                     CliInvocation {
-                        args: vec![
-                            "-p".to_string(),
-                            "--output-format".to_string(),
-                            "stream-json".to_string(),
-                        ],
+                        args: v2,
                         stdin_prompt: Some(prompt.to_string()),
                     },
                     CliInvocation {
-                        args: vec!["-p".to_string()],
+                        args: vec!["-p".into()],
                         stdin_prompt: Some(prompt.to_string()),
                     },
                 ]
             } else {
+                let mut a1: Vec<String> = vec![
+                    "-p".into(),
+                    prompt.into(),
+                    "--output-format".into(),
+                    "stream-json".into(),
+                    "--verbose".into(),
+                    "--include-partial-messages".into(),
+                ];
+                let mut a2: Vec<String> = vec![
+                    "-p".into(),
+                    prompt.into(),
+                    "--output-format".into(),
+                    "stream-json".into(),
+                ];
+                a1.extend(perm.clone());
+                a2.extend(perm);
                 vec![
                     CliInvocation {
-                        args: vec![
-                            "-p".to_string(),
-                            prompt.to_string(),
-                            "--output-format".to_string(),
-                            "stream-json".to_string(),
-                            "--verbose".to_string(),
-                        ],
+                        args: a1,
                         stdin_prompt: None,
                     },
                     CliInvocation {
-                        args: vec![
-                            "-p".to_string(),
-                            prompt.to_string(),
-                            "--output-format".to_string(),
-                            "stream-json".to_string(),
-                        ],
+                        args: a2,
                         stdin_prompt: None,
                     },
                     CliInvocation {
-                        args: vec!["-p".to_string(), prompt.to_string()],
+                        args: vec!["-p".into(), prompt.into()],
                         stdin_prompt: None,
                     },
                 ]
             }
         }
         "codex" => {
+            let sandbox = codex_sandbox_for_mode(mode);
             if use_stdin {
                 vec![
                     CliInvocation {
-                        args: vec!["exec".to_string(), "-".to_string()],
+                        args: vec![
+                            "exec".into(),
+                            "--json".into(),
+                            "-s".into(),
+                            sandbox.into(),
+                            "--skip-git-repo-check".into(),
+                            "-".into(),
+                        ],
                         stdin_prompt: Some(prompt.to_string()),
                     },
                     CliInvocation {
-                        args: vec!["--quiet".to_string()],
+                        args: vec!["exec".into(), "-".into()],
                         stdin_prompt: Some(prompt.to_string()),
                     },
                 ]
             } else {
                 vec![
                     CliInvocation {
-                        args: vec!["exec".to_string(), prompt.to_string()],
+                        args: vec![
+                            "exec".into(),
+                            "--json".into(),
+                            "-s".into(),
+                            sandbox.into(),
+                            "--skip-git-repo-check".into(),
+                            prompt.into(),
+                        ],
                         stdin_prompt: None,
                     },
                     CliInvocation {
-                        args: vec!["--quiet".to_string(), prompt.to_string()],
+                        args: vec!["exec".into(), prompt.into()],
                         stdin_prompt: None,
                     },
                 ]
             }
         }
         _ => {
+            // Antigravity (`agy`): stdin stream-json NDJSON avoids -p argv ambiguity,
+            // Windows .cmd metacharacter quoting issues, and 32KB argv length limits.
             if use_stdin {
+                let mut primary_args: Vec<String> = vec![
+                    "--input-format".into(),
+                    "stream-json".into(),
+                    "--output-format".into(),
+                    "stream-json".into(),
+                ];
+                primary_args.extend(agy_permission_args(mode));
                 vec![
                     CliInvocation {
-                        args: vec!["-p".to_string()],
-                        stdin_prompt: Some(prompt.to_string()),
+                        args: primary_args,
+                        stdin_prompt: Some(agy_user_ndjson(prompt)),
                     },
                     CliInvocation {
-                        args: Vec::new(),
-                        stdin_prompt: Some(prompt.to_string()),
+                        args: vec![
+                            "--input-format".into(),
+                            "stream-json".into(),
+                            "--output-format".into(),
+                            "stream-json".into(),
+                        ],
+                        stdin_prompt: Some(agy_user_ndjson(prompt)),
                     },
                 ]
             } else {
-                vec![
-                    CliInvocation {
-                        args: vec!["-p".to_string(), prompt.to_string()],
-                        stdin_prompt: None,
-                    },
-                    CliInvocation {
-                        args: vec![prompt.to_string()],
-                        stdin_prompt: None,
-                    },
-                ]
+                let mut a1: Vec<String> = vec!["--output-format".into(), "stream-json".into()];
+                a1.extend(agy_permission_args(mode));
+                a1.push("-p".into());
+                a1.push(prompt.to_string());
+                vec![CliInvocation {
+                    args: a1,
+                    stdin_prompt: None,
+                }]
             }
         }
     }
@@ -701,6 +795,9 @@ async fn collect_modified_files(
     workspace_dir: &Path,
     before: Option<WorkspaceSnapshot>,
 ) -> Vec<ModifiedFileInfo> {
+    if before.is_none() {
+        return Vec::new();
+    }
     let Some(after_statuses) = git_status_entries(workspace_dir).await else {
         return Vec::new();
     };
@@ -770,8 +867,12 @@ fn looks_like_stale_session_error(stderr: &str) -> bool {
 fn is_valid_session_id(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 128
-        && s.chars().next().map(|c| c.is_ascii_alphanumeric()).unwrap_or(false)
-        && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        && s.chars()
+            .next()
+            .map(|c| c.is_ascii_alphanumeric())
+            .unwrap_or(false)
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 fn decode_utf8_streaming(pending: &mut Vec<u8>, chunk: &[u8], flush: bool) -> String {
@@ -836,7 +937,13 @@ fn write_claude_mcp_config(
         let key: String = s
             .name
             .chars()
-            .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
             .collect();
         if key.is_empty() {
             continue;
@@ -885,6 +992,21 @@ fn write_claude_mcp_config(
 /// Runs a local subscription CLI (`claude`, `codex`, `antigravity`) inside the
 /// selected workspace directory and streams stdout/stderr chunks to the frontend
 /// via `"cli-stream"` Tauri events.
+async fn remove_owned_canceller(
+    cancellers: &Arc<Mutex<HashMap<String, watch::Sender<bool>>>>,
+    session_id: &str,
+    owner_tx: &watch::Sender<bool>,
+) {
+    let mut map = cancellers.lock().await;
+    let is_owner = map
+        .get(session_id)
+        .map(|cur| cur.same_channel(owner_tx))
+        .unwrap_or(false);
+    if is_owner {
+        map.remove(session_id);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn run_agent_cli(
@@ -897,15 +1019,20 @@ pub async fn run_agent_cli(
     custom_binary: Option<String>,
     args_override: Option<Vec<String>>,
     mcp_servers: Option<Vec<crate::mcp_client::McpServerSpec>>,
-    claude_session_id: Option<String>,
+    permission_mode: Option<String>,
+    cli_resume_id: Option<String>,
+    timeout_ms: Option<u64>,
 ) -> Result<CliRunResult, String> {
     let spec = provider_spec(&provider)?;
-    let binary = resolve_binary(spec.default_bin, custom_binary.as_deref()).ok_or_else(|| {
-        format!(
-            "`{}` was not found on your PATH. Install it or set a custom binary path in Settings.",
-            spec.default_bin
-        )
-    })?;
+    let binary = resolve_provider_binary(&provider, spec.default_bin, custom_binary.as_deref())
+        .ok_or_else(|| {
+            let label = custom_binary
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(spec.default_bin);
+            format!("`{label}` was not found on your PATH. Install it or set a valid custom binary path in Settings.")
+        })?;
 
     // Cancel any existing run sharing this session_id
     if let Some(prev) = state.cancellers.lock().await.remove(&session_id) {
@@ -917,7 +1044,7 @@ pub async fn run_agent_cli(
         .cancellers
         .lock()
         .await
-        .insert(session_id.clone(), cancel_tx);
+        .insert(session_id.clone(), cancel_tx.clone());
 
     let workspace_dir = workspace_path
         .as_deref()
@@ -936,10 +1063,29 @@ pub async fn run_agent_cli(
         .and_then(|e| e.to_str())
         .map(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"))
         .unwrap_or(false);
-    let force_stdin = is_cmd_wrapper && args_override.is_none();
 
-    let variants =
-        build_cli_arg_variants_with_mode(&provider, &prompt, args_override.as_deref(), force_stdin);
+    if is_cmd_wrapper
+        && args_override
+            .as_ref()
+            .map(|a| a.iter().any(|s| s.contains("{{prompt}}")))
+            .unwrap_or(false)
+    {
+        return Err(
+            "Custom args containing {{prompt}} are blocked on Windows .cmd/.bat wrappers to prevent shell metacharacter injection. Omit {{prompt}} so the prompt is piped via stdin."
+                .to_string(),
+        );
+    }
+
+    let force_stdin = args_override.is_none()
+        && (is_cmd_wrapper || prompt.len() > STDIN_PROMPT_THRESHOLD_BYTES || provider != "claude");
+
+    let variants = build_cli_arg_variants_with_mode(
+        &provider,
+        &prompt,
+        args_override.as_deref(),
+        force_stdin,
+        permission_mode.as_deref(),
+    );
 
     // Claude Code natively consumes MCP servers via `--mcp-config <file>`.
     let mcp_config_file = if provider == "claude" {
@@ -952,6 +1098,8 @@ pub async fn run_agent_cli(
 
     let mut final_exit_code: Option<i32> = None;
     let mut was_cancelled = false;
+    let mut timed_out = false;
+    let run_timeout = Duration::from_millis(timeout_ms.unwrap_or(600_000).clamp(5_000, 3_600_000));
     let mut used_fallback = false;
     let mut retried_without_resume = false;
     let mut idx = 0;
@@ -965,25 +1113,53 @@ pub async fn run_agent_cli(
                 full_args.push(cfg_path.to_string_lossy().to_string());
             }
         }
-        // Resume persistent Claude sessions on the primary variant only so
-        // retrying without `--resume` preserves `--output-format stream-json --verbose`.
-        let using_resume = provider == "claude"
-            && idx == 0
-            && !retried_without_resume
-            && claude_session_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| is_valid_session_id(s))
-                .is_some();
+        // Resume persistent CLI sessions on the primary variant only.
+        let resume_sid = cli_resume_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| is_valid_session_id(s));
+        let using_resume = idx == 0 && !retried_without_resume && resume_sid.is_some();
         if using_resume {
-            if let Some(sid) = claude_session_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| is_valid_session_id(s))
-            {
-                if !full_args.iter().any(|a| a == "--resume") {
-                    full_args.push("--resume".to_string());
-                    full_args.push(sid.to_string());
+            if let Some(sid) = resume_sid {
+                match provider.as_str() {
+                    "claude" => {
+                        if !full_args.iter().any(|a| a == "--resume") {
+                            full_args.push("--resume".to_string());
+                            full_args.push(sid.to_string());
+                        }
+                    }
+                    "antigravity" => {
+                        if !full_args.iter().any(|a| a == "--conversation") {
+                            full_args.push("--conversation".to_string());
+                            full_args.push(sid.to_string());
+                        }
+                    }
+                    "codex" => {
+                        let rest: Vec<String> = full_args.into_iter().skip(1).collect();
+                        let mut clean_rest: Vec<String> = Vec::new();
+                        let mut it = rest.into_iter();
+                        while let Some(a) = it.next() {
+                            if a == "-s" {
+                                let _ = it.next();
+                                continue;
+                            }
+                            if a == "-" {
+                                continue;
+                            }
+                            clean_rest.push(a);
+                        }
+                        full_args = vec!["exec".to_string(), "resume".to_string(), sid.to_string()];
+                        full_args.extend(clean_rest);
+                        full_args.push("-c".to_string());
+                        full_args.push(format!(
+                            "sandbox_mode=\"{}\"",
+                            codex_sandbox_for_mode(
+                                permission_mode.as_deref().unwrap_or("auto_edit")
+                            )
+                        ));
+                        full_args.push("-".to_string());
+                    }
+                    _ => {}
                 }
             }
         }
@@ -1006,7 +1182,7 @@ pub async fn run_agent_cli(
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(err) => {
-                state.cancellers.lock().await.remove(&session_id);
+                remove_owned_canceller(&state.cancellers, &session_id, &cancel_tx).await;
                 if let Some(cfg_path) = mcp_config_file.as_ref() {
                     let _ = std::fs::remove_file(cfg_path);
                 }
@@ -1131,13 +1307,26 @@ pub async fn run_agent_cli(
                 kill_process_tree(&mut child).await;
                 None
             }
+            _ = tokio::time::sleep(run_timeout) => {
+                timed_out = true;
+                kill_process_tree(&mut child).await;
+                None
+            }
         };
 
-        let saw_stdout = stdout_task.await.unwrap_or(false);
-        let stderr_text = stderr_task.await.unwrap_or_default();
+        let saw_stdout = tokio::time::timeout(Duration::from_secs(10), stdout_task)
+            .await
+            .ok()
+            .and_then(|r| r.ok())
+            .unwrap_or(false);
+        let stderr_text = tokio::time::timeout(Duration::from_secs(10), stderr_task)
+            .await
+            .ok()
+            .and_then(|r| r.ok())
+            .unwrap_or_default();
         final_exit_code = status.and_then(|s| s.code());
 
-        if was_cancelled {
+        if was_cancelled || timed_out {
             break;
         }
 
@@ -1158,7 +1347,8 @@ pub async fn run_agent_cli(
                     session_id: session_id.clone(),
                     provider: provider.clone(),
                     stream: "info".to_string(),
-                    chunk: "Previous Claude session expired — starting a fresh session…\n".to_string(),
+                    chunk: "Previous Claude session expired — starting a fresh session…\n"
+                        .to_string(),
                     exit_code: None,
                     cancelled: false,
                 },
@@ -1191,14 +1381,28 @@ pub async fn run_agent_cli(
         break;
     }
 
-    state.cancellers.lock().await.remove(&session_id);
+    remove_owned_canceller(&state.cancellers, &session_id, &cancel_tx).await;
     if let Some(cfg_path) = mcp_config_file.as_ref() {
         let _ = std::fs::remove_file(cfg_path);
     }
 
+    if workspace_dir.is_some() && before_snapshot.is_none() && !was_cancelled && !timed_out {
+        let _ = app.emit(
+            "cli-stream",
+            CliStreamPayload {
+                session_id: session_id.clone(),
+                provider: provider.clone(),
+                stream: "info".to_string(),
+                chunk: "Pre-run Git baseline snapshot was unavailable (non-git workspace or git timeout). Skipping automatic diff attribution so pre-existing files are never misattributed.\n".to_string(),
+                exit_code: None,
+                cancelled: false,
+            },
+        );
+    }
+
     let modified_files = match workspace_dir.as_deref() {
-        Some(dir) if !was_cancelled => collect_modified_files(dir, before_snapshot).await,
-        _ => Vec::new(),
+        Some(dir) => collect_modified_files(dir, before_snapshot).await,
+        None => Vec::new(),
     };
 
     let _ = app.emit(
@@ -1218,6 +1422,7 @@ pub async fn run_agent_cli(
         provider,
         exit_code: final_exit_code,
         cancelled: was_cancelled,
+        timed_out,
         used_fallback,
         modified_files,
     })
@@ -1265,7 +1470,10 @@ mod tests {
     #[test]
     fn quote_posix_shell_escapes_special_chars() {
         assert_eq!(quote_posix_shell("claude"), "claude");
-        assert_eq!(quote_posix_shell("/usr/local/bin/my cli"), "'/usr/local/bin/my cli'");
+        assert_eq!(
+            quote_posix_shell("/usr/local/bin/my cli"),
+            "'/usr/local/bin/my cli'"
+        );
         assert_eq!(quote_posix_shell("a'b$(whoami)"), "'a'\\''b$(whoami)'");
         assert_eq!(quote_posix_shell(""), "''");
     }
@@ -1282,6 +1490,9 @@ mod tests {
                     "--output-format".to_string(),
                     "stream-json".to_string(),
                     "--verbose".to_string(),
+                    "--include-partial-messages".to_string(),
+                    "--permission-mode".to_string(),
+                    "acceptEdits".to_string(),
                 ],
                 stdin_prompt: None,
             }
@@ -1289,7 +1500,10 @@ mod tests {
 
         let large_prompt = "x".repeat(STDIN_PROMPT_THRESHOLD_BYTES + 10);
         let large = build_cli_arg_variants("claude", &large_prompt, None);
-        assert_eq!(large[0].stdin_prompt.as_deref(), Some(large_prompt.as_str()));
+        assert_eq!(
+            large[0].stdin_prompt.as_deref(),
+            Some(large_prompt.as_str())
+        );
         assert!(!large[0].args.contains(&large_prompt));
     }
 
@@ -1302,7 +1516,10 @@ mod tests {
 
         let with_ph = vec!["exec".to_string(), "{{prompt}}".to_string()];
         let variants_ph = build_cli_arg_variants("codex", "fix bug", Some(&with_ph));
-        assert_eq!(variants_ph[0].args, vec!["exec".to_string(), "fix bug".to_string()]);
+        assert_eq!(
+            variants_ph[0].args,
+            vec!["exec".to_string(), "fix bug".to_string()]
+        );
         assert_eq!(variants_ph[0].stdin_prompt, None);
     }
 
@@ -1329,26 +1546,79 @@ mod tests {
         assert!(!is_valid_session_id(""));
         assert!(!is_valid_session_id("-evil-flag"));
         assert!(!is_valid_session_id("a b"));
-        assert!(looks_like_stale_session_error("Error: No conversation found with session ID"));
+        assert!(looks_like_stale_session_error(
+            "Error: No conversation found with session ID"
+        ));
         assert!(!looks_like_stale_session_error("Rate limit exceeded"));
     }
 
     #[test]
     fn build_cli_arg_variants_force_stdin_for_cmd_wrappers() {
-        let variants = build_cli_arg_variants_with_mode("claude", "echo & calc", None, true);
-        assert_eq!(variants[0].args, vec!["-p", "--output-format", "stream-json", "--verbose"]);
+        let variants =
+            build_cli_arg_variants_with_mode("claude", "echo & calc", None, true, Some("plan"));
+        assert_eq!(
+            variants[0].args,
+            vec![
+                "-p",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+                "--include-partial-messages",
+                "--permission-mode",
+                "plan"
+            ]
+        );
         assert_eq!(variants[0].stdin_prompt.as_deref(), Some("echo & calc"));
 
-        let codex = build_cli_arg_variants_with_mode("codex", "echo & calc", None, true);
-        assert_eq!(codex[0].args, vec!["exec", "-"]);
+        let codex =
+            build_cli_arg_variants_with_mode("codex", "echo & calc", None, true, Some("plan"));
+        assert_eq!(
+            codex[0].args,
+            vec![
+                "exec",
+                "--json",
+                "-s",
+                "read-only",
+                "--skip-git-repo-check",
+                "-"
+            ]
+        );
         assert_eq!(codex[0].stdin_prompt.as_deref(), Some("echo & calc"));
+
+        let agy = build_cli_arg_variants_with_mode(
+            "antigravity",
+            "echo & calc",
+            None,
+            true,
+            Some("auto_edit"),
+        );
+        assert_eq!(
+            agy[0].args,
+            vec![
+                "--input-format",
+                "stream-json",
+                "--output-format",
+                "stream-json",
+                "--mode",
+                "accept-edits"
+            ]
+        );
+        let payload: serde_json::Value =
+            serde_json::from_str(agy[0].stdin_prompt.as_deref().unwrap()).unwrap();
+        assert_eq!(payload["event"], "user");
+        assert_eq!(payload["message"]["content"], "echo & calc");
+        assert!(!agy[0].args.iter().any(|a| a.contains("calc")));
     }
 
     #[test]
     fn looks_like_flag_error_matches_verbose_and_unknown_flags() {
         assert!(looks_like_flag_error("error: unknown option '--foo'"));
-        assert!(looks_like_flag_error("Error: --print with stream-json requires --verbose"));
-        assert!(!looks_like_flag_error("Authentication failed: please login"));
+        assert!(looks_like_flag_error(
+            "Error: --print with stream-json requires --verbose"
+        ));
+        assert!(!looks_like_flag_error(
+            "Authentication failed: please login"
+        ));
     }
 
     #[cfg(unix)]
@@ -1363,7 +1633,10 @@ mod tests {
         let mut perms = std::fs::metadata(&bin).unwrap().permissions();
         perms.set_mode(0o644);
         std::fs::set_permissions(&bin, perms).unwrap();
-        assert_eq!(resolve_binary("fake-cli", Some(bin.to_str().unwrap())), None);
+        assert_eq!(
+            resolve_binary("fake-cli", Some(bin.to_str().unwrap())),
+            None
+        );
 
         let mut perms = std::fs::metadata(&bin).unwrap().permissions();
         perms.set_mode(0o755);
@@ -1400,7 +1673,10 @@ mod tests {
         let diffs = collect_modified_files(&dir, snap).await;
         assert_eq!(diffs.len(), 3);
 
-        let dirty = diffs.iter().find(|d| d.relative_path == "dirty.txt").unwrap();
+        let dirty = diffs
+            .iter()
+            .find(|d| d.relative_path == "dirty.txt")
+            .unwrap();
         assert_eq!(dirty.original_content, "v2\n");
         assert_eq!(dirty.current_content, "v3\n");
         assert!(!dirty.is_new);
@@ -1411,7 +1687,10 @@ mod tests {
         assert_eq!(created.current_content, "hello\n");
         assert!(created.is_new);
 
-        let deleted = diffs.iter().find(|d| d.relative_path == "remove_me.txt").unwrap();
+        let deleted = diffs
+            .iter()
+            .find(|d| d.relative_path == "remove_me.txt")
+            .unwrap();
         assert_eq!(deleted.original_content, "bye\n");
         assert_eq!(deleted.current_content, "");
         assert!(deleted.is_deleted);

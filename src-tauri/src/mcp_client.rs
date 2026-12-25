@@ -47,13 +47,8 @@ pub struct McpServerSpec {
 
 impl McpServerSpec {
     fn signature(&self) -> Result<String, String> {
-        serde_json::to_string(&(
-            &self.command,
-            &self.args,
-            &self.env,
-            &self.name,
-        ))
-        .map_err(|e| e.to_string())
+        serde_json::to_string(&(&self.command, &self.args, &self.env, &self.name))
+            .map_err(|e| e.to_string())
     }
 }
 
@@ -224,7 +219,10 @@ impl McpSession {
     }
 }
 
-async fn spawn_session(spec: &McpServerSpec, workspace: Option<&str>) -> Result<Arc<McpSession>, String> {
+async fn spawn_session(
+    spec: &McpServerSpec,
+    workspace: Option<&str>,
+) -> Result<Arc<McpSession>, String> {
     if spec.command.trim().is_empty() {
         return Err("MCP server command cannot be empty.".to_string());
     }
@@ -349,7 +347,8 @@ async fn spawn_session(spec: &McpServerSpec, workspace: Option<&str>) -> Result<
                                     .unwrap_or("JSON-RPC error");
                                 let _ = tx.send(Err(msg.to_string()));
                             } else {
-                                let _ = tx.send(Ok(val.get("result").cloned().unwrap_or(Value::Null)));
+                                let _ =
+                                    tx.send(Ok(val.get("result").cloned().unwrap_or(Value::Null)));
                             }
                         }
                     }

@@ -1,8 +1,8 @@
 use serde::Serialize;
-#[cfg(unix)]
-use std::process::{Command, Stdio};
 #[cfg(all(unix, not(target_os = "macos")))]
 use std::path::PathBuf;
+#[cfg(unix)]
+use std::process::{Command, Stdio};
 
 const SERVICE_NAME: &str = "com.nexusagent.desktop";
 
@@ -247,7 +247,6 @@ mod win_cred {
     }
 }
 
-
 // ---------------------------------------------------------------------------
 // macOS: built-in `/usr/bin/security` CLI
 // ---------------------------------------------------------------------------
@@ -283,7 +282,16 @@ fn platform_delete(account: &str) -> Result<(), String> {
 #[cfg(target_os = "macos")]
 fn platform_set(account: &str, secret: &str) -> Result<(), String> {
     let target = target_name(account)?;
-    let out = run_security(&["add-generic-password", "-U", "-s", &target, "-a", &account, "-w", &secret])?;
+    let out = run_security(&[
+        "add-generic-password",
+        "-U",
+        "-s",
+        &target,
+        "-a",
+        &account,
+        "-w",
+        &secret,
+    ])?;
     if !out.status.success() {
         return Err(format!(
             "macOS Keychain write failed: {}",

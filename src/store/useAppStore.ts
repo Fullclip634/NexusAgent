@@ -886,7 +886,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             ...t,
             providerId,
             model,
-            openAiApiStyle: resolvedApiStyle,
+            ...(resolvedApiStyle ? { openAiApiStyle: resolvedApiStyle } : {}),
             updatedAt: Date.now(),
           }
         : t,
@@ -1165,14 +1165,11 @@ export const useAppStore = create<AppState>((set, get) => ({
             thinking: `${m.thinking ?? ''}[MCP] Passing ${enabledMcpServers.length} MCP server config(s) natively to Claude CLI via --mcp-config.\n`,
           }));
         }
-        const claudeResumeId =
-          providerId === 'claude-cli'
-            ? activeThread.cliSessionIds?.[providerId]
-            : undefined;
-        if (claudeResumeId) {
+        const cliResumeId = activeThread.cliSessionIds?.[providerId];
+        if (cliResumeId) {
           updateAssistant((m) => ({
             ...m,
-            thinking: `${m.thinking ?? ''}[Claude CLI] Resuming session ${claudeResumeId}\n`,
+            thinking: `${m.thinking ?? ''}[CLI] Resuming session ${cliResumeId}\n`,
           }));
         }
 
@@ -1186,7 +1183,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             content: m.id === userMsg.id ? effectivePrompt : m.content,
           }));
 
-        const latestClaudeIdHolder: { id?: string | null } = { id: claudeResumeId };
+        const latestCliIdHolder: { id?: string | null } = { id: cliResumeId };
         await adapter.sendMessage(
           cliConversation,
           {
@@ -1200,7 +1197,8 @@ export const useAppStore = create<AppState>((set, get) => ({
             cliBinaryPath: cliCfg?.binaryPath,
             cliArgsOverride: splitCustomArgs(cliCfg?.customArgs),
             mcpServers: enabledMcpServers,
-            cliSessionId: claudeResumeId,
+            permissionMode: settings.permissionMode,
+            cliSessionId: cliResumeId,
             sessionId,
           },
           workspaceContext,
@@ -1212,7 +1210,7 @@ export const useAppStore = create<AppState>((set, get) => ({
               bufferedThinking += chunk.delta;
               scheduleFlush();
             } else if (chunk.type === 'session_id' && chunk.sessionId !== undefined) {
-              latestClaudeIdHolder.id = chunk.sessionId || null;
+              latestCliIdHolder.id = chunk.sessionId || null;
             } else if (chunk.type === 'modified_files' && chunk.modifiedFiles) {
               flushBuffered();
               updateAssistant((m) => ({ ...m, detectedFiles: chunk.modifiedFiles }));
@@ -1220,12 +1218,14 @@ export const useAppStore = create<AppState>((set, get) => ({
             } else if (chunk.type === 'error' && chunk.error) {
               flushBuffered();
               updateAssistant((m) => ({ ...m, error: chunk.error }));
+            } else if (chunk.type === 'usage' && chunk.usage) {
+              updateAssistant((m) => ({ ...m, tokenUsage: chunk.usage }));
             }
           },
         );
         flushBuffered();
-        if (providerId === 'claude-cli' && latestClaudeIdHolder.id !== claudeResumeId) {
-          const savedSid = latestClaudeIdHolder.id || undefined;
+        if (latestCliIdHolder.id !== cliResumeId) {
+          const savedSid = latestCliIdHolder.id || undefined;
           set((state) => ({
             threads: state.threads.map((t) => {
               if (t.id !== activeThreadId) return t;
@@ -1347,6 +1347,8 @@ export const useAppStore = create<AppState>((set, get) => ({
                 } else if (chunk.type === 'error' && chunk.error) {
                   roundHadError = true;
                   updateAssistant((m) => ({ ...m, error: chunk.error }));
+                } else if (chunk.type === 'usage' && chunk.usage) {
+                  updateAssistant((m) => ({ ...m, tokenUsage: chunk.usage }));
                 }
               },
             );

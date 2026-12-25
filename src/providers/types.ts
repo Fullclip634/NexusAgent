@@ -2,7 +2,9 @@ import type {
   CliToolKey,
   McpServerConfig,
   ModifiedWorkspaceFile,
+  PermissionMode,
   ProviderId,
+  TokenUsageInfo,
 } from '../types';
 
 export type { McpServerConfig };
@@ -21,6 +23,7 @@ export interface ToolCallRequest {
   arguments: Record<string, unknown>;
   rawArguments?: string;
   parseError?: string;
+  thoughtSignature?: string;
 }
 
 export interface ToolResultMessage {
@@ -28,12 +31,21 @@ export interface ToolResultMessage {
   name: string;
   content: string;
   isError?: boolean;
+  images?: Array<{ data: string; mimeType: string }>;
+}
+
+export interface ThinkingBlockData {
+  type?: string;
+  text: string;
+  signature?: string;
+  data?: string;
 }
 
 export interface ProviderMessage {
   role: 'user' | 'assistant' | 'system';
   content: string;
   thinking?: string;
+  thinkingBlocks?: ThinkingBlockData[];
   toolCalls?: ToolCallRequest[];
   toolResults?: ToolResultMessage[];
 }
@@ -47,15 +59,17 @@ export interface ModelConfig {
   maxTokens: number;
   systemPrompt: string;
   openAiApiStyle?: 'chat_completions' | 'responses';
+  permissionMode?: PermissionMode;
+  reasoningEffort?: string;
   /** Local CLI runner configuration (`claude`, `codex`, `antigravity`). */
   cliBinaryPath?: string;
   cliArgsOverride?: string[];
   sessionId?: string;
-  /** Enabled MCP servers attached to the run (native config or tool-call bridge). */
+  /** Enabled MCP servers attached to the run. */
   mcpServers?: McpServerConfig[];
   /** Native function-calling tool definitions (Direct API providers). */
   tools?: AgentToolDefinition[];
-  /** Persistent Claude CLI session ID for `--resume`. */
+  /** Persistent CLI session/conversation/thread ID for resume. */
   cliSessionId?: string;
 }
 
@@ -65,6 +79,7 @@ export interface WorkspaceContext {
   attachedFiles: Array<{
     relativePath: string;
     content: string;
+    mimeType?: string;
   }>;
   signal?: AbortSignal;
 }
@@ -75,6 +90,7 @@ export type StreamChunkType =
   | 'modified_files'
   | 'tool_calls'
   | 'session_id'
+  | 'usage'
   | 'done'
   | 'error';
 
@@ -85,6 +101,7 @@ export interface StreamChunk {
   modifiedFiles?: ModifiedWorkspaceFile[];
   toolCalls?: ToolCallRequest[];
   sessionId?: string;
+  usage?: TokenUsageInfo;
 }
 
 export interface ProviderCapabilities {
@@ -92,15 +109,11 @@ export interface ProviderCapabilities {
   nativeThinking: boolean;
   supportsCustomBaseUrl: boolean;
   supportsResponsesApi?: boolean;
+  supportsVision?: boolean;
   transport: ProviderTransport;
   cliToolKey?: CliToolKey;
 }
 
-/**
- * Unified adapter interface supporting BOTH:
- * - Local Subscription CLI wrappers (`claude`, `codex`, `antigravity`)
- * - Direct HTTP SSE API providers (Anthropic, OpenAI, Gemini, Ollama / Custom)
- */
 export interface AgentProvider {
   readonly id: ProviderId;
   readonly displayName: string;
@@ -112,6 +125,6 @@ export interface AgentProvider {
     workspaceContext: WorkspaceContext,
     onChunk: (chunk: StreamChunk) => void,
   ): Promise<void>;
-  /** Optional hook for dynamic model discovery (e.g. Ollama `/v1/models`). */
+  /** Optional hook for dynamic model discovery. */
   listModels?(baseUrl: string, apiKey: string): Promise<string[]>;
 }

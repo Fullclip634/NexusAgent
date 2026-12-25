@@ -48,18 +48,18 @@ const CLI_META: Record<
 > = {
   claude: {
     title: 'Claude Code CLI',
-    defaultCmd: 'claude -p "{{prompt}}" --output-format stream-json --verbose',
-    argsHint: '-p {{prompt}} --output-format stream-json --verbose',
+    defaultCmd: 'claude -p --output-format stream-json --verbose --include-partial-messages (prompt via stdin)',
+    argsHint: '-p --output-format stream-json --verbose (omit {{prompt}} for safe stdin)',
   },
   codex: {
     title: 'OpenAI Codex CLI',
-    defaultCmd: 'codex exec "{{prompt}}"',
-    argsHint: 'exec {{prompt}}',
+    defaultCmd: 'codex exec --json -s workspace-write - (prompt via stdin)',
+    argsHint: 'exec --json -s workspace-write - (omit {{prompt}} for safe stdin)',
   },
   antigravity: {
     title: 'Google Antigravity CLI',
-    defaultCmd: 'antigravity -p "{{prompt}}"',
-    argsHint: '-p {{prompt}}',
+    defaultCmd: 'agy --input-format stream-json --output-format stream-json (prompt via stdin NDJSON)',
+    argsHint: '--input-format stream-json --output-format stream-json (omit {{prompt}} for safe stdin)',
   },
 };
 
@@ -964,7 +964,11 @@ export function SettingsModal() {
                         customModel: e.target.value,
                       })
                     }
-                    placeholder="Optional fallback model ID"
+                    onBlur={(e) => {
+                      const clean = e.target.value.trim();
+                      if (clean) setThreadModel(selectedTab, clean);
+                    }}
+                    placeholder="Model ID (applied to thread on blur)"
                     className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
                   />
                   {discoveredModels.length > 0 && (
