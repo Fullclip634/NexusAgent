@@ -254,10 +254,10 @@ pub(crate) async fn run_shell_inner(
         return Err("Workspace path is not a directory.".to_string());
     }
 
-    let mut cancel_rx = {
-        let (_tx, rx) = watch::channel(false);
-        rx
-    };
+    // Keep the fallback sender alive for the entire run; if a watch sender is
+    // dropped, `changed()` resolves immediately with Err and would false-cancel.
+    let (fallback_cancel_tx, mut cancel_rx) = watch::channel(false);
+    let cancel_tx_keep_guard = fallback_cancel_tx.clone();
     let mut cancel_tx_keep: Option<watch::Sender<bool>> = None;
     let mut owned_run_id: Option<String> = None;
 
@@ -330,11 +330,25 @@ pub(crate) async fn run_shell_inner(
         }
     });
 
+    let cancel_wait = async {
+        loop {
+            match cancel_rx.changed().await {
+                Ok(()) => {
+                    if *cancel_rx.borrow_and_update() {
+                        break;
+                    }
+                }
+                Err(_) => std::future::pending::<()>().await,
+            }
+        }
+    };
+    tokio::pin!(cancel_wait);
+
     let mut timed_out = false;
     let mut cancelled = false;
     let status = tokio::select! {
         res = child.wait() => res.ok(),
-        _ = cancel_rx.changed() => {
+        _ = &mut cancel_wait => {
             cancelled = true;
             kill_process_tree(&mut child).await;
             None
@@ -346,7 +360,7 @@ pub(crate) async fn run_shell_inner(
         }
     };
     // Keep cancel_tx alive until after select loop so watch channel never closes early.
-    let _ = &cancel_tx_keep;
+    let _ = (&cancel_tx_keep, &cancel_tx_keep_guard);
 
     let exit_code = status.and_then(|s| s.code());
     let (stdout_text, stdout_truncated) =

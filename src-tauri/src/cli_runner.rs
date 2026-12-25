@@ -1300,9 +1300,23 @@ pub async fn run_agent_cli(
             collected
         });
 
+        let cancel_wait = async {
+            loop {
+                match cancel_rx.changed().await {
+                    Ok(()) => {
+                        if *cancel_rx.borrow_and_update() {
+                            break;
+                        }
+                    }
+                    Err(_) => std::future::pending::<()>().await,
+                }
+            }
+        };
+        tokio::pin!(cancel_wait);
+
         let status = tokio::select! {
             res = child.wait() => res.ok(),
-            _ = cancel_rx.changed() => {
+            _ = &mut cancel_wait => {
                 was_cancelled = true;
                 kill_process_tree(&mut child).await;
                 None
