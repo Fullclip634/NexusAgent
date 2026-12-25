@@ -1,8 +1,16 @@
 mod cli_runner;
+mod keyring_store;
+mod mcp_client;
 
 use cli_runner::{
     cancel_agent_cli, detect_cli_tools, launch_cli_login, run_agent_cli, CliRunnerState,
 };
+use keyring_store::{delete_api_key, get_api_key, get_keychain_status, set_api_key};
+use mcp_client::{
+    mcp_call_tool, mcp_disconnect, mcp_disconnect_all, mcp_list_tools, mcp_test_server,
+    McpClientState,
+};
+use tauri::Manager;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -116,7 +124,7 @@ fn get_runtime_info() -> serde_json::Value {
         "arch": std::env::consts::ARCH,
         "version": env!("CARGO_PKG_VERSION"),
         "cliWrappersSupported": true,
-        "mcpTransportSupported": false
+        "mcpTransportSupported": true
     })
 }
 
@@ -197,8 +205,9 @@ fn revert_workspace_file(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .manage(CliRunnerState::default())
+        .manage(McpClientState::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_http::init())
@@ -212,9 +221,27 @@ pub fn run() {
             launch_cli_login,
             run_agent_cli,
             cancel_agent_cli,
+            get_keychain_status,
+            set_api_key,
+            get_api_key,
+            delete_api_key,
+            mcp_test_server,
+            mcp_list_tools,
+            mcp_call_tool,
+            mcp_disconnect,
+            mcp_disconnect_all,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running NexusAgent");
+        .build(tauri::generate_context!())
+        .expect("error while building NexusAgent");
+
+    let _ = app.run(|app_handle, event| {
+        if matches!(event, tauri::RunEvent::Exit) {
+            let state = app_handle.state::<McpClientState>().inner().clone();
+            tauri::async_runtime::spawn(async move {
+                state.shutdown_all().await;
+            });
+        }
+    });
 }
 
 #[cfg(test)]
@@ -260,7 +287,7 @@ mod tests {
     fn runtime_info_has_flat_expected_keys() {
         let info = get_runtime_info();
         assert_eq!(info.get("cliWrappersSupported").and_then(|v| v.as_bool()), Some(true));
-        assert_eq!(info.get("mcpTransportSupported").and_then(|v| v.as_bool()), Some(false));
+        assert_eq!(info.get("mcpTransportSupported").and_then(|v| v.as_bool()), Some(true));
         assert!(info.get("os").and_then(|v| v.as_str()).is_some());
         assert!(info.get("arch").and_then(|v| v.as_str()).is_some());
     }

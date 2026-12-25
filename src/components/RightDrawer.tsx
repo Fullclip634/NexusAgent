@@ -1,7 +1,11 @@
+import { Suspense, lazy } from 'react';
 import { Code2, Eye } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import { ArtifactPreview } from './ArtifactPreview';
-import { CodeDiffInspector } from './CodeDiffInspector';
+
+const CodeDiffInspector = lazy(() =>
+  import('./CodeDiffInspector').then((m) => ({ default: m.CodeDiffInspector })),
+);
 
 export function RightDrawer() {
   const drawerTab = useAppStore((s) => s.drawerTab);
@@ -51,7 +55,19 @@ export function RightDrawer() {
       </div>
 
       <div className="min-h-0 flex-1">
-        {drawerTab === 'preview' ? <ArtifactPreview /> : <CodeDiffInspector />}
+        {drawerTab === 'preview' ? (
+          <ArtifactPreview />
+        ) : (
+          <Suspense
+            fallback={
+              <div className="flex h-full items-center justify-center text-[12px] text-[var(--text-muted)]">
+                Loading editor…
+              </div>
+            }
+          >
+            <CodeDiffInspector />
+          </Suspense>
+        )}
       </div>
     </aside>
   );

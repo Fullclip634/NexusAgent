@@ -1,22 +1,35 @@
 import { useEffect, useState } from 'react';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import {
+  Blocks,
   Eye,
   EyeOff,
   FolderOpen,
   LogIn,
+  Plus,
   RefreshCw,
+  ShieldCheck,
   Terminal,
+  Trash2,
   X,
+  Zap,
 } from 'lucide-react';
 import { isTauriRuntime } from '../lib/tauriBridge';
+import { createId } from '../lib/diffUtils';
+import { disconnectMcpServer, testMcpServer } from '../lib/mcpBridge';
+import { persistApiKey } from '../lib/keychain';
 import {
   API_PROVIDER_ORDER,
   CLI_TOOL_KEYS,
   getProvider,
+  splitCustomArgs,
 } from '../providers';
 import { useAppStore } from '../store/useAppStore';
-import type { ApiProviderId, CliToolKey, OpenAIApiStyle } from '../types';
+import type {
+  ApiProviderId,
+  CliToolKey,
+  OpenAIApiStyle,
+} from '../types';
 
 const CUSTOM_ENDPOINT_PRESETS = [
   { label: 'Ollama (Local)', url: 'http://localhost:11434/v1', model: 'qwen2.5-coder:7b' },
@@ -50,6 +63,9 @@ export function SettingsModal() {
   const isOpen = useAppStore((s) => s.isSettingsOpen);
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
   const settings = useAppStore((s) => s.settings);
+  const keychainBackend = useAppStore((s) => s.keychainBackend);
+  const keychainAvailable = useAppStore((s) => s.keychainAvailable);
+  const workspacePath = useAppStore((s) => s.workspacePath);
   const cliStatuses = useAppStore((s) => s.cliStatuses);
   const isDetectingClis = useAppStore((s) => s.isDetectingClis);
   const updateSettings = useAppStore((s) => s.updateSettings);
@@ -60,10 +76,20 @@ export function SettingsModal() {
   const launchLogin = useAppStore((s) => s.launchLogin);
   const pushToast = useAppStore((s) => s.pushToast);
 
-  const [selectedTab, setSelectedTab] = useState<'clis' | ApiProviderId | 'general'>('clis');
+  const [selectedTab, setSelectedTab] = useState<
+    'clis' | 'mcp' | ApiProviderId | 'general'
+  >('clis');
   const [showKey, setShowKey] = useState<Record<string, boolean>>({});
   const [loadingModels, setLoadingModels] = useState(false);
   const [discoveredModels, setDiscoveredModels] = useState<string[]>([]);
+
+  const [mcpName, setMcpName] = useState('');
+  const [mcpCommand, setMcpCommand] = useState('');
+  const [mcpArgs, setMcpArgs] = useState('');
+  const [testingMcpId, setTestingMcpId] = useState<string | null>(null);
+  const [mcpResults, setMcpResults] = useState<
+    Record<string, { toolNames: string[]; error?: string }>
+  >({});
 
   useEffect(() => {
     if (!isOpen) return;
@@ -78,8 +104,54 @@ export function SettingsModal() {
 
   if (!isOpen) return null;
 
-  const isApiTab = selectedTab !== 'clis' && selectedTab !== 'general';
+  const isApiTab =
+    selectedTab !== 'clis' && selectedTab !== 'mcp' && selectedTab !== 'general';
   const activeProviderCfg = isApiTab ? settings.providers[selectedTab] : null;
+
+  const handleAddMcpServer = () => {
+    const name = mcpName.trim();
+    const command = mcpCommand.trim();
+    if (!name || !command) {
+      pushToast('error', 'MCP server name and command are both required.');
+      return;
+    }
+    const server = {
+      id: createId('mcp'),
+      name,
+      command,
+      args: splitCustomArgs(mcpArgs) ?? [],
+      enabled: true,
+    };
+    updateSettings({ mcpServers: [...settings.mcpServers, server] });
+    setMcpName('');
+    setMcpCommand('');
+    setMcpArgs('');
+    pushToast('info', `Added MCP server "${name}". Use Test to verify it starts.`);
+  };
+
+  const handleTestMcpServer = async (serverId: string) => {
+    const server = settings.mcpServers.find((s) => s.id === serverId);
+    if (!server) return;
+    setTestingMcpId(serverId);
+    try {
+      const tools = await testMcpServer(server, workspacePath);
+      setMcpResults((prev) => ({
+        ...prev,
+        [serverId]: { toolNames: tools.map((t) => t.name) },
+      }));
+      pushToast('success', `${server.name}: ${tools.length} MCP tool(s) discovered.`);
+    } catch (err) {
+      setMcpResults((prev) => ({
+        ...prev,
+        [serverId]: {
+          toolNames: [],
+          error: err instanceof Error ? err.message : 'MCP connection failed.',
+        },
+      }));
+    } finally {
+      setTestingMcpId(null);
+    }
+  };
 
   const handleBrowseBinary = async (key: CliToolKey) => {
     if (!isTauriRuntime()) {
@@ -147,7 +219,7 @@ export function SettingsModal() {
               CLIs, Providers &amp; Settings
             </h2>
             <p className="text-[12px] text-[var(--text-muted)]">
-              Configure local subscription CLI paths or optional direct API keys (stored locally).
+              Configure subscription CLIs, MCP servers, and API credentials stored in your OS keychain.
             </p>
           </div>
           <button
@@ -184,6 +256,26 @@ export function SettingsModal() {
               </span>
               <span className="text-[10.5px] text-[var(--text-muted)]">
                 {cliStatuses.filter((s) => s.installed).length}/3
+              </span>
+            </button>
+
+            <button
+              id="settings-tab-mcp"
+              type="button"
+              onClick={() => setSelectedTab('mcp')}
+              className={`mb-2 flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-[12.5px] font-medium transition-colors ${
+                selectedTab === 'mcp'
+                  ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/60 hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <span className="flex items-center gap-1.5">
+                <Blocks className="h-3.5 w-3.5 text-[var(--accent)]" />
+                MCP Servers
+              </span>
+              <span className="text-[10.5px] text-[var(--text-muted)]">
+                {settings.mcpServers.filter((s) => s.enabled).length}/
+                {settings.mcpServers.length}
               </span>
             </button>
 
@@ -351,6 +443,167 @@ export function SettingsModal() {
                   );
                 })}
               </div>
+            ) : selectedTab === 'mcp' ? (
+              <div className="space-y-4">
+                <div>
+                  <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">
+                    Model Context Protocol (MCP) Servers
+                  </h3>
+                  <p className="mt-0.5 text-[12px] leading-relaxed text-[var(--text-muted)]">
+                    MCP stdio servers run locally over JSON-RPC. Claude CLI receives them
+                    natively via <code>--mcp-config</code>; Direct API providers (OpenAI,
+                    Anthropic, Gemini, Ollama/Custom) can call them through NexusAgent’s
+                    MCP tool bridge.
+                  </p>
+                </div>
+
+                {settings.mcpServers.length === 0 && (
+                  <div className="rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-canvas)] px-4 py-5 text-center text-[12px] text-[var(--text-muted)]">
+                    No MCP servers configured yet. Example: name <code>filesystem</code>,
+                    command <code>npx</code>, args <code>-y @modelcontextprotocol/server-filesystem .</code>
+                  </div>
+                )}
+
+                {settings.mcpServers.map((server) => {
+                  const result = mcpResults[server.id];
+                  const isTesting = testingMcpId === server.id;
+                  return (
+                    <div
+                      key={server.id}
+                      className="space-y-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span
+                            className={`h-2 w-2 shrink-0 rounded-full ${
+                              server.enabled ? 'bg-[var(--success)]' : 'bg-[var(--text-muted)]/50'
+                            }`}
+                          />
+                          <span className="truncate text-[13px] font-semibold text-[var(--text-primary)]">
+                            {server.name}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateSettings({
+                                mcpServers: settings.mcpServers.map((s) =>
+                                  s.id === server.id
+                                    ? { ...s, enabled: !s.enabled }
+                                    : s,
+                                ),
+                              })
+                            }
+                            className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                          >
+                            {server.enabled ? 'Disable' : 'Enable'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isTesting}
+                            onClick={() => void handleTestMcpServer(server.id)}
+                            className="inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--text-primary)] hover:border-[var(--accent)] disabled:opacity-50"
+                          >
+                            <RefreshCw
+                              className={`h-3 w-3 ${isTesting ? 'animate-spin' : ''}`}
+                            />
+                            {isTesting ? 'Starting…' : 'Test & List Tools'}
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Remove ${server.name}`}
+                            title="Remove server"
+                            onClick={() => {
+                              void disconnectMcpServer(server.id);
+                              updateSettings({
+                                mcpServers: settings.mcpServers.filter(
+                                  (s) => s.id !== server.id,
+                                ),
+                              });
+                            }}
+                            className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                      <div className="font-mono text-[11px] text-[var(--text-secondary)]">
+                        {server.command} {server.args.join(' ')}
+                      </div>
+                      {result && (
+                        <div className="rounded-lg bg-[var(--bg-elevated)] p-2.5 text-[11.5px]">
+                          {result.error ? (
+                            <div className="text-[var(--danger)]">{result.error}</div>
+                          ) : (
+                            <>
+                              <div className="mb-1.5 font-medium text-[var(--success)]">
+                                Connected · {result.toolNames.length} tool(s)
+                              </div>
+                              {result.toolNames.length > 0 && (
+                                <div className="flex max-h-24 flex-wrap gap-1 overflow-y-auto">
+                                  {result.toolNames.slice(0, 50).map((name) => (
+                                    <span
+                                      key={name}
+                                      className="rounded bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--text-secondary)]"
+                                    >
+                                      {name}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+
+                <div className="space-y-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] p-3.5">
+                  <div className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+                    Add MCP Server (stdio)
+                  </div>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <input
+                      type="text"
+                      value={mcpName}
+                      onChange={(e) => setMcpName(e.target.value)}
+                      placeholder="Server name (e.g. filesystem)"
+                      className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                    />
+                    <input
+                      type="text"
+                      value={mcpCommand}
+                      onChange={(e) => setMcpCommand(e.target.value)}
+                      placeholder="Command (e.g. npx, node, uvx, python)"
+                      className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                    />
+                  </div>
+                  <input
+                    type="text"
+                    value={mcpArgs}
+                    onChange={(e) => setMcpArgs(e.target.value)}
+                    placeholder="Arguments (e.g. -y @modelcontextprotocol/server-memory)"
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddMcpServer}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[var(--accent-hover)]"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Add Server
+                  </button>
+                </div>
+
+                {!isTauriRuntime() && (
+                  <div className="flex items-center gap-2 text-[11.5px] text-[var(--text-muted)]">
+                    <Zap className="h-3.5 w-3.5" />
+                    MCP processes start inside the Tauri desktop runtime.
+                  </div>
+                )}
+              </div>
             ) : selectedTab === 'general' ? (
               <div className="space-y-5">
                 <div>
@@ -482,9 +735,24 @@ export function SettingsModal() {
                 )}
 
                 <div>
-                  <label className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
-                    API Key {selectedTab === 'custom' && '(optional for local servers)'}
-                  </label>
+                  <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-[12px] font-medium text-[var(--text-primary)]">
+                      API Key {selectedTab === 'custom' && '(optional for local servers)'}
+                    </label>
+                    <span
+                      className={`inline-flex items-center gap-1 text-[10.5px] font-medium ${
+                        keychainAvailable
+                          ? 'text-[var(--success)]'
+                          : 'text-[var(--text-muted)]'
+                      }`}
+                      title="API keys are saved separately in the OS credential vault, never inside nexus-agent-state.json"
+                    >
+                      <ShieldCheck className="h-3 w-3" />
+                      {isTauriRuntime()
+                        ? keychainBackend
+                        : 'Browser preview storage'}
+                    </span>
+                  </div>
                   <div className="relative flex items-center">
                     <input
                       type={showKey[selectedTab] ? 'text' : 'password'}
@@ -492,6 +760,14 @@ export function SettingsModal() {
                       onChange={(e) =>
                         updateProviderSettings(selectedTab, { apiKey: e.target.value })
                       }
+                      onBlur={() => {
+                        void persistApiKey(
+                          selectedTab,
+                          activeProviderCfg.apiKey,
+                        ).catch(() => {
+                          pushToast('error', 'Failed to write API key to OS keychain.');
+                        });
+                      }}
                       placeholder={
                         selectedTab === 'anthropic'
                           ? 'sk-ant-...'

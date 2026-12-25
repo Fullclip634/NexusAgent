@@ -1,8 +1,11 @@
 import type {
   CliToolKey,
+  McpServerConfig,
   ModifiedWorkspaceFile,
   ProviderId,
 } from '../types';
+
+export type { McpServerConfig };
 
 export type ProviderTransport = 'http' | 'cli' | 'mcp';
 
@@ -25,7 +28,7 @@ export interface ModelConfig {
   cliBinaryPath?: string;
   cliArgsOverride?: string[];
   sessionId?: string;
-  /** Reserved for future MCP server tool attachments. */
+  /** Enabled MCP servers attached to the run (native config or tool-call bridge). */
   mcpServers?: McpServerConfig[];
 }
 
@@ -46,14 +49,6 @@ export interface StreamChunk {
   delta?: string;
   error?: string;
   modifiedFiles?: ModifiedWorkspaceFile[];
-}
-
-export interface McpServerConfig {
-  id: string;
-  name: string;
-  command: string;
-  args: string[];
-  enabled: boolean;
 }
 
 export interface ProviderCapabilities {

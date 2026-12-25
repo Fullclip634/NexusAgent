@@ -59,12 +59,22 @@ export interface ProviderSettings {
   openAiApiStyle?: OpenAIApiStyle;
 }
 
+export interface McpServerConfig {
+  id: string;
+  name: string;
+  command: string;
+  args: string[];
+  env?: Record<string, string>;
+  enabled: boolean;
+}
+
 export interface AppSettings {
   theme: ThemeMode;
   promptMode: PromptMode;
   temperature: number;
   maxTokens: number;
   customSystemPrompt: string;
+  mcpServers: McpServerConfig[];
   cliProviders: Record<CliToolKey, CliProviderSettings>;
   providers: Record<ApiProviderId, ProviderSettings>;
 }

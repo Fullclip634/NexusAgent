@@ -2,6 +2,21 @@ import { create } from 'zustand';
 import { createStarterThread } from '../lib/demoWorkspace';
 import { createId, detectLanguageFromPath } from '../lib/diffUtils';
 import { extractArtifacts } from '../lib/parser';
+import {
+  API_PROVIDER_IDS,
+  getKeychainBackend,
+  loadStoredApiKey,
+  persistApiKey,
+  resolveInitialApiKey,
+  sanitizeSettingsForPersistence,
+} from '../lib/keychain';
+import {
+  buildMcpToolsPrompt,
+  callMcpTool,
+  formatMcpToolResult,
+  listMcpTools,
+  parseMcpToolCalls,
+} from '../lib/mcpBridge';
 import { readPersistedValue, writePersistedValue } from '../lib/storage';
 import {
   flattenTreePaths,
@@ -53,6 +68,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   temperature: 0.2,
   maxTokens: 4096,
   customSystemPrompt: '',
+  mcpServers: [],
   cliProviders: {
     claude: { ...DEFAULT_CLI_SETTINGS.claude },
     codex: { ...DEFAULT_CLI_SETTINGS.codex },
@@ -72,6 +88,41 @@ const STORAGE_KEY_WORKSPACE = 'workspace_v1';
 
 let activeAbortController: AbortController | null = null;
 let activeCliSessionId: string | null = null;
+
+const apiKeySaveTimers: Partial<
+  Record<ApiProviderId, ReturnType<typeof setTimeout>>
+> = {};
+const apiKeyErrorNotifiedAt: Partial<Record<ApiProviderId, number>> = {};
+
+function persistSettings(settings: AppSettings) {
+  void writePersistedValue(
+    STORAGE_KEY_SETTINGS,
+    sanitizeSettingsForPersistence(settings),
+  );
+}
+
+function scheduleApiKeyPersist(
+  providerId: ApiProviderId,
+  apiKey: string,
+  onError: (message: string) => void,
+) {
+  const existing = apiKeySaveTimers[providerId];
+  if (existing) clearTimeout(existing);
+  apiKeySaveTimers[providerId] = setTimeout(() => {
+    persistApiKey(providerId, apiKey).catch((err) => {
+      const now = Date.now();
+      const lastNotified = apiKeyErrorNotifiedAt[providerId] ?? 0;
+      if (now - lastNotified > 8_000) {
+        apiKeyErrorNotifiedAt[providerId] = now;
+        onError(
+          err instanceof Error
+            ? `Could not save API key to OS keychain: ${err.message}`
+            : 'Could not save API key to OS keychain.',
+        );
+      }
+    });
+  }, 500);
+}
 
 function applyThemeClass(theme: ThemeMode) {
   if (typeof document === 'undefined') return;
@@ -111,6 +162,8 @@ interface PersistedThreadsPayload {
 interface AppState {
   hydrated: boolean;
   settings: AppSettings;
+  keychainBackend: string;
+  keychainAvailable: boolean;
   threads: Thread[];
   activeThreadId: string;
   workspacePath: string | null;
@@ -217,6 +270,8 @@ function persistThreads(threads: Thread[], activeThreadId: string) {
 export const useAppStore = create<AppState>((set, get) => ({
   hydrated: false,
   settings: DEFAULT_SETTINGS,
+  keychainBackend: 'OS Keychain',
+  keychainAvailable: true,
   threads: [initialStarter],
   activeThreadId: initialStarter.id,
   workspacePath: null,
@@ -288,8 +343,28 @@ export const useAppStore = create<AppState>((set, get) => ({
               ...savedSettings.providers?.custom,
             },
           },
+          mcpServers: Array.isArray(savedSettings.mcpServers)
+            ? savedSettings.mcpServers
+            : [],
         }
-      : DEFAULT_SETTINGS;
+      : { ...DEFAULT_SETTINGS };
+
+    const keychainInfo = await getKeychainBackend();
+    mergedSettings.providers = { ...mergedSettings.providers };
+    for (const id of API_PROVIDER_IDS) {
+      const keychainValue = await loadStoredApiKey(id);
+      const resolved = resolveInitialApiKey(
+        mergedSettings.providers[id].apiKey,
+        keychainValue,
+      );
+      mergedSettings.providers[id] = {
+        ...mergedSettings.providers[id],
+        apiKey: resolved.apiKey,
+      };
+      if (resolved.needsMigration) {
+        await persistApiKey(id, resolved.apiKey).catch(() => undefined);
+      }
+    }
 
     applyThemeClass(mergedSettings.theme);
 
@@ -310,12 +385,16 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({
       hydrated: true,
       settings: mergedSettings,
+      keychainBackend: keychainInfo.backend,
+      keychainAvailable: keychainInfo.available,
       threads,
       activeThreadId,
       workspacePath: savedWorkspace ?? null,
       activeArtifact: artifact,
       drawerTab: artifact ? 'preview' : 'inspector',
     });
+    // Immediately scrub any legacy plaintext keys from disk storage.
+    persistSettings(mergedSettings);
 
     await Promise.all([
       get().detectClis(),
@@ -327,7 +406,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     applyThemeClass(theme);
     const next = { ...get().settings, theme };
     set({ settings: next });
-    void writePersistedValue(STORAGE_KEY_SETTINGS, next);
+    persistSettings(next);
   },
 
   toggleTheme: () => {
@@ -338,7 +417,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const next: AppSettings = { ...get().settings, ...partial };
     if (partial.theme) applyThemeClass(partial.theme);
     set({ settings: next });
-    void writePersistedValue(STORAGE_KEY_SETTINGS, next);
+    persistSettings(next);
   },
 
   updateProviderSettings: (providerId, partial) => {
@@ -354,7 +433,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       },
     };
     set({ settings: next });
-    void writePersistedValue(STORAGE_KEY_SETTINGS, next);
+    persistSettings(next);
+    if (partial.apiKey !== undefined) {
+      scheduleApiKeyPersist(providerId, partial.apiKey, (message) =>
+        get().pushToast('error', message),
+      );
+    }
   },
 
   updateCliSettings: (tool, partial) => {
@@ -370,7 +454,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       },
     };
     set({ settings: next });
-    void writePersistedValue(STORAGE_KEY_SETTINGS, next);
+    persistSettings(next);
   },
 
   setSettingsOpen: (open) => set({ isSettingsOpen: open }),
@@ -791,7 +875,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     // Pass attachedFiles: [] here so files are included once (in historyMessages for API mode,
     // and in buildCliPrompt for CLI mode) rather than duplicated in the system prompt.
-    const systemPrompt = buildEffectiveSystemPrompt(
+    let systemPrompt = buildEffectiveSystemPrompt(
       settings.promptMode,
       settings.customSystemPrompt,
       { ...workspaceContext, attachedFiles: [] },
@@ -837,48 +921,159 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     try {
       const adapter = getProvider(providerId);
-      await adapter.sendMessage(
-        historyMessages,
-        {
-          providerId,
-          model: effectiveModel,
-          apiKey: apiCfg?.apiKey ?? '',
-          baseUrl: apiCfg?.baseUrl ?? '',
-          temperature: settings.temperature,
-          maxTokens: settings.maxTokens,
-          systemPrompt,
-          openAiApiStyle: activeThread.openAiApiStyle ?? apiCfg?.openAiApiStyle,
-          cliBinaryPath: cliCfg?.binaryPath,
-          cliArgsOverride: splitCustomArgs(cliCfg?.customArgs),
-          sessionId,
-        },
-        workspaceContext,
-        (chunk) => {
-          if (chunk.type === 'text' && chunk.delta) {
-            updateAssistant((m) => ({
-              ...m,
-              content: m.content + chunk.delta,
-            }));
-          } else if (chunk.type === 'thinking' && chunk.delta) {
-            updateAssistant((m) => ({
-              ...m,
-              thinking: (m.thinking ?? '') + chunk.delta,
-            }));
-          } else if (chunk.type === 'modified_files' && chunk.modifiedFiles) {
-            updateAssistant((m) => ({
-              ...m,
-              detectedFiles: chunk.modifiedFiles,
-            }));
-            void get().refreshWorkspaceTree();
-          } else if (chunk.type === 'error' && chunk.error) {
-            updateAssistant((m) => ({
-              ...m,
-              error: chunk.error,
-              isStreaming: false,
-            }));
-          }
-        },
+      const enabledMcpServers = settings.mcpServers.filter(
+        (s) => s.enabled && s.command.trim().length > 0,
       );
+
+      let conversationMessages = historyMessages.map((m) => ({
+        role: m.role,
+        content: m.content,
+      }));
+
+      if (isCli && enabledMcpServers.length > 0 && cliKey === 'claude') {
+        updateAssistant((m) => ({
+          ...m,
+          thinking: `${m.thinking ?? ''}[MCP] Passing ${enabledMcpServers.length} MCP server config(s) natively to Claude CLI via --mcp-config.\n`,
+        }));
+      } else if (isCli && enabledMcpServers.length > 0) {
+        updateAssistant((m) => ({
+          ...m,
+          thinking: `${m.thinking ?? ''}[MCP] Native CLI MCP injection is supported for Claude CLI; Direct API mode also supports MCP tool calls.\n`,
+        }));
+      }
+
+      let mcpPromptSuffix = '';
+      let knownMcpToolKeys = new Set<string>();
+      if (!isCli && enabledMcpServers.length > 0) {
+        updateAssistant((m) => ({
+          ...m,
+          thinking: `${m.thinking ?? ''}[MCP] Connecting to ${enabledMcpServers.length} enabled MCP server(s)…\n`,
+        }));
+        const reports = await listMcpTools(enabledMcpServers, workspacePath);
+        const allTools = reports.flatMap((r) => r.tools);
+        knownMcpToolKeys = new Set(
+          allTools.map((t) => `${t.serverId}::${t.name}`),
+        );
+        mcpPromptSuffix = buildMcpToolsPrompt(allTools);
+        for (const r of reports) {
+          const line = r.error
+            ? `[MCP] ${r.serverName}: connection failed (${r.error})\n`
+            : `[MCP] ${r.serverName}: ${r.tools.length} tool(s) ready\n`;
+          updateAssistant((m) => ({
+            ...m,
+            thinking: (m.thinking ?? '') + line,
+          }));
+        }
+        if (mcpPromptSuffix) {
+          systemPrompt = `${systemPrompt}\n\n${mcpPromptSuffix}`;
+        }
+      }
+
+      const baseModelConfig = {
+        providerId,
+        model: effectiveModel,
+        apiKey: apiCfg?.apiKey ?? '',
+        baseUrl: apiCfg?.baseUrl ?? '',
+        temperature: settings.temperature,
+        maxTokens: settings.maxTokens,
+        systemPrompt,
+        openAiApiStyle: activeThread.openAiApiStyle ?? apiCfg?.openAiApiStyle,
+        cliBinaryPath: cliCfg?.binaryPath,
+        cliArgsOverride: splitCustomArgs(cliCfg?.customArgs),
+        mcpServers: enabledMcpServers,
+        sessionId,
+      };
+
+      const maxRounds = !isCli && mcpPromptSuffix ? 4 : 1;
+      for (let round = 0; round < maxRounds; round++) {
+        if (controller.signal.aborted) break;
+        let roundText = '';
+        let roundHadError = false;
+
+        await adapter.sendMessage(
+          conversationMessages,
+          baseModelConfig,
+          workspaceContext,
+          (chunk) => {
+            if (chunk.type === 'text' && chunk.delta) {
+              roundText += chunk.delta;
+              updateAssistant((m) => ({
+                ...m,
+                content: m.content + chunk.delta,
+              }));
+            } else if (chunk.type === 'thinking' && chunk.delta) {
+              updateAssistant((m) => ({
+                ...m,
+                thinking: (m.thinking ?? '') + chunk.delta,
+              }));
+            } else if (chunk.type === 'modified_files' && chunk.modifiedFiles) {
+              updateAssistant((m) => ({
+                ...m,
+                detectedFiles: chunk.modifiedFiles,
+              }));
+              void get().refreshWorkspaceTree();
+            } else if (chunk.type === 'error' && chunk.error) {
+              roundHadError = true;
+              updateAssistant((m) => ({
+                ...m,
+                error: chunk.error,
+                isStreaming: false,
+              }));
+            }
+          },
+        );
+
+        if (roundHadError || controller.signal.aborted) break;
+
+        const parsedCalls = parseMcpToolCalls(roundText).slice(0, 4);
+        if (parsedCalls.length === 0 || round + 1 >= maxRounds) break;
+
+        const resultBlocks: string[] = [];
+        for (const call of parsedCalls) {
+          const key = `${call.serverId}::${call.toolName}`;
+          let resultText = '';
+          if (!knownMcpToolKeys.has(key)) {
+            resultText = `Error: MCP tool "${call.toolName}" on server "${call.serverId}" was not found in connected tools.`;
+            updateAssistant((m) => ({
+              ...m,
+              thinking: `${m.thinking ?? ''}[MCP] Rejected unknown tool ${call.serverId}/${call.toolName}\n`,
+            }));
+          } else {
+            updateAssistant((m) => ({
+              ...m,
+              thinking: `${m.thinking ?? ''}\n[MCP] Calling ${call.serverId}/${call.toolName}…\n`,
+            }));
+            try {
+              const raw = await callMcpTool(
+                call.serverId,
+                call.toolName,
+                call.arguments,
+              );
+              resultText = formatMcpToolResult(raw).text;
+            } catch (err) {
+              resultText = `MCP tool call failed: ${err instanceof Error ? err.message : String(err)}`;
+            }
+          }
+          resultBlocks.push(
+            `<mcp_tool_result server="${call.serverId}" tool="${call.toolName}">\n${resultText}\n</mcp_tool_result>`,
+          );
+        }
+
+        conversationMessages = [
+          ...conversationMessages,
+          { role: 'assistant', content: roundText },
+          {
+            role: 'user',
+            content: `Here are the MCP tool results:\n\n${resultBlocks.join('\n\n')}\n\nContinue solving the user's request. Use more <mcp_tool_call> blocks if needed; otherwise give your final answer.`,
+          },
+        ];
+
+        updateAssistant((m) => ({
+          ...m,
+          content: `${m.content}\n\n`,
+          thinking: `${m.thinking ?? ''}[MCP] Returned tool results to model (round ${round + 2}).\n`,
+        }));
+      }
 
       updateAssistant((m) => ({ ...m, isStreaming: false }));
 

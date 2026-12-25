@@ -182,7 +182,7 @@ fn is_executable_file(path: &Path) -> bool {
     }
 }
 
-fn resolve_binary(binary_name: &str, custom_path: Option<&str>) -> Option<PathBuf> {
+pub(crate) fn resolve_binary(binary_name: &str, custom_path: Option<&str>) -> Option<PathBuf> {
     if let Some(custom) = custom_path.map(str::trim).filter(|s| !s.is_empty()) {
         let p = PathBuf::from(custom);
         if is_executable_file(&p) {
@@ -213,7 +213,7 @@ fn resolve_binary(binary_name: &str, custom_path: Option<&str>) -> Option<PathBu
     None
 }
 
-fn configure_command(binary: &Path, args: &[String]) -> Command {
+pub(crate) fn configure_command(binary: &Path, args: &[String]) -> Command {
     #[cfg(windows)]
     let mut cmd = {
         let ext = binary
@@ -245,7 +245,7 @@ fn configure_command(binary: &Path, args: &[String]) -> Command {
     cmd
 }
 
-async fn kill_process_tree(child: &mut Child) {
+pub(crate) async fn kill_process_tree(child: &mut Child) {
     #[cfg(unix)]
     if let Some(pid) = child.id() {
         let mut kill_cmd = Command::new("kill");
@@ -451,7 +451,16 @@ fn build_cli_arg_variants(
     prompt: &str,
     args_override: Option<&[String]>,
 ) -> Vec<CliInvocation> {
-    let use_stdin = prompt.len() > STDIN_PROMPT_THRESHOLD_BYTES;
+    build_cli_arg_variants_with_mode(provider, prompt, args_override, false)
+}
+
+fn build_cli_arg_variants_with_mode(
+    provider: &str,
+    prompt: &str,
+    args_override: Option<&[String]>,
+    force_stdin: bool,
+) -> Vec<CliInvocation> {
+    let use_stdin = force_stdin || prompt.len() > STDIN_PROMPT_THRESHOLD_BYTES;
 
     if let Some(custom_args) = args_override.filter(|a| !a.is_empty()) {
         let has_placeholder = custom_args.iter().any(|a| a.contains("{{prompt}}"));
@@ -750,6 +759,45 @@ async fn collect_modified_files(
     results
 }
 
+fn write_claude_mcp_config(
+    servers: &[crate::mcp_client::McpServerSpec],
+    session_id: &str,
+) -> Option<PathBuf> {
+    let mut map = serde_json::Map::new();
+    for s in servers.iter().filter(|s| s.enabled) {
+        let key: String = s
+            .name
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+            .collect();
+        if key.is_empty() {
+            continue;
+        }
+        let mut entry = serde_json::json!({
+            "command": s.command,
+            "args": s.args,
+        });
+        if let Some(env) = &s.env {
+            if !env.is_empty() {
+                entry["env"] = serde_json::json!(env);
+            }
+        }
+        map.insert(key, entry);
+    }
+    if map.is_empty() {
+        return None;
+    }
+    let root = serde_json::json!({ "mcpServers": map });
+    let safe_session: String = session_id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    let path = std::env::temp_dir().join(format!("nexus-agent-mcp-{safe_session}.json"));
+    let bytes = serde_json::to_vec_pretty(&root).ok()?;
+    std::fs::write(&path, bytes).ok()?;
+    Some(path)
+}
+
 /// Runs a local subscription CLI (`claude`, `codex`, `antigravity`) inside the
 /// selected workspace directory and streams stdout/stderr chunks to the frontend
 /// via `"cli-stream"` Tauri events.
@@ -764,6 +812,7 @@ pub async fn run_agent_cli(
     session_id: String,
     custom_binary: Option<String>,
     args_override: Option<Vec<String>>,
+    mcp_servers: Option<Vec<crate::mcp_client::McpServerSpec>>,
 ) -> Result<CliRunResult, String> {
     let spec = provider_spec(&provider)?;
     let binary = resolve_binary(spec.default_bin, custom_binary.as_deref()).ok_or_else(|| {
@@ -795,13 +844,40 @@ pub async fn run_agent_cli(
         None => None,
     };
 
-    let variants = build_cli_arg_variants(&provider, &prompt, args_override.as_deref());
+    // Windows `.cmd` / `.bat` shims go through cmd.exe, so deliver prompts via
+    // stdin to avoid cmd.exe metacharacter parsing on user input.
+    let is_cmd_wrapper = binary
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"))
+        .unwrap_or(false);
+    let force_stdin = is_cmd_wrapper && args_override.is_none();
+
+    let variants =
+        build_cli_arg_variants_with_mode(&provider, &prompt, args_override.as_deref(), force_stdin);
+
+    // Claude Code natively consumes MCP servers via `--mcp-config <file>`.
+    let mcp_config_file = if provider == "claude" {
+        mcp_servers
+            .as_deref()
+            .and_then(|servers| write_claude_mcp_config(servers, &session_id))
+    } else {
+        None
+    };
+
     let mut final_exit_code: Option<i32> = None;
     let mut was_cancelled = false;
     let mut used_fallback = false;
 
     for (idx, invocation) in variants.iter().enumerate() {
-        let mut cmd = configure_command(&binary, &invocation.args);
+        let mut full_args = invocation.args.clone();
+        if let Some(cfg_path) = mcp_config_file.as_ref() {
+            if !full_args.iter().any(|a| a == "--mcp-config") {
+                full_args.push("--mcp-config".to_string());
+                full_args.push(cfg_path.to_string_lossy().to_string());
+            }
+        }
+        let mut cmd = configure_command(&binary, &full_args);
         if let Some(dir) = &workspace_dir {
             cmd.current_dir(dir);
         }
@@ -821,6 +897,9 @@ pub async fn run_agent_cli(
             Ok(c) => c,
             Err(err) => {
                 state.cancellers.lock().await.remove(&session_id);
+                if let Some(cfg_path) = mcp_config_file.as_ref() {
+                    let _ = std::fs::remove_file(cfg_path);
+                }
                 return Err(format!("Failed to launch {}: {err}", binary.display()));
             }
         };
@@ -940,6 +1019,9 @@ pub async fn run_agent_cli(
     }
 
     state.cancellers.lock().await.remove(&session_id);
+    if let Some(cfg_path) = mcp_config_file.as_ref() {
+        let _ = std::fs::remove_file(cfg_path);
+    }
 
     let modified_files = match workspace_dir.as_deref() {
         Some(dir) if !was_cancelled => collect_modified_files(dir, before_snapshot).await,
@@ -1066,6 +1148,17 @@ mod tests {
             Some(("R".to_string(), "new.ts".to_string()))
         );
         assert_eq!(parse_porcelain_line("??"), None);
+    }
+
+    #[test]
+    fn build_cli_arg_variants_force_stdin_for_cmd_wrappers() {
+        let variants = build_cli_arg_variants_with_mode("claude", "echo & calc", None, true);
+        assert_eq!(variants[0].args, vec!["-p", "--output-format", "stream-json", "--verbose"]);
+        assert_eq!(variants[0].stdin_prompt.as_deref(), Some("echo & calc"));
+
+        let codex = build_cli_arg_variants_with_mode("codex", "echo & calc", None, true);
+        assert_eq!(codex[0].args, vec!["exec", "-"]);
+        assert_eq!(codex[0].stdin_prompt.as_deref(), Some("echo & calc"));
     }
 
     #[test]

@@ -20,6 +20,7 @@
     "@tauri-apps/plugin-store": "^2.2.0",
     "highlight.js": "^11.11.1",
     "lucide-react": "^0.487.0",
+    "monaco-editor": "0.58.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-markdown": "^10.1.0",
@@ -38,6 +39,9 @@
     "tailwindcss": "^4.1.0",
     "typescript": "^5.7.3",
     "vite": "^6.2.0",
-    "vitest": "^5.1.2"
+    "vitest": "4.1.12"
+  },
+  "overrides": {
+    "dompurify": "^3.5.2"
   }
 }

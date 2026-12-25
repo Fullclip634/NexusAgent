@@ -1,7 +1,12 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { isTauriRuntime } from '../lib/tauriBridge';
-import type { CliStatus, CliToolKey, ModifiedWorkspaceFile } from '../types';
+import type {
+  CliStatus,
+  CliToolKey,
+  McpServerConfig,
+  ModifiedWorkspaceFile,
+} from '../types';
 import type { ProviderMessage, StreamChunk, WorkspaceContext } from './types';
 
 export interface CliStreamPayload {
@@ -133,6 +138,7 @@ export async function executeCliStream(params: {
   sessionId: string;
   customBinary?: string;
   argsOverride?: string[];
+  mcpServers?: McpServerConfig[];
   signal?: AbortSignal;
   onStdout: (chunk: string) => void;
   onStderr: (chunk: string) => void;
@@ -186,6 +192,7 @@ export async function executeCliStream(params: {
       sessionId: params.sessionId,
       customBinary: params.customBinary?.trim() || null,
       argsOverride: params.argsOverride ?? null,
+      mcpServers: params.mcpServers?.length ? params.mcpServers : null,
     });
 
     if (result.modifiedFiles.length > 0) {

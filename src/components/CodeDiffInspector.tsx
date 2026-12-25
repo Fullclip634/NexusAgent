@@ -1,3 +1,4 @@
+import '../lib/monacoSetup';
 import Editor, { DiffEditor } from '@monaco-editor/react';
 import { Check, FileCode2, Save, X } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';

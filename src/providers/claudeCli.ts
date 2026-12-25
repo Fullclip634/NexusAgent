@@ -177,6 +177,7 @@ export const claudeCliProvider: AgentProvider = {
       sessionId,
       customBinary: modelConfig.cliBinaryPath,
       argsOverride: modelConfig.cliArgsOverride,
+      mcpServers: modelConfig.mcpServers,
       signal: workspaceContext.signal,
       onStdout: (chunk) => {
         lineBuffer += chunk;

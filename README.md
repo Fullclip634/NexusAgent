@@ -16,9 +16,19 @@ A lightweight, unified desktop AI coding and chat workbench built with **Tauri v
   - **Right Contextual Drawer:** Theme-aware live **Artifact / Preview** (sandboxed HTML/JS/SVG iframe + Markdown) and **Code / Diff Inspector** powered by Monaco `Editor` and `DiffEditor`.
 - **Optional Direct API & Local Ollama Mode (`src/providers/`)**
   - Direct SSE streaming via `@tauri-apps/plugin-http` (no CORS errors) for Anthropic Messages API, OpenAI Chat Completions & Responses API (per-preset protocol selection), Google Gemini API, and Custom / Local OpenAI-compatible servers (Ollama, LM Studio, OpenRouter, Groq) with `/models` discovery.
+  - Private LAN `http://` endpoints on `192.168.x.x`, `10.x.x.x`, `172.16-31.x.x`, and IPv6 loopback `::1` are pre-allowed in capabilities and CSP so you can connect to an Ollama server on another machine on your network.
+- **Model Context Protocol (MCP) Support (`src-tauri/src/mcp_client.rs`)**
+  - Native stdio MCP client (JSON-RPC 2.0, initialize handshake, paginated `tools/list`, `tools/call`) written with zero extra Rust crates; keeps persistent sessions for reuse and cleans up child process trees on shutdown or disconnect.
+  - **MCP Servers** tab in Settings to add/remove, enable/disable, and **Test & List Tools** for servers such as `npx -y @modelcontextprotocol/server-memory`.
+  - Claude CLI receives enabled servers natively via temporary `--mcp-config <file>` JSON. Direct API providers (OpenAI, Anthropic, Gemini, Ollama/Custom) use a bounded multi-round `<mcp_tool_call>` tool-execution loop (up to 4 rounds, 4 calls per round, 24 KB result cap).
+- **OS Keychain Credential Vault (`src-tauri/src/keyring_store.rs`)**
+  - API keys are stored in **Windows Credential Manager**, **macOS Keychain** (`security`), or **Linux libsecret** (`secret-tool`) via Tauri commands — never written to `nexus-agent-state.json` or `localStorage` in desktop mode.
+  - Automatically migrates legacy plaintext keys from `settings_v1` into the OS keychain on startup and scrubs the persisted JSON. Keys stay in memory for active requests and are debounced/flushed to the keychain as you edit them.
+- **Fully Offline Code / Diff Inspector (`src/lib/monacoSetup.ts`)**
+  - Monaco core `Editor`, `DiffEditor`, lightweight basic-language (Monarch) syntax grammars, and the core `editor.worker` Web Worker are bundled locally by Vite — no `cdn.jsdelivr.net` script fetches and no heavyweight language-server workers needed, and CDN script/style origins are removed from the CSP.
 - **Local Persistence & Permissions**
-  - `@tauri-apps/plugin-store` with `localStorage` fallback.
-  - Preconfigured Tauri v2 CSP (`src-tauri/tauri.conf.json`) and capabilities (`src-tauri/capabilities/default.json`) for `fs`, `dialog`, `shell`, `http` (HTTPS + loopback), and `store`.
+  - `@tauri-apps/plugin-store` with `localStorage` fallback (for non-secret settings and threads).
+  - Preconfigured Tauri v2 CSP (`src-tauri/tauri.conf.json`) and capabilities (`src-tauri/capabilities/default.json`) for `fs`, `dialog`, `shell`, `http`, and `store`.
 
 ## Run Locally
 
@@ -36,9 +46,13 @@ npm run build
 cd src-tauri && cargo test
 ```
 
-## Known Roadmap Items
+Notes for contributors:
+- `.npmrc` sets `legacy-peer-deps=true` to avoid an npm 10 arborist crash (`edgesOut`) while resolving Vitest 4’s optional browser/devtools peer sets; `package-lock.json` is generated with this setting so `npm ci` stays consistent.
+- `vitest.config.ts` uses `pool: 'vmThreads'` so tests run through native ESM imports and avoid duplicate `@vitest/runner` instances when a Windows shell starts with a lowercase drive letter (`d:\...` vs `D:\...`).
 
-- MCP server transport (`mcpTransportSupported` is currently `false` in `src-tauri/src/lib.rs`).
-- OS keychain / Stronghold storage for API keys (currently stored locally in `nexus-agent-state.json`).
-- Bundled local Monaco assets for fully offline Code/Diff inspection.
-- `http://` LAN endpoints outside `localhost`/`127.0.0.1` require adding the host pattern to `src-tauri/capabilities/default.json`.
+## Remaining Limitations & Roadmap Notes
+
+- **MCP scope:** stdio transport only (remote HTTP/SSE MCP servers are not yet supported). Native `--mcp-config` injection applies to Claude CLI; Codex/Antigravity CLI wrappers run without MCP injection, while Direct API mode supports MCP tool calls across all four API adapters.
+- **Linux keyring:** requires `secret-tool` (`libsecret-tools` package) and a running, unlocked Secret Service keyring. If unavailable, NexusAgent shows an error toast rather than falling back to writing plaintext keys to disk.
+- **Fonts offline:** Google Fonts (Inter / JetBrains Mono / Newsreader) load when online and fall back cleanly to system fonts when offline; Monaco code and diff rendering itself is 100% offline.
+- **Custom CLI args on Windows:** default prompts for `.cmd`/`.bat` CLI shims are piped over `stdin` to avoid `cmd.exe` metacharacter parsing. If you configure custom args containing `{{prompt}}`, keep them free of untrusted shell syntax.
