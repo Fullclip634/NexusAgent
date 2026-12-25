@@ -576,8 +576,9 @@ mod tests {
         assert_eq!(a.signature().unwrap(), b.signature().unwrap());
         b.args.push("--extra".to_string());
         assert_ne!(a.signature().unwrap(), b.signature().unwrap());
-        b.enabled = false;
+        let mut disabled = a.clone();
+        disabled.enabled = false;
         // `enabled` is excluded from signature so toggling doesn't break tool cache identity
-        assert_eq!(a.signature().unwrap(), b.signature().unwrap());
+        assert_eq!(a.signature().unwrap(), disabled.signature().unwrap());
     }
 }
