@@ -401,6 +401,7 @@ interface AppState {
   isSidebarOpen: boolean;
   isDrawerOpen: boolean;
   drawerTab: DrawerTab;
+  isTerminalOpen: boolean;
   activeArtifact: ArtifactItem | null;
   inspector: InspectorState | null;
   isSettingsOpen: boolean;
@@ -433,6 +434,7 @@ interface AppState {
   setSidebarOpen: (open: boolean) => void;
   setDrawerOpen: (open: boolean) => void;
   setDrawerTab: (tab: DrawerTab) => void;
+  setTerminalOpen: (open: boolean) => void;
   openArtifact: (artifact: ArtifactItem) => void;
 
   selectWorkspaceFolder: () => Promise<void>;
@@ -609,6 +611,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   isSidebarOpen: true,
   isDrawerOpen: false,
   drawerTab: initialArtifact ? 'preview' : 'inspector',
+  isTerminalOpen: false,
   activeArtifact: initialArtifact,
   inspector: null,
   isSettingsOpen: false,
@@ -884,6 +887,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   setSidebarOpen: (open) => set({ isSidebarOpen: open }),
   setDrawerOpen: (open) => set({ isDrawerOpen: open }),
   setDrawerTab: (tab) => set({ drawerTab: tab, isDrawerOpen: true }),
+  setTerminalOpen: (open) => set({ isTerminalOpen: open }),
 
   openArtifact: (artifact) =>
     set({

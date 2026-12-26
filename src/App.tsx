@@ -96,6 +96,12 @@ export function App() {
         state.setDrawerOpen(!state.isDrawerOpen);
         return;
       }
+      if ((key === '`' || e.code === 'Backquote') && !e.shiftKey) {
+        e.preventDefault();
+        const state = useAppStore.getState();
+        state.setTerminalOpen(!state.isTerminalOpen);
+        return;
+      }
       if (key === 'l' && e.shiftKey) {
         e.preventDefault();
         const state = useAppStore.getState();

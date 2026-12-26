@@ -1,6 +1,6 @@
 [package]
 name = "nexus-agent"
-version = "0.6.1"
+version = "0.7.0"
 description = "Unified desktop AI coding and chat workbench"
 authors = ["NexusAgent"]
 edition = "2021"
@@ -24,6 +24,7 @@ base64 = "0.22"
 url = "2"
 reqwest = { version = "0.12.16", default-features = false, features = ["rustls-tls", "http2", "charset", "system-proxy", "stream"] }
 tokio = { version = "1", features = ["process", "io-util", "sync", "rt", "macros", "time"] }
+portable-pty = "0.9"
 
 [dev-dependencies]
 tauri = { version = "2", features = ["test"] }

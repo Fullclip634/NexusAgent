@@ -2,7 +2,7 @@
 
 A desktop app for working with AI coding assistants. It runs on Windows, macOS, and Linux (Tauri v2) and connects either to local CLI subscriptions you already have — Claude Code, Codex, GitHub Copilot, OpenCode, CodeBuddy, Cline, and Google Antigravity — or to direct API providers and local OpenAI-compatible servers.
 
-Version: 0.6.1 · License: MIT ([LICENSE](LICENSE)) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
+Version: 0.7.0 · License: MIT ([LICENSE](LICENSE)) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
 
 ## Screenshots
 
@@ -24,6 +24,7 @@ Screenshots show a sample workspace and conversation.
 - Work in a project folder you choose. The assistant can read, search, edit, and run commands through built-in tools, and edits appear as reviewable diffs you can apply, undo, or edit by hand.
 - Choose how much the assistant may do without asking: Plan (read-only), Ask, Auto-edit, or Full auto (asks only for sensitive actions). Direct API chats, Claude Code, CodeBuddy, and Codex ask in the approval dialog; other local CLIs run headless and deny unapproved actions. Settings → General shows a plain summary for each mode, with per-CLI flags under Details.
 - Open a Preview panel on the right for live HTML/Markdown artifacts and a code/diff viewer for workspace files and proposed edits.
+- Open a built-in terminal at the bottom of the chat with the title-bar button or `Ctrl+Backquote`: a real PTY shell in the project folder (PowerShell on Windows, `$SHELL` on macOS/Linux) with tabs, restart, clickable links, and copy.
 - Add MCP servers — local stdio processes or remote Streamable HTTP / legacy SSE endpoints — to give Direct API chats and the Claude Code, CodeBuddy, GitHub Copilot, Codex, and OpenCode CLIs extra tools.
 - Store API keys in the OS keychain (Windows Credential Manager, macOS Keychain, Linux libsecret) rather than the app's JSON state or localStorage.
 - Start from a first-run checklist on an empty thread: open a project folder, connect a local CLI or API key, then send the first message.
@@ -77,6 +78,7 @@ npm run tauri build    # build an installer/bundle
 - Legacy SSE MCP servers are not bridged to Codex because Codex configures streamable HTTP only.
 - Secret-file protection is best-effort. NexusAgent asks before most secret access (`.env`, keys, `.npmrc`, and shell commands that reference them), but this is not a guarantee for every route and not a sandbox.
 - `run_command` uses a bubblewrap sandbox only on Linux when `bwrap` is installed; elsewhere it runs in the workspace folder with path checks and is not an OS sandbox.
+- The built-in terminal is a full shell running as your user, not a sandbox: commands you type there are not filtered by the permission mode or the agent shell guards. Switching or clearing the workspace closes its terminals, and all shells are killed when the app exits.
 - The Linux keyring needs `secret-tool` and an unlocked Secret Service keyring. Without it, saving keys fails with an error instead of writing plaintext.
 - Paid APIs and real CLI binaries are not exercised in CI; tests use fixtures and loopback servers.
 - Linux packages are built on Ubuntu 22.04 (glibc 2.35) so the AppImage and `.deb` run on distributions at least that recent. macOS builds are universal but unsigned and not notarized.

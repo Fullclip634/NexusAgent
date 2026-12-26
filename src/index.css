@@ -338,3 +338,8 @@ body,
 .animate-fade-in {
   animation: fadeSlideIn 160ms ease-out;
 }
+
+/* xterm reads padding from its own root element when fitting rows/cols. */
+.terminal-host .xterm {
+  padding: 6px 8px;
+}

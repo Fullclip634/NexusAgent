@@ -7,6 +7,7 @@ import { ComposerBar } from './ComposerBar';
 import { MessageItem } from './MessageItem';
 import { OnboardingChecklist } from './OnboardingChecklist';
 import { ProviderIcon } from './ProviderIcon';
+import { TerminalPanel } from './TerminalPanel';
 
 const STARTER_PROMPTS = [
   {
@@ -47,6 +48,7 @@ export function CenterPane() {
   const selectWorkspaceFolder = useAppStore((s) => s.selectWorkspaceFolder);
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
   const openArtifact = useAppStore((s) => s.openArtifact);
+  const isTerminalOpen = useAppStore((s) => s.isTerminalOpen);
 
   const scrollEndRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -187,6 +189,17 @@ export function CenterPane() {
       </div>
 
       <ComposerBar />
+
+      {/* Kept mounted while hidden so running shells survive toggling the panel. */}
+      <div
+        className={
+          isTerminalOpen
+            ? 'h-[38%] min-h-[180px] shrink-0'
+            : 'hidden'
+        }
+      >
+        <TerminalPanel />
+      </div>
     </main>
   );
 }

@@ -5,6 +5,13 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.7.0] - 2026-12-27
+
+### Added
+
+- Built-in interactive terminal. Toggle it from the title bar or with `Ctrl+Backquote` to dock a real PTY shell below the chat, running in the open project folder. Windows uses PowerShell; macOS and Linux use `$SHELL` (falling back to `/bin/bash`). Tabs, restart after exit, clickable links, and copy (`Ctrl+Shift+C`, or `Cmd+C` on macOS) are included.
+- Terminal sessions stay alive while the panel is hidden, are closed when their tab closes, and are killed when the workspace changes or the app exits.
+
 ## [0.6.1] - 2026-12-27
 
 ### Security

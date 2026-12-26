@@ -18,8 +18,10 @@ import { ProviderIcon } from './ProviderIcon';
 export function TitleBar() {
   const isSidebarOpen = useAppStore((s) => s.isSidebarOpen);
   const isDrawerOpen = useAppStore((s) => s.isDrawerOpen);
+  const isTerminalOpen = useAppStore((s) => s.isTerminalOpen);
   const setSidebarOpen = useAppStore((s) => s.setSidebarOpen);
   const setDrawerOpen = useAppStore((s) => s.setDrawerOpen);
+  const setTerminalOpen = useAppStore((s) => s.setTerminalOpen);
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
   const settings = useAppStore((s) => s.settings);
   const toggleTheme = useAppStore((s) => s.toggleTheme);
@@ -127,6 +129,21 @@ export function TitleBar() {
           title="Settings"
         >
           <Settings className="h-3.5 w-3.5" />
+        </button>
+
+        <button
+          id="toggle-terminal-btn"
+          type="button"
+          onClick={() => setTerminalOpen(!isTerminalOpen)}
+          className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
+            isTerminalOpen
+              ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+              : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
+          }`}
+          title={isTerminalOpen ? 'Hide terminal (Ctrl+`)' : 'Show terminal (Ctrl+`)'}
+          aria-label={isTerminalOpen ? 'Hide terminal' : 'Show terminal'}
+        >
+          <TerminalSquare className="h-4 w-4" />
         </button>
 
         <button

@@ -6,6 +6,7 @@ mod http_fetch;
 mod keyring_store;
 mod mcp_client;
 mod skills;
+mod terminal;
 mod workspace_diff;
 
 use agent_tools::{agent_run_command, agent_search_files, cancel_agent_shell, ShellRunnerState};
@@ -26,6 +27,7 @@ use skills::list_workspace_skills;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use tauri::Manager;
+use terminal::{terminal_kill, terminal_resize, terminal_spawn, terminal_write, TerminalState};
 
 static TMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -901,6 +903,7 @@ pub fn run() {
         .manage(McpClientState::default())
         .manage(ShellRunnerState::default())
         .manage(ApiHttpState::default())
+        .manage(TerminalState::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_store::Builder::default().build())
@@ -983,6 +986,10 @@ pub fn run() {
             api_http_fetch,
             cancel_api_http_fetch,
             set_allowed_api_origins,
+            terminal_spawn,
+            terminal_write,
+            terminal_resize,
+            terminal_kill,
         ])
         .build(tauri::generate_context!())
         .expect("error while building NexusAgent");
@@ -991,6 +998,7 @@ pub fn run() {
         if matches!(event, tauri::RunEvent::Exit) {
             let mcp_state = app_handle.state::<McpClientState>().inner().clone();
             let cli_state = app_handle.state::<CliRunnerState>().inner().clone();
+            app_handle.state::<TerminalState>().inner().shutdown_all();
             tauri::async_runtime::block_on(async move {
                 let _ = tokio::time::timeout(std::time::Duration::from_secs(2), async {
                     tokio::join!(mcp_state.shutdown_all(), cli_state.shutdown_all());
