@@ -180,10 +180,20 @@ export function ComposerBar() {
     };
   }, []);
 
+  // Every draft change (typing, history recall, picking a command) resets the
+  // highlighted slash suggestion. This lives in the setters instead of an
+  // effect on `draft`: resetting from a passive effect re-scheduled a render
+  // during the effect flush on every keystroke, which under fast typing
+  // tripped React's nested-update limit (error #185).
+  const updateDraft = useCallback((value: string) => {
+    setDraft(value);
+    setSlashIndex(0);
+  }, []);
+
   const handleSubmit = () => {
     if (!draft.trim() || isStreaming) return;
     const text = draft;
-    setDraft('');
+    updateDraft('');
     void sendMessage(text);
   };
 
@@ -202,7 +212,7 @@ export function ComposerBar() {
       if (e.key === 'Enter' || e.key === 'Tab') {
         e.preventDefault();
         const chosen = slashSuggestions[Math.min(slashIndex, slashSuggestions.length - 1)];
-        if (chosen) setDraft(`/${chosen.name} `);
+        if (chosen) updateDraft(`/${chosen.name} `);
         return;
       }
     }
@@ -217,7 +227,7 @@ export function ComposerBar() {
         .find((m) => m.role === 'user' && !m.isCompactSummary);
       if (lastUser) {
         e.preventDefault();
-        setDraft(lastUser.content);
+        updateDraft(lastUser.content);
       }
     }
   };
@@ -399,11 +409,6 @@ export function ComposerBar() {
     return all.filter((c) => c.name.startsWith(query)).slice(0, 6);
   }, [draft]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset highlight when the typed command changes
-  useEffect(() => {
-    setSlashIndex(0);
-  }, [draft]);
-
   return (
     <div className="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 pb-4 pt-3">
       <div className="mx-auto w-full max-w-3xl">
@@ -446,7 +451,7 @@ export function ComposerBar() {
                   aria-selected={index === slashIndex}
                   onMouseDown={(e) => {
                     e.preventDefault();
-                    setDraft(`/${cmd.name} `);
+                    updateDraft(`/${cmd.name} `);
                   }}
                   onMouseEnter={() => setSlashIndex(index)}
                   className={`flex w-full items-center justify-between px-3 py-1.5 text-left text-[12px] ${
@@ -495,7 +500,7 @@ export function ComposerBar() {
             ref={textareaRef}
             rows={1}
             value={draft}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={(e) => updateDraft(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder={
               currentIsCli
