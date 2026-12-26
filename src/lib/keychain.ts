@@ -8,24 +8,30 @@ export const API_PROVIDER_IDS: ApiProviderId[] = [
   'anthropic',
   'openai',
   'gemini',
-  'custom',
 ];
 
 /**
  * Strips API keys AND MCP env secret values before persisting settings to
  * `plugin-store` or `localStorage` so plaintext secrets never hit disk.
  * Only env variable names (`envKeys`) are persisted alongside server config.
+ * Strips every provider entry, including dynamically created
+ * `openai-compatible:*` connections and legacy `custom` settings.
  */
 export function sanitizeSettingsForPersistence(
   settings: AppSettings,
 ): AppSettings {
+  const providers: AppSettings['providers'] = { ...settings.providers };
+  for (const [providerId, cfg] of Object.entries(providers)) {
+    if (!cfg) continue;
+    providers[providerId] = { ...cfg, apiKey: '' };
+  }
   return {
     ...settings,
     providers: {
+      ...providers,
       anthropic: { ...settings.providers.anthropic, apiKey: '' },
       openai: { ...settings.providers.openai, apiKey: '' },
       gemini: { ...settings.providers.gemini, apiKey: '' },
-      custom: { ...settings.providers.custom, apiKey: '' },
     },
     mcpServers: settings.mcpServers.map((server) => {
       const { env, ...rest } = server;

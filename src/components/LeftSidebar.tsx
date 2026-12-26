@@ -33,6 +33,7 @@ export function LeftSidebar() {
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftTitle, setDraftTitle] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [activeSection, setActiveSection] = useState<'threads' | 'workspace'>('threads');
 
   const folderName = workspacePath?.split(/[\\/]/).filter(Boolean).pop();
@@ -164,29 +165,63 @@ export function LeftSidebar() {
                         </div>
                       </button>
 
-                      <div className="ml-1 flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+                      <div className="ml-1 flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
                         <button
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
                             beginRename(thread.id, thread.title);
                           }}
-                          className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]"
+                          className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                           title="Rename thread"
                         >
                           <Pencil className="h-3 w-3" />
                         </button>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            deleteThread(thread.id);
-                          }}
-                          className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
-                          title="Delete thread"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
+                        {confirmDeleteId === thread.id ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                deleteThread(thread.id);
+                                setConfirmDeleteId(null);
+                              }}
+                              className="rounded bg-[var(--danger-soft)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--danger)]"
+                              title="Confirm delete thread"
+                            >
+                              Delete?
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setConfirmDeleteId(null);
+                              }}
+                              className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]"
+                              title="Cancel delete"
+                              aria-label="Cancel delete"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setConfirmDeleteId(thread.id);
+                            }}
+                            onBlur={() => {
+                              setConfirmDeleteId((current) =>
+                                current === thread.id ? null : current,
+                              );
+                            }}
+                            className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                            title="Delete thread"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        )}
                       </div>
                     </div>
                   )}

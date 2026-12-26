@@ -1,10 +1,32 @@
 export type ThemeMode = 'dark' | 'light';
 
-export type CliToolKey = 'claude' | 'codex' | 'antigravity';
+export type CliToolKey =
+  | 'claude'
+  | 'codex'
+  | 'antigravity'
+  | 'opencode'
+  | 'copilot'
+  | 'codebuddy'
+  | 'cline';
 
-export type CliProviderId = 'claude-cli' | 'codex-cli' | 'antigravity-cli';
+export type CliProviderId =
+  | 'claude-cli'
+  | 'codex-cli'
+  | 'antigravity-cli'
+  | 'opencode-cli'
+  | 'copilot-cli'
+  | 'codebuddy-cli'
+  | 'cline-cli';
 
-export type ApiProviderId = 'anthropic' | 'openai' | 'gemini' | 'custom';
+export type StaticApiProviderId = 'anthropic' | 'openai' | 'gemini';
+
+export type OpenAiCompatibleProviderId = `openai-compatible:${string}`;
+
+/** `custom` is retained only for migrating pre-connection settings/threads. */
+export type ApiProviderId =
+  | StaticApiProviderId
+  | OpenAiCompatibleProviderId
+  | 'custom';
 
 export type ProviderId = CliProviderId | ApiProviderId;
 
@@ -67,7 +89,19 @@ export interface ProviderSettings {
   baseUrl: string;
   customModel: string;
   openAiApiStyle?: OpenAIApiStyle;
+  /** User-facing display name for named OpenAI-compatible connections. */
+  name?: string;
+  /** Preset key used to prefill this connection (e.g. `deepseek`). */
+  preset?: string;
 }
+
+export type ProviderSettingsMap = {
+  anthropic: ProviderSettings;
+  openai: ProviderSettings;
+  gemini: ProviderSettings;
+  custom?: ProviderSettings;
+  [providerId: string]: ProviderSettings | undefined;
+};
 
 export interface McpServerConfig {
   id: string;
@@ -89,7 +123,7 @@ export interface AppSettings {
   permissionMode: PermissionMode;
   mcpServers: McpServerConfig[];
   cliProviders: Record<CliToolKey, CliProviderSettings>;
-  providers: Record<ApiProviderId, ProviderSettings>;
+  providers: ProviderSettingsMap;
 }
 
 export interface WorkspaceNode {

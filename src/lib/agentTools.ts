@@ -131,7 +131,7 @@ export function getBuiltinToolDefinitions(mode: PermissionMode): AgentToolDefini
     {
       name: 'run_command',
       description:
-        'Run a shell command inside the workspace directory (builds, tests, git status, installs) and return stdout, stderr, and exit code.',
+        'Run a shell command inside the workspace directory (builds, tests, git status, installs) and return stdout, stderr, and exit code. Commands must stay within the workspace.',
       parameters: {
         type: 'object',
         properties: {
@@ -630,6 +630,7 @@ export async function executeAgentTool(
             workspacePath: ctx.workspacePath,
             timeoutMs: Number(args.timeout_ms) || 120_000,
             runId,
+            restrictToWorkspace: true,
           });
         } finally {
           ctx.signal?.removeEventListener('abort', onAbort);

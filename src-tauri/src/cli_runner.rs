@@ -68,6 +68,7 @@ pub struct CliRunResult {
     pub timed_out: bool,
     pub used_fallback: bool,
     pub modified_files: Vec<ModifiedFileInfo>,
+    pub modified_files_truncated: bool,
 }
 
 struct ProviderSpec {
@@ -108,6 +109,30 @@ fn provider_spec(provider: &str) -> Result<ProviderSpec, String> {
             default_bin: "agy",
             login_args: &["login"],
             auth_hint: "Run `agy login` (or configure custom CLI path in Settings).",
+        }),
+        "opencode" => Ok(ProviderSpec {
+            id: "opencode",
+            default_bin: "opencode",
+            login_args: &["auth", "login"],
+            auth_hint: "Run `opencode auth login` to connect your OpenCode provider account.",
+        }),
+        "copilot" => Ok(ProviderSpec {
+            id: "copilot",
+            default_bin: "copilot",
+            login_args: &["login"],
+            auth_hint: "Run `copilot login` to sign in with your GitHub Copilot subscription.",
+        }),
+        "codebuddy" => Ok(ProviderSpec {
+            id: "codebuddy",
+            default_bin: "codebuddy",
+            login_args: &[],
+            auth_hint: "Run `codebuddy`, then use `/login` (or set CODEBUDDY_API_KEY / CODEBUDDY_AUTH_TOKEN).",
+        }),
+        "cline" => Ok(ProviderSpec {
+            id: "cline",
+            default_bin: "cline",
+            login_args: &["auth"],
+            auth_hint: "Run `cline auth` to sign in with your Cline provider account.",
         }),
         other => Err(format!("Unsupported CLI provider: {other}")),
     }
@@ -220,9 +245,14 @@ pub(crate) fn resolve_provider_binary(
     default_bin: &str,
     custom: Option<&str>,
 ) -> Option<PathBuf> {
+    let aliases: &[&str] = match provider {
+        "antigravity" => &["antigravity"],
+        "codebuddy" => &["cbc"],
+        _ => &[],
+    };
     resolve_binary(default_bin, custom).or_else(|| {
-        if provider == "antigravity" && custom.map(str::trim).unwrap_or("").is_empty() {
-            resolve_binary("antigravity", None)
+        if custom.map(str::trim).unwrap_or("").is_empty() {
+            aliases.iter().find_map(|name| resolve_binary(name, None))
         } else {
             None
         }
@@ -358,18 +388,31 @@ async fn detect_one(provider: &str, custom_path: Option<&str>) -> CliStatus {
     }
 }
 
-/// Detects local installation status and version for `claude`, `codex`, and `antigravity`.
+/// Detects local installation status and version for all supported local CLIs.
 #[tauri::command]
 pub async fn detect_cli_tools(
     custom_paths: Option<HashMap<String, String>>,
 ) -> Result<Vec<CliStatus>, String> {
     let map = custom_paths.unwrap_or_default();
-    let (claude, codex, antigravity) = tokio::join!(
-        detect_one("claude", map.get("claude").map(String::as_str)),
-        detect_one("codex", map.get("codex").map(String::as_str)),
-        detect_one("antigravity", map.get("antigravity").map(String::as_str)),
+    let providers = [
+        "claude",
+        "codex",
+        "antigravity",
+        "opencode",
+        "copilot",
+        "codebuddy",
+        "cline",
+    ];
+    let (a, b, c, d, e, f, g) = tokio::join!(
+        detect_one(providers[0], map.get(providers[0]).map(String::as_str)),
+        detect_one(providers[1], map.get(providers[1]).map(String::as_str)),
+        detect_one(providers[2], map.get(providers[2]).map(String::as_str)),
+        detect_one(providers[3], map.get(providers[3]).map(String::as_str)),
+        detect_one(providers[4], map.get(providers[4]).map(String::as_str)),
+        detect_one(providers[5], map.get(providers[5]).map(String::as_str)),
+        detect_one(providers[6], map.get(providers[6]).map(String::as_str)),
     );
-    Ok(vec![claude, codex, antigravity])
+    Ok(vec![a, b, c, d, e, f, g])
 }
 
 fn quote_posix_shell(value: &str) -> String {
@@ -476,11 +519,27 @@ fn claude_permission_args(mode: &str) -> Vec<String> {
 }
 
 fn codex_sandbox_for_mode(mode: &str) -> &'static str {
-    if mode == "plan" {
-        "read-only"
-    } else {
-        "workspace-write"
+    match mode {
+        "plan" => "read-only",
+        "full_auto" => "danger-full-access",
+        _ => "workspace-write",
     }
+}
+
+fn codex_approval_for_mode(mode: &str) -> &'static str {
+    match mode {
+        "ask" => "on-request",
+        _ => "never",
+    }
+}
+
+fn codex_permission_args(mode: &str) -> Vec<String> {
+    vec![
+        "-s".into(),
+        codex_sandbox_for_mode(mode).into(),
+        "-a".into(),
+        codex_approval_for_mode(mode).into(),
+    ]
 }
 
 fn agy_permission_args(mode: &str) -> Vec<String> {
@@ -492,12 +551,301 @@ fn agy_permission_args(mode: &str) -> Vec<String> {
     }
 }
 
+fn opencode_permission_args(mode: &str) -> Vec<String> {
+    if mode == "full_auto" {
+        vec!["--auto".into()]
+    } else {
+        Vec::new()
+    }
+}
+
+/// Returns (OPENCODE_CONFIG_CONTENT, OPENCODE_PERMISSION) values enforcing the
+/// selected permission mode even though OpenCode has no plan/ask CLI flag.
+fn opencode_permission_env(mode: &str) -> (String, String) {
+    let permission = match mode {
+        "plan" => serde_json::json!({"edit": "deny", "bash": "deny", "webfetch": "deny"}),
+        "ask" => serde_json::json!({"edit": "ask", "bash": "ask"}),
+        "auto_edit" => serde_json::json!({"edit": "allow", "bash": "ask"}),
+        _ => serde_json::json!({"edit": "allow", "bash": "allow"}),
+    };
+    let config = serde_json::json!({ "permission": permission });
+    (config.to_string(), permission.to_string())
+}
+
+fn copilot_permission_args(mode: &str) -> Vec<String> {
+    let mut args: Vec<String> = vec!["--no-ask-user".into()];
+    match mode {
+        "plan" | "ask" => {
+            for tool in ["write", "edit", "shell"] {
+                args.push("--deny-tool".into());
+                args.push(tool.into());
+            }
+        }
+        "auto_edit" => {
+            for tool in ["write", "edit"] {
+                args.push("--allow-tool".into());
+                args.push(tool.into());
+            }
+            args.push("--deny-tool".into());
+            args.push("shell".into());
+        }
+        _ => {
+            args.push("--allow-all-tools".into());
+            args.push("--yes".into());
+        }
+    }
+    args
+}
+
+fn codebuddy_permission_args(mode: &str) -> Vec<String> {
+    match mode {
+        "plan" => vec!["--permission-mode".into(), "plan".into()],
+        "ask" => vec!["--permission-mode".into(), "default".into()],
+        "auto_edit" => vec!["--permission-mode".into(), "acceptEdits".into()],
+        _ => vec!["--dangerously-skip-permissions".into()],
+    }
+}
+
+fn cline_permission_args(mode: &str) -> Vec<String> {
+    match mode {
+        "plan" => vec!["--plan".into(), "--auto-approve".into(), "false".into()],
+        "full_auto" => vec!["--auto-approve".into(), "true".into()],
+        _ => vec!["--auto-approve".into(), "false".into()],
+    }
+}
+
+fn provider_permission_args(provider: &str, mode: &str) -> Vec<String> {
+    match provider {
+        "claude" => claude_permission_args(mode),
+        "codex" => codex_permission_args(mode),
+        "antigravity" => agy_permission_args(mode),
+        "opencode" => opencode_permission_args(mode),
+        "copilot" => copilot_permission_args(mode),
+        "codebuddy" => codebuddy_permission_args(mode),
+        "cline" => cline_permission_args(mode),
+        _ => Vec::new(),
+    }
+}
+
 fn agy_user_ndjson(prompt: &str) -> String {
     let val = serde_json::json!({
         "event": "user",
         "message": { "content": prompt }
     });
     format!("{}\n", val)
+}
+
+fn stream_json_user_event(prompt: &str) -> String {
+    let val = serde_json::json!({
+        "type": "user",
+        "message": {
+            "role": "user",
+            "content": [{ "type": "text", "text": prompt }]
+        }
+    });
+    format!("{}\n", val)
+}
+
+fn resolve_use_stdin(provider: &str, requested: bool, prompt_len: usize) -> bool {
+    match provider {
+        "cline" => true,
+        "copilot" => false,
+        _ => requested || prompt_len > STDIN_PROMPT_THRESHOLD_BYTES,
+    }
+}
+
+fn make_invocation(args: Vec<String>, stdin_prompt: Option<String>) -> CliInvocation {
+    CliInvocation { args, stdin_prompt }
+}
+
+fn build_default_variants(
+    provider: &str,
+    prompt: &str,
+    mode: &str,
+    use_stdin: bool,
+) -> Vec<CliInvocation> {
+    let perm = provider_permission_args(provider, mode);
+    let with_perm = |mut args: Vec<String>| -> Vec<String> {
+        args.extend(perm.clone());
+        args
+    };
+
+    match provider {
+        "claude" => {
+            if use_stdin {
+                let a1 = with_perm(vec![
+                    "-p".into(),
+                    "--output-format".into(),
+                    "stream-json".into(),
+                    "--verbose".into(),
+                    "--include-partial-messages".into(),
+                ]);
+                let a2 = with_perm(vec![
+                    "-p".into(),
+                    "--output-format".into(),
+                    "stream-json".into(),
+                ]);
+                let a3 = with_perm(vec!["-p".into()]);
+                vec![
+                    make_invocation(a1, Some(prompt.to_string())),
+                    make_invocation(a2, Some(prompt.to_string())),
+                    make_invocation(a3, Some(prompt.to_string())),
+                ]
+            } else {
+                let a1 = with_perm(vec![
+                    "-p".into(),
+                    prompt.into(),
+                    "--output-format".into(),
+                    "stream-json".into(),
+                    "--verbose".into(),
+                    "--include-partial-messages".into(),
+                ]);
+                let a2 = with_perm(vec![
+                    "-p".into(),
+                    prompt.into(),
+                    "--output-format".into(),
+                    "stream-json".into(),
+                ]);
+                let a3 = with_perm(vec!["-p".into(), prompt.into()]);
+                vec![
+                    make_invocation(a1, None),
+                    make_invocation(a2, None),
+                    make_invocation(a3, None),
+                ]
+            }
+        }
+        "codex" => {
+            let perm = codex_permission_args(mode);
+            let build = |json: bool, prompt_arg: &str| -> Vec<String> {
+                let mut args: Vec<String> = vec!["exec".into()];
+                if json {
+                    args.push("--json".into());
+                }
+                args.extend(perm.clone());
+                args.push("--skip-git-repo-check".into());
+                args.push(prompt_arg.to_string());
+                args
+            };
+            if use_stdin {
+                vec![
+                    make_invocation(build(true, "-"), Some(prompt.to_string())),
+                    make_invocation(build(false, "-"), Some(prompt.to_string())),
+                ]
+            } else {
+                vec![
+                    make_invocation(build(true, prompt), None),
+                    make_invocation(build(false, prompt), None),
+                ]
+            }
+        }
+        "antigravity" => {
+            let payload = agy_user_ndjson(prompt);
+            if use_stdin {
+                let a1 = with_perm(vec![
+                    "--input-format".into(),
+                    "stream-json".into(),
+                    "--output-format".into(),
+                    "stream-json".into(),
+                ]);
+                let a2 = with_perm(vec!["--output-format".into(), "stream-json".into()]);
+                vec![
+                    make_invocation(a1, Some(payload.clone())),
+                    make_invocation(a2, Some(payload)),
+                ]
+            } else {
+                let a1 = with_perm(vec!["--output-format".into(), "stream-json".into()]);
+                let mut a1 = a1;
+                a1.push("-p".into());
+                a1.push(prompt.to_string());
+                let mut a2 = perm.clone();
+                a2.push("-p".into());
+                a2.push(prompt.to_string());
+                vec![make_invocation(a1, None), make_invocation(a2, None)]
+            }
+        }
+        "opencode" => {
+            if use_stdin {
+                let a1 = with_perm(vec!["run".into(), "--format".into(), "json".into()]);
+                let a2 = with_perm(vec!["run".into()]);
+                vec![
+                    make_invocation(a1, Some(prompt.to_string())),
+                    make_invocation(a2, Some(prompt.to_string())),
+                ]
+            } else {
+                let mut a1 = with_perm(vec!["run".into(), "--format".into(), "json".into()]);
+                a1.push(prompt.to_string());
+                let mut a2 = with_perm(vec!["run".into()]);
+                a2.push(prompt.to_string());
+                vec![make_invocation(a1, None), make_invocation(a2, None)]
+            }
+        }
+        "copilot" => {
+            let a1 = with_perm(vec![
+                "-p".into(),
+                prompt.into(),
+                "--output-format".into(),
+                "json".into(),
+                "-s".into(),
+            ]);
+            let a2 = with_perm(vec!["-p".into(), prompt.into(), "-s".into()]);
+            vec![make_invocation(a1, None), make_invocation(a2, None)]
+        }
+        "codebuddy" => {
+            let payload = stream_json_user_event(prompt);
+            if use_stdin {
+                let a1 = with_perm(vec![
+                    "-p".into(),
+                    "--input-format".into(),
+                    "stream-json".into(),
+                    "--output-format".into(),
+                    "stream-json".into(),
+                    "--include-partial-messages".into(),
+                    "--verbose".into(),
+                ]);
+                let a2 = with_perm(vec![
+                    "-p".into(),
+                    "--input-format".into(),
+                    "stream-json".into(),
+                    "--output-format".into(),
+                    "stream-json".into(),
+                ]);
+                vec![
+                    make_invocation(a1, Some(payload.clone())),
+                    make_invocation(a2, Some(payload)),
+                ]
+            } else {
+                let a1 = with_perm(vec![
+                    "-p".into(),
+                    prompt.into(),
+                    "--output-format".into(),
+                    "stream-json".into(),
+                    "--include-partial-messages".into(),
+                    "--verbose".into(),
+                ]);
+                let a2 = with_perm(vec![
+                    "-p".into(),
+                    prompt.into(),
+                    "--output-format".into(),
+                    "stream-json".into(),
+                ]);
+                let a3 = with_perm(vec!["-p".into(), prompt.into()]);
+                vec![
+                    make_invocation(a1, None),
+                    make_invocation(a2, None),
+                    make_invocation(a3, None),
+                ]
+            }
+        }
+        "cline" => {
+            let a1 = with_perm(vec!["--json".into()]);
+            let a2 = with_perm(Vec::new());
+            vec![
+                make_invocation(a1, Some(prompt.to_string())),
+                make_invocation(a2, Some(prompt.to_string())),
+            ]
+        }
+        _ => Vec::new(),
+    }
 }
 
 fn build_cli_arg_variants(
@@ -515,15 +863,16 @@ fn build_cli_arg_variants_with_mode(
     force_stdin: bool,
     permission_mode: Option<&str>,
 ) -> Vec<CliInvocation> {
-    let use_stdin = force_stdin || prompt.len() > STDIN_PROMPT_THRESHOLD_BYTES;
     let mode = permission_mode.unwrap_or("auto_edit");
 
     if let Some(custom_args) = args_override.filter(|a| !a.is_empty()) {
         let has_placeholder = custom_args.iter().any(|a| a.contains("{{prompt}}"));
-        let substituted: Vec<String> = custom_args
+        let mut substituted: Vec<String> = custom_args
             .iter()
             .map(|a| a.replace("{{prompt}}", prompt))
             .collect();
+        // Always enforce the active permission mode on custom args too.
+        substituted.extend(provider_permission_args(provider, mode));
         let primary = CliInvocation {
             args: substituted,
             stdin_prompt: if has_placeholder {
@@ -532,164 +881,21 @@ fn build_cli_arg_variants_with_mode(
                 Some(prompt.to_string())
             },
         };
-        let fallback = CliInvocation {
-            args: if use_stdin {
-                Vec::new()
-            } else {
-                vec![prompt.to_string()]
-            },
-            stdin_prompt: if use_stdin {
-                Some(prompt.to_string())
-            } else {
-                None
-            },
-        };
-        return vec![primary, fallback];
+        let fallback_requested_stdin = !has_placeholder || force_stdin;
+        let fallback_use_stdin =
+            resolve_use_stdin(provider, fallback_requested_stdin, prompt.len());
+        let mut variants = vec![primary];
+        variants.extend(build_default_variants(
+            provider,
+            prompt,
+            mode,
+            fallback_use_stdin,
+        ));
+        return variants;
     }
 
-    match provider {
-        "claude" => {
-            let perm = claude_permission_args(mode);
-            if use_stdin {
-                let mut v1 = vec![
-                    "-p",
-                    "--output-format",
-                    "stream-json",
-                    "--verbose",
-                    "--include-partial-messages",
-                ];
-                let mut a1: Vec<String> = v1.drain(..).map(String::from).collect();
-                a1.extend(perm.clone());
-                let mut v2: Vec<String> = vec!["-p", "--output-format", "stream-json"]
-                    .into_iter()
-                    .map(String::from)
-                    .collect();
-                v2.extend(perm);
-                vec![
-                    CliInvocation {
-                        args: a1,
-                        stdin_prompt: Some(prompt.to_string()),
-                    },
-                    CliInvocation {
-                        args: v2,
-                        stdin_prompt: Some(prompt.to_string()),
-                    },
-                    CliInvocation {
-                        args: vec!["-p".into()],
-                        stdin_prompt: Some(prompt.to_string()),
-                    },
-                ]
-            } else {
-                let mut a1: Vec<String> = vec![
-                    "-p".into(),
-                    prompt.into(),
-                    "--output-format".into(),
-                    "stream-json".into(),
-                    "--verbose".into(),
-                    "--include-partial-messages".into(),
-                ];
-                let mut a2: Vec<String> = vec![
-                    "-p".into(),
-                    prompt.into(),
-                    "--output-format".into(),
-                    "stream-json".into(),
-                ];
-                a1.extend(perm.clone());
-                a2.extend(perm);
-                vec![
-                    CliInvocation {
-                        args: a1,
-                        stdin_prompt: None,
-                    },
-                    CliInvocation {
-                        args: a2,
-                        stdin_prompt: None,
-                    },
-                    CliInvocation {
-                        args: vec!["-p".into(), prompt.into()],
-                        stdin_prompt: None,
-                    },
-                ]
-            }
-        }
-        "codex" => {
-            let sandbox = codex_sandbox_for_mode(mode);
-            if use_stdin {
-                vec![
-                    CliInvocation {
-                        args: vec![
-                            "exec".into(),
-                            "--json".into(),
-                            "-s".into(),
-                            sandbox.into(),
-                            "--skip-git-repo-check".into(),
-                            "-".into(),
-                        ],
-                        stdin_prompt: Some(prompt.to_string()),
-                    },
-                    CliInvocation {
-                        args: vec!["exec".into(), "-".into()],
-                        stdin_prompt: Some(prompt.to_string()),
-                    },
-                ]
-            } else {
-                vec![
-                    CliInvocation {
-                        args: vec![
-                            "exec".into(),
-                            "--json".into(),
-                            "-s".into(),
-                            sandbox.into(),
-                            "--skip-git-repo-check".into(),
-                            prompt.into(),
-                        ],
-                        stdin_prompt: None,
-                    },
-                    CliInvocation {
-                        args: vec!["exec".into(), prompt.into()],
-                        stdin_prompt: None,
-                    },
-                ]
-            }
-        }
-        _ => {
-            // Antigravity (`agy`): stdin stream-json NDJSON avoids -p argv ambiguity,
-            // Windows .cmd metacharacter quoting issues, and 32KB argv length limits.
-            if use_stdin {
-                let mut primary_args: Vec<String> = vec![
-                    "--input-format".into(),
-                    "stream-json".into(),
-                    "--output-format".into(),
-                    "stream-json".into(),
-                ];
-                primary_args.extend(agy_permission_args(mode));
-                vec![
-                    CliInvocation {
-                        args: primary_args,
-                        stdin_prompt: Some(agy_user_ndjson(prompt)),
-                    },
-                    CliInvocation {
-                        args: vec![
-                            "--input-format".into(),
-                            "stream-json".into(),
-                            "--output-format".into(),
-                            "stream-json".into(),
-                        ],
-                        stdin_prompt: Some(agy_user_ndjson(prompt)),
-                    },
-                ]
-            } else {
-                let mut a1: Vec<String> = vec!["--output-format".into(), "stream-json".into()];
-                a1.extend(agy_permission_args(mode));
-                a1.push("-p".into());
-                a1.push(prompt.to_string());
-                vec![CliInvocation {
-                    args: a1,
-                    stdin_prompt: None,
-                }]
-            }
-        }
-    }
+    let use_stdin = resolve_use_stdin(provider, force_stdin, prompt.len());
+    build_default_variants(provider, prompt, mode, use_stdin)
 }
 
 fn looks_like_flag_error(stderr: &str) -> bool {
@@ -794,17 +1000,19 @@ async fn git_show_head(workspace_dir: &Path, relative_path: &str) -> String {
 async fn collect_modified_files(
     workspace_dir: &Path,
     before: Option<WorkspaceSnapshot>,
-) -> Vec<ModifiedFileInfo> {
+) -> (Vec<ModifiedFileInfo>, bool) {
     if before.is_none() {
-        return Vec::new();
+        return (Vec::new(), false);
     }
     let Some(after_statuses) = git_status_entries(workspace_dir).await else {
-        return Vec::new();
+        return (Vec::new(), false);
     };
     let before_snap = before.unwrap_or_default();
     let mut results = Vec::new();
+    let mut truncated = false;
+    let total_entries = after_statuses.len();
 
-    for (clean_rel, code) in after_statuses {
+    for (idx, (clean_rel, code)) in after_statuses.into_iter().enumerate() {
         let full_path = workspace_dir.join(&clean_rel);
         let is_deleted = code == "D" || !full_path.exists();
         let current_content = if is_deleted {
@@ -848,12 +1056,17 @@ async fn collect_modified_files(
             is_deleted,
         });
         if results.len() >= MAX_MODIFIED_RESULTS {
+            // Only flag truncation if there are still untracked entries left
+            // to inspect; otherwise the cap was hit exactly at the last entry.
+            if idx + 1 < total_entries {
+                truncated = true;
+            }
             break;
         }
     }
 
     results.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
-    results
+    (results, truncated)
 }
 
 fn looks_like_stale_session_error(stderr: &str) -> bool {
@@ -1077,7 +1290,11 @@ pub async fn run_agent_cli(
     }
 
     let force_stdin = args_override.is_none()
-        && (is_cmd_wrapper || prompt.len() > STDIN_PROMPT_THRESHOLD_BYTES || provider != "claude");
+        && (is_cmd_wrapper
+            || prompt.len() > STDIN_PROMPT_THRESHOLD_BYTES
+            || !matches!(provider.as_str(), "claude" | "copilot"));
+
+    let effective_mode = permission_mode.as_deref().unwrap_or("auto_edit");
 
     let variants = build_cli_arg_variants_with_mode(
         &provider,
@@ -1118,7 +1335,8 @@ pub async fn run_agent_cli(
             .as_deref()
             .map(str::trim)
             .filter(|s| is_valid_session_id(s));
-        let using_resume = idx == 0 && !retried_without_resume && resume_sid.is_some();
+        let using_resume =
+            idx == 0 && !retried_without_resume && resume_sid.is_some() && provider != "cline";
         if using_resume {
             if let Some(sid) = resume_sid {
                 match provider.as_str() {
@@ -1135,11 +1353,12 @@ pub async fn run_agent_cli(
                         }
                     }
                     "codex" => {
-                        let rest: Vec<String> = full_args.into_iter().skip(1).collect();
+                        let had_stdin_marker = full_args.iter().any(|a| a == "-");
+                        let after_exec: Vec<String> = full_args.into_iter().skip(1).collect();
                         let mut clean_rest: Vec<String> = Vec::new();
-                        let mut it = rest.into_iter();
+                        let mut it = after_exec.into_iter();
                         while let Some(a) = it.next() {
-                            if a == "-s" {
+                            if a == "-s" || a == "-a" {
                                 let _ = it.next();
                                 continue;
                             }
@@ -1153,11 +1372,34 @@ pub async fn run_agent_cli(
                         full_args.push("-c".to_string());
                         full_args.push(format!(
                             "sandbox_mode=\"{}\"",
-                            codex_sandbox_for_mode(
-                                permission_mode.as_deref().unwrap_or("auto_edit")
-                            )
+                            codex_sandbox_for_mode(effective_mode)
                         ));
-                        full_args.push("-".to_string());
+                        full_args.push("-c".to_string());
+                        full_args.push(format!(
+                            "approval_policy=\"{}\"",
+                            codex_approval_for_mode(effective_mode)
+                        ));
+                        if had_stdin_marker {
+                            full_args.push("-".to_string());
+                        }
+                    }
+                    "opencode" => {
+                        if !full_args.iter().any(|a| a == "-s" || a == "--session") {
+                            full_args.push("-s".to_string());
+                            full_args.push(sid.to_string());
+                        }
+                    }
+                    "copilot" => {
+                        if !full_args.iter().any(|a| a == "--resume") {
+                            full_args.push("--resume".to_string());
+                            full_args.push(sid.to_string());
+                        }
+                    }
+                    "codebuddy" => {
+                        if !full_args.iter().any(|a| a == "--resume") {
+                            full_args.push("--resume".to_string());
+                            full_args.push(sid.to_string());
+                        }
                     }
                     _ => {}
                 }
@@ -1166,6 +1408,13 @@ pub async fn run_agent_cli(
         let mut cmd = configure_command(&binary, &full_args);
         if let Some(dir) = &workspace_dir {
             cmd.current_dir(dir);
+        }
+        if provider == "cline" {
+            cmd.env("CLINE_TRUST_WORKSPACE", "1");
+        } else if provider == "opencode" {
+            let (config_content, permission) = opencode_permission_env(effective_mode);
+            cmd.env("OPENCODE_CONFIG_CONTENT", config_content);
+            cmd.env("OPENCODE_PERMISSION", permission);
         }
         #[cfg(unix)]
         {
@@ -1414,10 +1663,26 @@ pub async fn run_agent_cli(
         );
     }
 
-    let modified_files = match workspace_dir.as_deref() {
+    let (modified_files, modified_files_truncated) = match workspace_dir.as_deref() {
         Some(dir) => collect_modified_files(dir, before_snapshot).await,
-        None => Vec::new(),
+        None => (Vec::new(), false),
     };
+
+    if modified_files_truncated {
+        let _ = app.emit(
+            "cli-stream",
+            CliStreamPayload {
+                session_id: session_id.clone(),
+                provider: provider.clone(),
+                stream: "info".to_string(),
+                chunk: format!(
+                    "Showing the first {MAX_MODIFIED_RESULTS} modified files; additional changes are listed in the workspace tree.\n"
+                ),
+                exit_code: None,
+                cancelled: false,
+            },
+        );
+    }
 
     let _ = app.emit(
         "cli-stream",
@@ -1439,6 +1704,7 @@ pub async fn run_agent_cli(
         timed_out,
         used_fallback,
         modified_files,
+        modified_files_truncated,
     })
 }
 
@@ -1525,15 +1791,25 @@ mod tests {
     fn build_cli_arg_variants_preserves_prompt_when_override_omits_placeholder() {
         let custom = vec!["--model".to_string(), "fast".to_string()];
         let variants = build_cli_arg_variants("codex", "fix bug", Some(&custom));
-        assert_eq!(variants[0].args, custom);
+        let mut expected_primary = custom.clone();
+        expected_primary.extend(codex_permission_args("auto_edit"));
+        assert_eq!(variants[0].args, expected_primary);
         assert_eq!(variants[0].stdin_prompt.as_deref(), Some("fix bug"));
+        // Fallback must be a full normal invocation with permission flags, not a bare prompt.
+        assert!(variants.len() > 2);
+        for fallback in variants.iter().skip(1) {
+            assert!(fallback
+                .args
+                .windows(2)
+                .any(|w| w == ["-s", "workspace-write"]));
+            assert!(fallback.args.windows(2).any(|w| w == ["-a", "never"]));
+        }
 
         let with_ph = vec!["exec".to_string(), "{{prompt}}".to_string()];
         let variants_ph = build_cli_arg_variants("codex", "fix bug", Some(&with_ph));
-        assert_eq!(
-            variants_ph[0].args,
-            vec!["exec".to_string(), "fix bug".to_string()]
-        );
+        let mut expected_ph = vec!["exec".to_string(), "fix bug".to_string()];
+        expected_ph.extend(codex_permission_args("auto_edit"));
+        assert_eq!(variants_ph[0].args, expected_ph);
         assert_eq!(variants_ph[0].stdin_prompt, None);
     }
 
@@ -1593,11 +1869,17 @@ mod tests {
                 "--json",
                 "-s",
                 "read-only",
+                "-a",
+                "never",
                 "--skip-git-repo-check",
                 "-"
             ]
         );
         assert_eq!(codex[0].stdin_prompt.as_deref(), Some("echo & calc"));
+        for variant in &codex {
+            assert!(variant.args.windows(2).any(|w| w == ["-s", "read-only"]));
+            assert!(variant.args.windows(2).any(|w| w == ["-a", "never"]));
+        }
 
         let agy = build_cli_arg_variants_with_mode(
             "antigravity",
@@ -1622,6 +1904,140 @@ mod tests {
         assert_eq!(payload["event"], "user");
         assert_eq!(payload["message"]["content"], "echo & calc");
         assert!(!agy[0].args.iter().any(|a| a.contains("calc")));
+        for variant in &agy {
+            assert!(variant
+                .args
+                .windows(2)
+                .any(|w| w == ["--mode", "accept-edits"]));
+        }
+    }
+
+    #[test]
+    fn cli_permission_flags_present_on_every_variant_for_all_providers() {
+        let providers = [
+            "claude",
+            "codex",
+            "antigravity",
+            "opencode",
+            "copilot",
+            "codebuddy",
+            "cline",
+        ];
+        for provider in providers {
+            for mode in ["plan", "ask", "auto_edit", "full_auto"] {
+                let variants = build_cli_arg_variants_with_mode(
+                    provider,
+                    "do the thing",
+                    None,
+                    true,
+                    Some(mode),
+                );
+                assert!(!variants.is_empty(), "no variants for {provider} in {mode}");
+                for variant in &variants {
+                    if provider == "opencode" {
+                        continue; // OpenCode permissions are enforced via env config (plus --auto for full_auto)
+                    }
+                    assert!(
+                        variant
+                            .args
+                            .iter()
+                            .any(|a| a.starts_with("--permission-mode")
+                                || a == "-s"
+                                || a.starts_with("--mode")
+                                || a == "--auto"
+                                || a == "--no-ask-user"
+                                || a.starts_with("--allow")
+                                || a.starts_with("--deny")
+                                || a.starts_with("--auto-approve")
+                                || a == "--plan"
+                                || a == "--dangerously-skip-permissions"),
+                        "missing permission flag for {provider}/{mode}: {:?}",
+                        variant.args
+                    );
+                }
+            }
+        }
+        assert!(opencode_permission_env("plan").0.contains("\"deny\""));
+        assert!(
+            opencode_permission_env("auto_edit")
+                .0
+                .contains("\"accept\"")
+                || opencode_permission_env("auto_edit").0.contains("\"allow\"")
+        );
+        assert!(opencode_permission_env("full_auto").0.contains("\"allow\""));
+        let claude_plan = build_cli_arg_variants_with_mode("claude", "x", None, true, Some("plan"));
+        assert_eq!(claude_plan.len(), 3);
+        for variant in &claude_plan {
+            assert!(variant
+                .args
+                .windows(2)
+                .any(|w| w == ["--permission-mode", "plan"]));
+        }
+    }
+
+    #[test]
+    fn codex_modes_map_explicitly() {
+        assert_eq!(codex_sandbox_for_mode("plan"), "read-only");
+        assert_eq!(codex_sandbox_for_mode("ask"), "workspace-write");
+        assert_eq!(codex_sandbox_for_mode("auto_edit"), "workspace-write");
+        assert_eq!(codex_sandbox_for_mode("full_auto"), "danger-full-access");
+        let full = build_cli_arg_variants_with_mode("codex", "x", None, true, Some("full_auto"));
+        assert!(full[0]
+            .args
+            .windows(2)
+            .any(|w| w == ["-s", "danger-full-access"]));
+        assert!(full[0].args.windows(2).any(|w| w == ["-a", "never"]));
+        let ask = build_cli_arg_variants_with_mode("codex", "x", None, true, Some("ask"));
+        assert!(ask[0]
+            .args
+            .windows(2)
+            .any(|w| w == ["-s", "workspace-write"]));
+        assert!(ask[0].args.windows(2).any(|w| w == ["-a", "on-request"]));
+    }
+
+    #[test]
+    fn new_cli_providers_build_expected_invocations() {
+        let opencode =
+            build_cli_arg_variants_with_mode("opencode", "hello", None, true, Some("plan"));
+        assert_eq!(opencode[0].args, vec!["run", "--format", "json"]);
+        assert_eq!(opencode[0].stdin_prompt.as_deref(), Some("hello"));
+        let opencode_full =
+            build_cli_arg_variants_with_mode("opencode", "hello", None, true, Some("full_auto"));
+        assert!(opencode_full[0].args.contains(&"--auto".to_string()));
+
+        let copilot =
+            build_cli_arg_variants_with_mode("copilot", "hello", None, true, Some("plan"));
+        assert_eq!(copilot[0].args[0], "-p");
+        assert_eq!(copilot[0].args[1], "hello");
+        assert!(copilot[0].args.contains(&"--output-format".to_string()));
+        assert!(copilot[0].args.contains(&"--no-ask-user".to_string()));
+        assert!(copilot[0].stdin_prompt.is_none());
+        let copilot_full =
+            build_cli_arg_variants_with_mode("copilot", "hello", None, true, Some("full_auto"));
+        assert!(copilot_full[0]
+            .args
+            .contains(&"--allow-all-tools".to_string()));
+        assert!(copilot_full[0].args.contains(&"--yes".to_string()));
+
+        let codebuddy =
+            build_cli_arg_variants_with_mode("codebuddy", "hello", None, true, Some("plan"));
+        assert_eq!(codebuddy[0].args[0], "-p");
+        assert!(codebuddy[0]
+            .args
+            .windows(2)
+            .any(|w| w == ["--permission-mode", "plan"]));
+        let stdin_payload = codebuddy[0].stdin_prompt.as_deref().unwrap();
+        assert!(stdin_payload.contains("\"type\":\"user\""));
+
+        let cline = build_cli_arg_variants_with_mode("cline", "hello", None, true, Some("plan"));
+        assert_eq!(
+            cline[0].args,
+            vec!["--json", "--plan", "--auto-approve", "false"]
+        );
+        assert_eq!(cline[0].stdin_prompt.as_deref(), Some("hello"));
+        let cline_full =
+            build_cli_arg_variants_with_mode("cline", "hello", None, true, Some("full_auto"));
+        assert_eq!(cline_full[0].args, vec!["--json", "--auto-approve", "true"]);
     }
 
     #[test]
@@ -1684,8 +2100,9 @@ mod tests {
         std::fs::write(dir.join("new.txt"), "hello\n").unwrap();
         std::fs::remove_file(dir.join("remove_me.txt")).unwrap();
 
-        let diffs = collect_modified_files(&dir, snap).await;
+        let (diffs, truncated) = collect_modified_files(&dir, snap).await;
         assert_eq!(diffs.len(), 3);
+        assert!(!truncated);
 
         let dirty = diffs
             .iter()

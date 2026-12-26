@@ -6,6 +6,10 @@ const LABELS: Record<CliToolKey, string> = {
   claude: 'Claude CLI',
   codex: 'Codex CLI',
   antigravity: 'Antigravity',
+  opencode: 'OpenCode CLI',
+  copilot: 'GitHub Copilot CLI',
+  codebuddy: 'CodeBuddy / WorkBuddy',
+  cline: 'Cline CLI',
 };
 
 export function CliStatusPanel() {
@@ -55,7 +59,7 @@ export function CliStatusPanel() {
               />
               <div className="min-w-0">
                 <div className="truncate text-[11.5px] font-medium leading-tight text-[var(--text-primary)]">
-                  {LABELS[item.provider]}
+                  {LABELS[item.provider] ?? item.provider}
                 </div>
                 <div className="truncate text-[10px] text-[var(--text-muted)]">
                   {item.installed ? 'Installed' : 'Not Found'}

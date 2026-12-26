@@ -26,9 +26,18 @@ import { apiFetch } from '../lib/tauriBridge';
 import { checkLatestRelease, type UpdateCheckResult } from '../lib/updateCheck';
 import { PERMISSION_MODE_LABELS } from '../lib/permissions';
 import {
+  API_CONNECTION_PRESETS,
   API_PROVIDER_ORDER,
   CLI_TOOL_KEYS,
+  createConnectionSettings,
+  DEFAULT_DEEPSEEK_CONNECTION_ID,
+  getApiConnectionPreset,
+  getConnectionLabel,
+  getConnectionPreset,
   getProvider,
+  isConnectionConfigured,
+  isOpenAiCompatibleProviderId,
+  OPENAI_COMPATIBLE_PREFIX,
   splitCustomArgs,
 } from '../providers';
 import { useAppStore } from '../store/useAppStore';
@@ -38,31 +47,44 @@ import type {
   OpenAIApiStyle,
 } from '../types';
 
-const CUSTOM_ENDPOINT_PRESETS = [
-  { label: 'Ollama (Local)', url: 'http://localhost:11434/v1', model: 'qwen2.5-coder:7b' },
-  { label: 'LM Studio', url: 'http://localhost:1234/v1', model: 'local-model' },
-  { label: 'OpenRouter', url: 'https://openrouter.ai/api/v1', model: 'deepseek/deepseek-chat' },
-  { label: 'Groq', url: 'https://api.groq.com/openai/v1', model: 'llama-3.3-70b-versatile' },
-];
-
 const CLI_META: Record<
   CliToolKey,
   { title: string; defaultCmd: string; argsHint: string }
 > = {
   claude: {
     title: 'Claude Code CLI',
-    defaultCmd: 'claude -p --output-format stream-json --verbose --include-partial-messages (prompt via stdin)',
-    argsHint: '-p --output-format stream-json --verbose (omit {{prompt}} for safe stdin)',
+    defaultCmd: 'claude -p --output-format stream-json --verbose --include-partial-messages --permission-mode <mode> (prompt via stdin)',
+    argsHint: '-p --output-format stream-json --verbose (omit {{prompt}} for safe stdin; permission flags are still enforced)',
   },
   codex: {
     title: 'OpenAI Codex CLI',
-    defaultCmd: 'codex exec --json -s workspace-write - (prompt via stdin)',
-    argsHint: 'exec --json -s workspace-write - (omit {{prompt}} for safe stdin)',
+    defaultCmd: 'codex exec --json -s <sandbox> -a <approval> --skip-git-repo-check - (prompt via stdin)',
+    argsHint: 'exec --json -s workspace-write - (omit {{prompt}} for safe stdin; -s/-a are managed from permission mode)',
   },
   antigravity: {
-    title: 'Google Antigravity CLI',
-    defaultCmd: 'agy --input-format stream-json --output-format stream-json (prompt via stdin NDJSON)',
+    title: 'Google Antigravity CLI (agy)',
+    defaultCmd: 'agy --input-format stream-json --output-format stream-json --mode <mode> (prompt via stdin NDJSON)',
     argsHint: '--input-format stream-json --output-format stream-json (omit {{prompt}} for safe stdin)',
+  },
+  opencode: {
+    title: 'OpenCode CLI',
+    defaultCmd: 'opencode run --format json --auto <prompt> (prompt arg or stdin)',
+    argsHint: 'run --format json (omit {{prompt}} for safe stdin; -m provider/model optional)',
+  },
+  copilot: {
+    title: 'GitHub Copilot CLI',
+    defaultCmd: 'copilot -p "<prompt>" --output-format json -s <permission flags>',
+    argsHint: '-p "{{prompt}}" --output-format json -s',
+  },
+  codebuddy: {
+    title: 'CodeBuddy / WorkBuddy CLI',
+    defaultCmd: 'codebuddy -p --input-format stream-json --output-format stream-json --include-partial-messages --verbose <permission flags> (prompt via stdin NDJSON)',
+    argsHint: '-p --output-format stream-json (omit {{prompt}} for stdin; binary aliases codebuddy / cbc)',
+  },
+  cline: {
+    title: 'Cline CLI',
+    defaultCmd: 'cline --json --auto-approve <true|false> <prompt via stdin>',
+    argsHint: '--json (prompt via stdin; plan/ask/full-auto modes map to --plan / --auto-approve)',
   },
 };
 
@@ -77,20 +99,35 @@ export function SettingsModal() {
   const isDetectingClis = useAppStore((s) => s.isDetectingClis);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const updateProviderSettings = useAppStore((s) => s.updateProviderSettings);
+  const removeApiConnection = useAppStore((s) => s.removeApiConnection);
   const updateCliSettings = useAppStore((s) => s.updateCliSettings);
   const setThreadModel = useAppStore((s) => s.setThreadModel);
   const detectClis = useAppStore((s) => s.detectClis);
   const launchLogin = useAppStore((s) => s.launchLogin);
   const pushToast = useAppStore((s) => s.pushToast);
+  const activeThreadProviderId = useAppStore(
+    (s) => s.threads.find((t) => t.id === s.activeThreadId)?.providerId,
+  );
 
-  const [selectedTab, setSelectedTab] = useState<
-    'clis' | 'mcp' | ApiProviderId | 'general'
-  >('clis');
+  const [selectedTab, setSelectedTab] = useState<string>('clis');
   const [showKey, setShowKey] = useState<Record<string, boolean>>({});
   const [loadingModels, setLoadingModels] = useState(false);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [discoveredModels, setDiscoveredModels] = useState<string[]>([]);
+
+  const [newPresetKey, setNewPresetKey] = useState('deepseek');
+  const [newConnName, setNewConnName] = useState('');
+  const [newConnBaseUrl, setNewConnBaseUrl] = useState(
+    getApiConnectionPreset('deepseek')?.baseUrl ?? '',
+  );
+  const [newConnModel, setNewConnModel] = useState(
+    getApiConnectionPreset('deepseek')?.model ?? '',
+  );
+  const [newConnStyle, setNewConnStyle] = useState<OpenAIApiStyle>(
+    getApiConnectionPreset('deepseek')?.apiStyle ?? 'chat_completions',
+  );
+  const [newConnKey, setNewConnKey] = useState('');
 
   const [mcpName, setMcpName] = useState('');
   const [mcpCommand, setMcpCommand] = useState('');
@@ -121,8 +158,33 @@ export function SettingsModal() {
   if (!isOpen) return null;
 
   const isApiTab =
-    selectedTab !== 'clis' && selectedTab !== 'mcp' && selectedTab !== 'general';
-  const activeProviderCfg = isApiTab ? settings.providers[selectedTab] : null;
+    selectedTab !== 'clis' &&
+    selectedTab !== 'mcp' &&
+    selectedTab !== 'general' &&
+    selectedTab !== '__new__';
+  const activeProviderId = isApiTab ? (selectedTab as ApiProviderId) : null;
+  const activeProviderCfg = activeProviderId
+    ? settings.providers[activeProviderId] ?? null
+    : null;
+  const activeIsConnection =
+    activeProviderId !== null &&
+    (isOpenAiCompatibleProviderId(activeProviderId) ||
+      activeProviderId === 'custom');
+  const activePreset = activeProviderId
+    ? getConnectionPreset(activeProviderId, activeProviderCfg ?? undefined)
+    : undefined;
+  const dynamicConnectionIds = Object.keys(settings.providers).filter(
+    (id): id is ApiProviderId =>
+      isOpenAiCompatibleProviderId(id) && Boolean(settings.providers[id]),
+  );
+  const legacyCustomIds: ApiProviderId[] = settings.providers.custom
+    ? ['custom']
+    : [];
+  const apiTabIds: ApiProviderId[] = [
+    ...API_PROVIDER_ORDER,
+    ...dynamicConnectionIds,
+    ...legacyCustomIds,
+  ];
 
   const parseEnvText = (raw: string): Record<string, string> => {
     const env: Record<string, string> = {};
@@ -274,9 +336,19 @@ export function SettingsModal() {
     const adapter = getProvider(providerId);
     if (!adapter.listModels) return;
     const cfg = settings.providers[providerId];
+    if (!cfg) {
+      pushToast('error', 'Configure this connection before fetching models.');
+      return;
+    }
+    const preset = getConnectionPreset(providerId, cfg);
+    const baseUrl = cfg.baseUrl.trim() || preset?.baseUrl || '';
+    if (!baseUrl) {
+      pushToast('error', 'Enter a base URL before fetching models.');
+      return;
+    }
     setLoadingModels(true);
     try {
-      const ids = await adapter.listModels(cfg.baseUrl, cfg.apiKey);
+      const ids = await adapter.listModels(baseUrl, cfg.apiKey);
       setDiscoveredModels(ids);
       pushToast('success', `Found ${ids.length} model(s) from endpoint.`);
     } catch (err) {
@@ -286,6 +358,97 @@ export function SettingsModal() {
       );
     } finally {
       setLoadingModels(false);
+    }
+  };
+
+  const applyModelToActiveThread = (
+    providerId: ApiProviderId,
+    model: string,
+    apiStyle?: OpenAIApiStyle,
+  ) => {
+    if (activeThreadProviderId !== providerId) return;
+    const style =
+      apiStyle ??
+      (providerId === 'openai' ||
+      providerId === 'custom' ||
+      isOpenAiCompatibleProviderId(providerId)
+        ? settings.providers[providerId]?.openAiApiStyle
+        : undefined);
+    setThreadModel(providerId, model, style);
+  };
+
+  const handleOpenNewConnection = () => {
+    const preset = getApiConnectionPreset('deepseek');
+    setNewPresetKey('deepseek');
+    setNewConnName('');
+    setNewConnBaseUrl(preset?.baseUrl ?? '');
+    setNewConnModel(preset?.model ?? '');
+    setNewConnStyle(preset?.apiStyle ?? 'chat_completions');
+    setNewConnKey('');
+    setDiscoveredModels([]);
+    setSelectedTab('__new__');
+  };
+
+  const handleNewPresetChange = (presetKey: string) => {
+    const preset = getApiConnectionPreset(presetKey);
+    if (!preset) return;
+    setNewPresetKey(presetKey);
+    setNewConnBaseUrl(preset.baseUrl);
+    setNewConnModel(preset.model);
+    setNewConnStyle(preset.apiStyle);
+  };
+
+  const handleCreateConnection = () => {
+    const preset =
+      getApiConnectionPreset(newPresetKey) ??
+      API_CONNECTION_PRESETS[API_CONNECTION_PRESETS.length - 1];
+    const baseUrl = newConnBaseUrl.trim() || preset.baseUrl;
+    const model = newConnModel.trim() || preset.model;
+    const name = newConnName.trim() || preset.name;
+    if (!baseUrl) {
+      pushToast('error', 'Base URL is required for a new API connection.');
+      return;
+    }
+    const id = `${OPENAI_COMPATIBLE_PREFIX}${createId('connection')}` as ApiProviderId;
+    const draft = createConnectionSettings(preset, name);
+    updateProviderSettings(id, {
+      ...draft,
+      apiKey: newConnKey.trim(),
+      baseUrl,
+      customModel: model,
+      openAiApiStyle: newConnStyle,
+    });
+    setSelectedTab(id);
+    setDiscoveredModels([]);
+    pushToast('success', `Added API connection "${name}".`);
+  };
+
+  const handleApplyPreset = (providerId: ApiProviderId, presetKey: string) => {
+    const preset = getApiConnectionPreset(presetKey);
+    if (!preset) return;
+    updateProviderSettings(providerId, {
+      baseUrl: preset.baseUrl,
+      customModel: preset.model,
+      openAiApiStyle: preset.apiStyle,
+      preset: preset.key,
+      ...(providerId === 'custom' ? { name: preset.name } : {}),
+    });
+    applyModelToActiveThread(providerId, preset.model, preset.apiStyle);
+  };
+
+  const handleDeleteConnection = async (providerId: ApiProviderId) => {
+    const label = getConnectionLabel(providerId, settings.providers);
+    if (
+      typeof window !== 'undefined' &&
+      !window.confirm(
+        `Remove API connection "${label}"? Its stored API key will be deleted from the OS keychain.`,
+      )
+    ) {
+      return;
+    }
+    await removeApiConnection(providerId);
+    if (selectedTab === providerId) {
+      setSelectedTab(DEFAULT_DEEPSEEK_CONNECTION_ID);
     }
   };
 
@@ -300,7 +463,7 @@ export function SettingsModal() {
         role="dialog"
         aria-modal="true"
         aria-labelledby="settings-modal-title"
-        className="flex h-[600px] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in"
+        className="flex h-[calc(100vh-2rem)] max-h-[680px] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -349,7 +512,8 @@ export function SettingsModal() {
                 Local CLIs
               </span>
               <span className="text-[10.5px] text-[var(--text-muted)]">
-                {cliStatuses.filter((s) => s.installed).length}/3
+                {cliStatuses.filter((s) => s.installed).length}/
+                {CLI_TOOL_KEYS.length}
               </span>
             </button>
 
@@ -373,13 +537,26 @@ export function SettingsModal() {
               </span>
             </button>
 
-            <div className="mb-1 px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              Direct API (Optional)
+            <div className="mb-1 flex items-center justify-between px-2.5 py-1">
+              <span className="text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Direct API (Optional)
+              </span>
+              <button
+                type="button"
+                onClick={handleOpenNewConnection}
+                title="Add an OpenAI-compatible connection"
+                aria-label="Add OpenAI-compatible connection"
+                className="flex h-5 w-5 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
             </div>
-            {API_PROVIDER_ORDER.map((id) => {
-              const p = getProvider(id);
-              const hasKey =
-                id === 'custom' || Boolean(settings.providers[id].apiKey.trim());
+            {apiTabIds.map((id) => {
+              const configured = isConnectionConfigured(id, settings.providers);
+              const label =
+                id === 'anthropic' || id === 'openai' || id === 'gemini'
+                  ? getProvider(id).shortName
+                  : getConnectionLabel(id, settings.providers);
               return (
                 <button
                   key={id}
@@ -388,22 +565,34 @@ export function SettingsModal() {
                     setSelectedTab(id);
                     setDiscoveredModels([]);
                   }}
-                  className={`mb-0.5 flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-[12.5px] font-medium transition-colors ${
+                  className={`mb-0.5 flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] font-medium transition-colors ${
                     selectedTab === id
                       ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
                       : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/60 hover:text-[var(--text-primary)]'
                   }`}
                 >
-                  <span className="truncate">{p.shortName}</span>
+                  <span className="truncate">{label}</span>
                   <span
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      hasKey ? 'bg-[var(--success)]' : 'bg-[var(--border-strong)]'
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                      configured ? 'bg-[var(--success)]' : 'bg-[var(--border-strong)]'
                     }`}
-                    title={hasKey ? 'Configured' : 'API key missing'}
+                    title={configured ? 'Configured' : 'API key missing'}
                   />
                 </button>
               );
             })}
+            <button
+              type="button"
+              onClick={handleOpenNewConnection}
+              className={`mb-0.5 flex w-full items-center gap-1.5 rounded-lg px-2.5 py-2 text-left text-[12px] font-medium transition-colors ${
+                selectedTab === '__new__'
+                  ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
+                  : 'text-[var(--text-muted)] hover:bg-[var(--bg-elevated)]/60 hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Add connection…</span>
+            </button>
 
             <div className="my-2 border-t border-[var(--border-subtle)]" />
             <button
@@ -545,9 +734,9 @@ export function SettingsModal() {
                   </h3>
                   <p className="mt-0.5 text-[12px] leading-relaxed text-[var(--text-muted)]">
                     MCP stdio servers run locally over JSON-RPC. Claude CLI receives them
-                    natively via <code>--mcp-config</code>; Direct API providers (OpenAI,
-                    Anthropic, Gemini, Ollama/Custom) can call them through NexusAgent’s
-                    MCP tool bridge.
+                    natively via <code>--mcp-config</code>; Direct API providers (Anthropic,
+                    OpenAI, Gemini, DeepSeek and other OpenAI-compatible connections) can
+                    call them through NexusAgent’s MCP tool bridge.
                   </p>
                 </div>
 
@@ -738,10 +927,10 @@ export function SettingsModal() {
               <div className="space-y-5">
                 <div>
                   <label className="mb-1.5 block text-[12.5px] font-medium text-[var(--text-primary)]">
-                    Default Agent Permission Mode (Direct API built-in &amp; MCP tools)
+                    Default Permission Mode (built-in tools, MCP bridge &amp; local CLIs)
                   </label>
                   <p className="mb-2 text-[11px] text-[var(--text-muted)]">
-                    Local CLI wrappers (Claude, Codex, Antigravity) follow their own permission settings and custom args.
+                    Local CLI wrappers also receive this permission mode and map it to each provider’s native flags (Plan, Ask, Auto-edit, Full auto); custom args keep those flags enforced.
                   </p>
                   <div className="grid grid-cols-2 gap-2">
                     {(
@@ -899,44 +1088,218 @@ export function SettingsModal() {
                   />
                 </div>
               </div>
-            ) : activeProviderCfg && isApiTab ? (
+            ) : selectedTab === '__new__' ? (
               <div className="space-y-4">
                 <div>
                   <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">
-                    {getProvider(selectedTab).displayName}
+                    Add OpenAI-Compatible Connection
                   </h3>
-                  <p className="mt-0.5 text-[12px] text-[var(--text-muted)]">
-                    {selectedTab === 'custom'
-                      ? 'Connect Ollama, LM Studio, OpenRouter, Groq, or any OpenAI-compatible server.'
-                      : 'Optional direct API mode. Requests stream via Tauri HTTP plugin without CORS issues.'}
+                  <p className="mt-0.5 text-[12px] leading-relaxed text-[var(--text-muted)]">
+                    Connect DeepSeek, OpenRouter, Groq, Ollama, LM Studio, or any
+                    OpenAI-compatible endpoint. Each connection keeps its own base URL,
+                    model, and API key stored in the OS keychain.
                   </p>
                 </div>
 
-                {selectedTab === 'custom' && (
+                <div>
+                  <label className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
+                    Preset
+                  </label>
                   <div className="flex flex-wrap gap-1.5">
-                    {CUSTOM_ENDPOINT_PRESETS.map((preset) => (
+                    {API_CONNECTION_PRESETS.map((preset) => (
                       <button
-                        key={preset.label}
+                        key={preset.key}
                         type="button"
-                        onClick={() => {
-                          updateProviderSettings('custom', {
-                            baseUrl: preset.url,
-                            customModel: preset.model,
-                          });
-                          setThreadModel('custom', preset.model);
-                        }}
-                        className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]"
+                        onClick={() => handleNewPresetChange(preset.key)}
+                        className={`rounded-md border px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+                          newPresetKey === preset.key
+                            ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
+                            : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]'
+                        }`}
                       >
                         {preset.label}
                       </button>
                     ))}
                   </div>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
+                      Connection Name
+                    </label>
+                    <input
+                      type="text"
+                      value={newConnName}
+                      onChange={(e) => setNewConnName(e.target.value)}
+                      placeholder={
+                        getApiConnectionPreset(newPresetKey)?.name ?? 'DeepSeek Work'
+                      }
+                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
+                      API Key
+                    </label>
+                    <input
+                      type="password"
+                      value={newConnKey}
+                      onChange={(e) => setNewConnKey(e.target.value)}
+                      placeholder={
+                        getApiConnectionPreset(newPresetKey)?.keyPlaceholder ??
+                        'Bearer token'
+                      }
+                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
+                    Base URL
+                  </label>
+                  <input
+                    type="text"
+                    value={newConnBaseUrl}
+                    onChange={(e) => setNewConnBaseUrl(e.target.value)}
+                    placeholder="https://api.deepseek.com/v1"
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                  />
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
+                      Default Model
+                    </label>
+                    <input
+                      type="text"
+                      value={newConnModel}
+                      onChange={(e) => setNewConnModel(e.target.value)}
+                      placeholder="deepseek-chat"
+                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
+                      API Protocol
+                    </label>
+                    <select
+                      value={newConnStyle}
+                      onChange={(e) =>
+                        setNewConnStyle(e.target.value as OpenAIApiStyle)
+                      }
+                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                    >
+                      <option value="chat_completions">
+                        Chat Completions API (/chat/completions)
+                      </option>
+                      <option value="responses">Responses API (/responses)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCreateConnection}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[var(--accent-hover)]"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Add Connection
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedTab(DEFAULT_DEEPSEEK_CONNECTION_ID)}
+                    className="rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-[12px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            ) : activeProviderCfg && isApiTab && activeProviderId ? (
+              <div className="space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">
+                      {activeIsConnection
+                        ? getConnectionLabel(activeProviderId, settings.providers)
+                        : getProvider(activeProviderId).displayName}
+                    </h3>
+                    <p className="mt-0.5 text-[12px] text-[var(--text-muted)]">
+                      {activeIsConnection
+                        ? 'OpenAI-compatible connection. Requests stream via the Tauri HTTP plugin without CORS issues.'
+                        : 'Optional direct API mode. Requests stream via Tauri HTTP plugin without CORS issues.'}
+                    </p>
+                  </div>
+                  {activeIsConnection &&
+                    activeProviderId !== DEFAULT_DEEPSEEK_CONNECTION_ID && (
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteConnection(activeProviderId)}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 py-1 text-[11.5px] font-medium text-[var(--danger)] hover:bg-[var(--danger-soft)]"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        Remove
+                      </button>
+                    )}
+                </div>
+
+                {activeIsConnection && (
+                  <>
+                    <div>
+                      <label className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
+                        Connection Name
+                      </label>
+                      <input
+                        type="text"
+                        value={activeProviderCfg.name ?? ''}
+                        onChange={(e) =>
+                          updateProviderSettings(activeProviderId, {
+                            name: e.target.value,
+                          })
+                        }
+                        placeholder={activePreset?.name ?? 'OpenAI-Compatible'}
+                        className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
+                        Preset
+                      </label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {API_CONNECTION_PRESETS.map((preset) => {
+                          const active = activePreset?.key === preset.key;
+                          return (
+                            <button
+                              key={preset.key}
+                              type="button"
+                              onClick={() =>
+                                handleApplyPreset(activeProviderId, preset.key)
+                              }
+                              className={`rounded-md border px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+                                active
+                                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
+                                  : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]'
+                              }`}
+                            >
+                              {preset.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </>
                 )}
 
                 <div>
                   <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
                     <label className="text-[12px] font-medium text-[var(--text-primary)]">
-                      API Key {selectedTab === 'custom' && '(optional for local servers)'}
+                      API Key{' '}
+                      {activePreset && !activePreset.requiresKey
+                        ? '(optional for local servers)'
+                        : ''}
                     </label>
                     <span
                       className={`inline-flex items-center gap-1 text-[10.5px] font-medium ${
@@ -957,31 +1320,40 @@ export function SettingsModal() {
                       type={showKey[selectedTab] ? 'text' : 'password'}
                       value={activeProviderCfg.apiKey}
                       onChange={(e) =>
-                        updateProviderSettings(selectedTab, { apiKey: e.target.value })
+                        updateProviderSettings(activeProviderId, {
+                          apiKey: e.target.value,
+                        })
                       }
                       onBlur={() => {
                         void persistApiKey(
-                          selectedTab,
+                          activeProviderId,
                           activeProviderCfg.apiKey,
                         ).catch(() => {
-                          pushToast('error', 'Failed to write API key to OS keychain.');
+                          pushToast(
+                            'error',
+                            'Failed to write API key to OS keychain.',
+                          );
                         });
                       }}
                       placeholder={
-                        selectedTab === 'anthropic'
+                        activeProviderId === 'anthropic'
                           ? 'sk-ant-...'
-                          : selectedTab === 'openai'
+                          : activeProviderId === 'openai'
                             ? 'sk-...'
-                            : selectedTab === 'gemini'
+                            : activeProviderId === 'gemini'
                               ? 'AIza...'
-                              : 'Bearer token (leave blank for Ollama)'
+                              : activePreset?.keyPlaceholder ??
+                                'Bearer token (leave blank for local servers)'
                       }
                       className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] py-2 pl-3 pr-9 font-mono text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
                     />
                     <button
                       type="button"
                       onClick={() =>
-                        setShowKey((s) => ({ ...s, [selectedTab]: !s[selectedTab] }))
+                        setShowKey((s) => ({
+                          ...s,
+                          [selectedTab]: !s[selectedTab],
+                        }))
                       }
                       className="absolute right-2 rounded p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                       title={showKey[selectedTab] ? 'Hide key' : 'Show key'}
@@ -1003,21 +1375,27 @@ export function SettingsModal() {
                     type="text"
                     value={activeProviderCfg.baseUrl}
                     onChange={(e) =>
-                      updateProviderSettings(selectedTab, { baseUrl: e.target.value })
+                      updateProviderSettings(activeProviderId, {
+                        baseUrl: e.target.value,
+                      })
                     }
                     className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                   />
                 </div>
 
-                {(selectedTab === 'openai' || selectedTab === 'custom') && (
+                {(activeProviderId === 'openai' ||
+                  activeProviderId === 'custom' ||
+                  isOpenAiCompatibleProviderId(activeProviderId)) && (
                   <div>
                     <label className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
                       API Protocol
                     </label>
                     <select
-                      value={activeProviderCfg.openAiApiStyle ?? 'chat_completions'}
+                      value={
+                        activeProviderCfg.openAiApiStyle ?? 'chat_completions'
+                      }
                       onChange={(e) =>
-                        updateProviderSettings(selectedTab, {
+                        updateProviderSettings(activeProviderId, {
                           openAiApiStyle: e.target.value as OpenAIApiStyle,
                         })
                       }
@@ -1026,7 +1404,9 @@ export function SettingsModal() {
                       <option value="chat_completions">
                         Chat Completions API (/chat/completions)
                       </option>
-                      <option value="responses">Responses API (/responses)</option>
+                      <option value="responses">
+                        Responses API (/responses)
+                      </option>
                     </select>
                   </div>
                 )}
@@ -1034,12 +1414,12 @@ export function SettingsModal() {
                 <div>
                   <div className="mb-1.5 flex items-center justify-between">
                     <label className="text-[12px] font-medium text-[var(--text-primary)]">
-                      Default Custom Model Override
+                      Default Model
                     </label>
                     <button
                       type="button"
                       disabled={loadingModels}
-                      onClick={() => void handleFetchModels(selectedTab)}
+                      onClick={() => void handleFetchModels(activeProviderId)}
                       className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[var(--accent-text)] hover:bg-[var(--accent-soft)] disabled:opacity-50"
                     >
                       <RefreshCw
@@ -1052,15 +1432,17 @@ export function SettingsModal() {
                     type="text"
                     value={activeProviderCfg.customModel}
                     onChange={(e) =>
-                      updateProviderSettings(selectedTab, {
+                      updateProviderSettings(activeProviderId, {
                         customModel: e.target.value,
                       })
                     }
                     onBlur={(e) => {
                       const clean = e.target.value.trim();
-                      if (clean) setThreadModel(selectedTab, clean);
+                      if (clean && activeThreadProviderId === activeProviderId) {
+                        applyModelToActiveThread(activeProviderId, clean);
+                      }
                     }}
-                    placeholder="Model ID (applied to thread on blur)"
+                    placeholder="Model ID (applied to active thread when it uses this provider)"
                     className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
                   />
                   {discoveredModels.length > 0 && (
@@ -1070,8 +1452,10 @@ export function SettingsModal() {
                           key={modelId}
                           type="button"
                           onClick={() => {
-                            updateProviderSettings(selectedTab, { customModel: modelId });
-                            setThreadModel(selectedTab, modelId);
+                            updateProviderSettings(activeProviderId, {
+                              customModel: modelId,
+                            });
+                            applyModelToActiveThread(activeProviderId, modelId);
                           }}
                           className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-0.5 font-mono text-[11px] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]"
                         >

@@ -34,13 +34,38 @@ export function CenterPane() {
   const openArtifact = useAppStore((s) => s.openArtifact);
 
   const scrollEndRef = useRef<HTMLDivElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const nearBottomRef = useRef(true);
+  const prevThreadIdRef = useRef(activeThread?.id);
   const messages = activeThread?.messages ?? [];
   const lastContentLen = messages[messages.length - 1]?.content.length ?? 0;
   const prevCountRef = useRef(messages.length);
 
   useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const onScroll = () => {
+      const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+      nearBottomRef.current = distance < 96;
+    };
+    el.addEventListener('scroll', onScroll, { passive: true });
+    onScroll();
+    return () => el.removeEventListener('scroll', onScroll);
+  }, []);
+
+  useEffect(() => {
+    if (prevThreadIdRef.current !== activeThread?.id) {
+      prevThreadIdRef.current = activeThread?.id;
+      nearBottomRef.current = true;
+      scrollEndRef.current?.scrollIntoView({ block: 'end' });
+    }
+  }, [activeThread?.id]);
+
+  useEffect(() => {
     const grew = messages.length !== prevCountRef.current;
     prevCountRef.current = messages.length;
+    // Never yank the viewport down while the user is reading earlier messages.
+    if (!nearBottomRef.current) return;
     scrollEndRef.current?.scrollIntoView({
       behavior: grew ? 'smooth' : 'auto',
       block: 'end',
@@ -52,7 +77,7 @@ export function CenterPane() {
       id="center-pane"
       className="flex h-full min-w-0 flex-col bg-[var(--bg-canvas)]"
     >
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-6">
+      <div ref={scrollContainerRef} className="min-h-0 flex-1 overflow-y-auto px-5 py-6">
         {messages.length === 0 ? (
           <div className="mx-auto flex h-full max-w-2xl flex-col items-center justify-center py-8 text-center">
             <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--bg-elevated)] ring-1 ring-[var(--border-strong)]">

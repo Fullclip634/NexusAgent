@@ -1,10 +1,12 @@
 mod agent_tools;
+mod artifact_preview;
 mod cli_runner;
 mod keyring_store;
 mod mcp_client;
 mod skills;
 
 use agent_tools::{agent_run_command, agent_search_files, cancel_agent_shell, ShellRunnerState};
+use artifact_preview::{publish_artifact_preview, ArtifactStore};
 use cli_runner::{
     cancel_agent_cli, detect_cli_tools, launch_cli_login, run_agent_cli, CliRunnerState,
 };
@@ -388,12 +390,17 @@ fn revert_workspace_file(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let artifact_store = ArtifactStore::default();
+    let artifact_protocol_store = artifact_store.clone();
     let app = tauri::Builder::default()
+        .register_uri_scheme_protocol("artifact", move |_ctx, request| {
+            artifact_preview::handle_artifact_protocol(&artifact_protocol_store, &request)
+        })
+        .manage(artifact_store)
         .manage(CliRunnerState::default())
         .manage(McpClientState::default())
         .manage(ShellRunnerState::default())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_store::Builder::default().build())
@@ -417,6 +424,13 @@ pub fn run() {
                 if scheme == "tauri" || url.host_str() == Some("tauri.localhost") {
                     return true;
                 }
+                // Isolated artifact preview iframe (registered `artifact` protocol;
+                // Windows/WebView2 serves it as http://artifact.localhost). Let the
+                // iframe load it; its own CSP blocks network access and it runs in
+                // an opaque sandboxed origin.
+                if scheme == "artifact" || url.host_str() == Some("artifact.localhost") {
+                    return true;
+                }
                 if matches!(url.host_str(), Some("localhost") | Some("127.0.0.1"))
                     && (cfg!(dev) || url.port() == Some(1420))
                 {
@@ -434,6 +448,7 @@ pub fn run() {
             scan_workspace,
             list_workspace_dir_children,
             get_runtime_info,
+            publish_artifact_preview,
             read_workspace_file_safe,
             write_workspace_file_safe,
             delete_workspace_file_safe,

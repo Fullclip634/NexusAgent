@@ -10,7 +10,6 @@
     "dialog:default",
     "shell:default",
     "store:default",
-    "fs:default",
     {
       "identifier": "http:default",
       "allow": [

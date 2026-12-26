@@ -18,6 +18,10 @@ function makeSettings(): AppSettings {
       claude: { binaryPath: '', customArgs: '' },
       codex: { binaryPath: '', customArgs: '' },
       antigravity: { binaryPath: '', customArgs: '' },
+      opencode: { binaryPath: '', customArgs: '' },
+      copilot: { binaryPath: '', customArgs: '' },
+      codebuddy: { binaryPath: '', customArgs: '' },
+      cline: { binaryPath: '', customArgs: '' },
     },
     providers: {
       anthropic: {
@@ -50,12 +54,12 @@ describe('OS keychain settings helpers', () => {
     const sanitized = sanitizeSettingsForPersistence(input);
 
     for (const p of Object.values(sanitized.providers)) {
-      expect(p.apiKey).toBe('');
+      if (p) expect(p.apiKey).toBe('');
     }
     expect(sanitized.providers.anthropic.baseUrl).toBe(
       'https://api.anthropic.com',
     );
-    expect(sanitized.providers.custom.baseUrl).toBe(
+    expect(sanitized.providers.custom?.baseUrl).toBe(
       'http://192.168.1.50:11434/v1',
     );
     // Original in-memory object keeps keys for active requests.

@@ -277,6 +277,10 @@ describe('Sprint 3 retry and secret persistence', () => {
         claude: { binaryPath: '', customArgs: '' },
         codex: { binaryPath: '', customArgs: '' },
         antigravity: { binaryPath: '', customArgs: '' },
+        opencode: { binaryPath: '', customArgs: '' },
+        copilot: { binaryPath: '', customArgs: '' },
+        codebuddy: { binaryPath: '', customArgs: '' },
+        cline: { binaryPath: '', customArgs: '' },
       },
       providers: {
         anthropic: { apiKey: 'secret-a', baseUrl: '', customModel: '' },

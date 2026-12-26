@@ -108,7 +108,7 @@ function TreeRow({ node, depth }: TreeRowProps) {
         className={`ml-1 flex h-5 w-5 shrink-0 items-center justify-center rounded transition-opacity ${
           isAttached
             ? 'text-[var(--accent)] opacity-100'
-            : 'text-[var(--text-muted)] opacity-0 hover:bg-[var(--bg-elevated-hover)] hover:text-[var(--text-primary)] group-hover:opacity-100'
+            : 'text-[var(--text-muted)] opacity-0 hover:bg-[var(--bg-elevated-hover)] hover:text-[var(--text-primary)] focus-visible:opacity-100 group-hover:opacity-100'
         }`}
         title={isAttached ? 'Attached to prompt' : 'Attach file to prompt context'}
       >

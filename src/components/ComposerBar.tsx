@@ -21,14 +21,23 @@ import type { PermissionMode } from '../types';
 import {
   API_PROVIDER_ORDER,
   CLI_PROVIDER_ORDER,
+  DEFAULT_DEEPSEEK_CONNECTION_ID,
   getCliToolKey,
+  getConnectionLabel,
   getPresetLabel,
   getProvider,
   isCliProvider,
+  isConnectionConfigured,
   MODEL_PRESETS,
+  OPENAI_COMPATIBLE_PREFIX,
 } from '../providers';
 import { useAppStore } from '../store/useAppStore';
-import type { ProviderId, WorkspaceNode } from '../types';
+import type {
+  ApiProviderId,
+  ModelPreset,
+  ProviderId,
+  WorkspaceNode,
+} from '../types';
 
 function flattenFiles(nodes: WorkspaceNode[]): WorkspaceNode[] {
   const files: WorkspaceNode[] = [];
@@ -135,9 +144,53 @@ export function ComposerBar() {
   const currentModel = activeThread?.model ?? 'claude-cli';
   const currentProvider = getProvider(currentProviderId);
   const currentIsCli = isCliProvider(currentProviderId);
+  const currentApiCfg = currentIsCli
+    ? null
+    : settings.providers[currentProviderId as ApiProviderId] ?? null;
+  const currentIsConnection =
+    !currentIsCli &&
+    (currentProviderId === 'custom' ||
+      currentProviderId.startsWith(OPENAI_COMPATIBLE_PREFIX));
+  const currentConnectionLabel = currentIsConnection
+    ? getConnectionLabel(currentProviderId as ApiProviderId, settings.providers)
+    : null;
   const currentLabel = currentIsCli
     ? currentProvider.displayName
-    : getPresetLabel(currentProviderId, currentModel);
+    : currentIsConnection
+      ? `${currentConnectionLabel} · ${getPresetLabel(currentProviderId, currentModel)}`
+      : getPresetLabel(
+          currentProviderId,
+          currentModel || currentApiCfg?.customModel || currentProvider.shortName,
+        );
+
+  const apiProviderIds = useMemo<ApiProviderId[]>(() => {
+    const dynamicIds = Object.keys(settings.providers).filter(
+      (id): id is ApiProviderId =>
+        id.startsWith(OPENAI_COMPATIBLE_PREFIX) && Boolean(settings.providers[id]),
+    );
+    const legacy: ApiProviderId[] = settings.providers.custom ? ['custom'] : [];
+    return [...API_PROVIDER_ORDER, ...dynamicIds, ...legacy];
+  }, [settings.providers]);
+
+  const apiMenuModels = (
+    providerId: ApiProviderId,
+    cfg: (typeof settings.providers)[string],
+  ): ModelPreset[] => {
+    const presets = MODEL_PRESETS.filter((m) => m.providerId === providerId);
+    const configuredModel = cfg?.customModel.trim();
+    if (configuredModel && !presets.some((m) => m.id === configuredModel)) {
+      return [
+        {
+          id: configuredModel,
+          label: configuredModel,
+          providerId,
+          defaultApiStyle: cfg?.openAiApiStyle,
+        },
+        ...presets,
+      ];
+    }
+    return presets;
+  };
 
   const contextStats = useMemo(() => {
     const msgs = activeThread?.messages ?? [];
@@ -160,8 +213,25 @@ export function ComposerBar() {
   const applyCustomModel = () => {
     const clean = customModelInput.trim();
     if (!clean) return;
-    const targetProvider = currentIsCli ? 'custom' : currentProviderId;
-    setThreadModel(targetProvider, clean);
+    let targetProvider: ApiProviderId;
+    if (!currentIsCli) {
+      targetProvider = currentProviderId as ApiProviderId;
+    } else if (settings.providers[DEFAULT_DEEPSEEK_CONNECTION_ID]) {
+      targetProvider = DEFAULT_DEEPSEEK_CONNECTION_ID;
+    } else {
+      const dynamic = apiProviderIds.find((id) =>
+        id.startsWith(OPENAI_COMPATIBLE_PREFIX),
+      );
+      targetProvider =
+        dynamic ??
+        (settings.providers.custom
+          ? 'custom'
+          : isConnectionConfigured('openai', settings.providers)
+            ? 'openai'
+            : DEFAULT_DEEPSEEK_CONNECTION_ID);
+    }
+    const targetStyle = settings.providers[targetProvider]?.openAiApiStyle;
+    setThreadModel(targetProvider, clean, targetStyle);
     setCustomModelInput('');
     setModelMenuOpen(false);
   };
@@ -332,7 +402,7 @@ export function ComposerBar() {
               {/* Permission mode for workspace tools */}
               <div
                 className="flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5"
-                title="Permission policy for Direct API built-in & MCP tools (Plan = read-only, Ask = confirm writes/shell, Auto-edit = auto files, ask shell, Full auto = no prompts). CLI wrappers use their own permission settings."
+                title="Permission policy applied to built-in/MCP tools and mapped to local CLI permission flags (Plan = read-only, Ask = confirm writes/shell, Auto-edit = auto files, ask shell, Full auto = no prompts). Custom CLI args keep the selected mode flags."
               >
                 <Shield className="h-3 w-3 shrink-0 text-[var(--accent)]" />
                 <select
@@ -428,19 +498,26 @@ export function ComposerBar() {
                       <div>
                         <div className="flex items-center gap-1.5 px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                           <KeyRound className="h-3 w-3 text-[var(--accent)]" />
-                          <span>Direct API / Local Ollama (Optional)</span>
+                          <span>Direct API / OpenAI-Compatible</span>
                         </div>
-                        {API_PROVIDER_ORDER.map((providerId) => {
-                          const models = MODEL_PRESETS.filter(
-                            (m) => m.providerId === providerId,
-                          );
-                          const configured =
+                        {apiProviderIds.map((providerId) => {
+                          const cfg = settings.providers[providerId];
+                          if (!cfg) return null;
+                          const models = apiMenuModels(providerId, cfg);
+                          const isConnection =
                             providerId === 'custom' ||
-                            Boolean(settings.providers[providerId].apiKey.trim());
+                            providerId.startsWith(OPENAI_COMPATIBLE_PREFIX);
+                          const configured = isConnectionConfigured(
+                            providerId,
+                            settings.providers,
+                          );
+                          const groupLabel = isConnection
+                            ? getConnectionLabel(providerId, settings.providers)
+                            : getProvider(providerId).displayName;
                           return (
                             <div key={providerId} className="mb-1 last:mb-0">
                               <div className="flex items-center justify-between px-2.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
-                                <span>{getProvider(providerId).displayName}</span>
+                                <span>{groupLabel}</span>
                                 {!configured && <span>no key</span>}
                               </div>
                               {models.map((preset) => {
@@ -455,7 +532,8 @@ export function ComposerBar() {
                                       setThreadModel(
                                         preset.providerId,
                                         preset.id,
-                                        preset.defaultApiStyle,
+                                        preset.defaultApiStyle ??
+                                          cfg.openAiApiStyle,
                                       );
                                       setModelMenuOpen(false);
                                     }}
@@ -493,7 +571,7 @@ export function ComposerBar() {
                           onKeyDown={(e) => {
                             if (e.key === 'Enter') applyCustomModel();
                           }}
-                          placeholder={`Custom ${currentIsCli ? 'Ollama / API' : currentProvider.shortName} model ID`}
+                          placeholder={`Custom ${currentIsCli ? 'API / connection' : currentConnectionLabel ?? currentProvider.shortName} model ID`}
                           className="min-w-0 flex-1 rounded-lg bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none ring-1 ring-[var(--border-subtle)] focus:ring-[var(--accent)]"
                         />
                         <button

@@ -28,41 +28,76 @@ export interface CliRunResult {
   timedOut?: boolean;
   usedFallback: boolean;
   modifiedFiles: ModifiedWorkspaceFile[];
+  modifiedFilesTruncated?: boolean;
 }
+
+const FALLBACK_CLI_META: Record<
+  CliToolKey,
+  { binaryName: string; loginCommand: string; authHint: string }
+> = {
+  claude: {
+    binaryName: 'claude',
+    loginCommand: 'claude auth login',
+    authHint: 'Run `claude auth login` to sign in with your Claude subscription.',
+  },
+  codex: {
+    binaryName: 'codex',
+    loginCommand: 'codex login',
+    authHint: 'Run `codex login` to sign in with your ChatGPT / Codex subscription.',
+  },
+  antigravity: {
+    binaryName: 'agy',
+    loginCommand: 'agy login',
+    authHint: 'Run `agy login` to sign in with Google Antigravity.',
+  },
+  opencode: {
+    binaryName: 'opencode',
+    loginCommand: 'opencode auth login',
+    authHint: 'Run `opencode auth login` to connect your OpenCode provider account.',
+  },
+  copilot: {
+    binaryName: 'copilot',
+    loginCommand: 'copilot login',
+    authHint: 'Run `copilot login` to sign in with your GitHub Copilot subscription.',
+  },
+  codebuddy: {
+    binaryName: 'codebuddy',
+    loginCommand: 'codebuddy',
+    authHint: 'Run `codebuddy`, then use `/login` (or set CODEBUDDY_API_KEY / CODEBUDDY_AUTH_TOKEN).',
+  },
+  cline: {
+    binaryName: 'cline',
+    loginCommand: 'cline auth',
+    authHint: 'Run `cline auth` to sign in with your Cline provider account.',
+  },
+};
+
+const CLI_FALLBACK_ORDER: CliToolKey[] = [
+  'claude',
+  'codex',
+  'antigravity',
+  'opencode',
+  'copilot',
+  'codebuddy',
+  'cline',
+];
 
 export async function detectCliTools(
   customPaths: Partial<Record<CliToolKey, string>>,
 ): Promise<CliStatus[]> {
   if (!isTauriRuntime()) {
-    return [
-      {
-        provider: 'claude',
-        binaryName: 'claude',
+    return CLI_FALLBACK_ORDER.map((provider) => {
+      const meta = FALLBACK_CLI_META[provider];
+      return {
+        provider,
+        binaryName: meta.binaryName,
         resolvedPath: null,
         installed: false,
         version: null,
-        loginCommand: 'claude auth login',
+        loginCommand: meta.loginCommand,
         authHint: 'Run inside `npm run tauri dev` to detect local CLIs.',
-      },
-      {
-        provider: 'codex',
-        binaryName: 'codex',
-        resolvedPath: null,
-        installed: false,
-        version: null,
-        loginCommand: 'codex login',
-        authHint: 'Run inside `npm run tauri dev` to detect local CLIs.',
-      },
-      {
-        provider: 'antigravity',
-        binaryName: 'agy',
-        resolvedPath: null,
-        installed: false,
-        version: null,
-        loginCommand: 'agy login',
-        authHint: 'Run inside `npm run tauri dev` to detect local CLIs.',
-      },
-    ];
+      };
+    });
   }
   return invoke<CliStatus[]>('detect_cli_tools', { customPaths });
 }
@@ -72,7 +107,7 @@ export async function launchCliLogin(
   customPath?: string,
 ): Promise<string> {
   if (!isTauriRuntime()) {
-    const cmd = provider === 'claude' ? 'claude auth login' : `${provider === 'antigravity' ? 'agy' : provider} login`;
+    const cmd = FALLBACK_CLI_META[provider]?.loginCommand ?? `${provider} login`;
     throw new Error(
       `External terminal login requires the Tauri desktop app. Run \`${cmd}\` in your terminal.`,
     );

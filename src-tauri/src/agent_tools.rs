@@ -238,12 +238,124 @@ async fn remove_canceller_if_owner(
     }
 }
 
+fn split_shell_words(command: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    for ch in command.chars() {
+        if let Some(q) = quote {
+            if ch == q {
+                quote = None;
+            } else {
+                current.push(ch);
+            }
+        } else if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+        } else if ch.is_whitespace() || matches!(ch, ';' | '|' | '&' | '<' | '>' | '(' | ')' | '`')
+        {
+            if !current.is_empty() {
+                words.push(std::mem::take(&mut current));
+            }
+        } else {
+            current.push(ch);
+        }
+    }
+    if !current.is_empty() {
+        words.push(current);
+    }
+    words
+}
+
+fn normalize_lexical(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+fn path_inside_workspace(cwd: &Path, candidate: &Path) -> bool {
+    let normalized = normalize_lexical(candidate);
+    #[cfg(windows)]
+    {
+        let cwd_str = cwd.to_string_lossy().replace('/', "\\").to_lowercase();
+        let cand_str = normalized
+            .to_string_lossy()
+            .replace('/', "\\")
+            .to_lowercase();
+        let cwd_trimmed = cwd_str.trim_end_matches('\\');
+        cand_str == cwd_trimmed || cand_str.starts_with(&format!("{cwd_trimmed}\\"))
+    }
+    #[cfg(not(windows))]
+    {
+        normalized.starts_with(cwd)
+    }
+}
+
+fn path_fragment_escapes_workspace(cwd: &Path, raw: &str) -> bool {
+    let fragment = raw.trim();
+    if fragment.is_empty() {
+        return false;
+    }
+    if fragment.split(['/', '\\']).any(|seg| seg == "..") {
+        return true;
+    }
+    if fragment == "~" || fragment.starts_with("~/") || fragment.starts_with("~\\") {
+        return true;
+    }
+    let bytes = fragment.as_bytes();
+    let is_drive_prefix = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+    if is_drive_prefix {
+        return !path_inside_workspace(cwd, Path::new(fragment));
+    }
+    if fragment.starts_with("\\\\") {
+        return true;
+    }
+    if fragment.starts_with('/') {
+        if fragment == "/dev/null" || fragment == "/dev/stdout" || fragment == "/dev/stderr" {
+            return false;
+        }
+        #[cfg(windows)]
+        if fragment.len() == 2 && bytes[1].is_ascii_alphabetic() {
+            return false; // cmd.exe switch such as /s or /b
+        }
+        return !path_inside_workspace(cwd, Path::new(fragment));
+    }
+    false
+}
+
+fn validate_workspace_command(cwd: &Path, command: &str) -> Result<(), String> {
+    for word in split_shell_words(command) {
+        for fragment in word.split(|c: char| {
+            matches!(
+                c,
+                '\'' | '"' | '(' | ')' | '[' | ']' | '{' | '}' | ',' | ';' | '=' | '`'
+            )
+        }) {
+            if path_fragment_escapes_workspace(cwd, fragment) {
+                return Err(format!(
+                    "Command references a path outside the workspace: `{fragment}`"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(crate) async fn run_shell_inner(
     command: String,
     workspace_path: String,
     timeout: Duration,
     run_id: Option<String>,
     cancellers: ShellCancellers,
+    restrict_to_workspace: bool,
 ) -> Result<CommandRunResult, String> {
     if command.trim().is_empty() {
         return Err("Command cannot be empty.".to_string());
@@ -252,6 +364,9 @@ pub(crate) async fn run_shell_inner(
         .map_err(|e| format!("Invalid workspace path `{workspace_path}`: {e}"))?;
     if !cwd.is_dir() {
         return Err("Workspace path is not a directory.".to_string());
+    }
+    if restrict_to_workspace {
+        validate_workspace_command(&cwd, &command)?;
     }
 
     // Keep the fallback sender alive for the entire run; if a watch sender is
@@ -408,6 +523,7 @@ pub async fn agent_run_command(
     workspace_path: String,
     timeout_ms: Option<u64>,
     run_id: Option<String>,
+    restrict_to_workspace: Option<bool>,
     state: State<'_, ShellRunnerState>,
 ) -> Result<CommandRunResult, String> {
     let timeout = Duration::from_millis(timeout_ms.unwrap_or(120_000).clamp(1_000, 600_000));
@@ -417,6 +533,7 @@ pub async fn agent_run_command(
         timeout,
         run_id,
         state.cancellers.clone(),
+        restrict_to_workspace.unwrap_or(true),
     )
     .await
 }
@@ -477,6 +594,38 @@ mod tests {
         assert_eq!(text, "short output\n");
     }
 
+    #[test]
+    fn workspace_path_guard_rejects_escapes_but_allows_relative_and_inside_absolute() {
+        let cwd = std::env::temp_dir().join("nexus-ws-guard");
+        let inside_abs = cwd.join("src").join("main.rs");
+        let inside_str = inside_abs.to_string_lossy().to_string();
+        for ok in [
+            "git status".to_string(),
+            "echo \"hello world\"".to_string(),
+            "cat src/main.rs".to_string(),
+            format!("cat {inside_str}"),
+        ] {
+            assert!(
+                validate_workspace_command(&cwd, &ok).is_ok(),
+                "expected allowed: {ok}"
+            );
+        }
+        for bad in [
+            "cat ../secret".to_string(),
+            "cat src/../../secret".to_string(),
+            "cat ~/.ssh/id_rsa".to_string(),
+            "type C:\\Users\\Public\\secret.txt".to_string(),
+            "cat /etc/passwd".to_string(),
+            "cat \\\\server\\share\\file".to_string(),
+            "node -e \"console.log(require('fs').readFileSync('/etc/passwd'))\"".to_string(),
+        ] {
+            assert!(
+                validate_workspace_command(&cwd, &bad).is_err(),
+                "expected rejected: {bad}"
+            );
+        }
+    }
+
     #[cfg(windows)]
     #[tokio::test]
     async fn windows_shell_preserves_quoted_arguments_and_supports_cancel() {
@@ -512,6 +661,7 @@ mod tests {
             Duration::from_secs(15),
             None,
             map.clone(),
+            true,
         )
         .await
         .unwrap();
@@ -528,6 +678,7 @@ mod tests {
             Duration::from_secs(10),
             None,
             map.clone(),
+            true,
         )
         .await
         .unwrap();
@@ -542,6 +693,7 @@ mod tests {
                 Duration::from_secs(30),
                 Some("cancel-unit-1".to_string()),
                 map_for_task,
+                false,
             )
             .await
         });

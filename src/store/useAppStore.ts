@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { createStarterThread } from '../lib/demoWorkspace';
 import { createId, detectLanguageFromPath } from '../lib/diffUtils';
+import { toErrorMessage } from '../lib/errors';
 import { extractArtifacts, extractFileEdits } from '../lib/parser';
 import {
   buildMcpToolRegistry,
@@ -36,7 +37,6 @@ import type {
   ToolResultMessage,
 } from '../providers/types';
 import {
-  API_PROVIDER_IDS,
   getKeychainBackend,
   loadMcpServerEnvSecrets,
   loadStoredApiKey,
@@ -59,6 +59,7 @@ import {
   cancelAgentCli,
   CLI_TOOL_KEYS,
   DEFAULT_CLI_SETTINGS,
+  DEFAULT_DEEPSEEK_CONNECTION_ID,
   DEFAULT_PROVIDER_SETTINGS,
   detectCliTools,
   getCliToolKey,
@@ -84,11 +85,48 @@ import type {
   OpenAIApiStyle,
   ProviderId,
   ProviderSettings,
+  ProviderSettingsMap,
   ThemeMode,
   Thread,
   ToastItem,
   WorkspaceNode,
 } from '../types';
+
+function createDefaultCliProviders(): Record<CliToolKey, CliProviderSettings> {
+  const entries = CLI_TOOL_KEYS.map((key) => [
+    key,
+    { ...DEFAULT_CLI_SETTINGS[key] },
+  ]);
+  return Object.fromEntries(entries) as Record<CliToolKey, CliProviderSettings>;
+}
+
+function createDefaultProviders(): ProviderSettingsMap {
+  return {
+    anthropic: { ...DEFAULT_PROVIDER_SETTINGS.anthropic },
+    openai: { ...DEFAULT_PROVIDER_SETTINGS.openai },
+    gemini: { ...DEFAULT_PROVIDER_SETTINGS.gemini },
+    [DEFAULT_DEEPSEEK_CONNECTION_ID]: {
+      ...DEFAULT_PROVIDER_SETTINGS[DEFAULT_DEEPSEEK_CONNECTION_ID]!,
+    },
+  };
+}
+
+function mergeProviders(saved?: ProviderSettingsMap): ProviderSettingsMap {
+  const merged: ProviderSettingsMap = createDefaultProviders();
+  if (!saved) return merged;
+  for (const [providerId, cfg] of Object.entries(saved)) {
+    if (!cfg) continue;
+    const defaults =
+      merged[providerId] ??
+      DEFAULT_PROVIDER_SETTINGS[providerId] ?? {
+        apiKey: '',
+        baseUrl: '',
+        customModel: '',
+      };
+    merged[providerId] = { ...defaults, ...cfg };
+  }
+  return merged;
+}
 
 const DEFAULT_SETTINGS: AppSettings = {
   theme: 'dark',
@@ -98,17 +136,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   customSystemPrompt: '',
   permissionMode: 'auto_edit',
   mcpServers: [],
-  cliProviders: {
-    claude: { ...DEFAULT_CLI_SETTINGS.claude },
-    codex: { ...DEFAULT_CLI_SETTINGS.codex },
-    antigravity: { ...DEFAULT_CLI_SETTINGS.antigravity },
-  },
-  providers: {
-    anthropic: { ...DEFAULT_PROVIDER_SETTINGS.anthropic },
-    openai: { ...DEFAULT_PROVIDER_SETTINGS.openai },
-    gemini: { ...DEFAULT_PROVIDER_SETTINGS.gemini },
-    custom: { ...DEFAULT_PROVIDER_SETTINGS.custom },
-  },
+  cliProviders: createDefaultCliProviders(),
+  providers: createDefaultProviders(),
 };
 
 const STORAGE_KEY_SETTINGS = 'settings_v1';
@@ -260,6 +289,7 @@ interface AppState {
     providerId: ApiProviderId,
     partial: Partial<ProviderSettings>,
   ) => void;
+  removeApiConnection: (providerId: ApiProviderId) => Promise<void>;
   updateCliSettings: (
     tool: CliToolKey,
     partial: Partial<CliProviderSettings>,
@@ -355,12 +385,27 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   cliStatuses: CLI_TOOL_KEYS.map((key) => ({
     provider: key,
-    binaryName: key,
+    binaryName:
+      key === 'antigravity' ? 'agy' : key === 'codebuddy' ? 'codebuddy' : key,
     resolvedPath: null,
     installed: false,
     version: null,
-    loginCommand: `${key} login`,
-    authHint: `Run \`${key} login\` to authenticate.`,
+    loginCommand:
+      key === 'claude'
+        ? 'claude auth login'
+        : key === 'opencode'
+          ? 'opencode auth login'
+          : key === 'cline'
+            ? 'cline auth'
+            : key === 'antigravity'
+              ? 'agy login'
+              : key === 'codebuddy'
+                ? 'codebuddy'
+                : `${key} login`,
+    authHint:
+      key === 'codebuddy'
+        ? 'Run `codebuddy`, then use `/login` (or set CODEBUDDY_API_KEY / CODEBUDDY_AUTH_TOKEN).'
+        : `Run the login command to authenticate.`,
   })),
   isDetectingClis: false,
 
@@ -383,63 +428,48 @@ export const useAppStore = create<AppState>((set, get) => ({
         readPersistedValue<string>(STORAGE_KEY_WORKSPACE),
       ]);
 
+    const cliProviders = Object.fromEntries(
+      CLI_TOOL_KEYS.map((key) => [
+        key,
+        {
+          ...DEFAULT_CLI_SETTINGS[key],
+          ...savedSettings?.cliProviders?.[key],
+        },
+      ]),
+    ) as Record<CliToolKey, CliProviderSettings>;
+
     const mergedSettings: AppSettings = savedSettings
       ? {
           ...DEFAULT_SETTINGS,
           ...savedSettings,
-          cliProviders: {
-            claude: {
-              ...DEFAULT_CLI_SETTINGS.claude,
-              ...savedSettings.cliProviders?.claude,
-            },
-            codex: {
-              ...DEFAULT_CLI_SETTINGS.codex,
-              ...savedSettings.cliProviders?.codex,
-            },
-            antigravity: {
-              ...DEFAULT_CLI_SETTINGS.antigravity,
-              ...savedSettings.cliProviders?.antigravity,
-            },
-          },
-          providers: {
-            anthropic: {
-              ...DEFAULT_PROVIDER_SETTINGS.anthropic,
-              ...savedSettings.providers?.anthropic,
-            },
-            openai: {
-              ...DEFAULT_PROVIDER_SETTINGS.openai,
-              ...savedSettings.providers?.openai,
-            },
-            gemini: {
-              ...DEFAULT_PROVIDER_SETTINGS.gemini,
-              ...savedSettings.providers?.gemini,
-            },
-            custom: {
-              ...DEFAULT_PROVIDER_SETTINGS.custom,
-              ...savedSettings.providers?.custom,
-            },
-          },
+          cliProviders,
+          providers: mergeProviders(savedSettings.providers),
           permissionMode: savedSettings.permissionMode ?? 'auto_edit',
           mcpServers: Array.isArray(savedSettings.mcpServers)
             ? savedSettings.mcpServers
             : [],
         }
-      : { ...DEFAULT_SETTINGS };
+      : {
+          ...DEFAULT_SETTINGS,
+          cliProviders: createDefaultCliProviders(),
+          providers: createDefaultProviders(),
+        };
 
     const keychainInfo = await getKeychainBackend();
     mergedSettings.providers = { ...mergedSettings.providers };
-    for (const id of API_PROVIDER_IDS) {
-      const keychainValue = await loadStoredApiKey(id);
-      const resolved = resolveInitialApiKey(
-        mergedSettings.providers[id].apiKey,
-        keychainValue,
-      );
+    for (const id of Object.keys(mergedSettings.providers)) {
+      const cfg = mergedSettings.providers[id];
+      if (!cfg) continue;
+      const keychainValue = await loadStoredApiKey(id as ApiProviderId);
+      const resolved = resolveInitialApiKey(cfg.apiKey, keychainValue);
       mergedSettings.providers[id] = {
-        ...mergedSettings.providers[id],
+        ...cfg,
         apiKey: resolved.apiKey,
       };
       if (resolved.needsMigration) {
-        await persistApiKey(id, resolved.apiKey).catch(() => undefined);
+        await persistApiKey(id as ApiProviderId, resolved.apiKey).catch(
+          () => undefined,
+        );
       }
     }
 
@@ -510,12 +540,18 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   updateProviderSettings: (providerId, partial) => {
     const prev = get().settings;
+    const existing = prev.providers[providerId];
+    const base: ProviderSettings = existing ?? {
+      apiKey: '',
+      baseUrl: '',
+      customModel: '',
+    };
     const next: AppSettings = {
       ...prev,
       providers: {
         ...prev.providers,
         [providerId]: {
-          ...prev.providers[providerId],
+          ...base,
           ...partial,
         },
       },
@@ -527,6 +563,49 @@ export const useAppStore = create<AppState>((set, get) => ({
         get().pushToast('error', message),
       );
     }
+  },
+
+  removeApiConnection: async (providerId) => {
+    if (
+      providerId === 'anthropic' ||
+      providerId === 'openai' ||
+      providerId === 'gemini'
+    ) {
+      return;
+    }
+    if (providerId === DEFAULT_DEEPSEEK_CONNECTION_ID) {
+      get().pushToast('info', 'The default DeepSeek connection cannot be removed.');
+      return;
+    }
+    const prev = get().settings;
+    if (!prev.providers[providerId]) return;
+    const providers: ProviderSettingsMap = { ...prev.providers };
+    delete providers[providerId];
+    const fallback =
+      providers[DEFAULT_DEEPSEEK_CONNECTION_ID] ??
+      DEFAULT_PROVIDER_SETTINGS[DEFAULT_DEEPSEEK_CONNECTION_ID]!;
+    const fallbackProviderId: ApiProviderId = DEFAULT_DEEPSEEK_CONNECTION_ID;
+    const fallbackStyle: OpenAIApiStyle =
+      fallback.openAiApiStyle ?? 'chat_completions';
+    const fallbackModel = fallback.customModel.trim() || 'deepseek-chat';
+    const nextThreads: Thread[] = get().threads.map((t) => {
+      if (t.providerId !== providerId) return t;
+      const { openAiApiStyle: _oldStyle, ...rest } = t;
+      return {
+        ...rest,
+        providerId: fallbackProviderId,
+        model: fallbackModel,
+        openAiApiStyle: fallbackStyle,
+        cliSessionIds: {},
+        updatedAt: Date.now(),
+      };
+    });
+    const nextSettings: AppSettings = { ...prev, providers };
+    set({ settings: nextSettings, threads: nextThreads });
+    persistSettings(nextSettings);
+    persistThreads(nextThreads, get().activeThreadId);
+    await persistApiKey(providerId, '').catch(() => undefined);
+    get().pushToast('info', 'Removed API connection and cleared its stored key.');
   },
 
   updateCliSettings: (tool, partial) => {
@@ -552,10 +631,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       const cli = get().settings.cliProviders;
       const customPaths: Partial<Record<CliToolKey, string>> = {};
-      if (cli.claude.binaryPath.trim()) customPaths.claude = cli.claude.binaryPath.trim();
-      if (cli.codex.binaryPath.trim()) customPaths.codex = cli.codex.binaryPath.trim();
-      if (cli.antigravity.binaryPath.trim()) {
-        customPaths.antigravity = cli.antigravity.binaryPath.trim();
+      for (const key of CLI_TOOL_KEYS) {
+        const path = cli[key]?.binaryPath.trim();
+        if (path) customPaths[key] = path;
       }
       const statuses = await detectCliTools(customPaths);
       set({ cliStatuses: statuses, isDetectingClis: false });
@@ -891,18 +969,24 @@ export const useAppStore = create<AppState>((set, get) => ({
     const matchedPreset = MODEL_PRESETS.find(
       (p) => p.providerId === providerId && p.id === model,
     );
-    const resolvedApiStyle = apiStyle ?? matchedPreset?.defaultApiStyle;
-    const nextThreads = get().threads.map((t) =>
-      t.id === get().activeThreadId
-        ? {
-            ...t,
-            providerId,
-            model,
-            ...(resolvedApiStyle ? { openAiApiStyle: resolvedApiStyle } : {}),
-            updatedAt: Date.now(),
-          }
-        : t,
-    );
+    const connectionStyle =
+      providerId === 'custom' ||
+      (typeof providerId === 'string' && providerId.startsWith('openai-compatible:'))
+        ? get().settings.providers[providerId]?.openAiApiStyle
+        : undefined;
+    const resolvedApiStyle =
+      apiStyle ?? matchedPreset?.defaultApiStyle ?? connectionStyle;
+    const nextThreads = get().threads.map((t) => {
+      if (t.id !== get().activeThreadId) return t;
+      const { openAiApiStyle: _previousStyle, ...rest } = t;
+      return {
+        ...rest,
+        providerId,
+        model,
+        ...(resolvedApiStyle ? { openAiApiStyle: resolvedApiStyle } : {}),
+        updatedAt: Date.now(),
+      };
+    });
     set({ threads: nextThreads });
     persistThreads(nextThreads, get().activeThreadId);
   },
@@ -1011,7 +1095,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const providerId = activeThread.providerId;
     const cliKey = getCliToolKey(providerId);
     const isCli = isCliProvider(providerId);
-    const apiCfg = isCli ? null : settings.providers[providerId as ApiProviderId];
+    const apiCfg = isCli ? null : settings.providers[providerId as ApiProviderId] ?? null;
     const cliCfg = cliKey ? settings.cliProviders[cliKey] : null;
     const effectiveModel = isCli
       ? activeThread.model
@@ -1369,7 +1453,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             );
           } catch (roundErr) {
             flushBuffered();
-            const msg = roundErr instanceof Error ? roundErr.message : String(roundErr);
+            const msg = toErrorMessage(roundErr);
             if (
               !retriedWithoutTools &&
               useNativeTools &&
@@ -1498,7 +1582,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       ) {
         updateAssistant((m) => ({ ...m, isStreaming: false }));
       } else {
-        const message = err instanceof Error ? err.message : 'Request failed unexpectedly.';
+        const message = toErrorMessage(err, 'Request failed unexpectedly.');
         updateAssistant((m) => ({ ...m, error: message, isStreaming: false }));
       }
     } finally {
@@ -1518,15 +1602,25 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   stopStreaming: () => {
     if (approvalResolver) get().resolveApproval('deny');
+    let cancellationPending = false;
     if (activeCliSessionId) {
+      // The CLI runner only resolves after the process tree is killed and the
+      // final `cli-stream` exit event is emitted; keep the UI in the streaming
+      // state until then instead of claiming an early stop.
       void cancelAgentCli(activeCliSessionId);
       activeCliSessionId = null;
+      cancellationPending = true;
     }
     if (activeAbortController) {
+      // Keep the controller assigned until the in-flight request's `finally`
+      // block runs: it is the owner check that clears `isStreaming` /
+      // `isCompacting` once the abort (or CLI cancellation) has settled.
       activeAbortController.abort();
-      activeAbortController = null;
+      cancellationPending = true;
     }
-    set({ isStreaming: false, isCompacting: false });
+    if (!cancellationPending) {
+      set({ isStreaming: false, isCompacting: false });
+    }
   },
 
   resolveApproval: (choice) => {
@@ -1576,9 +1670,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       const adapter = getProvider(thread.providerId);
       const isCli = isCliProvider(thread.providerId);
-      const apiCfg = isCli ? null : state.settings.providers[thread.providerId as ApiProviderId];
+      const apiCfg = isCli
+        ? null
+        : state.settings.providers[thread.providerId as ApiProviderId] ?? null;
       const cliCfg = isCli ? state.settings.cliProviders[getCliToolKey(thread.providerId)!] : null;
       let summary = '';
+      let compactionError = '';
       await adapter.sendMessage(
         buildCompactionProviderMessages(toSummarize),
         {
@@ -1597,9 +1694,11 @@ export const useAppStore = create<AppState>((set, get) => ({
         { workspacePath: thread.workspacePath, fileTreeSummary: [], attachedFiles: [], signal: controller.signal },
         (chunk) => {
           if (chunk.type === 'text' && chunk.delta) summary += chunk.delta;
+          else if (chunk.type === 'error' && chunk.error) compactionError = chunk.error;
         },
       );
       if (controller.signal.aborted) return;
+      if (compactionError) throw new Error(compactionError);
       if (!summary.trim()) throw new Error('Compaction returned an empty summary.');
       const summaryMsg: ChatMessage = {
         id: createId('summary'),
@@ -1619,7 +1718,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       get().pushToast('success', 'Conversation compacted.');
     } catch (err) {
       if (!controller.signal.aborted) {
-        get().pushToast('error', err instanceof Error ? err.message : 'Compaction failed.');
+        get().pushToast('error', toErrorMessage(err, 'Compaction failed.'));
       }
     } finally {
       if (activeAbortController === controller) {

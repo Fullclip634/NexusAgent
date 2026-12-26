@@ -56,9 +56,74 @@ const GIT_UNSAFE_READ_FLAGS = [
   '--textconv',
   '--output',
   '--exec',
+  '--exec-path',
   '--pager',
   '--paginate',
+  '--git-dir',
+  '--work-tree',
+  '--no-index',
+  '--config-env',
+  '-c',
+  '-C',
 ];
+
+/** Split a simple shell command into argv-like tokens while keeping quoted runs intact. */
+function splitShellTokens(command: string): string[] {
+  const tokens: string[] = [];
+  let current = '';
+  let quote: '"' | "'" | null = null;
+  const flush = () => {
+    if (current) {
+      tokens.push(current);
+      current = '';
+    }
+  };
+  for (let i = 0; i < command.length; i += 1) {
+    const ch = command[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+      else current += ch;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (/\s/.test(ch)) {
+      flush();
+    } else {
+      current += ch;
+    }
+  }
+  flush();
+  return tokens;
+}
+
+/**
+ * Returns true when any token could point outside the active workspace:
+ * absolute Unix/Windows/UNC paths, drive-letter paths, `~` home paths, or `..` traversal.
+ * Conservative by design: read-only auto-approval must never expose files outside the workspace.
+ */
+export function hasEscapingPathToken(command: string): boolean {
+  const tokens = splitShellTokens(command);
+  for (const token of tokens) {
+    const fragments = token
+      .split(/['"()\[\]{},;=`]/)
+      .flatMap((part) => [part, ...part.split('=')])
+      .map((part) => part.trim())
+      .filter(Boolean);
+    for (const piece of fragments) {
+      if (piece === '..' || piece.startsWith('../') || piece.startsWith('..\\')) return true;
+      if (/(^|[\\/])\.\.([\\/]|$)/.test(piece)) return true;
+      if (piece === '~' || piece.startsWith('~/') || piece.startsWith('~\\')) return true;
+      if (/^[a-zA-Z]:/.test(piece)) return true;
+      if (piece.startsWith('\\\\') || piece.startsWith('//')) return true;
+      if (piece.startsWith('/')) {
+        // Allow Windows-style single-letter switches such as /s or /b, and null/dev sinks.
+        if (/^\/[a-zA-Z?]$/.test(piece)) continue;
+        if (piece === '/dev/null' || piece === '/dev/stdout' || piece === '/dev/stderr') continue;
+        return true;
+      }
+    }
+  }
+  return false;
+}
 
 function hasUnsafeGitReadFlag(lowerArgs: string): boolean {
   const tokens = lowerArgs.split(/\s+/).filter(Boolean);
@@ -72,6 +137,7 @@ export function isReadOnlyShellCommand(command: string): boolean {
   const clean = command.trim();
   if (!clean) return false;
   if (/[;|&<>`$()\r\n\0%!^]/.test(clean)) return false;
+  if (hasEscapingPathToken(clean)) return false;
   const lower = clean.toLowerCase();
   if (lower === 'git branch') return true;
   if (lower.startsWith('git branch ')) {

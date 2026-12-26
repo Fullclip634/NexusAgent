@@ -1,7 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Check, Code2, Copy, Eye, Sparkles } from 'lucide-react';
+import { isTauriRuntime } from '../lib/tauriBridge';
 import { useAppStore } from '../store/useAppStore';
 
 export function ArtifactPreview() {
@@ -9,6 +11,8 @@ export function ArtifactPreview() {
   const theme = useAppStore((s) => s.settings.theme);
   const [view, setView] = useState<'preview' | 'source'>('preview');
   const [copied, setCopied] = useState(false);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewFailed, setPreviewFailed] = useState(false);
 
   const previewBg = theme === 'light' ? '#faf9f5' : '#171715';
 
@@ -19,6 +23,29 @@ export function ArtifactPreview() {
     }
     return artifact.content;
   }, [artifact, previewBg]);
+
+  // Serve HTML/SVG previews from the dedicated `artifact:` protocol so they get
+  // their own CSP (inline scripts run) while staying in a sandboxed opaque-origin
+  // iframe. `srcDoc` would inherit the main window CSP, which blocks inline JS.
+  useEffect(() => {
+    let cancelled = false;
+    setPreviewFailed(false);
+    if (!artifact || artifact.type === 'markdown' || !isTauriRuntime()) {
+      setPreviewUrl(null);
+      return;
+    }
+    setPreviewUrl(null);
+    void invoke<string>('publish_artifact_preview', { html: srcDoc })
+      .then((token) => {
+        if (!cancelled) setPreviewUrl(convertFileSrc(token, 'artifact'));
+      })
+      .catch(() => {
+        if (!cancelled) setPreviewFailed(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [artifact, srcDoc]);
 
   if (!artifact) {
     return (
@@ -113,11 +140,29 @@ export function ArtifactPreview() {
               {artifact.content}
             </ReactMarkdown>
           </div>
+        ) : isTauriRuntime() && previewUrl ? (
+          <iframe
+            title={artifact.title}
+            sandbox="allow-scripts"
+            src={previewUrl}
+            referrerPolicy="no-referrer"
+            style={{ backgroundColor: previewBg }}
+            className="h-full w-full border-0"
+          />
+        ) : isTauriRuntime() && previewFailed ? (
+          <div className="flex h-full items-center justify-center px-6 text-center text-[12px] text-[var(--text-muted)]">
+            Preview could not be prepared. Switch to Source to inspect the artifact.
+          </div>
+        ) : isTauriRuntime() ? (
+          <div className="flex h-full items-center justify-center text-[12px] text-[var(--text-muted)]">
+            Preparing isolated preview…
+          </div>
         ) : (
           <iframe
             title={artifact.title}
             sandbox="allow-scripts"
             srcDoc={srcDoc}
+            referrerPolicy="no-referrer"
             style={{ backgroundColor: previewBg }}
             className="h-full w-full border-0"
           />
