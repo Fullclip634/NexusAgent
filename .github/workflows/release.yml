@@ -267,26 +267,26 @@ jobs:
           fi
           mkdir -p dist
           BUNDLE="src-tauri/target/release/bundle"
-          APPIMAGE_TAR=$(find "$BUNDLE/appimage" -maxdepth 1 -name '*.AppImage.tar.gz' | head -1)
           APPIMAGE=$(find "$BUNDLE/appimage" -maxdepth 1 -name '*.AppImage' | head -1)
           DEB=$(find "$BUNDLE/deb" -maxdepth 1 -name '*.deb' | head -1)
-          if [ -z "$APPIMAGE_TAR" ] || [ ! -f "$APPIMAGE_TAR.sig" ]; then
-            echo "::error::Missing Linux updater artifact (.AppImage.tar.gz + .sig) in $BUNDLE/appimage"
+          if [ -z "$APPIMAGE" ] || [ ! -f "$APPIMAGE.sig" ]; then
+            echo "::error::Missing signed Linux updater artifact (.AppImage + .sig) in $BUNDLE/appimage"
             ls -la "$BUNDLE/appimage" || true
             exit 1
           fi
-          if [ -z "$APPIMAGE" ] || [ -z "$DEB" ]; then
-            echo "::error::Missing AppImage or deb installer"
-            ls -la "$BUNDLE/appimage" "$BUNDLE/deb" || true
+          if [ -z "$DEB" ]; then
+            echo "::error::Missing deb installer in $BUNDLE/deb"
+            ls -la "$BUNDLE/deb" || true
             exit 1
           fi
-          cp "$APPIMAGE_TAR" "$APPIMAGE_TAR.sig" "$APPIMAGE" "$DEB" dist/
+          # Tauri v2 signs the AppImage directly for the Linux updater; there is no tar.gz wrapper.
+          cp "$APPIMAGE" "$APPIMAGE.sig" "$DEB" dist/
           (cd dist && sha256sum "$(basename "$APPIMAGE")" > "$(basename "$APPIMAGE").sha256")
           (cd dist && sha256sum "$(basename "$DEB")" > "$(basename "$DEB").sha256")
           node .github/scripts/updater-manifest.mjs fragment \
             --version "$VERSION" \
             --repo "$GITHUB_REPOSITORY" \
-            --platform "linux-x86_64=dist/$(basename "$APPIMAGE_TAR")" \
+            --platform "linux-x86_64=dist/$(basename "$APPIMAGE")" \
             --out dist/updater-fragment-linux.json
           ls -la dist
 
@@ -369,8 +369,7 @@ jobs:
             dist/NexusAgent_*.app.tar.gz.sig
             dist/NexusAgent_*.AppImage
             dist/NexusAgent_*.AppImage.sha256
-            dist/NexusAgent_*.AppImage.tar.gz
-            dist/NexusAgent_*.AppImage.tar.gz.sig
+            dist/NexusAgent_*.AppImage.sig
             dist/NexusAgent_*.deb
             dist/NexusAgent_*.deb.sha256
             dist/latest.json

@@ -32,7 +32,7 @@ describe('updater manifest tooling', () => {
       ['windows-x86_64', 'NexusAgent_0.6.0_x64-setup.exe'],
       ['darwin-aarch64', 'NexusAgent_0.6.0_universal.app.tar.gz'],
       ['darwin-x86_64', 'NexusAgent_0.6.0_universal.app.tar.gz'],
-      ['linux-x86_64', 'NexusAgent_0.6.0_amd64.AppImage.tar.gz'],
+      ['linux-x86_64', 'NexusAgent_0.6.0_amd64.AppImage'],
     ];
     for (const [key, file] of platforms) {
       writeFileSync(join(dist, file), 'artifact');
@@ -51,7 +51,7 @@ describe('updater manifest tooling', () => {
       '--platform',
       `darwin-x86_64=${join(dist, 'NexusAgent_0.6.0_universal.app.tar.gz')}`,
       '--platform',
-      `linux-x86_64=${join(dist, 'NexusAgent_0.6.0_amd64.AppImage.tar.gz')}`,
+      `linux-x86_64=${join(dist, 'NexusAgent_0.6.0_amd64.AppImage')}`,
       '--out',
       join(dist, 'updater-fragment-all.json'),
     ]);
