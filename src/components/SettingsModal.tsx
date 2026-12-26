@@ -694,7 +694,7 @@ export function SettingsModal() {
               Settings
             </h2>
             <p className="text-[12px] text-[var(--text-muted)]">
-              Configure subscription CLIs, MCP servers, and API credentials stored in your OS keychain.
+              Configure local CLI subscriptions, MCP servers, and API credentials. Secrets are stored in your OS keychain.
             </p>
           </div>
           <button
@@ -735,6 +735,9 @@ export function SettingsModal() {
               </span>
             </button>
 
+            <div className="mb-1 px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              Tools
+            </div>
             <button
               id="settings-tab-mcp"
               type="button"
@@ -1291,7 +1294,7 @@ export function SettingsModal() {
 
                 <div>
                   <div className="mb-1.5 block text-[12.5px] font-medium text-[var(--text-primary)]">
-                    System Prompt Mode (CLIs &amp; Direct API)
+                    Mode (CLIs &amp; Direct API)
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <button
@@ -1645,7 +1648,7 @@ export function SettingsModal() {
                           ? 'text-[var(--success)]'
                           : 'text-[var(--text-muted)]'
                       }`}
-                      title="API keys are saved separately in the OS credential vault, never inside nexus-agent-state.json"
+                      title="API keys are stored in your OS credential vault, never in the app's settings file"
                     >
                       <ShieldCheck className="h-3 w-3" />
                       {isTauriRuntime()

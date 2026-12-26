@@ -275,7 +275,7 @@ export async function detectCliTools(
         installed: false,
         version: null,
         loginCommand: meta.loginCommand,
-        authHint: 'Run inside `npm run tauri dev` to detect local CLIs.',
+        authHint: 'Local CLI detection runs in the NexusAgent desktop app.',
       };
     });
   }
@@ -289,7 +289,7 @@ export async function launchCliLogin(
   if (!isTauriRuntime()) {
     const cmd = FALLBACK_CLI_META[provider]?.loginCommand ?? `${provider} login`;
     throw new Error(
-      `External terminal login requires the Tauri desktop app. Run \`${cmd}\` in your terminal.`,
+      `Opening a sign-in terminal requires the NexusAgent desktop app. Run \`${cmd}\` in your terminal instead.`,
     );
   }
   return invoke<string>('launch_cli_login', {
@@ -463,7 +463,7 @@ export async function executeCliStream(params: {
 }): Promise<CliStreamOutcome> {
   if (!isTauriRuntime()) {
     throw new Error(
-      `Local CLI execution (\`${params.cliKey}\`) requires the Tauri desktop app (\`npm run tauri dev\`). You can switch to Direct API / Ollama or launch the desktop shell.`,
+      `Local CLI execution (\`${params.cliKey}\`) requires the NexusAgent desktop app. Switch to a Direct API model or open the desktop app.`,
     );
   }
 

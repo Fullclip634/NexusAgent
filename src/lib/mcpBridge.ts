@@ -81,7 +81,7 @@ export async function testMcpServer(
   workspacePath?: string | null,
 ): Promise<McpToolInfo[]> {
   if (!isTauriRuntime()) {
-    throw new Error('MCP servers run in the Tauri desktop app (`npm run tauri dev`).');
+    throw new Error('MCP servers run in the NexusAgent desktop app.');
   }
   return invoke<McpToolInfo[]>('mcp_test_server', {
     spec,

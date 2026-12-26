@@ -212,7 +212,7 @@ export async function getKeychainBackend(): Promise<{
   backend: string;
 }> {
   if (!isTauriRuntime()) {
-    return { available: false, backend: 'Browser preview storage (non-persistent OS keyring unavailable)' };
+    return { available: false, backend: 'Browser storage (not encrypted)' };
   }
   try {
     return await invoke<{ available: boolean; backend: string }>(

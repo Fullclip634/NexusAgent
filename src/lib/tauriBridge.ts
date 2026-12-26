@@ -279,7 +279,7 @@ export async function apiFetch(
 export async function pickWorkspaceFolder(): Promise<string | null> {
   if (!isTauriRuntime()) {
     throw new Error(
-      'Native folder picker requires the Tauri desktop app (`npm run tauri dev`).',
+      'Choosing a folder requires the NexusAgent desktop app.',
     );
   }
   const selected = await open({

@@ -70,12 +70,12 @@ export function ApprovalModal() {
             <button
               type="button"
               onClick={() => resolveApproval('always')}
-              title={pending.grantScopeLabel ?? 'Allow for the rest of this session'}
+              title={pending.grantScopeLabel ?? 'Allow for this session'}
               className="rounded-lg border border-[var(--accent)] bg-[var(--bg-canvas)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--accent-text)] hover:bg-[var(--accent-soft)]"
             >
               {pending.grantScopeLabel
-                ? `Always: ${pending.grantScopeLabel}`
-                : 'Always allow (this session)'}
+                ? `Allow: ${pending.grantScopeLabel}`
+                : 'Allow for this session'}
             </button>
           )}
           <button

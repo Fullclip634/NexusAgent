@@ -136,7 +136,7 @@ export function App() {
             <div
               id="drawer-overlay"
               role="dialog"
-              aria-label="Preview panel"
+              aria-label="Right panel"
               className="flex w-[min(460px,46vw)] shrink-0 border-l border-[var(--border-subtle)] shadow-[var(--shadow-popover)] animate-fade-in"
             >
               <RightDrawer />

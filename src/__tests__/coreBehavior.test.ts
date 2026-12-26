@@ -75,6 +75,7 @@ import {
   getShortPermissionModeLabel,
   getToolRisk,
   PERMISSION_MODE_LABELS,
+  summarizeToolApproval,
 } from '../lib/permissions';
 import { extractArtifacts, extractFileEdits, parseAssistantContent } from '../lib/parser';
 import { partitionForCompaction } from '../lib/compaction';
@@ -335,6 +336,15 @@ describe('permissions and native tool enforcement', () => {
     expect(describeToolAction('apply_patch')).toBe('Apply a patch');
     expect(describeToolAction('mcp__srv__tool')).toBe('Run an MCP tool');
     expect(describeToolAction('unknown_tool')).toBe('Call a tool');
+  });
+
+  it('uses a plain-language title for MCP approvals instead of the raw tool id', () => {
+    const mcp = summarizeToolApproval('mcp__files__read_file', { path: 'a.txt' });
+    expect(mcp.title).toBe('Run MCP tool read_file');
+    expect(mcp.title).not.toContain('mcp__');
+    expect(summarizeToolApproval('run_command', { command: 'ls' }).title).toBe(
+      'Run shell command',
+    );
   });
 
   it('rejects unadvertised tools in Plan mode before asking for approval', async () => {

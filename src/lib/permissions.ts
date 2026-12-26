@@ -458,5 +458,13 @@ export function summarizeToolApproval(
       detail: String(args.patch ?? '').slice(0, 1500),
     };
   }
+  if (toolName.startsWith('mcp__')) {
+    const parts = toolName.split('__');
+    const label = parts.slice(2).join('__') || parts[1] || toolName;
+    return {
+      title: `Run MCP tool ${label}`,
+      detail: JSON.stringify(args, null, 2).slice(0, 1500),
+    };
+  }
   return { title: `Call tool ${toolName}`, detail: JSON.stringify(args, null, 2).slice(0, 1500) };
 }

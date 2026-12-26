@@ -121,7 +121,7 @@ export function TitleBar() {
               ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
               : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
           }`}
-          title={isDrawerOpen ? 'Hide Preview panel' : 'Show Preview panel'}
+          title={isDrawerOpen ? 'Hide right panel' : 'Show right panel'}
         >
           <PanelRight className="h-4 w-4" />
         </button>

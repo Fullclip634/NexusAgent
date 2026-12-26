@@ -495,7 +495,7 @@ export function ComposerBar() {
                     {!workspacePath ? (
                       <div className="p-3 text-[12px] text-[var(--text-secondary)]">
                         <p className="mb-2 leading-relaxed">
-                          Open a workspace folder first to attach files as prompt context.
+                          Open a workspace folder first to attach files to your message.
                         </p>
                         <button
                           type="button"
@@ -704,7 +704,7 @@ export function ComposerBar() {
                       <div>
                         <div className="flex items-center gap-1.5 px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                           <KeyRound className="h-3 w-3 text-[var(--accent)]" />
-                          <span>Direct API / OpenAI-Compatible</span>
+                          <span>Direct API &amp; custom endpoints</span>
                         </div>
                         {apiProviderIds.map((providerId) => {
                           const cfg = settings.providers[providerId];
@@ -724,7 +724,7 @@ export function ComposerBar() {
                             <div key={providerId} className="mb-1 last:mb-0">
                               <div className="flex items-center justify-between px-2.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
                                 <span>{groupLabel}</span>
-                                {!configured && <span>no key</span>}
+                                {!configured && <span>API key missing</span>}
                               </div>
                               {models.map((preset) => {
                                 const selected =
@@ -779,7 +779,11 @@ export function ComposerBar() {
                           onKeyDown={(e) => {
                             if (e.key === 'Enter') applyCustomModel();
                           }}
-                          placeholder={`Custom ${currentIsCli ? 'API / connection' : currentConnectionLabel ?? currentProvider.shortName} model ID`}
+                          placeholder={
+                            currentIsCli
+                              ? 'Custom model ID (switches to Direct API)'
+                              : `Custom ${currentConnectionLabel ?? currentProvider.shortName} model ID`
+                          }
                           className="min-w-0 flex-1 rounded-lg bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none ring-1 ring-[var(--border-subtle)] focus:ring-[var(--accent)]"
                         />
                         <button

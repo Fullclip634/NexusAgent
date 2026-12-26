@@ -74,7 +74,7 @@ export async function checkLatestRelease(
     });
   } catch (err) {
     throw new Error(
-      `Release check request failed (network, capability scope, or TLS certificate trust): ${toErrorMessage(err)}`,
+      `Could not reach GitHub Releases (network or TLS certificate problem): ${toErrorMessage(err)}`,
     );
   }
 

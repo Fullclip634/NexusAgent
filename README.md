@@ -2,13 +2,13 @@
 
 A desktop app for working with AI coding assistants. It runs on Windows, macOS, and Linux (Tauri v2) and connects either to local CLI subscriptions you already have — Claude Code, Codex, GitHub Copilot, OpenCode, CodeBuddy, Cline, and experimental Antigravity — or to direct API providers and local OpenAI-compatible servers.
 
-Version: 0.3.8 · License: MIT ([LICENSE](LICENSE))
+Version: 0.3.9 · License: MIT ([LICENSE](LICENSE))
 
 ## What it does
 
 - Chat in threads with streaming replies, Markdown, code blocks, file and image attachments, and a context-window meter.
 - Follow multi-step work with a live task checklist in the chat; it updates as the agent works and is saved with the thread.
-- Work in a project folder you choose. The assistant can read, search, edit, and run commands through built-in tools, and edits appear as reviewable diffs you can accept, revert, or edit by hand.
+- Work in a project folder you choose. The assistant can read, search, edit, and run commands through built-in tools, and edits appear as reviewable diffs you can apply, undo, or edit by hand.
 - Choose how much the assistant may do without asking: Plan (read-only), Ask before edits (Direct API) or No approvals (CLIs), Auto-edit (Direct API asks for shell; CLIs deny or sandbox shell per CLI), or Full auto (asks only for sensitive actions). Settings → General shows a plain summary for each mode, with per-CLI flags under Details.
 - Open a Preview panel on the right for live HTML/Markdown artifacts and a code/diff viewer for workspace files and proposed edits.
 - Add local MCP servers to give Direct API chats and the Claude Code, CodeBuddy, and GitHub Copilot CLIs extra tools.

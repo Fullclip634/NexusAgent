@@ -179,16 +179,18 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
     );
   }
 
-  let pendingBatchCount = 0;
+  let pendingProposedCount = 0;
   for (const seg of segments) {
     if (seg.type !== 'file_edit') continue;
     const st = message.fileEditStatuses?.[seg.id]?.status;
-    if (!st || st === 'pending') pendingBatchCount++;
+    if (!st || st === 'pending') pendingProposedCount++;
   }
+  let pendingCliCount = 0;
   (message.detectedFiles ?? []).forEach((_, idx) => {
     const st = message.fileEditStatuses?.[`${message.id}-cli-file-${idx}`]?.status;
-    if (!st || st === 'pending') pendingBatchCount++;
+    if (!st || st === 'pending') pendingCliCount++;
   });
+  const pendingBatchCount = pendingProposedCount + pendingCliCount;
 
   const provider = message.providerId ? getProvider(message.providerId) : null;
   const providerIsCli = message.providerId ? isCliProvider(message.providerId) : false;
@@ -239,14 +241,14 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
                 onClick={() => void acceptAllFileEdits(message.id)}
                 className="rounded bg-[var(--accent)] px-2 py-0.5 font-medium text-white hover:bg-[var(--accent-hover)]"
               >
-                Accept all
+                {pendingCliCount === 0 ? 'Apply all' : 'Keep all'}
               </button>
               <button
                 type="button"
                 onClick={() => void rejectAllFileEdits(message.id)}
                 className="rounded border border-[var(--border-strong)] px-2 py-0.5 font-medium hover:text-[var(--danger)]"
               >
-                Reject all
+                {pendingCliCount === 0 ? 'Reject all' : 'Undo all'}
               </button>
             </div>
           </div>
@@ -325,8 +327,8 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
           <div className="mt-3">
             <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
               {message.providerId && message.providerId.endsWith('-cli')
-                ? 'Files Modified by CLI'
-                : 'Files Modified by Agent Tools'}
+                ? 'Files changed by CLI'
+                : 'Files changed by the agent'}
             </div>
             {message.detectedFiles.map((file, idx) => {
               const editId = `${message.id}-cli-file-${idx}`;
@@ -379,7 +381,7 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
             <span className="leading-snug">
               This turn modified more files than can be tracked in one snapshot.
               Some changed files may be missing from the review list — check your
-              workspace diff before rolling back.
+              workspace diff before undoing changes.
             </span>
           </div>
         )}

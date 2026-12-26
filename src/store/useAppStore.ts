@@ -594,7 +594,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     authHint:
       key === 'codebuddy'
         ? 'Run `codebuddy`, then use `/login` (or set CODEBUDDY_API_KEY / CODEBUDDY_AUTH_TOKEN).'
-        : `Run the login command to authenticate.`,
+        : `Run the sign-in command in your terminal.`,
   })),
   isDetectingClis: false,
 
@@ -866,7 +866,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     } catch (err) {
       get().pushToast(
         'error',
-        err instanceof Error ? err.message : `Unable to launch ${tool} login.`,
+        err instanceof Error ? err.message : `Unable to start sign-in for ${tool}.`,
       );
     }
   },
@@ -2992,7 +2992,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           wasNew ? `Removed new file ${acceptedEdit.path}` : `Undid changes to ${acceptedEdit.path}`,
         );
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Failed to revert file.';
+        const msg = err instanceof Error ? err.message : 'Failed to undo file changes.';
         setStatus('error', msg);
         get().pushToast('error', msg);
       }

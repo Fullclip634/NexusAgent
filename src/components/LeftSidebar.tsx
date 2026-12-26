@@ -298,13 +298,12 @@ export function LeftSidebar() {
                 {isTauriRuntime() ? (
                   <p>
                     Pick a local repository folder to browse files, view them,
-                    attach context, and apply AI diff edits directly to disk.
+                    attach files, and apply AI edits directly to disk.
                   </p>
                 ) : (
                   <p>
-                    Running in browser preview mode. Native folder picker and disk
-                    writes are active when launched via{' '}
-                    <code className="nexus-inline-code">npm run tauri dev</code>.
+                    Running in browser preview mode. The folder picker and disk
+                    writes are available in the NexusAgent desktop app.
                   </p>
                 )}
               </div>

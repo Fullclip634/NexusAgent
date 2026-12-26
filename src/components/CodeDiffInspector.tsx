@@ -51,9 +51,9 @@ export function CodeDiffInspector() {
           Code &amp; Diff
         </h3>
         <p className="mt-1.5 max-w-[260px] text-[12px] leading-relaxed text-[var(--text-muted)]">
-          Click any file in the workspace tree or click{' '}
+          Click any file in the workspace tree, or{' '}
           <span className="text-[var(--text-secondary)]">View Diff</span> on a
-          proposed AI edit to view it here.
+          file change, to open it here.
         </p>
       </div>
     );
@@ -120,7 +120,7 @@ export function CodeDiffInspector() {
                 className="inline-flex items-center gap-1 rounded-md bg-[var(--accent)] px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
               >
                 <Check className="h-3 w-3" />
-                Apply
+                {isCliDiff ? 'Keep' : 'Apply'}
               </button>
               <button
                 type="button"
