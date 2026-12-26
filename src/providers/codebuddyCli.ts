@@ -38,7 +38,7 @@ export function handleCodebuddyStreamLine(
 
 export const codebuddyCliProvider: AgentProvider = {
   id: 'codebuddy-cli',
-  displayName: 'CodeBuddy / WorkBuddy (CLI)',
+  displayName: 'CodeBuddy / WorkBuddy',
   shortName: 'CodeBuddy CLI',
   capabilities: {
     streaming: true,

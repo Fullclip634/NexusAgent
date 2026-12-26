@@ -55,7 +55,7 @@ beforeEach(() => {
   apiFetchMock.mockReset();
 });
 
-describe('Sprint 3 native tool protocol correctness', () => {
+describe('native tool protocol correctness', () => {
   it('replays signed Anthropic thinking blocks before text and tool_use', () => {
     const out = formatAnthropicMessages(
       [
@@ -152,7 +152,7 @@ describe('Sprint 3 native tool protocol correctness', () => {
   });
 });
 
-describe('Sprint 3 provider HTTP & stream behavior', () => {
+describe('provider HTTP & stream behavior', () => {
   it('uses max_completion_tokens and omits temperature for OpenAI reasoning models, notes length truncation', async () => {
     apiFetchMock.mockResolvedValueOnce(
       sseResponse([
@@ -251,7 +251,7 @@ describe('Sprint 3 provider HTTP & stream behavior', () => {
   });
 });
 
-describe('Sprint 3 retry and secret persistence', () => {
+describe('retry and secret persistence', () => {
   it('retries 429 with Retry-After: 0 and never retries 401', async () => {
     apiFetchMock
       .mockResolvedValueOnce(new Response('rate limited', { status: 429, headers: { 'retry-after': '0' } }))

@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { parseAssistantContent } from '../lib/parser';
 import { openExternalUrlSafe } from '../lib/tauriBridge';
-import { getPresetLabel, getProvider } from '../providers';
+import { getPresetLabel, getProvider, isCliProvider } from '../providers';
 import { useAppStore } from '../store/useAppStore';
 import type { ChatMessage, TokenUsageInfo } from '../types';
 import { CodeBlock } from './CodeBlock';
@@ -190,6 +190,7 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
   });
 
   const provider = message.providerId ? getProvider(message.providerId) : null;
+  const providerIsCli = message.providerId ? isCliProvider(message.providerId) : false;
   const modelLabel =
     message.providerId && message.model
       ? getPresetLabel(message.providerId, message.model)
@@ -202,7 +203,11 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
           <Sparkles className="h-3 w-3" />
         </span>
         <span className="font-medium text-[var(--text-secondary)]">
-          {provider ? `${provider.shortName} · ${modelLabel}` : modelLabel}
+          {provider
+            ? providerIsCli
+              ? provider.shortName
+              : `${provider.shortName} · ${modelLabel}`
+            : modelLabel}
         </span>
         {message.isStreaming && (
           <span className="text-[11px] text-[var(--text-muted)]">streaming…</span>

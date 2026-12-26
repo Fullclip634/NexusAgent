@@ -266,7 +266,7 @@ export function ComposerBar() {
     ? getConnectionLabel(currentProviderId as ApiProviderId, settings.providers)
     : null;
   const currentLabel = currentIsCli
-    ? currentProvider.displayName
+    ? currentProvider.shortName
     : currentIsConnection
       ? `${currentConnectionLabel} · ${getPresetLabel(currentProviderId, currentModel)}`
       : getPresetLabel(

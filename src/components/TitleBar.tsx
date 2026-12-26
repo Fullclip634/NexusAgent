@@ -69,10 +69,12 @@ export function TitleBar() {
         {provider && activeThread && (
           <span className="hidden md:inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium text-[var(--text-muted)]">
             <span className="text-[var(--text-secondary)]">{provider.shortName}</span>
-            <span>·</span>
-            <span className="font-mono text-[10.5px]">
-              {usingCli ? 'Subscription CLI' : activeThread.model}
-            </span>
+            {!usingCli && (
+              <>
+                <span>·</span>
+                <span className="font-mono text-[10.5px]">{activeThread.model}</span>
+              </>
+            )}
           </span>
         )}
 

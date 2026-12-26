@@ -327,7 +327,7 @@ export function handleClineStreamLine(
 
 export const clineCliProvider: AgentProvider = {
   id: 'cline-cli',
-  displayName: 'Cline (Subscription CLI)',
+  displayName: 'Cline',
   shortName: 'Cline CLI',
   capabilities: {
     streaming: true,

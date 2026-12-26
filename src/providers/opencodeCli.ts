@@ -185,7 +185,7 @@ export function handleOpenCodeStreamLine(
 
 export const opencodeCliProvider: AgentProvider = {
   id: 'opencode-cli',
-  displayName: 'OpenCode (Subscription CLI)',
+  displayName: 'OpenCode',
   shortName: 'OpenCode CLI',
   capabilities: {
     streaming: true,

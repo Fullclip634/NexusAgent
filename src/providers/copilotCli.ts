@@ -271,7 +271,7 @@ export function handleCopilotStreamLine(
 
 export const copilotCliProvider: AgentProvider = {
   id: 'copilot-cli',
-  displayName: 'GitHub Copilot (Subscription CLI)',
+  displayName: 'GitHub Copilot',
   shortName: 'Copilot CLI',
   capabilities: {
     streaming: true,

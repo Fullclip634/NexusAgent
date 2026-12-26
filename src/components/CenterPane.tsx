@@ -76,24 +76,22 @@ export function CenterPane() {
   return (
     <main
       id="center-pane"
-      className="flex h-full min-w-0 flex-col bg-[var(--bg-canvas)]"
+      className="flex h-full min-w-0 flex-1 flex-col bg-[var(--bg-canvas)]"
     >
       <div ref={scrollContainerRef} className="min-h-0 flex-1 overflow-y-auto px-5 py-6">
         {messages.length === 0 ? (
-          <div className="mx-auto flex h-full max-w-2xl @container flex-col items-center justify-center py-8 text-center">
+          <div className="mx-auto flex h-full max-w-3xl @container flex-col items-center justify-center py-8 text-center">
             <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--bg-elevated)] ring-1 ring-[var(--border-strong)]">
               <img src="/nexus-icon.svg" alt="NexusAgent" className="h-8 w-8 rounded" />
             </div>
             <h1 className="font-serif text-[28px] font-normal tracking-tight text-[var(--text-primary)]">
               Start a new conversation
             </h1>
-            <p className="mt-2 max-w-md text-[13.5px] leading-relaxed text-[var(--text-secondary)]">
-              Open a project folder and describe what you need. Use a local CLI
-              subscription or any API / Ollama endpoint; edits arrive as
-              reviewable diffs and shell commands ask before running.
+            <p className="mt-2 max-w-lg text-balance text-[13.5px] leading-relaxed text-[var(--text-secondary)]">
+              Open a project folder, pick a model, and describe what you need.
             </p>
 
-            <div className="mt-7 grid w-full gap-2.5 @md:grid-cols-3 text-left">
+            <div className="mt-7 grid w-full gap-2.5 @lg:grid-cols-3">
               {STARTER_PROMPTS.map((item) => {
                 const Icon = item.icon;
                 return (
@@ -101,9 +99,9 @@ export function CenterPane() {
                     key={item.label}
                     type="button"
                     onClick={() => void sendMessage(item.text)}
-                    className="flex flex-col items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3.5 text-center transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated-hover)]"
+                    className="flex items-start gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3.5 text-left transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated-hover)]"
                   >
-                    <Icon className="h-4 w-4 text-[var(--accent)]" />
+                    <Icon className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" />
                     <span className="text-[12.5px] font-medium leading-snug text-[var(--text-primary)]">
                       {item.label}
                     </span>

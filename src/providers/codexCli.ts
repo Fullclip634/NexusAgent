@@ -164,7 +164,7 @@ export function handleCodexStreamLine(
 
 export const codexCliProvider: AgentProvider = {
   id: 'codex-cli',
-  displayName: 'Codex (Subscription CLI)',
+  displayName: 'Codex',
   shortName: 'Codex CLI',
   capabilities: {
     streaming: true,

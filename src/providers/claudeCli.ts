@@ -277,7 +277,7 @@ export function handleClaudeJsonLine(
 
 export const claudeCliProvider: AgentProvider = {
   id: 'claude-cli',
-  displayName: 'Claude (Subscription CLI)',
+  displayName: 'Claude',
   shortName: 'Claude CLI',
   capabilities: {
     streaming: true,

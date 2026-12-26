@@ -128,7 +128,7 @@ export function handleAntigravityStreamLine(
 
 export const antigravityCliProvider: AgentProvider = {
   id: 'antigravity-cli',
-  displayName: 'Antigravity (Subscription CLI)',
+  displayName: 'Antigravity',
   shortName: 'Antigravity CLI',
   capabilities: {
     streaming: true,
