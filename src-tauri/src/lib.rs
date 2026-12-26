@@ -901,7 +901,9 @@ pub fn run() {
         .manage(ShellRunnerState::default())
         .manage(ApiHttpState::default())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_store::Builder::default().build())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             cli_runner::cleanup_stale_mcp_temp_files();
             tauri::WebviewWindowBuilder::new(

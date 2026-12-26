@@ -1,13 +1,15 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default desktop capabilities for NexusAgent (dialog, store; external URLs opened by validated Rust command; API HTTP goes through origin-scoped Rust commands with no wildcard URL permissions; file access goes through contained Rust commands)",
+  "description": "Default desktop capabilities for NexusAgent (dialog, store, in-app updater, process restart; external URLs opened by validated Rust command; API HTTP goes through origin-scoped Rust commands with no wildcard URL permissions; file access goes through contained Rust commands)",
   "windows": [
     "main"
   ],
   "permissions": [
     "core:default",
     "dialog:default",
-    "store:default"
+    "store:default",
+    "process:allow-restart",
+    "updater:default"
   ]
 }

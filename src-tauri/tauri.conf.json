@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "NexusAgent",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "identifier": "com.nexusagent.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -32,6 +32,19 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDgzMUFCRTU5MzZDMjI5RDYKUldUV0tjSTJXYjRhZzl1VkZuZ3prN1MyeXdEUWdqUnIrRzc1RGcrT1l1cU9oaldPY1J3b3VTVkMK",
+      "endpoints": [
+        "https://github.com/Fullclip634/NexusAgent/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      },
+      "requireSignedVersion": true
+    }
   }
 }

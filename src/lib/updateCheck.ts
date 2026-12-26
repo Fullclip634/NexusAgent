@@ -22,6 +22,35 @@ export function isNewerVersion(current: string, candidate: string): boolean {
   return false;
 }
 
+export interface UpdateProgress {
+  downloadedBytes: number;
+  totalBytes: number | null;
+  percent: number | null;
+}
+
+/**
+ * Normalizes download progress reported by the updater plugin. `percent` is
+ * `null` when the server did not send a content length, so callers can show an
+ * indeterminate progress bar instead of a misleading 0%.
+ */
+export function computeUpdateProgress(
+  downloadedBytes: number,
+  totalBytes: number | null | undefined,
+): UpdateProgress {
+  const total =
+    typeof totalBytes === 'number' && Number.isFinite(totalBytes) && totalBytes > 0
+      ? totalBytes
+      : null;
+  const downloaded =
+    Number.isFinite(downloadedBytes) && downloadedBytes > 0 ? downloadedBytes : 0;
+  return {
+    downloadedBytes: downloaded,
+    totalBytes: total,
+    percent:
+      total === null ? null : Math.min(100, Math.max(0, Math.round((downloaded / total) * 100))),
+  };
+}
+
 export interface UpdateCheckResult {
   version: string;
   url: string;

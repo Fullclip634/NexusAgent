@@ -15,6 +15,8 @@ jobs:
     env:
       WINDOWS_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
       WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
 
@@ -57,6 +59,18 @@ jobs:
           }
           Remove-Item $pfxPath -Force
 
+      - name: Sign updater artifact (minisign)
+        shell: pwsh
+        run: |
+          if (-not $env:TAURI_SIGNING_PRIVATE_KEY) { throw "TAURI_SIGNING_PRIVATE_KEY secret is not configured" }
+          $version = (Get-Content "package.json" -Raw | ConvertFrom-Json).version
+          # Re-sign after any Authenticode signing so the updater signature matches the final .exe bytes.
+          # --app-version binds the signature to this release (required by requireSignedVersion).
+          Get-ChildItem "src-tauri/target/release/bundle/nsis/*.exe" | ForEach-Object {
+            npm run tauri -- signer sign --app-version $version $_.FullName
+            if ($LASTEXITCODE -ne 0) { throw "updater signing failed for $($_.Name)" }
+          }
+
       - name: Note unsigned installer
         if: ${{ env.WINDOWS_CERTIFICATE_BASE64 == '' }}
         shell: pwsh
@@ -71,6 +85,30 @@ jobs:
             "$hash  $($_.Name)" | Set-Content -Encoding ascii "$($_.FullName).sha256"
           }
 
+      - name: Generate updater manifest (latest.json)
+        shell: pwsh
+        run: |
+          $version = (Get-Content "package.json" -Raw | ConvertFrom-Json).version
+          $exe = Get-ChildItem "src-tauri/target/release/bundle/nsis/*.exe" | Select-Object -First 1
+          if (-not $exe) { throw "No NSIS installer found" }
+          $sigPath = "$($exe.FullName).sig"
+          if (-not (Test-Path $sigPath)) { throw "Missing updater signature: $sigPath" }
+          $signature = (Get-Content $sigPath -Raw).Trim()
+          $manifest = [ordered]@{
+            version = $version
+            notes = "NexusAgent v$version. See the release notes on GitHub for details."
+            pub_date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+            platforms = [ordered]@{
+              "windows-x86_64" = [ordered]@{
+                signature = $signature
+                url = "https://github.com/Fullclip634/NexusAgent/releases/download/v$version/$($exe.Name)"
+              }
+            }
+          }
+          $manifestPath = "src-tauri/target/release/bundle/nsis/latest.json"
+          $manifest | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 -NoNewline $manifestPath
+          Get-Content $manifestPath
+
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
         with:
@@ -78,6 +116,8 @@ jobs:
           path: |
             src-tauri/target/release/bundle/nsis/*.exe
             src-tauri/target/release/bundle/nsis/*.sha256
+            src-tauri/target/release/bundle/nsis/*.sig
+            src-tauri/target/release/bundle/nsis/latest.json
           if-no-files-found: error
 
       - name: Attach installer to GitHub Release (tags only)
@@ -87,6 +127,8 @@ jobs:
           files: |
             src-tauri/target/release/bundle/nsis/*.exe
             src-tauri/target/release/bundle/nsis/*.sha256
+            src-tauri/target/release/bundle/nsis/*.sig
+            src-tauri/target/release/bundle/nsis/latest.json
           generate_release_notes: true
           body: |
             ## NexusAgent Windows installer
@@ -104,7 +146,7 @@ jobs:
             - **WebView2 bootstrapper is embedded** (`webviewInstallMode: embedBootstrapper`, silent). The installer stays small (~6–10 MB) and downloads the WebView2 runtime at install time only when it is missing, so a first-time install on a machine without WebView2 needs internet access.
             - **Signing:** builds are Authenticode-signed only when repository secrets `WINDOWS_CERTIFICATE_BASE64` (PFX base64) and `WINDOWS_CERTIFICATE_PASSWORD` are configured. Unsigned builds may trigger Windows SmartScreen — choose **More info → Run anyway** after verifying the SHA-256 checksum.
             - **Platform support:** only the Windows NSIS `.exe` is published as a prebuilt artifact. macOS/Linux builds are source-supported but not release-tested; build them from source (`npm install && npm run tauri build`) and report issues.
-            - **No auto-updater:** use **Settings → Check for updates** to query GitHub Releases and download the new installer manually.
+            - **In-app updates:** **Settings → Check for updates** checks the latest release, downloads the signed installer inside the app, verifies its minisign signature, installs it, and restarts NexusAgent. The NSIS installer runs in passive mode.
 
             ### Local CLI compatibility (verified versions)
             | CLI | Requirement / notes |

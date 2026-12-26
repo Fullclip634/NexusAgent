@@ -2,7 +2,7 @@
 
 A desktop app for working with AI coding assistants. It runs on Windows, macOS, and Linux (Tauri v2) and connects either to local CLI subscriptions you already have — Claude Code, Codex, GitHub Copilot, OpenCode, CodeBuddy, Cline, and experimental Antigravity — or to direct API providers and local OpenAI-compatible servers.
 
-Version: 0.3.6 · License: MIT ([LICENSE](LICENSE))
+Version: 0.3.7 · License: MIT ([LICENSE](LICENSE))
 
 ## What it does
 
@@ -13,7 +13,7 @@ Version: 0.3.6 · License: MIT ([LICENSE](LICENSE))
 - Open a Preview panel on the right for live HTML/Markdown artifacts and a code/diff viewer for workspace files and proposed edits.
 - Add local MCP servers to give Direct API chats and the Claude Code, CodeBuddy, and GitHub Copilot CLIs extra tools.
 - Store API keys in the OS keychain (Windows Credential Manager, macOS Keychain, Linux libsecret) rather than the app's JSON state or localStorage.
-- Check for new GitHub releases from Settings → Check for updates; downloads are manual.
+- Update in-app from Settings → Check for updates: NexusAgent checks the latest release, downloads the signed installer, verifies its signature, installs it, and restarts.
 
 ## Install
 

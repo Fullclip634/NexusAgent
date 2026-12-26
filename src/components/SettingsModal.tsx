@@ -32,7 +32,8 @@ import {
   persistApiKey,
   persistMcpServerEnvSecrets,
 } from '../lib/keychain';
-import { checkLatestRelease, type UpdateCheckResult } from '../lib/updateCheck';
+import { checkForAppUpdate, type AppUpdateHandle, type UpdateInstallEvent } from '../lib/appUpdater';
+import { checkLatestRelease } from '../lib/updateCheck';
 import {
   getPermissionModeDescription,
   getPermissionModeSummary,
@@ -110,6 +111,53 @@ interface CliPreview {
   promptTransport: string;
 }
 
+type UpdateUiState =
+  | { kind: 'idle' }
+  | { kind: 'checking' }
+  | { kind: 'up-to-date' }
+  | { kind: 'available'; version: string; notes?: string; url?: string }
+  | { kind: 'downloading'; version: string; percent: number | null }
+  | { kind: 'installing'; version: string }
+  | { kind: 'restarting'; version: string };
+
+function getUpdateSummary(state: UpdateUiState, tauri: boolean): string {
+  switch (state.kind) {
+    case 'checking':
+      return 'Checking for updates…';
+    case 'up-to-date':
+      return `You are up to date (v${__APP_VERSION__}).`;
+    case 'available':
+      return `Update available: v${state.version}`;
+    case 'downloading':
+      return state.percent === null
+        ? 'Downloading update…'
+        : `Downloading update… ${state.percent}%`;
+    case 'installing':
+      return 'Installing update… NexusAgent will restart when it finishes.';
+    case 'restarting':
+      return 'Update installed. Restarting…';
+    default:
+      return tauri
+        ? 'Check for a new version; updates download, install, and restart in-app.'
+        : 'Check GitHub Releases for updates';
+  }
+}
+
+function getUpdateButtonLabel(state: UpdateUiState): string {
+  switch (state.kind) {
+    case 'checking':
+      return 'Checking…';
+    case 'downloading':
+      return 'Downloading…';
+    case 'installing':
+      return 'Installing…';
+    case 'restarting':
+      return 'Restarting…';
+    default:
+      return 'Check for updates';
+  }
+}
+
 /** Renders inline `code` spans in permission descriptions as styled <code>. */
 function renderInlineCode(text: string) {
   return text.split(/(`[^`]+`)/g).map((part, index) =>
@@ -151,8 +199,8 @@ export function SettingsModal() {
   const [selectedTab, setSelectedTab] = useState<string>('clis');
   const [showKey, setShowKey] = useState<Record<string, boolean>>({});
   const [loadingModels, setLoadingModels] = useState(false);
-  const [checkingUpdates, setCheckingUpdates] = useState(false);
-  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [updateState, setUpdateState] = useState<UpdateUiState>({ kind: 'idle' });
+  const appUpdateRef = useRef<AppUpdateHandle | null>(null);
   const [discoveredModels, setDiscoveredModels] = useState<string[]>([]);
   const [cliPreviews, setCliPreviews] = useState<Partial<Record<CliToolKey, CliPreview>>>({});
   const [runtimeInfo, setRuntimeInfo] = useState<{
@@ -236,6 +284,14 @@ export function SettingsModal() {
       cancelled = true;
     };
   }, [isOpen, settings.permissionMode, settings.cliProviders]);
+
+  useEffect(() => {
+    return () => {
+      const pending = appUpdateRef.current;
+      appUpdateRef.current = null;
+      if (pending) void pending.close().catch(() => undefined);
+    };
+  }, []);
 
   if (!isOpen) return null;
 
@@ -367,23 +423,71 @@ export function SettingsModal() {
   };
 
   const handleCheckUpdates = async () => {
-    setCheckingUpdates(true);
+    if (
+      updateState.kind === 'checking' ||
+      updateState.kind === 'downloading' ||
+      updateState.kind === 'installing' ||
+      updateState.kind === 'restarting'
+    ) {
+      return;
+    }
+    setUpdateState({ kind: 'checking' });
     try {
+      if (isTauriRuntime()) {
+        const previous = appUpdateRef.current;
+        appUpdateRef.current = null;
+        if (previous) void previous.close().catch(() => undefined);
+        const handle = await checkForAppUpdate();
+        if (handle) {
+          appUpdateRef.current = handle;
+          setUpdateState({
+            kind: 'available',
+            version: handle.info.version,
+            notes: handle.info.body,
+          });
+          pushToast('success', `Version ${handle.info.version} is available.`);
+        } else {
+          setUpdateState({ kind: 'up-to-date' });
+          pushToast('success', `You are up to date (v${__APP_VERSION__}).`);
+        }
+        return;
+      }
       const info = await checkLatestRelease(apiFetch);
-      setUpdateInfo(info);
       if (info.hasUpdate) {
+        setUpdateState({ kind: 'available', version: info.version, url: info.url });
         pushToast('success', `Version ${info.version} is available!`);
       } else {
+        setUpdateState({ kind: 'up-to-date' });
         pushToast('success', `You are up to date (v${__APP_VERSION__}).`);
       }
     } catch (err) {
-      setUpdateInfo(null);
+      setUpdateState({ kind: 'idle' });
       pushToast(
         'error',
         toErrorMessage(err, 'Could not reach GitHub Releases to check for updates.'),
       );
-    } finally {
-      setCheckingUpdates(false);
+    }
+  };
+
+  const handleInstallUpdate = async () => {
+    const handle = appUpdateRef.current;
+    if (!handle || updateState.kind !== 'available') return;
+    const version = handle.info.version;
+    setUpdateState({ kind: 'downloading', version, percent: 0 });
+    try {
+      await handle.downloadAndInstall((event: UpdateInstallEvent) => {
+        if (event.stage === 'downloading') {
+          setUpdateState({ kind: 'downloading', version, percent: event.percent });
+        } else if (event.stage === 'installing') {
+          setUpdateState({ kind: 'installing', version });
+        } else {
+          setUpdateState({ kind: 'restarting', version });
+        }
+      });
+    } catch (err) {
+      appUpdateRef.current = null;
+      setUpdateState({ kind: 'idle' });
+      pushToast('error', toErrorMessage(err, 'Could not install the update.'));
     }
   };
 
@@ -1121,37 +1225,67 @@ export function SettingsModal() {
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-3">
-                  <div>
-                    <div className="text-[12.5px] font-semibold text-[var(--text-primary)]">
-                      NexusAgent v{__APP_VERSION__}
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+                        NexusAgent v{__APP_VERSION__}
+                      </div>
+                      <div className="text-[11.5px] text-[var(--text-muted)]" aria-live="polite">
+                        {getUpdateSummary(updateState, isTauriRuntime())}
+                      </div>
                     </div>
-                    <div className="text-[11.5px] text-[var(--text-muted)]">
-                      {updateInfo?.hasUpdate
-                        ? `Update available: v${updateInfo.version}`
-                        : updateInfo
-                          ? `Up to date (v${__APP_VERSION__})`
-                          : 'Check GitHub Releases for updates'}
-                    </div>
+                    {updateState.kind === 'available' ? (
+                      updateState.url && !isTauriRuntime() ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (updateState.url) void handleOpenReleasePage(updateState.url);
+                          }}
+                          className="shrink-0 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[var(--accent-hover)]"
+                        >
+                          Download v{updateState.version}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => void handleInstallUpdate()}
+                          className="shrink-0 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[var(--accent-hover)]"
+                        >
+                          Download &amp; install v{updateState.version}
+                        </button>
+                      )
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={
+                          updateState.kind !== 'idle' && updateState.kind !== 'up-to-date'
+                        }
+                        onClick={() => void handleCheckUpdates()}
+                        className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3 py-1.5 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--accent)] disabled:opacity-50"
+                      >
+                        <RefreshCw
+                          className={`h-3 w-3 ${updateState.kind === 'checking' ? 'animate-spin' : ''}`}
+                        />
+                        {getUpdateButtonLabel(updateState)}
+                      </button>
+                    )}
                   </div>
-                  {updateInfo?.hasUpdate ? (
-                    <button
-                      type="button"
-                      onClick={() => void handleOpenReleasePage(updateInfo.url)}
-                      className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[var(--accent-hover)]"
-                    >
-                      Download v{updateInfo.version}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={checkingUpdates}
-                      onClick={() => void handleCheckUpdates()}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3 py-1.5 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--accent)] disabled:opacity-50"
-                    >
-                      <RefreshCw className={`h-3 w-3 ${checkingUpdates ? 'animate-spin' : ''}`} />
-                      Check for updates
-                    </button>
+                  {updateState.kind === 'downloading' && (
+                    <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-elevated)]">
+                      <div
+                        className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-200"
+                        style={{ width: `${updateState.percent ?? 10}%` }}
+                      />
+                    </div>
+                  )}
+                  {updateState.kind === 'available' && updateState.notes && (
+                    <details className="mt-2 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                      <summary className="cursor-pointer select-none text-[var(--text-muted)] hover:text-[var(--text-secondary)]">
+                        What&apos;s new
+                      </summary>
+                      <div className="mt-1 whitespace-pre-wrap">{updateState.notes}</div>
+                    </details>
                   )}
                 </div>
 
