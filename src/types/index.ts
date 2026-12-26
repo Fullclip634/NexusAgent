@@ -71,6 +71,31 @@ export interface ModifiedWorkspaceFile {
   currentContent: string;
   isNew?: boolean;
   isDeleted?: boolean;
+  originalBase64?: string;
+  currentBase64?: string;
+}
+
+/** Serializable tool-call / tool-result transcript retained for follow-up turns. */
+export interface ToolTranscriptMessage {
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  thinking?: string;
+  thinkingBlocks?: Array<{ type?: string; text: string; signature?: string; data?: string }>;
+  toolCalls?: Array<{
+    id: string;
+    name: string;
+    arguments: Record<string, unknown>;
+    rawArguments?: string;
+    parseError?: string;
+    thoughtSignature?: string;
+  }>;
+  toolResults?: Array<{
+    toolCallId: string;
+    name: string;
+    content: string;
+    isError?: boolean;
+  }>;
+  responseOutputItems?: unknown[];
 }
 
 export interface ModelPreset {
@@ -119,6 +144,10 @@ export interface AppSettings {
   promptMode: PromptMode;
   temperature: number;
   maxTokens: number;
+  /** Optional reasoning effort for OpenAI reasoning models (`low` | `medium` | `high`). */
+  reasoningEffort?: string;
+  /** Maximum native tool-call rounds per turn (default 20, clamped 1..60). */
+  maxToolRounds?: number;
   customSystemPrompt: string;
   permissionMode: PermissionMode;
   mcpServers: McpServerConfig[];
@@ -183,7 +212,10 @@ export interface ChatMessage {
     { status: FileEditStatus; errorMessage?: string; originalContent?: string }
   >;
   detectedFiles?: ModifiedWorkspaceFile[];
+  modifiedFilesTruncated?: boolean;
   rolledBackPaths?: string[];
+  attachedImages?: Array<{ data: string; mimeType: string }>;
+  contextMessages?: ToolTranscriptMessage[];
 }
 
 export interface Thread {
@@ -206,6 +238,7 @@ export interface InspectorState {
   language: string;
   originalContent: string;
   modifiedContent: string;
+  originalBase64?: string;
   editId?: string;
   messageId?: string;
   isDirty?: boolean;

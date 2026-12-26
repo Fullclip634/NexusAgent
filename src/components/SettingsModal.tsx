@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { open as openExternalUrl } from '@tauri-apps/plugin-shell';
 import {
@@ -15,16 +16,21 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { isTauriRuntime } from '../lib/tauriBridge';
+import { apiFetch, getRuntimeInfo, isTauriRuntime } from '../lib/tauriBridge';
 import { createId } from '../lib/diffUtils';
+import { toErrorMessage } from '../lib/errors';
+import { useDialogA11y } from '../hooks/useDialogA11y';
 import { disconnectMcpServer, testMcpServer } from '../lib/mcpBridge';
 import {
   persistApiKey,
   persistMcpServerEnvSecrets,
 } from '../lib/keychain';
-import { apiFetch } from '../lib/tauriBridge';
 import { checkLatestRelease, type UpdateCheckResult } from '../lib/updateCheck';
-import { PERMISSION_MODE_LABELS } from '../lib/permissions';
+import {
+  getPermissionModeDescription,
+  getPermissionModeLabel,
+  PERMISSION_MODE_LABELS,
+} from '../lib/permissions';
 import {
   API_CONNECTION_PRESETS,
   API_PROVIDER_ORDER,
@@ -32,6 +38,7 @@ import {
   createConnectionSettings,
   DEFAULT_DEEPSEEK_CONNECTION_ID,
   getApiConnectionPreset,
+  getCliToolKey,
   getConnectionLabel,
   getConnectionPreset,
   getProvider,
@@ -54,27 +61,27 @@ const CLI_META: Record<
   claude: {
     title: 'Claude Code CLI',
     defaultCmd: 'claude -p --output-format stream-json --verbose --include-partial-messages --permission-mode <mode> (prompt via stdin)',
-    argsHint: '-p --output-format stream-json --verbose (omit {{prompt}} for safe stdin; permission flags are still enforced)',
+    argsHint: '-p --output-format stream-json --verbose (prompt via stdin unless {{prompt}} is set; permission flags are still enforced)',
   },
   codex: {
     title: 'OpenAI Codex CLI',
-    defaultCmd: 'codex exec --json -s <sandbox> -a <approval> --skip-git-repo-check - (prompt via stdin)',
-    argsHint: 'exec --json -s workspace-write - (omit {{prompt}} for safe stdin; -s/-a are managed from permission mode)',
+    defaultCmd: 'codex exec -s <read-only|workspace-write|danger-full-access> -c approval_policy="never" --json [--skip-git-repo-check] - (prompt via stdin)',
+    argsHint: 'exec --json - (omit {{prompt}} for stdin; -s sandbox is managed from permission mode)',
   },
   antigravity: {
     title: 'Google Antigravity CLI (agy)',
-    defaultCmd: 'agy --input-format stream-json --output-format stream-json --mode <mode> (prompt via stdin NDJSON)',
-    argsHint: '--input-format stream-json --output-format stream-json (omit {{prompt}} for safe stdin)',
+    defaultCmd: 'agy --input-format stream-json --output-format stream-json --mode <mode> (prompt via stdin NDJSON; CLI availability unverified)',
+    argsHint: '--input-format stream-json --output-format stream-json (omit {{prompt}} for stdin; binary unverified)',
   },
   opencode: {
     title: 'OpenCode CLI',
-    defaultCmd: 'opencode run --format json --auto <prompt> (prompt arg or stdin)',
-    argsHint: 'run --format json (omit {{prompt}} for safe stdin; -m provider/model optional)',
+    defaultCmd: 'opencode run --format json [--auto] (prompt via stdin)',
+    argsHint: 'run --format json (omit {{prompt}} for stdin; --auto is added for Full auto; -m provider/model optional)',
   },
   copilot: {
     title: 'GitHub Copilot CLI',
-    defaultCmd: 'copilot -p "<prompt>" --output-format json -s <permission flags>',
-    argsHint: '-p "{{prompt}}" --output-format json -s',
+    defaultCmd: 'copilot --output-format json --no-ask-user <permission flags> (prompt via stdin)',
+    argsHint: '--output-format json (omit {{prompt}} for stdin; --allow-tool/--deny-tool managed from mode; --yes is never used)',
   },
   codebuddy: {
     title: 'CodeBuddy / WorkBuddy CLI',
@@ -83,10 +90,17 @@ const CLI_META: Record<
   },
   cline: {
     title: 'Cline CLI',
-    defaultCmd: 'cline --json --auto-approve <true|false> <prompt via stdin>',
-    argsHint: '--json (prompt via stdin; plan/ask/full-auto modes map to --plan / --auto-approve)',
+    defaultCmd: 'cline --json <permission flags> "{{prompt}}" (prompt appended as the final positional argument)',
+    argsHint: '--json (prompt is always appended as the final positional argument or placed at {{prompt}}; Cline does not read prompts from stdin; --plan / --auto-approve managed from mode)',
   },
 };
+
+interface CliPreview {
+  binary: string;
+  args: string[];
+  stdin_prompt?: string | null;
+  prompt_transport: string;
+}
 
 export function SettingsModal() {
   const isOpen = useAppStore((s) => s.isSettingsOpen);
@@ -100,6 +114,7 @@ export function SettingsModal() {
   const updateSettings = useAppStore((s) => s.updateSettings);
   const updateProviderSettings = useAppStore((s) => s.updateProviderSettings);
   const removeApiConnection = useAppStore((s) => s.removeApiConnection);
+  const requestConfirm = useAppStore((s) => s.requestConfirm);
   const updateCliSettings = useAppStore((s) => s.updateCliSettings);
   const setThreadModel = useAppStore((s) => s.setThreadModel);
   const detectClis = useAppStore((s) => s.detectClis);
@@ -115,6 +130,21 @@ export function SettingsModal() {
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [discoveredModels, setDiscoveredModels] = useState<string[]>([]);
+  const [cliPreviews, setCliPreviews] = useState<Partial<Record<CliToolKey, CliPreview>>>({});
+  const [runtimeInfo, setRuntimeInfo] = useState<{
+    os: string;
+    arch: string;
+    version: string;
+    cliWrappersSupported: boolean;
+    mcpSupported: boolean;
+  } | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const closeSettings = useCallback(() => {
+    const state = useAppStore.getState();
+    if (state.pendingApproval || state.pendingConfirm) return;
+    setSettingsOpen(false);
+  }, [setSettingsOpen]);
+  useDialogA11y(dialogRef, closeSettings, isOpen);
 
   const [newPresetKey, setNewPresetKey] = useState('deepseek');
   const [newConnName, setNewConnName] = useState('');
@@ -139,21 +169,48 @@ export function SettingsModal() {
     Record<string, { toolNames: string[]; error?: string }>
   >({});
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: selectedTab intentionally resets discovered models when switching tabs
   useEffect(() => {
     setDiscoveredModels([]);
   }, [selectedTab]);
 
   useEffect(() => {
     if (!isOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (useAppStore.getState().pendingApproval) return;
-        setSettingsOpen(false);
-      }
+    let cancelled = false;
+    void getRuntimeInfo()
+      .then((info) => {
+        if (!cancelled) setRuntimeInfo(info);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, setSettingsOpen]);
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || !isTauriRuntime()) return;
+    let cancelled = false;
+    void (async () => {
+      const next: Partial<Record<CliToolKey, CliPreview>> = {};
+      for (const key of CLI_TOOL_KEYS) {
+        try {
+          const variants = await invoke<CliPreview[]>('preview_cli_invocations', {
+            provider: key,
+            permissionMode: settings.permissionMode,
+            customPath: settings.cliProviders[key]?.binaryPath?.trim() || null,
+            argsOverride: splitCustomArgs(settings.cliProviders[key]?.customArgs) ?? null,
+          });
+          if (variants.length > 0) next[key] = variants[0];
+        } catch {
+          // Preview is best-effort; fall back to the static description.
+        }
+      }
+      if (!cancelled) setCliPreviews(next);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, settings.permissionMode, settings.cliProviders]);
 
   if (!isOpen) return null;
 
@@ -264,13 +321,17 @@ export function SettingsModal() {
     try {
       const info = await checkLatestRelease(apiFetch);
       setUpdateInfo(info);
-      if (!info) {
-        pushToast('error', 'Could not reach GitHub Releases to check for updates.');
-      } else if (info.hasUpdate) {
+      if (info.hasUpdate) {
         pushToast('success', `Version ${info.version} is available!`);
       } else {
         pushToast('success', `You are up to date (v${__APP_VERSION__}).`);
       }
+    } catch (err) {
+      setUpdateInfo(null);
+      pushToast(
+        'error',
+        toErrorMessage(err, 'Could not reach GitHub Releases to check for updates.'),
+      );
     } finally {
       setCheckingUpdates(false);
     }
@@ -438,14 +499,13 @@ export function SettingsModal() {
 
   const handleDeleteConnection = async (providerId: ApiProviderId) => {
     const label = getConnectionLabel(providerId, settings.providers);
-    if (
-      typeof window !== 'undefined' &&
-      !window.confirm(
-        `Remove API connection "${label}"? Its stored API key will be deleted from the OS keychain.`,
-      )
-    ) {
-      return;
-    }
+    const ok = await requestConfirm({
+      title: 'Remove API connection?',
+      message: `Remove API connection "${label}"? Its stored API key will be deleted from the OS keychain.`,
+      confirmLabel: 'Remove connection',
+      danger: true,
+    });
+    if (!ok) return;
     await removeApiConnection(providerId);
     if (selectedTab === providerId) {
       setSelectedTab(DEFAULT_DEEPSEEK_CONNECTION_ID);
@@ -453,18 +513,23 @@ export function SettingsModal() {
   };
 
   return (
+    // biome-ignore lint/a11y/useKeyWithClickEvents: Escape-to-close is handled by useDialogA11y; this only closes on backdrop click
     <div
       id="settings-modal-backdrop"
+      role="presentation"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]"
-      onClick={() => setSettingsOpen(false)}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) setSettingsOpen(false);
+      }}
     >
       <div
+        ref={dialogRef}
         id="settings-modal"
         role="dialog"
         aria-modal="true"
         aria-labelledby="settings-modal-title"
+        tabIndex={-1}
         className="flex h-[calc(100vh-2rem)] max-h-[680px] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in"
-        onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-5 py-3.5">
@@ -657,7 +722,11 @@ export function SettingsModal() {
                             {meta.title}
                           </span>
                           <span className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--text-secondary)]">
-                            {status?.installed ? 'Installed' : 'Not Found'}
+                            {status?.installed
+                              ? 'Installed'
+                              : isDetectingClis
+                                ? 'Checking…'
+                                : 'Not Found'}
                           </span>
                           {status?.version && (
                             <span className="font-mono text-[10.5px] text-[var(--text-muted)]">
@@ -678,9 +747,9 @@ export function SettingsModal() {
 
                       <div className="grid gap-2 sm:grid-cols-2">
                         <div>
-                          <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+                          <div className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
                             Custom Binary Path (optional)
-                          </label>
+                          </div>
                           <div className="flex items-center gap-1.5">
                             <input
                               type="text"
@@ -704,9 +773,9 @@ export function SettingsModal() {
                           </div>
                         </div>
                         <div>
-                          <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
-                            Custom Args Override (use {'{{prompt}}'} or omit for stdin)
-                          </label>
+                          <div className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+                            Custom Args Override (optional)
+                          </div>
                           <input
                             type="text"
                             value={cfg.customArgs}
@@ -719,8 +788,21 @@ export function SettingsModal() {
                         </div>
                       </div>
 
-                      <div className="font-mono text-[10.5px] text-[var(--text-muted)]">
-                        Default: {meta.defaultCmd}
+                      <div className="break-all font-mono text-[10.5px] text-[var(--text-muted)]">
+                        {cliPreviews[key] ? (
+                          <>
+                            Resolved: {cliPreviews[key]!.binary}{' '}
+                            {cliPreviews[key]!.args.join(' ')}
+                            {' · '}
+                            {cliPreviews[key]!.prompt_transport === 'stdin'
+                              ? 'Prompt via stdin'
+                              : cliPreviews[key]!.prompt_transport === 'argv-positional'
+                                ? 'Prompt as final positional argument'
+                                : 'Prompt as CLI argument'}
+                          </>
+                        ) : (
+                          <>Default: {meta.defaultCmd}</>
+                        )}
                       </div>
                     </div>
                   );
@@ -733,10 +815,13 @@ export function SettingsModal() {
                     Model Context Protocol (MCP) Servers
                   </h3>
                   <p className="mt-0.5 text-[12px] leading-relaxed text-[var(--text-muted)]">
-                    MCP stdio servers run locally over JSON-RPC. Claude CLI receives them
-                    natively via <code>--mcp-config</code>; Direct API providers (Anthropic,
-                    OpenAI, Gemini, DeepSeek and other OpenAI-compatible connections) can
-                    call them through NexusAgent’s MCP tool bridge.
+                    MCP stdio servers (stdio transport only) run locally over JSON-RPC.
+                    Direct API providers call them through NexusAgent’s MCP tool bridge
+                    (server <code>readOnlyHint</code> is respected for risk classification).
+                    Claude Code and CodeBuddy receive them via <code>--mcp-config</code> and
+                    GitHub Copilot via <code>--additional-mcp-config</code>; the other local
+                    CLIs keep their own MCP configuration (NexusAgent shows an info notice
+                    instead of forwarding servers).
                   </p>
                 </div>
 
@@ -926,39 +1011,50 @@ export function SettingsModal() {
             ) : selectedTab === 'general' ? (
               <div className="space-y-5">
                 <div>
-                  <label className="mb-1.5 block text-[12.5px] font-medium text-[var(--text-primary)]">
+                  <div className="mb-1.5 block text-[12.5px] font-medium text-[var(--text-primary)]">
                     Default Permission Mode (built-in tools, MCP bridge &amp; local CLIs)
-                  </label>
+                  </div>
                   <p className="mb-2 text-[11px] text-[var(--text-muted)]">
                     Local CLI wrappers also receive this permission mode and map it to each provider’s native flags (Plan, Ask, Auto-edit, Full auto); custom args keep those flags enforced.
                   </p>
                   <div className="grid grid-cols-2 gap-2">
-                    {(
-                      [
-                        ['plan', 'Read-only exploration; agent cannot edit files or run write commands.'],
-                        ['ask', 'Prompts before file writes and non-readonly shell commands.'],
-                        ['auto_edit', 'Auto-applies file patches; still asks before non-readonly shell commands.'],
-                        ['full_auto', 'Runs tools and shell commands without confirmation prompts.'],
-                      ] as Array<[import('../types').PermissionMode, string]>
-                    ).map(([mode, desc]) => (
-                      <button
-                        key={mode}
-                        type="button"
-                        onClick={() => updateSettings({ permissionMode: mode })}
-                        className={`rounded-xl border p-3 text-left transition-colors ${
-                          settings.permissionMode === mode
-                            ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
-                            : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--border-strong)]'
-                        }`}
-                      >
-                        <div className="text-[12px] font-semibold text-[var(--text-primary)]">
-                          {PERMISSION_MODE_LABELS[mode]}
-                        </div>
-                        <div className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
-                          {desc}
-                        </div>
-                      </button>
-                    ))}
+                    {(Object.keys(PERMISSION_MODE_LABELS) as import('../types').PermissionMode[]).map(
+                      (mode) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          title={getPermissionModeDescription(
+                            mode,
+                            activeThreadProviderId
+                              ? getCliToolKey(activeThreadProviderId) ?? undefined
+                              : undefined,
+                          )}
+                          onClick={() => updateSettings({ permissionMode: mode })}
+                          className={`rounded-xl border p-3 text-left transition-colors ${
+                            settings.permissionMode === mode
+                              ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                              : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--border-strong)]'
+                          }`}
+                        >
+                          <div className="text-[12px] font-semibold text-[var(--text-primary)]">
+                            {getPermissionModeLabel(
+                              mode,
+                              activeThreadProviderId
+                                ? getCliToolKey(activeThreadProviderId) ?? undefined
+                                : undefined,
+                            )}
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+                            {getPermissionModeDescription(
+                              mode,
+                              activeThreadProviderId
+                                ? getCliToolKey(activeThreadProviderId) ?? undefined
+                                : undefined,
+                            )}
+                          </div>
+                        </button>
+                      ),
+                    )}
                   </div>
                 </div>
 
@@ -970,7 +1066,9 @@ export function SettingsModal() {
                     <div className="text-[11.5px] text-[var(--text-muted)]">
                       {updateInfo?.hasUpdate
                         ? `Update available: v${updateInfo.version}`
-                        : 'Check GitHub Releases for updates'}
+                        : updateInfo
+                          ? `Up to date (v${__APP_VERSION__})`
+                          : 'Check GitHub Releases for updates'}
                     </div>
                   </div>
                   {updateInfo?.hasUpdate ? (
@@ -995,9 +1093,9 @@ export function SettingsModal() {
                 </div>
 
                 <div>
-                  <label className="mb-1.5 block text-[12.5px] font-medium text-[var(--text-primary)]">
+                  <div className="mb-1.5 block text-[12.5px] font-medium text-[var(--text-primary)]">
                     System Prompt Mode (CLIs &amp; Direct API)
-                  </label>
+                  </div>
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
@@ -1038,9 +1136,9 @@ export function SettingsModal() {
 
                 <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <label className="mb-1.5 block text-[12.5px] font-medium text-[var(--text-primary)]">
+                    <div className="mb-1.5 block text-[12.5px] font-medium text-[var(--text-primary)]">
                       Temperature ({settings.temperature.toFixed(1)})
-                    </label>
+                    </div>
                     <input
                       type="range"
                       min={0}
@@ -1048,15 +1146,15 @@ export function SettingsModal() {
                       step={0.1}
                       value={settings.temperature}
                       onChange={(e) =>
-                        updateSettings({ temperature: parseFloat(e.target.value) })
+                        updateSettings({ temperature: Number.parseFloat(e.target.value) })
                       }
                       className="w-full accent-[var(--accent)]"
                     />
                   </div>
                   <div>
-                    <label className="mb-1.5 block text-[12.5px] font-medium text-[var(--text-primary)]">
+                    <div className="mb-1.5 block text-[12.5px] font-medium text-[var(--text-primary)]">
                       Max Output Tokens
-                    </label>
+                    </div>
                     <input
                       type="number"
                       min={256}
@@ -1073,10 +1171,52 @@ export function SettingsModal() {
                   </div>
                 </div>
 
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <div className="mb-1.5 block text-[12.5px] font-medium text-[var(--text-primary)]">
+                      Reasoning Effort (OpenAI reasoning models)
+                    </div>
+                    <select
+                      value={settings.reasoningEffort ?? ''}
+                      onChange={(e) =>
+                        updateSettings({
+                          reasoningEffort: e.target.value || undefined,
+                        })
+                      }
+                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                    >
+                      <option value="">Default</option>
+                      <option value="low">Low</option>
+                      <option value="medium">Medium</option>
+                      <option value="high">High</option>
+                    </select>
+                  </div>
+                  <div>
+                    <div className="mb-1.5 block text-[12.5px] font-medium text-[var(--text-primary)]">
+                      Max Tool Rounds per Turn
+                    </div>
+                    <input
+                      type="number"
+                      min={1}
+                      max={60}
+                      value={settings.maxToolRounds ?? 20}
+                      onChange={(e) =>
+                        updateSettings({
+                          maxToolRounds: Math.min(
+                            60,
+                            Math.max(1, Number(e.target.value) || 20),
+                          ),
+                        })
+                      }
+                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 font-mono text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                    />
+                  </div>
+                </div>
+
                 <div>
-                  <label className="mb-1.5 block text-[12.5px] font-medium text-[var(--text-primary)]">
+                  <div className="mb-1.5 block text-[12.5px] font-medium text-[var(--text-primary)]">
                     Additional System Instructions
-                  </label>
+                  </div>
                   <textarea
                     rows={3}
                     value={settings.customSystemPrompt}
@@ -1102,9 +1242,9 @@ export function SettingsModal() {
                 </div>
 
                 <div>
-                  <label className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
+                  <div className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
                     Preset
-                  </label>
+                  </div>
                   <div className="flex flex-wrap gap-1.5">
                     {API_CONNECTION_PRESETS.map((preset) => (
                       <button
@@ -1125,9 +1265,9 @@ export function SettingsModal() {
 
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div>
-                    <label className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
+                    <div className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
                       Connection Name
-                    </label>
+                    </div>
                     <input
                       type="text"
                       value={newConnName}
@@ -1139,9 +1279,9 @@ export function SettingsModal() {
                     />
                   </div>
                   <div>
-                    <label className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
+                    <div className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
                       API Key
-                    </label>
+                    </div>
                     <input
                       type="password"
                       value={newConnKey}
@@ -1156,9 +1296,9 @@ export function SettingsModal() {
                 </div>
 
                 <div>
-                  <label className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
+                  <div className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
                     Base URL
-                  </label>
+                  </div>
                   <input
                     type="text"
                     value={newConnBaseUrl}
@@ -1170,9 +1310,9 @@ export function SettingsModal() {
 
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div>
-                    <label className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
+                    <div className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
                       Default Model
-                    </label>
+                    </div>
                     <input
                       type="text"
                       value={newConnModel}
@@ -1182,9 +1322,9 @@ export function SettingsModal() {
                     />
                   </div>
                   <div>
-                    <label className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
+                    <div className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
                       API Protocol
-                    </label>
+                    </div>
                     <select
                       value={newConnStyle}
                       onChange={(e) =>
@@ -1249,9 +1389,9 @@ export function SettingsModal() {
                 {activeIsConnection && (
                   <>
                     <div>
-                      <label className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
+                      <div className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
                         Connection Name
-                      </label>
+                      </div>
                       <input
                         type="text"
                         value={activeProviderCfg.name ?? ''}
@@ -1265,9 +1405,9 @@ export function SettingsModal() {
                       />
                     </div>
                     <div>
-                      <label className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
+                      <div className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
                         Preset
-                      </label>
+                      </div>
                       <div className="flex flex-wrap gap-1.5">
                         {API_CONNECTION_PRESETS.map((preset) => {
                           const active = activePreset?.key === preset.key;
@@ -1295,12 +1435,12 @@ export function SettingsModal() {
 
                 <div>
                   <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-                    <label className="text-[12px] font-medium text-[var(--text-primary)]">
+                    <div className="text-[12px] font-medium text-[var(--text-primary)]">
                       API Key{' '}
                       {activePreset && !activePreset.requiresKey
                         ? '(optional for local servers)'
                         : ''}
-                    </label>
+                    </div>
                     <span
                       className={`inline-flex items-center gap-1 text-[10.5px] font-medium ${
                         keychainAvailable
@@ -1368,9 +1508,9 @@ export function SettingsModal() {
                 </div>
 
                 <div>
-                  <label className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
+                  <div className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
                     Base URL
-                  </label>
+                  </div>
                   <input
                     type="text"
                     value={activeProviderCfg.baseUrl}
@@ -1387,9 +1527,9 @@ export function SettingsModal() {
                   activeProviderId === 'custom' ||
                   isOpenAiCompatibleProviderId(activeProviderId)) && (
                   <div>
-                    <label className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
+                    <div className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
                       API Protocol
-                    </label>
+                    </div>
                     <select
                       value={
                         activeProviderCfg.openAiApiStyle ?? 'chat_completions'
@@ -1413,9 +1553,9 @@ export function SettingsModal() {
 
                 <div>
                   <div className="mb-1.5 flex items-center justify-between">
-                    <label className="text-[12px] font-medium text-[var(--text-primary)]">
+                    <div className="text-[12px] font-medium text-[var(--text-primary)]">
                       Default Model
-                    </label>
+                    </div>
                     <button
                       type="button"
                       disabled={loadingModels}
@@ -1468,6 +1608,23 @@ export function SettingsModal() {
               </div>
             ) : null}
           </div>
+        </div>
+
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-5 py-2 text-[10.5px] text-[var(--text-muted)]">
+          <span>
+            Runtime: v{runtimeInfo?.version ?? __APP_VERSION__}
+            {runtimeInfo
+              ? ` · ${runtimeInfo.os}/${runtimeInfo.arch} · CLI wrappers ${
+                  runtimeInfo.cliWrappersSupported ? 'supported' : 'unavailable'
+                }`
+              : ''}
+          </span>
+          <span>
+            MCP tool bridge:{' '}
+            {runtimeInfo?.mcpSupported === false
+              ? 'unavailable in this runtime'
+              : 'supported'}
+          </span>
         </div>
       </div>
     </div>

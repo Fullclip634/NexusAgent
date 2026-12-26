@@ -14,6 +14,8 @@ export interface ClineStreamState {
   sawError: boolean;
   /** Accumulated text per content stream key to avoid duplicating cumulative updates. */
   streams: Record<string, string>;
+  /** Last fatal error message, used by the CLI bridge for exit-code reporting. */
+  lastError?: string;
 }
 
 export function createClineStreamState(): ClineStreamState {
@@ -22,6 +24,115 @@ export function createClineStreamState(): ClineStreamState {
 
 function asRecord(value: unknown): Record<string, any> | undefined {
   return value && typeof value === 'object' ? (value as Record<string, any>) : undefined;
+}
+
+function emitFatalOnce(
+  state: ClineStreamState,
+  message: string,
+  onChunk: (chunk: StreamChunk) => void,
+) {
+  if (state.sawError) return;
+  state.sawError = true;
+  state.lastError = message;
+  onChunk({ type: 'error', error: message });
+}
+
+/**
+ * Extracts a human-readable message from Cline error payloads, which may be a
+ * string, a JSON-encoded string, or an object like `{ message, code }`.
+ */
+function extractErrorText(value: unknown, depth = 0): string {
+  if (value === null || value === undefined || depth > 4) return '';
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (trimmed.startsWith('{') || trimmed.startsWith('"')) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        const inner = extractErrorText(parsed, depth + 1);
+        if (inner) return inner;
+      } catch {
+        // Not JSON — use the raw string.
+      }
+    }
+    return value;
+  }
+  if (typeof value === 'object') {
+    const rec = value as Record<string, unknown>;
+    for (const key of ['message', 'error', 'detail', 'reason']) {
+      const inner = extractErrorText(rec[key], depth + 1);
+      if (inner) return inner;
+    }
+  }
+  return '';
+}
+
+/** Formats tool output values (string, object with result/error/output, or array blocks). */
+function formatToolOutput(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) {
+    return value.map(formatToolOutput).filter(Boolean).join('\n');
+  }
+  if (typeof value === 'object') {
+    const rec = value as Record<string, unknown>;
+    const parts: string[] = [];
+    for (const key of ['result', 'output', 'error']) {
+      if (rec[key] !== undefined) {
+        const text = formatToolOutput(rec[key]);
+        if (text) parts.push(key === 'error' ? `error: ${text}` : text);
+      }
+    }
+    if (parts.length > 0) return parts.join('\n');
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return String(value);
+    }
+  }
+  return String(value);
+}
+
+function emitUsageFrom(
+  usage: Record<string, any> | undefined,
+  onChunk: (chunk: StreamChunk) => void,
+) {
+  if (!usage) return;
+  const input =
+    typeof usage.inputTokens === 'number'
+      ? usage.inputTokens
+      : typeof usage.input_tokens === 'number'
+        ? usage.input_tokens
+        : typeof usage.promptTokens === 'number'
+          ? usage.promptTokens
+          : undefined;
+  const output =
+    typeof usage.outputTokens === 'number'
+      ? usage.outputTokens
+      : typeof usage.output_tokens === 'number'
+        ? usage.output_tokens
+        : typeof usage.completionTokens === 'number'
+          ? usage.completionTokens
+          : undefined;
+  const cached =
+    typeof usage.cacheReadTokens === 'number'
+      ? usage.cacheReadTokens
+      : typeof usage.cachedTokens === 'number'
+        ? usage.cachedTokens
+        : typeof usage.cache_read_input_tokens === 'number'
+          ? usage.cache_read_input_tokens
+          : undefined;
+  if (input !== undefined || output !== undefined || cached !== undefined) {
+    onChunk({
+      type: 'usage',
+      usage: {
+        inputTokens: input,
+        outputTokens: output,
+        cachedTokens: cached,
+        totalTokens:
+          (input ?? 0) + (output ?? 0) > 0 ? (input ?? 0) + (output ?? 0) : undefined,
+      },
+    });
+  }
 }
 
 /**
@@ -50,9 +161,10 @@ function emitIncremental(
 
 /**
  * Parses NDJSON emitted by the Cline CLI (`cline --json`). Events are wrapped
- * as `{ ts, type: "agent_event", event: {...} }` plus top-level `run_result`
- * and `run_start` records. Plain stdout lines and stderr JSON error objects
- * are supported as fallbacks.
+ * as `{ ts, type: "agent_event", event: {...} }` plus top-level `run_start`,
+ * `run_result`, `hook_event` and `error` records. JSON envelopes are never
+ * echoed into the chat transcript; only non-JSON plain stdout lines (from
+ * non-JSON fallback invocations) are surfaced as text.
  */
 export function handleClineStreamLine(
   line: string,
@@ -89,69 +201,25 @@ export function handleClineStreamLine(
   const topType = String(obj.type ?? '');
   const event = asRecord(obj.event) ?? obj;
 
-  const sid =
-    (typeof obj.sessionId === 'string' && obj.sessionId) ||
-    (typeof obj.session_id === 'string' && obj.session_id) ||
-    (typeof event.sessionId === 'string' && event.sessionId) ||
-    '';
-  if (sid && !state.sessionId) {
-    state.sessionId = sid;
-    onChunk({ type: 'session_id', sessionId: sid });
+  // Cline headless `--id` resume forces the interactive TUI, so session ids
+  // are never surfaced as resumable ids here.
+  if (topType === 'hook_event') {
+    return;
   }
 
-  if (topType === 'error' || event.type === 'error') {
+  if (topType === 'error') {
     const msg =
-      (typeof obj.message === 'string' && obj.message) ||
-      (typeof event.message === 'string' && event.message) ||
-      (typeof event.error === 'string' && event.error) ||
-      (typeof obj.error === 'string' && obj.error) ||
-      (obj.error && typeof obj.error === 'object' && typeof obj.error.message === 'string'
-        ? obj.error.message
-        : '') ||
+      extractErrorText(obj.error) ||
+      extractErrorText(obj.message) ||
+      extractErrorText(event.error) ||
+      extractErrorText(event.message) ||
       'Cline CLI reported an error.';
-    state.sawError = true;
-    onChunk({ type: 'error', error: msg });
+    emitFatalOnce(state, msg, onChunk);
     return;
   }
 
   if (topType === 'run_result') {
-    const usage = asRecord(event.usage) ?? asRecord(obj.usage);
-    if (usage) {
-      const input =
-        typeof usage.inputTokens === 'number'
-          ? usage.inputTokens
-          : typeof usage.input_tokens === 'number'
-            ? usage.input_tokens
-            : typeof usage.promptTokens === 'number'
-              ? usage.promptTokens
-              : undefined;
-      const output =
-        typeof usage.outputTokens === 'number'
-          ? usage.outputTokens
-          : typeof usage.output_tokens === 'number'
-            ? usage.output_tokens
-            : typeof usage.completionTokens === 'number'
-              ? usage.completionTokens
-              : undefined;
-      const cached =
-        typeof usage.cacheReadTokens === 'number'
-          ? usage.cacheReadTokens
-          : typeof usage.cachedTokens === 'number'
-            ? usage.cachedTokens
-            : undefined;
-      if (input !== undefined || output !== undefined || cached !== undefined) {
-        onChunk({
-          type: 'usage',
-          usage: {
-            inputTokens: input,
-            outputTokens: output,
-            cachedTokens: cached,
-            totalTokens:
-              (input ?? 0) + (output ?? 0) > 0 ? (input ?? 0) + (output ?? 0) : undefined,
-          },
-        });
-      }
-    }
+    emitUsageFrom(asRecord(event.usage) ?? asRecord(obj.usage), onChunk);
     const text =
       (typeof event.text === 'string' && event.text) ||
       (typeof obj.text === 'string' && obj.text) ||
@@ -159,6 +227,17 @@ export function handleClineStreamLine(
     if (text && !state.sawText) {
       state.sawText = true;
       onChunk({ type: 'text', delta: text });
+    }
+    const finishReason = String(
+      event.finishReason ?? event.finish_reason ?? obj.finishReason ?? '',
+    );
+    if (finishReason && finishReason !== 'completed') {
+      const detail = extractErrorText(event.error) || extractErrorText(obj.error);
+      emitFatalOnce(
+        state,
+        detail || `Cline run finished with reason "${finishReason}".`,
+        onChunk,
+      );
     }
     return;
   }
@@ -183,7 +262,7 @@ export function handleClineStreamLine(
       return;
     }
 
-    if (eventType === 'content_update') {
+    if (eventType === 'content_update' || eventType === 'content_end') {
       const idx = String(event.contentIndex ?? event.index ?? contentType);
       if (contentType === 'text') {
         const raw = typeof event.text === 'string' ? event.text : '';
@@ -201,85 +280,76 @@ export function handleClineStreamLine(
         if (delta) onChunk({ type: 'thinking', delta });
       } else if (contentType === 'tool') {
         const name = event.toolName ?? event.name;
-        if (typeof event.output === 'string' && event.output) {
-          const delta = emitIncremental(state, `tool:${idx}`, event.output);
-          if (delta) onChunk({ type: 'thinking', delta: delta.slice(0, 1200) });
-        } else if (typeof event.input === 'string' && event.input) {
-          onChunk({
-            type: 'thinking',
-            delta: `[Tool] ${typeof name === 'string' ? name : 'tool'} ${event.input.slice(0, 300)}\n`,
-          });
-        }
-      }
-      return;
-    }
-
-    if (eventType === 'content_end') {
-      const idx = String(event.contentIndex ?? event.index ?? contentType);
-      if (contentType === 'text') {
-        const raw = typeof event.text === 'string' ? event.text : '';
-        const delta = emitIncremental(state, `text:${idx}`, raw);
-        if (delta) {
-          state.sawText = true;
-          onChunk({ type: 'text', delta });
-        }
-      } else if (contentType === 'reasoning') {
-        const raw =
-          (typeof event.reasoning === 'string' && event.reasoning) ||
-          (typeof event.text === 'string' && event.text) ||
-          '';
-        const delta = emitIncremental(state, `reasoning:${idx}`, raw);
-        if (delta) onChunk({ type: 'thinking', delta });
-      } else if (contentType === 'tool') {
-        const name = event.toolName ?? event.name;
-        const output = event.output;
+        const toolLabel = typeof name === 'string' && name ? name : 'tool';
         const err = event.error;
-        if (typeof err === 'string' && err) {
+        const errText = extractErrorText(err);
+        const outputText = formatToolOutput(
+          event.output !== undefined ? event.output : event.result,
+        );
+        if (errText) {
           onChunk({
             type: 'thinking',
-            delta: `[Tool] ${typeof name === 'string' ? name : 'tool'} error: ${err.slice(0, 500)}\n`,
+            delta: `[Tool] ${toolLabel} error: ${errText.slice(0, 800)}\n`,
           });
-        } else if (typeof output === 'string' && output) {
-          const delta = emitIncremental(state, `tool:${idx}`, output);
+        }
+        if (outputText) {
+          const delta = emitIncremental(state, `tool:${idx}`, outputText);
           if (delta) onChunk({ type: 'thinking', delta: delta.slice(0, 1200) });
+        } else if (
+          eventType === 'content_update' &&
+          typeof event.input === 'string' &&
+          event.input
+        ) {
+          onChunk({
+            type: 'thinking',
+            delta: `[Tool] ${toolLabel} ${event.input.slice(0, 300)}\n`,
+          });
         }
       }
       return;
     }
 
     if (eventType === 'usage') {
-      const input = event.inputTokens ?? event.input_tokens;
-      const output = event.outputTokens ?? event.output_tokens;
-      if (typeof input === 'number' || typeof output === 'number') {
-        onChunk({
-          type: 'usage',
-          usage: {
-            inputTokens: typeof input === 'number' ? input : undefined,
-            outputTokens: typeof output === 'number' ? output : undefined,
-          },
-        });
+      emitUsageFrom(event, onChunk);
+      return;
+    }
+
+    if (eventType === 'error') {
+      const msg =
+        extractErrorText(event.error) ||
+        extractErrorText(event.message) ||
+        extractErrorText(obj.error) ||
+        'Cline reported an error.';
+      if (event.recoverable === false) {
+        emitFatalOnce(state, msg, onChunk);
+      } else {
+        onChunk({ type: 'thinking', delta: `[Cline error] ${msg}\n` });
       }
       return;
     }
 
-    if (eventType === 'notice') {
-      const msg =
-        (typeof event.message === 'string' && event.message) ||
-        (typeof event.text === 'string' && event.text) ||
-        '';
-      if (msg) onChunk({ type: 'thinking', delta: `[Cline] ${msg}\n` });
-      return;
-    }
-
     if (eventType === 'done') {
+      const reason = String(event.reason ?? '');
+      if (reason && reason !== 'completed') {
+        const detail = extractErrorText(event.error) || extractErrorText(obj.error);
+        emitFatalOnce(
+          state,
+          detail || `Cline run finished with reason "${reason}".`,
+          onChunk,
+        );
+      }
       return;
     }
-  }
 
-  // Unknown JSON envelope from stdout: surface as text rather than dropping.
-  if (source === 'stdout') {
-    state.sawText = true;
-    onChunk({ type: 'text', delta: `${trimmed}\n` });
+    if (
+      eventType === 'iteration_start' ||
+      eventType === 'iteration_end' ||
+      eventType === 'notice'
+    ) {
+      return;
+    }
+
+    return;
   }
 }
 
@@ -300,7 +370,7 @@ export const clineCliProvider: AgentProvider = {
     modelConfig: ModelConfig,
     workspaceContext: WorkspaceContext,
     onChunk: (chunk: StreamChunk) => void,
-  ): Promise<void> {
+  ) {
     // Cline's headless `--id` resume forces the interactive TUI, so every turn
     // is sent with the full conversation context and no resume id.
     const prompt = buildCliPrompt(
@@ -327,7 +397,9 @@ export const clineCliProvider: AgentProvider = {
       customBinary: modelConfig.cliBinaryPath,
       argsOverride: modelConfig.cliArgsOverride,
       permissionMode: modelConfig.permissionMode,
+      mcpServers: modelConfig.mcpServers,
       signal: workspaceContext.signal,
+      getParsedError: () => state.lastError,
       onStdout: (chunk) => {
         lineBuffer += chunk;
         const lines = lineBuffer.split(/\r?\n/);
@@ -361,5 +433,6 @@ export const clineCliProvider: AgentProvider = {
         delta: 'Completed with no text output. Check the tool activity / logs or workspace diffs.',
       });
     }
+    return result;
   },
 };

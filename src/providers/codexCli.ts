@@ -11,10 +11,26 @@ import type {
 export interface CodexStreamState {
   threadId?: string;
   sawText: boolean;
+  sawError: boolean;
+  agentMessages: number;
+  lastError?: string;
 }
 
 export function createCodexStreamState(): CodexStreamState {
-  return { sawText: false };
+  return { sawText: false, sawError: false, agentMessages: 0 };
+}
+
+const TRANSIENT_ERROR_RE =
+  /reconnecting|retrying|retry\s+\d+\/\d+|temporarily unavailable|connection reset|stream disconnected|socket hang up|network error.*retry/i;
+
+function extractMessage(value: unknown, fallback: string): string {
+  if (typeof value === 'string' && value.trim()) return value.trim();
+  if (value && typeof value === 'object') {
+    const rec = value as Record<string, unknown>;
+    if (typeof rec.message === 'string' && rec.message.trim()) return rec.message;
+    if (rec.error !== undefined) return extractMessage(rec.error, '');
+  }
+  return fallback;
 }
 
 export function handleCodexStreamLine(
@@ -51,30 +67,60 @@ export function handleCodexStreamLine(
     return;
   }
 
-  if (type === 'item.completed' && obj.item && typeof obj.item === 'object') {
+  if (type === 'item.started' || type === 'item.completed' || type === 'item.updated') {
+    if (!obj.item || typeof obj.item !== 'object') return;
     const item = obj.item as Record<string, any>;
     const itemType = String(item.type ?? '');
-    if (itemType === 'agent_message' && typeof item.text === 'string' && item.text) {
-      state.sawText = true;
-      onChunk({ type: 'text', delta: item.text });
-    } else if (itemType === 'reasoning' && typeof item.text === 'string' && item.text) {
+    if (itemType === 'agent_message') {
+      if (type === 'item.completed' && typeof item.text === 'string' && item.text) {
+        state.sawText = true;
+        onChunk({
+          type: 'text',
+          delta: `${state.agentMessages > 0 ? '\n\n' : ''}${item.text}`,
+        });
+        state.agentMessages += 1;
+      }
+    } else if (itemType === 'error') {
+      if (type !== 'item.completed' && type !== 'item.updated') return;
+      const msg = extractMessage(item.message ?? item.text ?? item.error, 'Codex item error');
+      if (item.severity === 'warning' || TRANSIENT_ERROR_RE.test(msg)) {
+        onChunk({ type: 'thinking', delta: `[Codex] ${msg}\n` });
+        return;
+      }
+      state.sawError = true;
+      state.lastError = msg;
+      onChunk({ type: 'error', error: msg });
+    } else if (itemType === 'reasoning' && type === 'item.completed' && typeof item.text === 'string' && item.text) {
       onChunk({ type: 'thinking', delta: `${item.text}\n` });
-    } else if (itemType === 'command_execution') {
+    } else if (itemType === 'command_execution' && type === 'item.completed') {
       const cmd = String(item.command ?? '').slice(0, 200);
       const out = String(item.aggregated_output ?? item.output ?? '').slice(0, 1200);
       onChunk({
         type: 'thinking',
         delta: `[Command] ${cmd}${item.exit_code !== undefined ? ` (exit ${item.exit_code})` : ''}${out ? `\n${out}` : ''}\n`,
       });
-    } else if (itemType === 'file_change') {
+    } else if (itemType === 'file_change' && type === 'item.completed') {
       onChunk({
         type: 'thinking',
         delta: `[File changes] ${JSON.stringify(item.changes ?? item.files ?? '').slice(0, 300)}\n`,
       });
-    } else if (itemType === 'mcp_tool_call') {
+    } else if (itemType === 'mcp_tool_call' && type === 'item.completed') {
+      const errPart = item.error ? ` (error: ${extractMessage(item.error, '').slice(0, 200)})` : '';
       onChunk({
         type: 'thinking',
-        delta: `[MCP] ${item.server ?? ''}/${item.tool ?? item.name ?? ''}\n`,
+        delta: `[MCP] ${item.server ?? ''}/${item.tool ?? item.name ?? ''}${errPart}\n`,
+      });
+    } else if (itemType === 'web_search') {
+      const action = item.action && typeof item.action === 'object' ? item.action : undefined;
+      const query = String(action?.query ?? item.query ?? '').slice(0, 200);
+      onChunk({
+        type: 'thinking',
+        delta: `[Web search]${query ? ` ${query}` : ''}\n`,
+      });
+    } else if (itemType === 'collab_tool_call' && type === 'item.completed') {
+      onChunk({
+        type: 'thinking',
+        delta: `[Subagent tool] ${String(item.tool ?? item.name ?? '').slice(0, 80)}\n`,
       });
     }
     return;
@@ -95,12 +141,22 @@ export function handleCodexStreamLine(
     return;
   }
 
-  if (type === 'turn.failed' || type === 'error') {
-    const errObj = obj.error as Record<string, unknown> | string | undefined;
-    const msg =
-      (typeof errObj === 'string' && errObj) ||
-      (errObj && typeof errObj === 'object' && typeof errObj.message === 'string' ? errObj.message : undefined) ||
-      (typeof obj.message === 'string' ? obj.message : 'Codex turn failed.');
+  if (type === 'turn.failed') {
+    const msg = extractMessage(obj.error, extractMessage(obj.message, 'Codex turn failed.'));
+    state.sawError = true;
+    state.lastError = msg;
+    onChunk({ type: 'error', error: msg });
+    return;
+  }
+
+  if (type === 'error') {
+    const msg = extractMessage(obj.error ?? obj.message, 'Codex reported an error.');
+    if (obj.severity === 'warning' || TRANSIENT_ERROR_RE.test(msg)) {
+      onChunk({ type: 'thinking', delta: `[Codex] ${msg}\n` });
+      return;
+    }
+    state.sawError = true;
+    state.lastError = msg;
     onChunk({ type: 'error', error: msg });
   }
 }
@@ -122,7 +178,7 @@ export const codexCliProvider: AgentProvider = {
     modelConfig: ModelConfig,
     workspaceContext: WorkspaceContext,
     onChunk: (chunk: StreamChunk) => void,
-  ): Promise<void> {
+  ) {
     const isResume = Boolean(modelConfig.cliSessionId?.trim());
     const prompt = buildCliPrompt(
       messages,
@@ -134,16 +190,22 @@ export const codexCliProvider: AgentProvider = {
     const state = createCodexStreamState();
     let lineBuffer = '';
 
-    const processLine = (line: string) =>
-      handleCodexStreamLine(line, state, onChunk);
+    const streamOnChunk = (chunk: StreamChunk) => {
+      if (chunk.type === 'error') state.sawError = true;
+      onChunk(chunk);
+    };
 
-    await executeCliStream({
+    const processLine = (line: string) =>
+      handleCodexStreamLine(line, state, streamOnChunk);
+
+    const result = await executeCliStream({
       cliKey: 'codex',
       prompt,
       workspacePath: workspaceContext.workspacePath,
       sessionId,
       customBinary: modelConfig.cliBinaryPath,
       argsOverride: modelConfig.cliArgsOverride,
+      mcpServers: modelConfig.mcpServers,
       permissionMode: modelConfig.permissionMode,
       cliResumeId: modelConfig.cliSessionId,
       signal: workspaceContext.signal,
@@ -159,9 +221,25 @@ export const codexCliProvider: AgentProvider = {
       onInfo: (chunk) => {
         onChunk({ type: 'thinking', delta: chunk });
       },
-      onChunk,
+      onChunk: streamOnChunk,
+      getParsedError: () => state.lastError,
+      hasEmittedError: () => state.sawError,
     });
 
     if (lineBuffer.trim()) processLine(lineBuffer);
+
+    if (
+      !state.sawText &&
+      !state.sawError &&
+      !result.cancelled &&
+      result.exitCode === 0 &&
+      !result.timedOut
+    ) {
+      onChunk({
+        type: 'text',
+        delta: 'Completed with no text output. Check the tool activity / logs or workspace diffs.',
+      });
+    }
+    return result;
   },
 };

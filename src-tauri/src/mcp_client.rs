@@ -86,6 +86,8 @@ pub struct McpToolInfo {
     pub name: String,
     pub description: String,
     pub input_schema: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_only_hint: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -220,6 +222,10 @@ impl McpSession {
                             .get("inputSchema")
                             .cloned()
                             .unwrap_or_else(|| json!({ "type": "object" })),
+                        read_only_hint: item
+                            .get("annotations")
+                            .and_then(|a| a.get("readOnlyHint"))
+                            .and_then(Value::as_bool),
                     });
                 }
             }

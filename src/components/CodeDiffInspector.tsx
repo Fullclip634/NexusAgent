@@ -6,6 +6,19 @@ import { useAppStore } from '../store/useAppStore';
 
 export function CodeDiffInspector() {
   const inspector = useAppStore((s) => s.inspector);
+  const isCliDiff = useAppStore((s) =>
+    inspector?.messageId
+      ? s.threads.some((t) =>
+          t.messages.some(
+            (m) =>
+              m.id === inspector.messageId &&
+              m.detectedFiles?.some(
+                (f) => f.relativePath === inspector.relativePath,
+              ),
+          ),
+        )
+      : false,
+  );
   const theme = useAppStore((s) => s.settings.theme);
   const updateInspectorModified = useAppStore((s) => s.updateInspectorModified);
   const saveInspectorFile = useAppStore((s) => s.saveInspectorFile);
@@ -64,13 +77,21 @@ export function CodeDiffInspector() {
           {inspector.mode === 'diff' && inspector.messageId && inspector.editId ? (
             <>
               {inspector.editStatus === 'accepted' ? (
-                <span className="text-[11px] font-medium text-[var(--success)]">Kept</span>
+                <span className="text-[11px] font-medium text-[var(--success)]">
+                  {isCliDiff ? 'Kept' : 'Accepted'}
+                </span>
               ) : inspector.editStatus === 'rejected' ? (
-                <span className="text-[11px] font-medium text-[var(--danger)]">Reverted</span>
+                <span className="text-[11px] font-medium text-[var(--danger)]">
+                  {isCliDiff ? 'Reverted' : 'Rejected'}
+                </span>
               ) : null}
               <button
                 type="button"
-                disabled={inspector.editStatus === 'accepted' && !inspector.isDirty}
+                disabled={
+                  ((inspector.editStatus === 'accepted' ||
+                    inspector.editStatus === 'rejected') &&
+                    !inspector.isDirty)
+                }
                 onClick={() =>
                   void acceptFileEdit(
                     inspector.messageId!,
@@ -88,10 +109,14 @@ export function CodeDiffInspector() {
                 type="button"
                 aria-label="Reject proposed edit"
                 title="Reject proposed edit"
+                disabled={
+                  inspector.editStatus !== undefined &&
+                  inspector.editStatus !== 'pending'
+                }
                 onClick={() =>
                   void rejectFileEdit(inspector.messageId!, inspector.editId!)
                 }
-                className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 py-1 text-[11.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--danger)]"
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 py-1 text-[11.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--danger)] disabled:opacity-45"
               >
                 <X className="h-3 w-3" />
               </button>

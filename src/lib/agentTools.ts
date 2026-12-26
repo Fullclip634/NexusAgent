@@ -5,6 +5,7 @@ import {
   listDirectoryChildren,
   loadWorkspaceTree,
   readWorkspaceFileByRelative,
+  readWorkspaceFileBytesBase64,
   resolveWorkspacePath,
   revertWorkspaceFile,
   writeWorkspaceFile,
@@ -15,6 +16,7 @@ import {
   describeGrantScope,
   evaluatePermission,
   getToolRisk,
+  isReadOnlyShellCommand,
   summarizeToolApproval,
   type PermissionMode,
 } from './permissions';
@@ -31,22 +33,38 @@ export interface ApprovalRequest {
   detail: string;
   filesSummary?: string[];
   grantScopeLabel?: string;
+  /** When false, the approval dialog hides the session-wide "Always" grant option. */
+  allowSessionGrant?: boolean;
 }
 
 export interface ToolExecutionOutput {
   content: string;
   isError?: boolean;
   modifiedFiles?: ModifiedWorkspaceFile[];
+  modifiedFilesTruncated?: boolean;
   images?: Array<{ data: string; mimeType: string }>;
 }
+
+export type McpToolLookupResult = {
+  serverId: string;
+  toolName: string;
+  readOnlyHint?: boolean;
+};
 
 export interface AgentToolContext {
   workspacePath: string | null;
   permissionMode: PermissionMode;
   sessionGrants: Set<string>;
   requestApproval: (req: ApprovalRequest) => Promise<ApprovalChoice>;
-  lookupMcpTool?: (name: string) => { serverId: string; toolName: string } | null;
+  lookupMcpTool?: (name: string) => McpToolLookupResult | null;
+  /** Exact tool names advertised to the model in the current run/mode. */
+  allowedToolNames?: Set<string>;
   signal?: AbortSignal;
+}
+
+export function isSecretFilePath(relOrName: string): boolean {
+  const base = relOrName.split(/[\\/]/).pop()?.toLowerCase() ?? '';
+  return base === '.env' || base.startsWith('.env.');
 }
 
 export function getBuiltinToolDefinitions(mode: PermissionMode): AgentToolDefinition[] {
@@ -66,11 +84,13 @@ export function getBuiltinToolDefinitions(mode: PermissionMode): AgentToolDefini
     },
     {
       name: 'list_files',
-      description: 'List workspace file and folder paths. Optional relative directory path and max results.',
+      description:
+        'List immediate child files and folders of a workspace directory (path default "."). Set recursive: true to list all nested paths recursively.',
       parameters: {
         type: 'object',
         properties: {
-          path: { type: 'string', description: 'Optional subdirectory relative to workspace root' },
+          path: { type: 'string', description: 'Optional directory relative to workspace root (default ".")' },
+          recursive: { type: 'boolean', description: 'List recursively under path (default false)' },
           max_results: { type: 'number', description: 'Maximum entries (default 400, max 2000)' },
         },
       },
@@ -131,7 +151,7 @@ export function getBuiltinToolDefinitions(mode: PermissionMode): AgentToolDefini
     {
       name: 'run_command',
       description:
-        'Run a shell command inside the workspace directory (builds, tests, git status, installs) and return stdout, stderr, and exit code. Commands must stay within the workspace.',
+        'Run a shell command (builds, tests, git status, installs) and return stdout, stderr, exit code, and tracked workspace file changes. On Linux with bubblewrap, commands run in an OS sandbox confined to the workspace (auto-classified read-only commands also get no network). On other systems, runs with workspace cwd, lexical/canonical path and symlink checks, and your permission mode (not a full OS sandbox). Never available in Plan mode.',
       parameters: {
         type: 'object',
         properties: {
@@ -151,12 +171,17 @@ function sanitizeToolSegment(raw: string): string {
 
 export function buildMcpToolRegistry(serversTools: McpToolInfo[], maxTools = 200) {
   const tools: AgentToolDefinition[] = [];
-  const map = new Map<string, { serverId: string; toolName: string }>();
+  const map = new Map<string, McpToolLookupResult>();
   for (const t of serversTools.slice(0, maxTools)) {
     let name = `mcp__${sanitizeToolSegment(t.serverId)}__${sanitizeToolSegment(t.name)}`;
     if (name.length > 60) name = name.slice(0, 60);
     while (map.has(name)) name = `${name.slice(0, 56)}_${map.size}`;
-    map.set(name, { serverId: t.serverId, toolName: t.name });
+    map.set(
+      name,
+      t.readOnlyHint !== undefined
+        ? { serverId: t.serverId, toolName: t.name, readOnlyHint: t.readOnlyHint }
+        : { serverId: t.serverId, toolName: t.name },
+    );
     tools.push({
       name,
       description: `[MCP: ${t.serverName}] ${t.description}`.slice(0, 900),
@@ -177,13 +202,26 @@ export function grantKeyForTool(
   risk: ReturnType<typeof getToolRisk>,
   mcpServerId?: string,
   workspaceKey?: string | null,
+  mcpToolName?: string,
 ): string {
   let base: string;
-  if (mcpServerId) base = `mcp:${mcpServerId}`;
+  if (mcpServerId) base = `mcp:${mcpServerId}:${mcpToolName ?? toolName}`;
+  else if (toolName === 'delete_file') base = 'workspace:delete';
+  else if (toolName === 'write_file' || toolName === 'apply_patch') base = 'workspace:write';
   else if (risk === 'write') base = 'workspace:write';
   else if (toolName === 'run_command') base = 'workspace:run_command';
   else base = `tool:${toolName}`;
   return workspaceKey ? `${base}@${workspaceKey}` : base;
+}
+
+interface PermissionOptions {
+  title?: string;
+  detail?: string;
+  filesSummary?: string[];
+  /** Bypass auto-approval, session grants, and Plan read auto-allow. */
+  forcePrompt?: boolean;
+  allowSessionGrant?: boolean;
+  grantScopeLabel?: string;
 }
 
 async function requestToolPermission(
@@ -191,32 +229,44 @@ async function requestToolPermission(
   args: Record<string, unknown>,
   mode: PermissionMode,
   ctx: AgentToolContext,
-  mcpInfo?: { serverId: string } | null,
-  approvalOverride?: { title: string; detail: string; filesSummary?: string[] },
+  mcpInfo?: { serverId: string; toolName?: string; readOnlyHint?: boolean } | null,
+  options?: PermissionOptions,
 ): Promise<{ allowed: boolean; reason?: string }> {
   const isMcp = Boolean(mcpInfo) || toolName.startsWith('mcp__');
-  const risk = getToolRisk(toolName, args, isMcp);
-  const key = grantKeyForTool(toolName, risk, mcpInfo?.serverId, ctx.workspacePath);
-  const decision = evaluatePermission(mode, risk, ctx.sessionGrants.has(key));
+  const risk = getToolRisk(toolName, args, isMcp, mcpInfo?.readOnlyHint);
+  const key = grantKeyForTool(
+    toolName,
+    risk,
+    mcpInfo?.serverId,
+    ctx.workspacePath,
+    mcpInfo?.toolName,
+  );
+  const allowSessionGrant = options?.allowSessionGrant !== false;
 
-  if (decision === 'deny') {
-    return {
-      allowed: false,
-      reason:
-        mode === 'plan'
-          ? `Blocked: Plan mode is read-only. Cannot run ${toolName} while Plan mode is active. Provide a plan instead.`
-          : 'Blocked by permission policy.',
-    };
+  if (!options?.forcePrompt) {
+    const decision = evaluatePermission(mode, risk, allowSessionGrant && ctx.sessionGrants.has(key));
+    if (decision === 'deny') {
+      return {
+        allowed: false,
+        reason:
+          mode === 'plan'
+            ? `Blocked: Plan mode is read-only. Cannot run ${toolName} while Plan mode is active. Provide a plan instead.`
+            : 'Blocked by permission policy.',
+      };
+    }
+    if (decision === 'auto') return { allowed: true };
   }
-  if (decision === 'auto') return { allowed: true };
 
   const summary = summarizeToolApproval(toolName, args);
   const choice = await ctx.requestApproval({
     toolName,
-    title: approvalOverride?.title ?? summary.title,
-    detail: approvalOverride?.detail ?? summary.detail,
-    filesSummary: approvalOverride?.filesSummary,
-    grantScopeLabel: describeGrantScope(toolName, risk, mcpInfo?.serverId),
+    title: options?.title ?? summary.title,
+    detail: options?.detail ?? summary.detail,
+    filesSummary: options?.filesSummary,
+    grantScopeLabel: allowSessionGrant
+      ? options?.grantScopeLabel ?? describeGrantScope(toolName, risk, mcpInfo?.serverId, mcpInfo?.toolName)
+      : undefined,
+    allowSessionGrant,
   });
   if (choice === 'deny') {
     return {
@@ -224,7 +274,7 @@ async function requestToolPermission(
       reason: `User denied this ${toolName} call. Do not repeat the same call; explain what you wanted to do or ask how to proceed.`,
     };
   }
-  if (choice === 'always') ctx.sessionGrants.add(key);
+  if (choice === 'always' && allowSessionGrant) ctx.sessionGrants.add(key);
   return { allowed: true };
 }
 
@@ -232,6 +282,7 @@ interface FileWriteOp {
   kind: 'write' | 'delete';
   rel: string;
   original: string | null;
+  originalBase64?: string;
   next: string;
   isNew: boolean;
 }
@@ -242,6 +293,8 @@ interface PatchPathState {
   working: string;
   deleted: boolean;
   moveTarget?: string;
+  createdInAdd?: boolean;
+  touched?: boolean;
 }
 
 function normalizeRelKey(p: string): string {
@@ -278,26 +331,59 @@ async function preparePatchOps(root: string, patchText: string) {
   for (const fp of parsed) {
     try {
       const st = await getState(fp);
-      if (fp.operation === 'delete') {
+      const opKind: FilePatch['operation'] = fp.operation ?? (fp.isNew ? 'add' : 'update');
+      if (opKind === 'delete') {
+        if (st.diskOriginal === null && !st.touched && !st.deleted) {
+          errors.push(`Delete File target does not exist: ${st.rel}`);
+          continue;
+        }
+        if (st.deleted) continue;
         if (fp.hunks.length > 0) {
           const res = applyFilePatch(st.working, { ...fp, operation: 'update' });
           if (!res.ok) {
             errors.push(res.error);
             continue;
           }
+          st.working = res.content;
         }
         st.deleted = true;
+        st.touched = true;
         continue;
       }
 
-      if (fp.operation === 'move' && fp.movePath) {
+      if (opKind === 'add' && st.diskOriginal !== null && !st.deleted) {
+        errors.push(
+          `Add File target already exists: ${st.rel}. Use Update File to modify an existing file.`,
+        );
+        continue;
+      }
+      if (opKind === 'update' && st.diskOriginal === null && !st.createdInAdd) {
+        errors.push(
+          `Update File target does not exist: ${st.rel}. Use *** Add File: ${st.rel} to create a new file.`,
+        );
+        continue;
+      }
+
+      if (opKind === 'move' && fp.movePath) {
         resolveWorkspacePath(root, fp.movePath);
-        st.moveTarget = normalizeRelKey(fp.movePath);
+        const targetKey = normalizeRelKey(fp.movePath);
+        if (targetKey !== st.rel) {
+          const targetState = states.get(targetKey);
+          const targetDisk =
+            targetState !== undefined
+              ? targetState.diskOriginal
+              : await readWorkspaceFileByRelative(root, targetKey).catch(() => null);
+          if (targetDisk !== null) {
+            errors.push(`Move target already exists: ${targetKey}`);
+            continue;
+          }
+        }
+        st.moveTarget = targetKey;
       }
 
       const effectivePatch = {
         ...fp,
-        isNew: st.diskOriginal === null && st.working === '',
+        isNew: opKind === 'add' || (st.diskOriginal === null && st.working === ''),
         operation: 'update' as const,
       };
       const res = applyFilePatch(st.working, effectivePatch);
@@ -307,6 +393,8 @@ async function preparePatchOps(root: string, patchText: string) {
       }
       st.working = res.content;
       st.deleted = false;
+      st.touched = true;
+      if (opKind === 'add') st.createdInAdd = true;
     } catch (e) {
       errors.push(toErrorMessage(e, `Invalid path ${fp.path}`));
     }
@@ -423,7 +511,7 @@ async function executeApplyPatch(
     const rollbackFailures: FileWriteOp[] = [];
     for (const done of [...applied].reverse()) {
       try {
-        await revertWorkspaceFile(root, done.rel, done.original ?? '', done.original === null);
+        await revertWorkspaceFile(root, done.rel, done.original ?? '', done.original === null, done.originalBase64);
       } catch {
         rollbackFailures.push(done);
       }
@@ -478,6 +566,24 @@ export async function executeAgentTool(
     }
 
     const mcpInfo = ctx.lookupMcpTool?.(toolName) ?? null;
+    if (ctx.allowedToolNames && !ctx.allowedToolNames.has(toolName)) {
+      return {
+        content: `Tool "${toolName}" is not advertised for this run or permission mode (${ctx.permissionMode}). Do not call unadvertised tools.`,
+        isError: true,
+      };
+    }
+    if (!mcpInfo && !toolName.startsWith('mcp__')) {
+      const advertisedBuiltin = getBuiltinToolDefinitions(ctx.permissionMode).some(
+        (t) => t.name === toolName,
+      );
+      if (!advertisedBuiltin) {
+        return {
+          content: `Tool "${toolName}" is not available in ${ctx.permissionMode} mode (not advertised for this run). Do not call unadvertised tools.`,
+          isError: true,
+        };
+      }
+    }
+
     if (mcpInfo || toolName.startsWith('mcp__')) {
       if (!mcpInfo) {
         return { content: `Unknown MCP tool mapping: ${toolName}`, isError: true };
@@ -507,6 +613,15 @@ export async function executeAgentTool(
           return { content: clipped || '(empty skill file)' };
         }
         if (!ctx.workspacePath) return { content: 'Select a workspace folder first.', isError: true };
+        if (isSecretFilePath(rel)) {
+          const perm = await requestToolPermission('read_file', args, ctx.permissionMode, ctx, null, {
+            forcePrompt: true,
+            allowSessionGrant: false,
+            title: 'Read secret .env file?',
+            detail: `${rel}\n\nThis file contains environment secrets. Explicit consent is required every time, in every mode including Plan. Session-wide "Always" grants are disabled for secret reads.`,
+          });
+          if (!perm.allowed) return { content: perm.reason ?? 'Denied.', isError: true };
+        }
         const text = await readWorkspaceFileByRelative(ctx.workspacePath, rel);
         if (text === null) return { content: `File not found: ${rel}`, isError: true };
         const lines = text.split(/\r?\n/);
@@ -521,17 +636,25 @@ export async function executeAgentTool(
         if (!ctx.workspacePath) return { content: 'Select a workspace folder first.', isError: true };
         const maxResults = Math.min(2000, Math.max(1, Number(args.max_results) || 400));
         const sub = String(args.path ?? '').trim();
-        if (sub && sub !== '.') {
-          resolveWorkspacePath(ctx.workspacePath, sub);
-          const children = await listDirectoryChildren(ctx.workspacePath, sub);
-          const lines = children
-            .slice(0, maxResults)
-            .map((c) => (c.isDir ? `${c.relativePath}/` : c.relativePath));
-          return { content: lines.join('\n') || '(directory is empty)' };
+        if (args.recursive === true) {
+          const tree = await loadWorkspaceTree(ctx.workspacePath);
+          let paths = flattenTreePaths(tree, maxResults * 4);
+          if (sub && sub !== '.') {
+            const prefix = sub.replace(/\\/g, '/').replace(/\/+$/, '');
+            resolveWorkspacePath(ctx.workspacePath, prefix);
+            paths = paths.filter((p) => p === prefix || p.startsWith(`${prefix}/`));
+          }
+          return {
+            content: paths.slice(0, maxResults).join('\n') || '(workspace has no files)',
+          };
         }
-        const tree = await loadWorkspaceTree(ctx.workspacePath);
-        const paths = flattenTreePaths(tree, maxResults);
-        return { content: paths.join('\n') || '(workspace has no files)' };
+        const dirRel = sub && sub !== '.' ? sub : '.';
+        if (dirRel !== '.') resolveWorkspacePath(ctx.workspacePath, dirRel);
+        const children = await listDirectoryChildren(ctx.workspacePath, dirRel);
+        const lines = children
+          .slice(0, maxResults)
+          .map((c) => (c.isDir ? `${c.relativePath}/` : c.relativePath));
+        return { content: lines.join('\n') || '(directory is empty)' };
       }
 
       case 'search_files': {
@@ -586,18 +709,22 @@ export async function executeAgentTool(
         const rel = String(args.path ?? '').trim();
         if (!rel) return { content: 'path is required.', isError: true };
         resolveWorkspacePath(ctx.workspacePath, rel);
-        const prev = await readWorkspaceFileByRelative(ctx.workspacePath, rel);
-        if (prev === null) return { content: `File not found: ${rel}`, isError: true };
+        const b64 = await readWorkspaceFileBytesBase64(ctx.workspacePath, rel);
+        if (b64 === null) return { content: `File not found: ${rel}`, isError: true };
+        const prevText = await readWorkspaceFileByRelative(ctx.workspacePath, rel).catch(
+          () => null as string | null,
+        );
         const perm = await requestToolPermission('delete_file', args, ctx.permissionMode, ctx);
         if (!perm.allowed) return { content: perm.reason ?? 'Denied.', isError: true };
         await deleteWorkspaceFile(ctx.workspacePath, rel);
         return {
-          content: `Deleted ${rel}.`,
+          content: `Deleted ${rel}.${prevText === null ? ' (binary file — rollback supported via saved bytes)' : ''}`,
           modifiedFiles: [
             {
               relativePath: rel,
               status: 'D',
-              originalContent: prev,
+              originalContent: prevText ?? '',
+              ...(prevText === null ? { originalBase64: b64 } : {}),
               currentContent: '',
               isNew: false,
               isDeleted: true,
@@ -623,6 +750,10 @@ export async function executeAgentTool(
           stderr: string;
           timedOut: boolean;
           cancelled?: boolean;
+          modifiedFiles?: ModifiedWorkspaceFile[];
+          modifiedFilesTruncated?: boolean;
+          sandboxed?: boolean;
+          sandboxMode?: string;
         };
         try {
           result = await invoke('agent_run_command', {
@@ -631,18 +762,27 @@ export async function executeAgentTool(
             timeoutMs: Number(args.timeout_ms) || 120_000,
             runId,
             restrictToWorkspace: true,
+            sandboxReadOnly: isReadOnlyShellCommand(command),
           });
         } finally {
           ctx.signal?.removeEventListener('abort', onAbort);
         }
+        const sandboxLine = result.sandboxed
+          ? `[Sandbox: bubblewrap ${result.sandboxMode ?? 'workspace-write'}${result.sandboxMode === 'read-only' ? ', network-isolated' : ''}]`
+          : '[Sandbox note: OS sandbox unavailable on this platform; ran with workspace cwd and canonical path checks, not a full OS sandbox]';
         const parts = [
           `Exit code: ${result.cancelled ? 'CANCELLED' : result.timedOut ? 'TIMED OUT' : result.exitCode ?? 'unknown'}`,
+          sandboxLine,
           result.stdout.trim() ? `STDOUT:\n${result.stdout}` : '',
           result.stderr.trim() ? `STDERR:\n${result.stderr}` : '',
         ].filter(Boolean);
         return {
           content: parts.join('\n\n') || '(no output)',
           isError: Boolean(result.cancelled) || result.timedOut || (result.exitCode !== null && result.exitCode !== 0),
+          ...(result.modifiedFiles && result.modifiedFiles.length > 0
+            ? { modifiedFiles: result.modifiedFiles }
+            : {}),
+          ...(result.modifiedFilesTruncated ? { modifiedFilesTruncated: true } : {}),
         };
       }
 

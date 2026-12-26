@@ -1,3 +1,6 @@
+use crate::workspace_diff::{
+    collect_modified_files, take_workspace_snapshot, ModifiedFileInfo, MAX_MODIFIED_RESULTS,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -14,9 +17,6 @@ const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 /// Threshold above which prompts are piped over stdin to avoid OS arg-length limits.
 const STDIN_PROMPT_THRESHOLD_BYTES: usize = 8_000;
-const MAX_TRACKED_FILE_BYTES: u64 = 250_000;
-const MAX_DIRTY_SNAPSHOT_FILES: usize = 30;
-const MAX_MODIFIED_RESULTS: usize = 12;
 
 #[derive(Clone, Default)]
 pub struct CliRunnerState {
@@ -49,13 +49,11 @@ pub struct CliStreamPayload {
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct ModifiedFileInfo {
-    pub relative_path: String,
-    pub status: String,
-    pub original_content: String,
-    pub current_content: String,
-    pub is_new: bool,
-    pub is_deleted: bool,
+pub struct CliInvocationPreview {
+    pub binary: String,
+    pub args: Vec<String>,
+    pub stdin_prompt: Option<String>,
+    pub prompt_transport: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -67,6 +65,7 @@ pub struct CliRunResult {
     pub cancelled: bool,
     pub timed_out: bool,
     pub used_fallback: bool,
+    pub started_new_session: bool,
     pub modified_files: Vec<ModifiedFileInfo>,
     pub modified_files_truncated: bool,
 }
@@ -82,12 +81,6 @@ struct ProviderSpec {
 struct CliInvocation {
     args: Vec<String>,
     stdin_prompt: Option<String>,
-}
-
-#[derive(Debug, Default)]
-struct WorkspaceSnapshot {
-    statuses: HashMap<String, String>,
-    contents: HashMap<String, String>,
 }
 
 fn provider_spec(provider: &str) -> Result<ProviderSpec, String> {
@@ -262,20 +255,11 @@ pub(crate) fn resolve_provider_binary(
 pub(crate) fn configure_command(binary: &Path, args: &[String]) -> Command {
     #[cfg(windows)]
     let mut cmd = {
-        let ext = binary
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("")
-            .to_lowercase();
-        if ext == "cmd" || ext == "bat" {
-            let mut c = Command::new("cmd");
-            c.arg("/C").arg(binary).args(args);
-            c
-        } else {
-            let mut c = Command::new(binary);
-            c.args(args);
-            c
-        }
+        // Invoke `.cmd`/`.bat` shims directly so Rust std's audited batch argument
+        // escaping applies (manual `cmd /C` bypasses it and misparses `&`, `|`, `%`).
+        let mut c = Command::new(binary);
+        c.args(args);
+        c
     };
 
     #[cfg(not(windows))]
@@ -362,7 +346,11 @@ async fn detect_one(provider: &str, custom_path: Option<&str>) -> CliStatus {
         .as_ref()
         .and_then(|p| p.file_stem().map(|s| s.to_string_lossy().to_string()))
         .unwrap_or_else(|| spec.default_bin.to_string());
-    let login_command = format!("{} {}", bin_label, spec.login_args.join(" "));
+    let login_command = if spec.login_args.is_empty() {
+        bin_label.clone()
+    } else {
+        format!("{} {}", bin_label, spec.login_args.join(" "))
+    };
 
     if let Some(path) = resolved {
         let version = probe_version(&path).await;
@@ -449,7 +437,11 @@ pub async fn launch_cli_login(
     {
         let login_args = spec.login_args.join(" ");
         let quoted_bin = quote_windows_cmd(&bin);
-        let full_cmd = format!("{quoted_bin} {login_args}");
+        let full_cmd = if login_args.is_empty() {
+            quoted_bin.clone()
+        } else {
+            format!("{quoted_bin} {login_args}")
+        };
         let mut cmd = std::process::Command::new("cmd");
         cmd.args(["/C", "start", "", "cmd", "/K", &full_cmd]);
         cmd.spawn()
@@ -464,7 +456,11 @@ pub async fn launch_cli_login(
             .iter()
             .map(|a| quote_posix_shell(a))
             .collect();
-        let full_cmd = format!("{} {}", quote_posix_shell(&bin), quoted_args.join(" "));
+        let full_cmd = if quoted_args.is_empty() {
+            quote_posix_shell(&bin)
+        } else {
+            format!("{} {}", quote_posix_shell(&bin), quoted_args.join(" "))
+        };
 
         #[cfg(target_os = "macos")]
         {
@@ -520,25 +516,24 @@ fn claude_permission_args(mode: &str) -> Vec<String> {
 
 fn codex_sandbox_for_mode(mode: &str) -> &'static str {
     match mode {
-        "plan" => "read-only",
+        "plan" | "ask" => "read-only",
         "full_auto" => "danger-full-access",
         _ => "workspace-write",
     }
 }
 
-fn codex_approval_for_mode(mode: &str) -> &'static str {
-    match mode {
-        "ask" => "on-request",
-        _ => "never",
-    }
+/// `codex exec` runs non-interactively and immediately rejects approval prompts;
+/// `approval_policy="never"` suppresses prompts cleanly. `-a` is not a `codex exec` flag.
+fn codex_approval_policy_config() -> String {
+    "approval_policy=\"never\"".to_string()
 }
 
 fn codex_permission_args(mode: &str) -> Vec<String> {
     vec![
         "-s".into(),
         codex_sandbox_for_mode(mode).into(),
-        "-a".into(),
-        codex_approval_for_mode(mode).into(),
+        "-c".into(),
+        codex_approval_policy_config(),
     ]
 }
 
@@ -575,23 +570,27 @@ fn opencode_permission_env(mode: &str) -> (String, String) {
 fn copilot_permission_args(mode: &str) -> Vec<String> {
     let mut args: Vec<String> = vec!["--no-ask-user".into()];
     match mode {
-        "plan" | "ask" => {
-            for tool in ["write", "edit", "shell"] {
+        "plan" => {
+            args.push("--plan".into());
+            for tool in ["write", "shell"] {
+                args.push("--deny-tool".into());
+                args.push(tool.into());
+            }
+        }
+        "ask" => {
+            for tool in ["write", "shell"] {
                 args.push("--deny-tool".into());
                 args.push(tool.into());
             }
         }
         "auto_edit" => {
-            for tool in ["write", "edit"] {
-                args.push("--allow-tool".into());
-                args.push(tool.into());
-            }
+            args.push("--allow-tool".into());
+            args.push("write".into());
             args.push("--deny-tool".into());
             args.push("shell".into());
         }
         _ => {
             args.push("--allow-all-tools".into());
-            args.push("--yes".into());
         }
     }
     args
@@ -608,8 +607,11 @@ fn codebuddy_permission_args(mode: &str) -> Vec<String> {
 
 fn cline_permission_args(mode: &str) -> Vec<String> {
     match mode {
-        "plan" => vec!["--plan".into(), "--auto-approve".into(), "false".into()],
+        "plan" => vec!["--plan".into()],
+        // `-y` auto-approves Cline's limited unsupervised tool set (distinct from full yolo).
+        "auto_edit" => vec!["-y".into()],
         "full_auto" => vec!["--auto-approve".into(), "true".into()],
+        // Headless Cline cannot display approval prompts; `--auto-approve false` denies them.
         _ => vec!["--auto-approve".into(), "false".into()],
     }
 }
@@ -648,8 +650,14 @@ fn stream_json_user_event(prompt: &str) -> String {
 
 fn resolve_use_stdin(provider: &str, requested: bool, prompt_len: usize) -> bool {
     match provider {
-        "cline" => true,
-        "copilot" => false,
+        // Verified on Cline 3.0.77: `cline --json` rejects stdin-only prompts and requires
+        // the prompt as a positional argument (exits 1 before contacting the model).
+        "cline" => false,
+        // Verified on Copilot 1.0.129: piped stdin without `-p` runs non-interactively with
+        // that prompt (avoids `.cmd` argv metacharacters and command-line length limits).
+        "copilot" => true,
+        // Codex `-` reads instructions from stdin in every variant.
+        "codex" => true,
         _ => requested || prompt_len > STDIN_PROMPT_THRESHOLD_BYTES,
     }
 }
@@ -716,27 +724,22 @@ fn build_default_variants(
         }
         "codex" => {
             let perm = codex_permission_args(mode);
-            let build = |json: bool, prompt_arg: &str| -> Vec<String> {
+            let build = |skip_git_check: bool| -> Vec<String> {
                 let mut args: Vec<String> = vec!["exec".into()];
-                if json {
-                    args.push("--json".into());
-                }
                 args.extend(perm.clone());
-                args.push("--skip-git-repo-check".into());
-                args.push(prompt_arg.to_string());
+                // Every variant keeps `--json` because the Codex parser consumes JSONL.
+                args.push("--json".into());
+                if skip_git_check {
+                    args.push("--skip-git-repo-check".into());
+                }
+                args.push("-".into());
                 args
             };
-            if use_stdin {
-                vec![
-                    make_invocation(build(true, "-"), Some(prompt.to_string())),
-                    make_invocation(build(false, "-"), Some(prompt.to_string())),
-                ]
-            } else {
-                vec![
-                    make_invocation(build(true, prompt), None),
-                    make_invocation(build(false, prompt), None),
-                ]
-            }
+            let _ = use_stdin;
+            vec![
+                make_invocation(build(true), Some(prompt.to_string())),
+                make_invocation(build(false), Some(prompt.to_string())),
+            ]
         }
         "antigravity" => {
             let payload = agy_user_ndjson(prompt);
@@ -780,15 +783,23 @@ fn build_default_variants(
             }
         }
         "copilot" => {
-            let a1 = with_perm(vec![
-                "-p".into(),
-                prompt.into(),
-                "--output-format".into(),
-                "json".into(),
-                "-s".into(),
-            ]);
-            let a2 = with_perm(vec!["-p".into(), prompt.into(), "-s".into()]);
-            vec![make_invocation(a1, None), make_invocation(a2, None)]
+            if use_stdin {
+                let a1 = with_perm(vec!["--output-format".into(), "json".into()]);
+                // Plain-text fallback keeps stdin prompt delivery without `-p`.
+                let a2 = with_perm(Vec::new());
+                vec![
+                    make_invocation(a1, Some(prompt.to_string())),
+                    make_invocation(a2, Some(prompt.to_string())),
+                ]
+            } else {
+                let a1 = with_perm(vec![
+                    "--output-format".into(),
+                    "json".into(),
+                    "-p".into(),
+                    prompt.into(),
+                ]);
+                vec![make_invocation(a1, None)]
+            }
         }
         "codebuddy" => {
             let payload = stream_json_user_event(prompt);
@@ -837,17 +848,18 @@ fn build_default_variants(
             }
         }
         "cline" => {
-            let a1 = with_perm(vec!["--json".into()]);
-            let a2 = with_perm(Vec::new());
-            vec![
-                make_invocation(a1, Some(prompt.to_string())),
-                make_invocation(a2, Some(prompt.to_string())),
-            ]
+            // Prompt must be a positional argument for Cline `--json` mode.
+            let mut a1 = with_perm(vec!["--json".into()]);
+            a1.push(prompt.to_string());
+            let mut a2 = with_perm(Vec::new());
+            a2.push(prompt.to_string());
+            vec![make_invocation(a1, None), make_invocation(a2, None)]
         }
         _ => Vec::new(),
     }
 }
 
+#[cfg(test)]
 fn build_cli_arg_variants(
     provider: &str,
     prompt: &str,
@@ -867,19 +879,57 @@ fn build_cli_arg_variants_with_mode(
 
     if let Some(custom_args) = args_override.filter(|a| !a.is_empty()) {
         let has_placeholder = custom_args.iter().any(|a| a.contains("{{prompt}}"));
-        let mut substituted: Vec<String> = custom_args
+        let substituted: Vec<String> = custom_args
             .iter()
             .map(|a| a.replace("{{prompt}}", prompt))
             .collect();
-        // Always enforce the active permission mode on custom args too.
-        substituted.extend(provider_permission_args(provider, mode));
-        let primary = CliInvocation {
-            args: substituted,
-            stdin_prompt: if has_placeholder {
+        let mut cleaned = strip_managed_permission_args(provider, &substituted, has_placeholder);
+        cleaned = ensure_noninteractive_shape(provider, cleaned);
+
+        // Always enforce the active permission mode on custom args too (no duplicates).
+        // Append permission flags BEFORE positional prompt tokens (`-` for Codex,
+        // prompt string for Cline) so positional prompt is always the final argv token.
+        cleaned.extend(provider_permission_args(provider, mode));
+
+        let stdin_prompt = match provider {
+            "cline" => {
+                // Cline requires positional prompt in JSON mode; append when no placeholder.
+                if !has_placeholder {
+                    cleaned.push(prompt.to_string());
+                }
                 None
-            } else {
-                Some(prompt.to_string())
-            },
+            }
+            "codex" => {
+                if has_placeholder {
+                    None
+                } else {
+                    if !cleaned.iter().any(|a| a == "-") {
+                        cleaned.push("-".to_string());
+                    }
+                    Some(prompt.to_string())
+                }
+            }
+            _ => {
+                if has_placeholder {
+                    None
+                } else if (provider == "codebuddy" || provider == "antigravity")
+                    && cleaned
+                        .windows(2)
+                        .any(|w| w[0] == "--input-format" && w[1] == "stream-json")
+                {
+                    Some(if provider == "antigravity" {
+                        agy_user_ndjson(prompt)
+                    } else {
+                        stream_json_user_event(prompt)
+                    })
+                } else {
+                    Some(prompt.to_string())
+                }
+            }
+        };
+        let primary = CliInvocation {
+            args: cleaned,
+            stdin_prompt,
         };
         let fallback_requested_stdin = !has_placeholder || force_stdin;
         let fallback_use_stdin =
@@ -898,6 +948,275 @@ fn build_cli_arg_variants_with_mode(
     build_default_variants(provider, prompt, mode, use_stdin)
 }
 
+/// Removes permission/approval flags from custom args so the selected Nexus
+/// permission mode stays authoritative and flags are never duplicated.
+fn strip_managed_permission_args(
+    provider: &str,
+    args: &[String],
+    _has_placeholder: bool,
+) -> Vec<String> {
+    let value_flags: &[&str] = match provider {
+        "codex" => &["-s", "--sandbox", "-a", "--ask-for-approval"],
+        "claude" | "codebuddy" | "antigravity" => {
+            &["--permission-mode", "--allowedTools", "--allowed-tools"]
+        }
+        "cline" => &["--auto-approve"],
+        "copilot" => &[
+            "--allow-tool",
+            "--deny-tool",
+            "--allow-url",
+            "--deny-url",
+            "-p",
+            "--prompt",
+        ],
+        "opencode" => &[],
+        _ => &[],
+    };
+    let bool_flags: &[&str] = match provider {
+        "codex" => &[
+            "--dangerously-bypass-approvals-and-sandbox",
+            "--approve-for-me",
+            "--full-auto",
+        ],
+        "claude" | "codebuddy" => &[
+            "--dangerously-skip-permissions",
+            "--allow-dangerously-skip-permissions",
+        ],
+        "antigravity" => &["--dangerously-skip-permissions"],
+        "cline" => &["--plan", "-p", "--yolo", "-y"],
+        "copilot" => &[
+            "--plan",
+            "--yolo",
+            "--allow-all",
+            "--allow-all-tools",
+            "--yes",
+            "--no-ask-user",
+        ],
+        "opencode" => &["--auto"],
+        _ => &[],
+    };
+
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let tok = &args[i];
+        let name = tok.split('=').next().unwrap_or(tok.as_str());
+        let is_value_flag = value_flags.contains(&name);
+        if is_value_flag {
+            // Skip `--flag value` (value token) or just `--flag=value`.
+            if !tok.contains('=') && i + 1 < args.len() {
+                i += 2;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        if bool_flags.contains(&tok.as_str()) {
+            i += 1;
+            continue;
+        }
+        out.push(tok.clone());
+        i += 1;
+    }
+    out
+}
+
+fn ensure_noninteractive_shape(provider: &str, mut args: Vec<String>) -> Vec<String> {
+    match provider {
+        "codex" => {
+            if args.first().map(String::as_str) != Some("exec") {
+                args.insert(0, "exec".to_string());
+            }
+            if !args.iter().any(|a| a == "--json") {
+                args.push("--json".to_string());
+            }
+        }
+        "claude" | "codebuddy" => {
+            if !args.iter().any(|a| a == "-p" || a == "--print") {
+                args.insert(0, "-p".to_string());
+            }
+            let has_format = args
+                .iter()
+                .any(|a| a == "--output-format" || a.starts_with("--output-format="));
+            if !has_format {
+                args.push("--output-format".to_string());
+                args.push("stream-json".to_string());
+            }
+            let uses_stream_json = args
+                .windows(2)
+                .any(|w| w[0] == "--output-format" && w[1] == "stream-json")
+                || args.iter().any(|a| a == "--output-format=stream-json");
+            if uses_stream_json && !args.iter().any(|a| a == "--verbose") {
+                args.push("--verbose".to_string());
+            }
+        }
+        "opencode" => {
+            if args.first().map(String::as_str) != Some("run") {
+                args.insert(0, "run".to_string());
+            }
+            if !args
+                .iter()
+                .any(|a| a == "--format" || a.starts_with("--format="))
+            {
+                args.push("--format".to_string());
+                args.push("json".to_string());
+            }
+        }
+        "copilot" => {
+            if !args
+                .iter()
+                .any(|a| a == "--output-format" || a.starts_with("--output-format="))
+            {
+                args.push("--output-format".to_string());
+                args.push("json".to_string());
+            }
+        }
+        "cline" if !args.iter().any(|a| a == "--json") => {
+            args.insert(0, "--json".to_string());
+        }
+        _ => {}
+    }
+    args
+}
+
+fn build_resume_invocation(
+    provider: &str,
+    base: &CliInvocation,
+    mode: &str,
+    sid: &str,
+    prompt: &str,
+) -> CliInvocation {
+    let mut args = base.args.clone();
+    match provider {
+        "claude" | "codebuddy" => {
+            if !args.iter().any(|a| a == "--resume" || a == "-r") {
+                args.push("--resume".to_string());
+                args.push(sid.to_string());
+            }
+            CliInvocation {
+                args,
+                stdin_prompt: base.stdin_prompt.clone(),
+            }
+        }
+        "antigravity" => {
+            if !args.iter().any(|a| a == "--conversation") {
+                args.push("--conversation".to_string());
+                args.push(sid.to_string());
+            }
+            CliInvocation {
+                args,
+                stdin_prompt: base.stdin_prompt.clone(),
+            }
+        }
+        "codex" => {
+            // Verified against Codex 0.180: `codex exec -s <mode> --json resume <sid>
+            // --skip-git-repo-check -c approval_policy="never" -` resumes cleanly and
+            // keeps `-s` on the parent `exec` subcommand where `-s` is accepted.
+            let mut model_args: Vec<String> = Vec::new();
+            let mut it = args.iter();
+            while let Some(a) = it.next() {
+                if a == "-m" || a == "--model" {
+                    if let Some(val) = it.next() {
+                        model_args.push(a.clone());
+                        model_args.push(val.clone());
+                    }
+                } else if a.starts_with("--model=") {
+                    model_args.push(a.clone());
+                }
+            }
+            let mut resume_args = vec![
+                "exec".to_string(),
+                "-s".to_string(),
+                codex_sandbox_for_mode(mode).to_string(),
+                "--json".to_string(),
+                "resume".to_string(),
+                sid.to_string(),
+                "--skip-git-repo-check".to_string(),
+            ];
+            resume_args.extend(model_args);
+            resume_args.push("-c".to_string());
+            resume_args.push(codex_approval_policy_config());
+            resume_args.push("-".to_string());
+            CliInvocation {
+                args: resume_args,
+                stdin_prompt: Some(prompt.to_string()),
+            }
+        }
+        "opencode" => {
+            if !args.iter().any(|a| a == "-s" || a == "--session") {
+                args.push("-s".to_string());
+                args.push(sid.to_string());
+            }
+            CliInvocation {
+                args,
+                stdin_prompt: base.stdin_prompt.clone(),
+            }
+        }
+        "copilot" => {
+            if !args
+                .iter()
+                .any(|a| a == "--resume" || a.starts_with("--resume=") || a == "-r")
+            {
+                args.push(format!("--resume={sid}"));
+            }
+            let prompt_via_stdin =
+                base.stdin_prompt.is_some() || !args.iter().any(|a| a == "-p" || a == "--prompt");
+            CliInvocation {
+                args,
+                stdin_prompt: if prompt_via_stdin {
+                    Some(prompt.to_string())
+                } else {
+                    base.stdin_prompt.clone()
+                },
+            }
+        }
+        _ => base.clone(),
+    }
+}
+
+/// Returns the exact argv + prompt transport Nexus will run for a provider, so
+/// Settings shows the real invocation rather than a stale hardcoded string.
+#[tauri::command]
+pub fn preview_cli_invocations(
+    provider: String,
+    permission_mode: Option<String>,
+    custom_path: Option<String>,
+    args_override: Option<Vec<String>>,
+) -> Result<Vec<CliInvocationPreview>, String> {
+    let spec = provider_spec(&provider)?;
+    let custom_bin = custom_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let binary_label = custom_bin.unwrap_or(spec.default_bin).to_string();
+    let prompt_marker = "{{prompt}}";
+    let variants = build_cli_arg_variants_with_mode(
+        &provider,
+        prompt_marker,
+        args_override.as_deref(),
+        false,
+        permission_mode.as_deref(),
+    );
+    Ok(variants
+        .into_iter()
+        .map(|v| {
+            let prompt_transport = if v.stdin_prompt.is_some() {
+                "stdin".to_string()
+            } else if provider == "cline" {
+                "argv-positional".to_string()
+            } else {
+                "argv".to_string()
+            };
+            CliInvocationPreview {
+                binary: binary_label.clone(),
+                args: v.args,
+                stdin_prompt: v.stdin_prompt,
+                prompt_transport,
+            }
+        })
+        .collect())
+}
+
 fn looks_like_flag_error(stderr: &str) -> bool {
     let lowered = stderr.to_lowercase();
     lowered.contains("unknown option")
@@ -910,171 +1229,17 @@ fn looks_like_flag_error(stderr: &str) -> bool {
         || lowered.contains("requires --verbose")
 }
 
-fn parse_porcelain_line(line: &str) -> Option<(String, String)> {
-    let trimmed = line.trim_end();
-    if trimmed.len() < 4 {
-        return None;
-    }
-    let code = trimmed[..2].trim().to_string();
-    let raw_path = trimmed[3..].trim();
-    let relative = if let Some((_, rhs)) = raw_path.split_once(" -> ") {
-        rhs.trim()
-    } else {
-        raw_path
-    };
-    let clean_rel = relative.trim_matches('"').replace('\\', "/");
-    if clean_rel.is_empty() {
-        return None;
-    }
-    Some((code, clean_rel))
-}
-
-async fn git_status_entries(workspace_dir: &Path) -> Option<HashMap<String, String>> {
-    let mut cmd = Command::new("git");
-    cmd.args(["status", "--porcelain", "-uall"])
-        .current_dir(workspace_dir)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    #[cfg(windows)]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-
-    let out = tokio::time::timeout(Duration::from_millis(2000), cmd.output())
-        .await
-        .ok()?
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
-    let mut map = HashMap::new();
-    for line in text.lines() {
-        if let Some((code, rel)) = parse_porcelain_line(line) {
-            map.insert(rel, code);
-        }
-    }
-    Some(map)
-}
-
-async fn read_text_if_small(path: &Path) -> Option<String> {
-    let meta = tokio::fs::metadata(path).await.ok()?;
-    if !meta.is_file() || meta.len() > MAX_TRACKED_FILE_BYTES {
-        return None;
-    }
-    tokio::fs::read_to_string(path).await.ok()
-}
-
-async fn take_workspace_snapshot(workspace_dir: &Path) -> Option<WorkspaceSnapshot> {
-    let statuses = git_status_entries(workspace_dir).await?;
-    let mut contents = HashMap::new();
-
-    for rel in statuses.keys().take(MAX_DIRTY_SNAPSHOT_FILES) {
-        let full = workspace_dir.join(rel);
-        if let Some(text) = read_text_if_small(&full).await {
-            contents.insert(rel.clone(), text);
-        }
-    }
-
-    Some(WorkspaceSnapshot { statuses, contents })
-}
-
-async fn git_show_head(workspace_dir: &Path, relative_path: &str) -> String {
-    let mut cmd = Command::new("git");
-    cmd.args(["show", &format!("HEAD:{relative_path}")])
-        .current_dir(workspace_dir)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    #[cfg(windows)]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-
-    let Ok(Ok(out)) = tokio::time::timeout(Duration::from_millis(1500), cmd.output()).await else {
-        return String::new();
-    };
-    if !out.status.success() {
-        return String::new();
-    }
-    String::from_utf8_lossy(&out.stdout).to_string()
-}
-
-async fn collect_modified_files(
-    workspace_dir: &Path,
-    before: Option<WorkspaceSnapshot>,
-) -> (Vec<ModifiedFileInfo>, bool) {
-    if before.is_none() {
-        return (Vec::new(), false);
-    }
-    let Some(after_statuses) = git_status_entries(workspace_dir).await else {
-        return (Vec::new(), false);
-    };
-    let before_snap = before.unwrap_or_default();
-    let mut results = Vec::new();
-    let mut truncated = false;
-    let total_entries = after_statuses.len();
-
-    for (idx, (clean_rel, code)) in after_statuses.into_iter().enumerate() {
-        let full_path = workspace_dir.join(&clean_rel);
-        let is_deleted = code == "D" || !full_path.exists();
-        let current_content = if is_deleted {
-            String::new()
-        } else {
-            let Some(text) = read_text_if_small(&full_path).await else {
-                continue;
-            };
-            text
-        };
-
-        let was_dirty_before = before_snap.statuses.contains_key(&clean_rel);
-        let original_content = if was_dirty_before {
-            if let Some(prev) = before_snap.contents.get(&clean_rel) {
-                if *prev == current_content {
-                    // File was already dirty and unchanged by this CLI run.
-                    continue;
-                }
-                prev.clone()
-            } else {
-                // Already dirty prior to run and too large / unreadable before; skip false diff.
-                continue;
-            }
-        } else if code == "??" {
-            String::new()
-        } else {
-            git_show_head(workspace_dir, &clean_rel).await
-        };
-
-        if original_content == current_content {
-            continue;
-        }
-
-        let is_new = !was_dirty_before && code == "??";
-        results.push(ModifiedFileInfo {
-            relative_path: clean_rel,
-            status: code,
-            original_content,
-            current_content,
-            is_new,
-            is_deleted,
-        });
-        if results.len() >= MAX_MODIFIED_RESULTS {
-            // Only flag truncation if there are still untracked entries left
-            // to inspect; otherwise the cap was hit exactly at the last entry.
-            if idx + 1 < total_entries {
-                truncated = true;
-            }
-            break;
-        }
-    }
-
-    results.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
-    (results, truncated)
-}
-
-fn looks_like_stale_session_error(stderr: &str) -> bool {
-    let s = stderr.to_lowercase();
+fn looks_like_stale_session_error(text: &str) -> bool {
+    let s = text.to_lowercase();
     s.contains("no conversation found")
         || s.contains("session not found")
         || s.contains("session does not exist")
         || s.contains("could not find session")
+        || s.contains("no rollout found")
+        || s.contains("thread/resume failed")
+        || s.contains("invalid session id")
+        || s.contains("could not resume session")
+        || s.contains("unable to resume session")
 }
 
 fn is_valid_session_id(s: &str) -> bool {
@@ -1125,26 +1290,24 @@ fn decode_utf8_streaming(pending: &mut Vec<u8>, chunk: &[u8], flush: bool) -> St
 
 fn should_retry_without_resume(
     provider: &str,
-    idx: usize,
     has_resume_id: bool,
     already_retried_no_resume: bool,
-    saw_stdout: bool,
     exit_code: Option<i32>,
     stderr: &str,
+    stdout_text: &str,
 ) -> bool {
-    provider == "claude"
-        && idx == 0
+    let supports_resume = matches!(
+        provider,
+        "claude" | "codex" | "opencode" | "copilot" | "codebuddy" | "antigravity"
+    );
+    supports_resume
         && has_resume_id
         && !already_retried_no_resume
-        && !saw_stdout
         && exit_code.unwrap_or(1) != 0
-        && looks_like_stale_session_error(stderr)
+        && (looks_like_stale_session_error(stderr) || looks_like_stale_session_error(stdout_text))
 }
 
-fn write_claude_mcp_config(
-    servers: &[crate::mcp_client::McpServerSpec],
-    session_id: &str,
-) -> Option<PathBuf> {
+fn build_mcp_servers_config_json(servers: &[crate::mcp_client::McpServerSpec]) -> Option<String> {
     let mut map = serde_json::Map::new();
     for s in servers.iter().filter(|s| s.enabled) {
         let key: String = s
@@ -1176,12 +1339,23 @@ fn write_claude_mcp_config(
         return None;
     }
     let root = serde_json::json!({ "mcpServers": map });
+    serde_json::to_string(&root).ok()
+}
+
+fn write_mcp_config_file(
+    servers: &[crate::mcp_client::McpServerSpec],
+    session_id: &str,
+) -> Option<PathBuf> {
+    let content = build_mcp_servers_config_json(servers)?;
     let safe_session: String = session_id
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
         .collect();
-    let path = std::env::temp_dir().join(format!("nexus-agent-mcp-{safe_session}.json"));
-    let bytes = serde_json::to_vec_pretty(&root).ok()?;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let path = std::env::temp_dir().join(format!("nexus-agent-mcp-{safe_session}-{nanos}.json"));
     #[cfg(unix)]
     {
         use std::io::Write;
@@ -1193,11 +1367,11 @@ fn write_claude_mcp_config(
             .mode(0o600)
             .open(&path)
             .ok()?;
-        file.write_all(&bytes).ok()?;
+        file.write_all(content.as_bytes()).ok()?;
     }
     #[cfg(not(unix))]
     {
-        std::fs::write(&path, bytes).ok()?;
+        std::fs::write(&path, content.as_bytes()).ok()?;
     }
     Some(path)
 }
@@ -1269,30 +1443,21 @@ pub async fn run_agent_cli(
         None => None,
     };
 
-    // Windows `.cmd` / `.bat` shims go through cmd.exe, so deliver prompts via
-    // stdin to avoid cmd.exe metacharacter parsing on user input.
+    // Windows `.cmd` / `.bat` shims are spawned directly via Rust std's audited
+    // batch escaping (no manual `cmd /C` string). Prefer stdin prompts anyway to
+    // avoid command-line length limits.
     let is_cmd_wrapper = binary
         .extension()
         .and_then(|e| e.to_str())
         .map(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"))
         .unwrap_or(false);
 
-    if is_cmd_wrapper
-        && args_override
-            .as_ref()
-            .map(|a| a.iter().any(|s| s.contains("{{prompt}}")))
-            .unwrap_or(false)
-    {
-        return Err(
-            "Custom args containing {{prompt}} are blocked on Windows .cmd/.bat wrappers to prevent shell metacharacter injection. Omit {{prompt}} so the prompt is piped via stdin."
-                .to_string(),
-        );
-    }
-
-    let force_stdin = args_override.is_none()
-        && (is_cmd_wrapper
-            || prompt.len() > STDIN_PROMPT_THRESHOLD_BYTES
-            || !matches!(provider.as_str(), "claude" | "copilot"));
+    let force_stdin =
+        args_override.is_none() && (is_cmd_wrapper || prompt.len() > STDIN_PROMPT_THRESHOLD_BYTES);
+    let use_custom_args = args_override
+        .as_ref()
+        .map(|a| !a.is_empty())
+        .unwrap_or(false);
 
     let effective_mode = permission_mode.as_deref().unwrap_or("auto_edit");
 
@@ -1304,14 +1469,41 @@ pub async fn run_agent_cli(
         permission_mode.as_deref(),
     );
 
-    // Claude Code natively consumes MCP servers via `--mcp-config <file>`.
-    let mcp_config_file = if provider == "claude" {
+    // Claude Code and CodeBuddy natively consume `--mcp-config <file>`; Copilot
+    // consumes `--additional-mcp-config <json>` (verified CLI --help).
+    let mcp_config_file = if provider == "claude" || provider == "codebuddy" {
         mcp_servers
             .as_deref()
-            .and_then(|servers| write_claude_mcp_config(servers, &session_id))
+            .and_then(|servers| write_mcp_config_file(servers, &session_id))
     } else {
         None
     };
+    let copilot_mcp_json = if provider == "copilot" {
+        mcp_servers
+            .as_deref()
+            .and_then(build_mcp_servers_config_json)
+    } else {
+        None
+    };
+    let enabled_mcp_count = mcp_servers
+        .as_ref()
+        .map(|list| list.iter().filter(|s| s.enabled).count())
+        .unwrap_or(0);
+    if enabled_mcp_count > 0 && !matches!(provider.as_str(), "claude" | "codebuddy" | "copilot") {
+        let _ = app.emit(
+            "cli-stream",
+            CliStreamPayload {
+                session_id: session_id.clone(),
+                provider: provider.clone(),
+                stream: "info".to_string(),
+                chunk: format!(
+                    "MCP note: {provider} CLI manages its own MCP server configuration. Nexus MCP servers are bridged to Claude Code, CodeBuddy, and Copilot CLIs; configure MCP in {provider}'s own settings to use them in this run.\n"
+                ),
+                exit_code: None,
+                cancelled: false,
+            },
+        );
+    }
 
     let mut final_exit_code: Option<i32> = None;
     let mut was_cancelled = false;
@@ -1322,89 +1514,33 @@ pub async fn run_agent_cli(
     let mut idx = 0;
 
     while idx < variants.len() {
-        let invocation = &variants[idx];
-        let mut full_args = invocation.args.clone();
+        let resume_sid = cli_resume_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| is_valid_session_id(s));
+        // Resume on every variant (including flag-fallback variants) until we
+        // explicitly give up on resume after a stale-session error.
+        let using_resume = !retried_without_resume && resume_sid.is_some() && provider != "cline";
+        let invocation_owned = match (using_resume, resume_sid) {
+            (true, Some(sid)) => {
+                build_resume_invocation(&provider, &variants[idx], effective_mode, sid, &prompt)
+            }
+            _ => variants[idx].clone(),
+        };
+        let mut full_args = invocation_owned.args.clone();
         if let Some(cfg_path) = mcp_config_file.as_ref() {
             if !full_args.iter().any(|a| a == "--mcp-config") {
                 full_args.push("--mcp-config".to_string());
                 full_args.push(cfg_path.to_string_lossy().to_string());
             }
         }
-        // Resume persistent CLI sessions on the primary variant only.
-        let resume_sid = cli_resume_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| is_valid_session_id(s));
-        let using_resume =
-            idx == 0 && !retried_without_resume && resume_sid.is_some() && provider != "cline";
-        if using_resume {
-            if let Some(sid) = resume_sid {
-                match provider.as_str() {
-                    "claude" => {
-                        if !full_args.iter().any(|a| a == "--resume") {
-                            full_args.push("--resume".to_string());
-                            full_args.push(sid.to_string());
-                        }
-                    }
-                    "antigravity" => {
-                        if !full_args.iter().any(|a| a == "--conversation") {
-                            full_args.push("--conversation".to_string());
-                            full_args.push(sid.to_string());
-                        }
-                    }
-                    "codex" => {
-                        let had_stdin_marker = full_args.iter().any(|a| a == "-");
-                        let after_exec: Vec<String> = full_args.into_iter().skip(1).collect();
-                        let mut clean_rest: Vec<String> = Vec::new();
-                        let mut it = after_exec.into_iter();
-                        while let Some(a) = it.next() {
-                            if a == "-s" || a == "-a" {
-                                let _ = it.next();
-                                continue;
-                            }
-                            if a == "-" {
-                                continue;
-                            }
-                            clean_rest.push(a);
-                        }
-                        full_args = vec!["exec".to_string(), "resume".to_string(), sid.to_string()];
-                        full_args.extend(clean_rest);
-                        full_args.push("-c".to_string());
-                        full_args.push(format!(
-                            "sandbox_mode=\"{}\"",
-                            codex_sandbox_for_mode(effective_mode)
-                        ));
-                        full_args.push("-c".to_string());
-                        full_args.push(format!(
-                            "approval_policy=\"{}\"",
-                            codex_approval_for_mode(effective_mode)
-                        ));
-                        if had_stdin_marker {
-                            full_args.push("-".to_string());
-                        }
-                    }
-                    "opencode" => {
-                        if !full_args.iter().any(|a| a == "-s" || a == "--session") {
-                            full_args.push("-s".to_string());
-                            full_args.push(sid.to_string());
-                        }
-                    }
-                    "copilot" => {
-                        if !full_args.iter().any(|a| a == "--resume") {
-                            full_args.push("--resume".to_string());
-                            full_args.push(sid.to_string());
-                        }
-                    }
-                    "codebuddy" => {
-                        if !full_args.iter().any(|a| a == "--resume") {
-                            full_args.push("--resume".to_string());
-                            full_args.push(sid.to_string());
-                        }
-                    }
-                    _ => {}
-                }
+        if let Some(json_str) = copilot_mcp_json.as_ref() {
+            if !full_args.iter().any(|a| a == "--additional-mcp-config") {
+                full_args.push("--additional-mcp-config".to_string());
+                full_args.push(json_str.clone());
             }
         }
+
         let mut cmd = configure_command(&binary, &full_args);
         if let Some(dir) = &workspace_dir {
             cmd.current_dir(dir);
@@ -1420,7 +1556,7 @@ pub async fn run_agent_cli(
         {
             cmd.process_group(0);
         }
-        cmd.stdin(if invocation.stdin_prompt.is_some() {
+        cmd.stdin(if invocation_owned.stdin_prompt.is_some() {
             Stdio::piped()
         } else {
             Stdio::null()
@@ -1439,7 +1575,7 @@ pub async fn run_agent_cli(
             }
         };
 
-        if let Some(prompt_text) = &invocation.stdin_prompt {
+        if let Some(prompt_text) = &invocation_owned.stdin_prompt {
             if let Some(mut stdin) = child.stdin.take() {
                 let bytes = prompt_text.as_bytes().to_vec();
                 tokio::spawn(async move {
@@ -1457,6 +1593,7 @@ pub async fn run_agent_cli(
         let stdout_prov = provider.clone();
         let stdout_task = tokio::spawn(async move {
             let mut saw_bytes = false;
+            let mut tail_bytes: Vec<u8> = Vec::new();
             if let Some(mut reader) = stdout.take() {
                 let mut buf = [0u8; 4096];
                 let mut pending = Vec::new();
@@ -1465,6 +1602,11 @@ pub async fn run_agent_cli(
                         break;
                     }
                     saw_bytes = true;
+                    tail_bytes.extend_from_slice(&buf[..n]);
+                    if tail_bytes.len() > 16_384 {
+                        let excess = tail_bytes.len() - 16_384;
+                        tail_bytes.drain(..excess);
+                    }
                     let chunk = decode_utf8_streaming(&mut pending, &buf[..n], false);
                     if !chunk.is_empty() {
                         let _ = stdout_app.emit(
@@ -1495,7 +1637,8 @@ pub async fn run_agent_cli(
                     );
                 }
             }
-            saw_bytes
+            let tail_text = String::from_utf8_lossy(&tail_bytes).to_string();
+            (saw_bytes, tail_text)
         });
 
         let stderr_app = app.clone();
@@ -1512,8 +1655,13 @@ pub async fn run_agent_cli(
                     }
                     let chunk = decode_utf8_streaming(&mut pending, &buf[..n], false);
                     if !chunk.is_empty() {
-                        if collected.len() < 4096 {
-                            collected.push_str(&chunk);
+                        collected.push_str(&chunk);
+                        if collected.len() > 8_192 {
+                            let mut start = collected.len() - 4_096;
+                            while start < collected.len() && !collected.is_char_boundary(start) {
+                                start += 1;
+                            }
+                            collected.drain(..start);
                         }
                         let _ = stderr_app.emit(
                             "cli-stream",
@@ -1530,8 +1678,13 @@ pub async fn run_agent_cli(
                 }
                 let tail = decode_utf8_streaming(&mut pending, &[], true);
                 if !tail.is_empty() {
-                    if collected.len() < 4096 {
-                        collected.push_str(&tail);
+                    collected.push_str(&tail);
+                    if collected.len() > 8_192 {
+                        let mut start = collected.len() - 4_096;
+                        while start < collected.len() && !collected.is_char_boundary(start) {
+                            start += 1;
+                        }
+                        collected.drain(..start);
                     }
                     let _ = stderr_app.emit(
                         "cli-stream",
@@ -1577,11 +1730,11 @@ pub async fn run_agent_cli(
             }
         };
 
-        let saw_stdout = tokio::time::timeout(Duration::from_secs(10), stdout_task)
+        let (saw_stdout, stdout_tail) = tokio::time::timeout(Duration::from_secs(10), stdout_task)
             .await
             .ok()
             .and_then(|r| r.ok())
-            .unwrap_or(false);
+            .unwrap_or((false, String::new()));
         let stderr_text = tokio::time::timeout(Duration::from_secs(10), stderr_task)
             .await
             .ok()
@@ -1595,12 +1748,11 @@ pub async fn run_agent_cli(
 
         if should_retry_without_resume(
             &provider,
-            idx,
             using_resume,
             retried_without_resume,
-            saw_stdout,
             final_exit_code,
             &stderr_text,
+            &stdout_tail,
         ) {
             retried_without_resume = true;
             used_fallback = true;
@@ -1610,8 +1762,9 @@ pub async fn run_agent_cli(
                     session_id: session_id.clone(),
                     provider: provider.clone(),
                     stream: "info".to_string(),
-                    chunk: "Previous Claude session expired — starting a fresh session…\n"
-                        .to_string(),
+                    chunk: format!(
+                        "Previous {provider} session expired or could not be found — starting a fresh session…\n"
+                    ),
                     exit_code: None,
                     cancelled: false,
                 },
@@ -1627,13 +1780,28 @@ pub async fn run_agent_cli(
         if can_retry {
             used_fallback = true;
             idx += 1;
+            let reason_summary: String = stderr_text
+                .lines()
+                .find(|l| !l.trim().is_empty())
+                .unwrap_or("")
+                .trim()
+                .chars()
+                .take(180)
+                .collect();
+            let chunk = if use_custom_args {
+                format!(
+                    "Custom CLI args were rejected by {provider} ({reason_summary}); retrying with default compatible flags for this run (custom args not applied on fallback; session resume is preserved).\n"
+                )
+            } else {
+                "Retrying CLI with compatible fallback flags…\n".to_string()
+            };
             let _ = app.emit(
                 "cli-stream",
                 CliStreamPayload {
                     session_id: session_id.clone(),
                     provider: provider.clone(),
                     stream: "info".to_string(),
-                    chunk: "Retrying CLI with compatible fallback flags…\n".to_string(),
+                    chunk,
                     exit_code: None,
                     cancelled: false,
                 },
@@ -1656,7 +1824,7 @@ pub async fn run_agent_cli(
                 session_id: session_id.clone(),
                 provider: provider.clone(),
                 stream: "info".to_string(),
-                chunk: "Pre-run Git baseline snapshot was unavailable (non-git workspace or git timeout). Skipping automatic diff attribution so pre-existing files are never misattributed.\n".to_string(),
+                chunk: "Pre-run baseline snapshot was unavailable; skipping automatic diff attribution to avoid misattributing pre-existing files.\n".to_string(),
                 exit_code: None,
                 cancelled: false,
             },
@@ -1676,7 +1844,7 @@ pub async fn run_agent_cli(
                 provider: provider.clone(),
                 stream: "info".to_string(),
                 chunk: format!(
-                    "Showing the first {MAX_MODIFIED_RESULTS} modified files; additional changes are listed in the workspace tree.\n"
+                    "Showing the first {MAX_MODIFIED_RESULTS} modified files; additional changes remain in the workspace.\n"
                 ),
                 exit_code: None,
                 cancelled: false,
@@ -1703,6 +1871,7 @@ pub async fn run_agent_cli(
         cancelled: was_cancelled,
         timed_out,
         used_fallback,
+        started_new_session: retried_without_resume,
         modified_files,
         modified_files_truncated,
     })
@@ -1791,43 +1960,102 @@ mod tests {
     fn build_cli_arg_variants_preserves_prompt_when_override_omits_placeholder() {
         let custom = vec!["--model".to_string(), "fast".to_string()];
         let variants = build_cli_arg_variants("codex", "fix bug", Some(&custom));
-        let mut expected_primary = custom.clone();
+        let mut expected_primary = vec!["exec".to_string()];
+        expected_primary.extend(custom.clone());
+        expected_primary.push("--json".to_string());
         expected_primary.extend(codex_permission_args("auto_edit"));
+        expected_primary.push("-".to_string());
         assert_eq!(variants[0].args, expected_primary);
         assert_eq!(variants[0].stdin_prompt.as_deref(), Some("fix bug"));
+        assert_eq!(variants[0].args.last().map(String::as_str), Some("-"));
         // Fallback must be a full normal invocation with permission flags, not a bare prompt.
-        assert!(variants.len() > 2);
+        assert!(variants.len() >= 3);
         for fallback in variants.iter().skip(1) {
             assert!(fallback
                 .args
                 .windows(2)
                 .any(|w| w == ["-s", "workspace-write"]));
-            assert!(fallback.args.windows(2).any(|w| w == ["-a", "never"]));
+            assert!(fallback
+                .args
+                .windows(2)
+                .any(|w| w == ["-c", "approval_policy=\"never\""]));
+            assert!(!fallback.args.contains(&"-a".to_string()));
         }
 
         let with_ph = vec!["exec".to_string(), "{{prompt}}".to_string()];
         let variants_ph = build_cli_arg_variants("codex", "fix bug", Some(&with_ph));
-        let mut expected_ph = vec!["exec".to_string(), "fix bug".to_string()];
-        expected_ph.extend(codex_permission_args("auto_edit"));
-        assert_eq!(variants_ph[0].args, expected_ph);
+        assert_eq!(
+            variants_ph[0].args.first().map(String::as_str),
+            Some("exec")
+        );
+        assert!(variants_ph[0].args.contains(&"fix bug".to_string()));
+        assert!(variants_ph[0].args.contains(&"--json".to_string()));
+        assert!(variants_ph[0]
+            .args
+            .windows(2)
+            .any(|w| w == ["-s", "workspace-write"]));
+        assert!(variants_ph[0]
+            .args
+            .windows(2)
+            .any(|w| w == ["-c", "approval_policy=\"never\""]));
         assert_eq!(variants_ph[0].stdin_prompt, None);
     }
 
     #[test]
-    fn parse_porcelain_line_handles_mod_untracked_and_rename() {
-        assert_eq!(
-            parse_porcelain_line(" M src/app.ts"),
-            Some(("M".to_string(), "src/app.ts".to_string()))
+    fn custom_args_strip_conflicting_permission_flags_and_prevent_positional_prompt_leak() {
+        let copilot_custom = vec![
+            "-p".to_string(),
+            "old inline prompt".to_string(),
+            "--yes".to_string(),
+            "--allow-tool".to_string(),
+            "shell".to_string(),
+        ];
+        let v = build_cli_arg_variants_with_mode(
+            "copilot",
+            "real prompt",
+            Some(&copilot_custom),
+            false,
+            Some("auto_edit"),
+        );
+        assert!(!v[0].args.contains(&"old".to_string()));
+        assert!(!v[0].args.contains(&"prompt".to_string()));
+        assert!(!v[0].args.contains(&"--yes".to_string()));
+        assert!(v[0].args.windows(2).any(|w| w == ["--allow-tool", "write"]));
+        assert!(v[0].args.windows(2).any(|w| w == ["--deny-tool", "shell"]));
+        assert_eq!(v[0].stdin_prompt.as_deref(), Some("real prompt"));
+
+        let cline_custom = vec!["-y".to_string(), "--model".to_string(), "gpt".to_string()];
+        let cv = build_cli_arg_variants_with_mode(
+            "cline",
+            "cline prompt",
+            Some(&cline_custom),
+            false,
+            Some("ask"),
         );
         assert_eq!(
-            parse_porcelain_line("?? \"new file.ts\""),
-            Some(("??".to_string(), "new file.ts".to_string()))
+            cv[0].args,
+            vec![
+                "--json",
+                "--model",
+                "gpt",
+                "--auto-approve",
+                "false",
+                "cline prompt"
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect::<Vec<_>>()
         );
-        assert_eq!(
-            parse_porcelain_line("R  old.ts -> new.ts"),
-            Some(("R".to_string(), "new.ts".to_string()))
-        );
-        assert_eq!(parse_porcelain_line("??"), None);
+        assert_eq!(cv[0].stdin_prompt, None);
+
+        // `preview_cli_invocations` must reflect the exact builder output.
+        let preview =
+            preview_cli_invocations("cline".to_string(), Some("ask".to_string()), None, None)
+                .unwrap();
+        let defaults =
+            build_cli_arg_variants_with_mode("cline", "{{prompt}}", None, false, Some("ask"));
+        assert_eq!(preview[0].args, defaults[0].args);
+        assert_eq!(preview[0].prompt_transport, "argv-positional");
     }
 
     #[test]
@@ -1866,11 +2094,11 @@ mod tests {
             codex[0].args,
             vec![
                 "exec",
-                "--json",
                 "-s",
                 "read-only",
-                "-a",
-                "never",
+                "-c",
+                "approval_policy=\"never\"",
+                "--json",
                 "--skip-git-repo-check",
                 "-"
             ]
@@ -1878,7 +2106,11 @@ mod tests {
         assert_eq!(codex[0].stdin_prompt.as_deref(), Some("echo & calc"));
         for variant in &codex {
             assert!(variant.args.windows(2).any(|w| w == ["-s", "read-only"]));
-            assert!(variant.args.windows(2).any(|w| w == ["-a", "never"]));
+            assert!(variant
+                .args
+                .windows(2)
+                .any(|w| w == ["-c", "approval_policy=\"never\""]));
+            assert!(!variant.args.contains(&"-a".to_string()));
         }
 
         let agy = build_cli_arg_variants_with_mode(
@@ -1949,6 +2181,7 @@ mod tests {
                                 || a.starts_with("--allow")
                                 || a.starts_with("--deny")
                                 || a.starts_with("--auto-approve")
+                                || a == "-y"
                                 || a == "--plan"
                                 || a == "--dangerously-skip-permissions"),
                         "missing permission flag for {provider}/{mode}: {:?}",
@@ -1978,7 +2211,7 @@ mod tests {
     #[test]
     fn codex_modes_map_explicitly() {
         assert_eq!(codex_sandbox_for_mode("plan"), "read-only");
-        assert_eq!(codex_sandbox_for_mode("ask"), "workspace-write");
+        assert_eq!(codex_sandbox_for_mode("ask"), "read-only");
         assert_eq!(codex_sandbox_for_mode("auto_edit"), "workspace-write");
         assert_eq!(codex_sandbox_for_mode("full_auto"), "danger-full-access");
         let full = build_cli_arg_variants_with_mode("codex", "x", None, true, Some("full_auto"));
@@ -1986,13 +2219,51 @@ mod tests {
             .args
             .windows(2)
             .any(|w| w == ["-s", "danger-full-access"]));
-        assert!(full[0].args.windows(2).any(|w| w == ["-a", "never"]));
+        assert!(full[0]
+            .args
+            .windows(2)
+            .any(|w| w == ["-c", "approval_policy=\"never\""]));
         let ask = build_cli_arg_variants_with_mode("codex", "x", None, true, Some("ask"));
+        assert!(ask[0].args.windows(2).any(|w| w == ["-s", "read-only"]));
         assert!(ask[0]
             .args
             .windows(2)
-            .any(|w| w == ["-s", "workspace-write"]));
-        assert!(ask[0].args.windows(2).any(|w| w == ["-a", "on-request"]));
+            .any(|w| w == ["-c", "approval_policy=\"never\""]));
+        assert!(!ask[0].args.contains(&"-a".to_string()));
+    }
+
+    #[test]
+    fn resume_invocation_places_codex_sandbox_before_resume_subcommand() {
+        let base =
+            build_cli_arg_variants_with_mode("codex", "next turn", None, false, Some("auto_edit"));
+        let r =
+            build_resume_invocation("codex", &base[0], "auto_edit", "019d-test_123", "next turn");
+        assert_eq!(
+            r.args,
+            vec![
+                "exec",
+                "-s",
+                "workspace-write",
+                "--json",
+                "resume",
+                "019d-test_123",
+                "--skip-git-repo-check",
+                "-c",
+                "approval_policy=\"never\"",
+                "-"
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect::<Vec<_>>()
+        );
+        assert_eq!(r.stdin_prompt.as_deref(), Some("next turn"));
+
+        let copilot_base =
+            build_cli_arg_variants_with_mode("copilot", "next", None, false, Some("auto_edit"));
+        let cr =
+            build_resume_invocation("copilot", &copilot_base[0], "auto_edit", "sess-123", "next");
+        assert!(cr.args.contains(&"--resume=sess-123".to_string()));
+        assert_eq!(cr.stdin_prompt.as_deref(), Some("next"));
     }
 
     #[test]
@@ -2007,17 +2278,18 @@ mod tests {
 
         let copilot =
             build_cli_arg_variants_with_mode("copilot", "hello", None, true, Some("plan"));
-        assert_eq!(copilot[0].args[0], "-p");
-        assert_eq!(copilot[0].args[1], "hello");
+        assert_eq!(copilot[0].args[0], "--output-format");
+        assert!(!copilot[0].args.contains(&"-p".to_string()));
         assert!(copilot[0].args.contains(&"--output-format".to_string()));
         assert!(copilot[0].args.contains(&"--no-ask-user".to_string()));
-        assert!(copilot[0].stdin_prompt.is_none());
+        assert!(copilot[0].args.contains(&"--plan".to_string()));
+        assert_eq!(copilot[0].stdin_prompt.as_deref(), Some("hello"));
         let copilot_full =
             build_cli_arg_variants_with_mode("copilot", "hello", None, true, Some("full_auto"));
         assert!(copilot_full[0]
             .args
             .contains(&"--allow-all-tools".to_string()));
-        assert!(copilot_full[0].args.contains(&"--yes".to_string()));
+        assert!(!copilot_full[0].args.contains(&"--yes".to_string()));
 
         let codebuddy =
             build_cli_arg_variants_with_mode("codebuddy", "hello", None, true, Some("plan"));
@@ -2030,14 +2302,15 @@ mod tests {
         assert!(stdin_payload.contains("\"type\":\"user\""));
 
         let cline = build_cli_arg_variants_with_mode("cline", "hello", None, true, Some("plan"));
-        assert_eq!(
-            cline[0].args,
-            vec!["--json", "--plan", "--auto-approve", "false"]
-        );
-        assert_eq!(cline[0].stdin_prompt.as_deref(), Some("hello"));
+        assert_eq!(cline[0].args, vec!["--json", "--plan", "hello"]);
+        assert_eq!(cline[0].stdin_prompt, None);
         let cline_full =
             build_cli_arg_variants_with_mode("cline", "hello", None, true, Some("full_auto"));
-        assert_eq!(cline_full[0].args, vec!["--json", "--auto-approve", "true"]);
+        assert_eq!(
+            cline_full[0].args,
+            vec!["--json", "--auto-approve", "true", "hello"]
+        );
+        assert_eq!(cline_full[0].stdin_prompt, None);
     }
 
     #[test]
@@ -2146,42 +2419,56 @@ mod tests {
     }
 
     #[test]
-    fn should_retry_without_resume_only_once_on_stale_claude_session() {
+    fn should_retry_without_resume_only_once_on_stale_session() {
         assert!(should_retry_without_resume(
             "claude",
-            0,
             true,
-            false,
             false,
             Some(1),
             "Error: No conversation found with session ID abc",
+            "{\"type\":\"result\",\"is_error\":true}",
         ));
         assert!(!should_retry_without_resume(
             "claude",
-            0,
             true,
             true,
-            false,
             Some(1),
             "Error: No conversation found",
+            "",
         ));
-        assert!(!should_retry_without_resume(
-            "claude",
-            1,
-            true,
-            false,
-            false,
-            Some(1),
-            "Error: No conversation found",
-        ));
-        assert!(!should_retry_without_resume(
+        // Codex stale rollout errors go to stderr after resume fails.
+        assert!(should_retry_without_resume(
             "codex",
-            0,
             true,
+            false,
+            Some(1),
+            "Error: thread/resume: thread/resume failed: no rollout found for thread id 123 (code -32600)",
+            "{\"type\":\"thread.started\"}\n",
+        ));
+        // Resume ids can come from variant 1+ and stdout carries the stale error JSON.
+        assert!(should_retry_without_resume(
+            "copilot",
+            true,
+            false,
+            Some(1),
+            "",
+            "{\"type\":\"error\",\"message\":\"session not found\"}",
+        ));
+        assert!(!should_retry_without_resume(
+            "cline",
+            true,
+            false,
+            Some(1),
+            "No conversation found",
+            "",
+        ));
+        assert!(!should_retry_without_resume(
+            "claude",
             false,
             false,
             Some(1),
-            "Error: No conversation found",
+            "No conversation found",
+            "",
         ));
     }
 }

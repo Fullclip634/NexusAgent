@@ -107,7 +107,7 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
       message.role === 'assistant'
         ? parseAssistantContent(message.content, message.id, message.isStreaming)
         : [],
-    [message.content, message.id, message.role],
+    [message.content, message.id, message.role, message.isStreaming],
   );
 
   if (message.role === 'user' && message.isCompactSummary) {
@@ -324,6 +324,17 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
           <div className="flex items-center gap-1.5 py-1.5 text-[12.5px] text-[var(--text-muted)]">
             <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)] animate-pulse" />
             <span>Running agent…</span>
+          </div>
+        )}
+
+        {message.modifiedFilesTruncated && (
+          <div className="mt-2 flex items-start gap-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 py-2 text-[12px] text-[var(--text-secondary)]">
+            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+            <span className="leading-snug">
+              This turn modified more files than can be tracked in one snapshot.
+              Some changed files may be missing from the review list — check your
+              workspace diff before rolling back.
+            </span>
           </div>
         )}
 

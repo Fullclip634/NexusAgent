@@ -130,6 +130,8 @@ export const anthropicProvider: AgentProvider = {
     }
 
     let sawError = false;
+    let sawMessageStop = false;
+    let stopReason: string | undefined;
     const toolAcc = createAnthropicToolAccumulator();
     const thinkingAcc = new Map<number, { text: string; signature: string; data?: string; redacted?: boolean }>();
 
@@ -154,8 +156,14 @@ export const anthropicProvider: AgentProvider = {
             thinking?: string;
             signature?: string;
             partial_json?: string;
+            stop_reason?: string | null;
           };
-          usage?: { output_tokens?: number; input_tokens?: number };
+          usage?: {
+            output_tokens?: number;
+            input_tokens?: number;
+            cache_read_input_tokens?: number;
+            cache_creation_input_tokens?: number;
+          };
           error?: { message?: string };
         };
         try {
@@ -206,23 +214,66 @@ export const anthropicProvider: AgentProvider = {
         }
 
         if (payload.type === 'message_start') {
-          const msgUsage = (payload as { message?: { usage?: { input_tokens?: number } } }).message?.usage;
-          if (msgUsage?.input_tokens !== undefined) {
-            onChunk({ type: 'usage', usage: { inputTokens: msgUsage.input_tokens } });
+          const msgUsage = (
+            payload as {
+              message?: {
+                usage?: {
+                  input_tokens?: number;
+                  cache_read_input_tokens?: number;
+                  cache_creation_input_tokens?: number;
+                };
+              };
+            }
+          ).message?.usage;
+          if (msgUsage) {
+            const cached = msgUsage.cache_read_input_tokens;
+            onChunk({
+              type: 'usage',
+              usage: {
+                ...(msgUsage.input_tokens !== undefined ? { inputTokens: msgUsage.input_tokens } : {}),
+                ...(cached !== undefined ? { cachedTokens: cached } : {}),
+              },
+            });
           }
         }
 
-        if (payload.type === 'message_delta' && payload.usage) {
-          onChunk({
-            type: 'usage',
-            usage: { outputTokens: payload.usage.output_tokens },
-          });
+        if (payload.type === 'message_delta') {
+          if (payload.delta?.stop_reason) stopReason = payload.delta.stop_reason;
+          if (payload.usage) {
+            onChunk({
+              type: 'usage',
+              usage: {
+                ...(payload.usage.output_tokens !== undefined
+                  ? { outputTokens: payload.usage.output_tokens }
+                  : {}),
+                ...(payload.usage.input_tokens !== undefined
+                  ? { inputTokens: payload.usage.input_tokens }
+                  : {}),
+                ...(payload.usage.cache_read_input_tokens !== undefined
+                  ? { cachedTokens: payload.usage.cache_read_input_tokens }
+                  : {}),
+              },
+            });
+          }
+        }
+
+        if (payload.type === 'message_stop') {
+          sawMessageStop = true;
         }
       },
       workspaceContext.signal,
     );
 
     if (sawError || workspaceContext.signal?.aborted) return;
+
+    if (!sawMessageStop && !stopReason) {
+      onChunk({
+        type: 'error',
+        error:
+          'Anthropic stream ended before `message_stop` / `stop_reason` — the connection dropped or the response was interrupted. Partial output above may be incomplete.',
+      });
+      return;
+    }
 
     const thinkingBlocks: ThinkingBlockData[] = [...thinkingAcc.entries()]
       .sort(([a], [b]) => a - b)
@@ -236,6 +287,13 @@ export const anthropicProvider: AgentProvider = {
     const toolCalls = toolAcc.finish();
     if (toolCalls.length > 0) {
       onChunk({ type: 'tool_calls', toolCalls });
+    }
+    if (stopReason === 'max_tokens') {
+      onChunk({
+        type: 'text',
+        delta:
+          '\n\n*[Response truncated at `max_tokens` stop reason. Increase Max Output Tokens in Settings or ask to continue.]*',
+      });
     }
     onChunk({
       type: 'done',

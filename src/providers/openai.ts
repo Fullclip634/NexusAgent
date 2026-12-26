@@ -48,6 +48,17 @@ async function listCompatibleModels(
     .filter((id): id is string => Boolean(id));
 }
 
+export interface OpenAICompatibleOptions {
+  id: ProviderId;
+  displayName: string;
+  shortName: string;
+  defaultBaseUrl: string;
+  requireApiKey: boolean;
+  includeUsageStream?: boolean;
+  supportsVision?: boolean;
+  nativeThinking?: boolean;
+}
+
 async function streamChatCompletions(
   messages: ProviderMessage[],
   modelConfig: ModelConfig,
@@ -90,22 +101,39 @@ async function streamChatCompletions(
     body.tool_choice = 'auto';
   }
 
-  const response = await apiFetchWithRetry(
-    `${baseUrl}/chat/completions`,
-    {
-      method: 'POST',
-      signal: workspaceContext.signal,
-      headers,
-      body: JSON.stringify(body),
-    },
-    {
-      onRetry: (_attempt, delayMs, reason) =>
-        onChunk({
-          type: 'thinking',
-          delta: `[Retry] ${reason} — retrying in ${(delayMs / 1000).toFixed(1)}s…\n`,
-        }),
-    },
-  );
+  const doFetch = (payload: Record<string, unknown>) =>
+    apiFetchWithRetry(
+      `${baseUrl}/chat/completions`,
+      {
+        method: 'POST',
+        signal: workspaceContext.signal,
+        headers,
+        body: JSON.stringify(payload),
+      },
+      {
+        onRetry: (_attempt, delayMs, reason) =>
+          onChunk({
+            type: 'thinking',
+            delta: `[Retry] ${reason} — retrying in ${(delayMs / 1000).toFixed(1)}s…\n`,
+          }),
+      },
+    );
+
+  let response = await doFetch(body);
+  if (!response.ok && response.status === 400 && body.stream_options) {
+    const errText = await response.clone().text().catch(() => '');
+    if (/stream_options|include_usage/i.test(errText)) {
+      const retryBody = { ...body };
+      delete retryBody.stream_options;
+      onChunk({
+        type: 'thinking',
+        delta: '[Info] Endpoint rejected `stream_options`; retrying without usage streaming.\n',
+      });
+      response = await doFetch(retryBody);
+    } else {
+      throw new Error(await extractHttpError(response));
+    }
+  }
 
   if (!response.ok) {
     throw new Error(await extractHttpError(response));
@@ -115,13 +143,19 @@ async function streamChatCompletions(
   }
 
   let sawError = false;
+  let sawDone = false;
+  let sawFinishReason = false;
   let finishReason: string | undefined;
   const toolCallAcc = new Map<number, { id: string; name: string; args: string }>();
 
   await readSseStream(
     response.body,
     (event) => {
-      if (!event.data || event.data === '[DONE]') return;
+      if (!event.data) return;
+      if (event.data.trim() === '[DONE]') {
+        sawDone = true;
+        return;
+      }
       let payload: {
         error?: { message?: string };
         usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
@@ -160,7 +194,10 @@ async function streamChatCompletions(
 
       const choice = payload.choices?.[0];
       if (!choice) return;
-      if (choice.finish_reason) finishReason = choice.finish_reason;
+      if (choice.finish_reason) {
+        sawFinishReason = true;
+        finishReason = choice.finish_reason;
+      }
       const delta = choice.delta;
       if (!delta) return;
 
@@ -175,6 +212,15 @@ async function streamChatCompletions(
   );
 
   if (sawError || workspaceContext.signal?.aborted) return;
+
+  if (!sawDone && !sawFinishReason) {
+    onChunk({
+      type: 'error',
+      error:
+        'Stream ended before `finish_reason` or `[DONE]` — the connection dropped or the response was truncated. Partial output above may be incomplete.',
+    });
+    return;
+  }
 
   const toolCalls = finalizeOpenAiToolCalls(toolCallAcc);
   if (toolCalls.length > 0) {
@@ -196,6 +242,7 @@ async function streamResponsesApi(
   onChunk: (chunk: StreamChunk) => void,
   defaultBaseUrl: string,
   supportsVision: boolean,
+  statelessReasoning: boolean,
 ): Promise<void> {
   const baseUrl = normalizeBaseUrl(modelConfig.baseUrl, defaultBaseUrl);
   const headers: Record<string, string> = {
@@ -214,6 +261,10 @@ async function streamResponsesApi(
     max_output_tokens: modelConfig.maxTokens || 16_384,
     stream: true,
   };
+  if (statelessReasoning) {
+    body.store = false;
+    body.include = ['reasoning.encrypted_content'];
+  }
   if (modelConfig.reasoningEffort) {
     body.reasoning = { effort: modelConfig.reasoningEffort, summary: 'auto' };
   } else if (isOpenAiReasoningModel(modelConfig.model)) {
@@ -249,8 +300,11 @@ async function streamResponsesApi(
   }
 
   let sawError = false;
+  let sawCompleted = false;
   let incompleteReason: string | null = null;
   const functionCalls = new Map<string, ToolCallRequest>();
+  let orderedOutputItems: unknown[] = [];
+  const completedItems: unknown[] = [];
 
   await readSseStream(
     response.body,
@@ -259,10 +313,10 @@ async function streamResponsesApi(
       let payload: {
         type?: string;
         delta?: string;
-        error?: { message?: string };
+        error?: { message?: string; code?: string };
         response?: {
           status?: string;
-          error?: { message?: string };
+          error?: { message?: string; code?: string };
           incomplete_details?: { reason?: string };
           output?: unknown;
           usage?: { input_tokens?: number; output_tokens?: number; total_tokens?: number };
@@ -287,6 +341,18 @@ async function streamResponsesApi(
         return;
       }
 
+      if (payload.type === 'response.failed') {
+        sawError = true;
+        onChunk({
+          type: 'error',
+          error:
+            payload.response?.error?.message ||
+            payload.error?.message ||
+            'OpenAI Responses API reported response.failed.',
+        });
+        return;
+      }
+
       if (payload.type === 'response.output_text.delta' && payload.delta) {
         onChunk({ type: 'text', delta: payload.delta });
       } else if (
@@ -296,10 +362,26 @@ async function streamResponsesApi(
       ) {
         onChunk({ type: 'thinking', delta: payload.delta });
       } else if (payload.type === 'response.output_item.done' && payload.item) {
+        const item = payload.item as { type?: string };
+        if (item.type === 'reasoning' || item.type === 'function_call' || item.type === 'message') {
+          completedItems.push(item);
+          // Keep tool-bearing ordering items (reasoning + function_call) for stateless replay.
+          if (item.type === 'reasoning' || item.type === 'function_call') {
+            orderedOutputItems.push(item);
+          }
+        }
         for (const call of extractResponsesOutputToolCalls([payload.item])) {
           functionCalls.set(call.id, call);
         }
       } else if (payload.type === 'response.completed' && payload.response) {
+        if (Array.isArray(payload.response.output) && payload.response.output.length > 0) {
+          orderedOutputItems = payload.response.output.filter((it) => {
+            const t = (it as { type?: string })?.type;
+            return t === 'reasoning' || t === 'function_call';
+          });
+        } else if (completedItems.length > 0 && orderedOutputItems.length === 0) {
+          orderedOutputItems = completedItems;
+        }
         if (payload.response.output) {
           for (const call of extractResponsesOutputToolCalls(payload.response.output)) {
             if (!functionCalls.has(call.id)) functionCalls.set(call.id, call);
@@ -318,7 +400,32 @@ async function streamResponsesApi(
         if (payload.response.status === 'incomplete') {
           incompleteReason =
             payload.response.incomplete_details?.reason || 'incomplete';
+          sawCompleted = true;
+        } else if (payload.response.status === 'failed') {
+          sawError = true;
+          onChunk({
+            type: 'error',
+            error:
+              payload.response.error?.message || 'OpenAI Responses API response failed.',
+          });
+          return;
+        } else if (payload.response.status === 'completed' || payload.response.status === undefined) {
+          sawCompleted = true;
         }
+      } else if (payload.type === 'response.incomplete' && payload.response) {
+        if (payload.response.usage) {
+          onChunk({
+            type: 'usage',
+            usage: {
+              inputTokens: payload.response.usage.input_tokens,
+              outputTokens: payload.response.usage.output_tokens,
+              totalTokens: payload.response.usage.total_tokens,
+            },
+          });
+        }
+        incompleteReason =
+          incompleteReason || payload.response.incomplete_details?.reason || 'incomplete';
+        sawCompleted = true;
       }
     },
     workspaceContext.signal,
@@ -326,8 +433,21 @@ async function streamResponsesApi(
 
   if (sawError || workspaceContext.signal?.aborted) return;
 
+  if (!sawCompleted) {
+    onChunk({
+      type: 'error',
+      error:
+        'Responses API stream ended before `response.completed` — the connection dropped or the run was interrupted. Partial output above may be incomplete.',
+    });
+    return;
+  }
+
   if (functionCalls.size > 0) {
-    onChunk({ type: 'tool_calls', toolCalls: [...functionCalls.values()] });
+    onChunk({
+      type: 'tool_calls',
+      toolCalls: [...functionCalls.values()],
+      ...(orderedOutputItems.length > 0 ? { responseOutputItems: orderedOutputItems } : {}),
+    });
   }
   if (incompleteReason) {
     onChunk({
@@ -335,26 +455,31 @@ async function streamResponsesApi(
       delta: `\n\n*[Response incomplete (${incompleteReason} — output budget may have been consumed by reasoning tokens). Increase Max Output Tokens or ask to continue.]*`,
     });
   }
-  onChunk({ type: 'done' });
+  onChunk({
+    type: 'done',
+    ...(orderedOutputItems.length > 0 && functionCalls.size === 0
+      ? { responseOutputItems: orderedOutputItems }
+      : {}),
+  });
 }
 
-function createOpenAICompatibleProvider(options: {
-  id: ProviderId;
-  displayName: string;
-  shortName: string;
-  defaultBaseUrl: string;
-  requireApiKey: boolean;
-}): AgentProvider {
+export function createOpenAICompatibleProvider(
+  options: OpenAICompatibleOptions,
+): AgentProvider {
+  const includeUsageStream = options.includeUsageStream ?? options.id === 'openai';
+  const supportsVision = options.supportsVision ?? options.id === 'openai';
+  const nativeThinking = options.nativeThinking ?? options.id !== 'custom';
+
   return {
     id: options.id,
     displayName: options.displayName,
     shortName: options.shortName,
     capabilities: {
       streaming: true,
-      nativeThinking: options.id !== 'custom',
+      nativeThinking,
       supportsCustomBaseUrl: true,
       supportsResponsesApi: true,
-      supportsVision: options.id === 'openai',
+      supportsVision,
       transport: 'http',
     },
 
@@ -382,6 +507,7 @@ function createOpenAICompatibleProvider(options: {
           workspaceContext,
           onChunk,
           options.defaultBaseUrl,
+          supportsVision,
           options.id === 'openai',
         );
         return;
@@ -393,8 +519,8 @@ function createOpenAICompatibleProvider(options: {
         workspaceContext,
         onChunk,
         options.defaultBaseUrl,
-        options.id === 'openai',
-        options.id === 'openai',
+        includeUsageStream,
+        supportsVision,
       );
     },
 
@@ -408,6 +534,9 @@ export const openaiProvider = createOpenAICompatibleProvider({
   shortName: 'OpenAI',
   defaultBaseUrl: 'https://api.openai.com/v1',
   requireApiKey: true,
+  includeUsageStream: true,
+  supportsVision: true,
+  nativeThinking: true,
 });
 
 export const customOpenAiProvider = createOpenAICompatibleProvider({
@@ -416,4 +545,7 @@ export const customOpenAiProvider = createOpenAICompatibleProvider({
   shortName: 'Custom',
   defaultBaseUrl: 'http://localhost:11434/v1',
   requireApiKey: false,
+  includeUsageStream: true,
+  supportsVision: false,
+  nativeThinking: true,
 });

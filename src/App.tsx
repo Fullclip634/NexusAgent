@@ -5,6 +5,7 @@ import { LeftSidebar } from './components/LeftSidebar';
 import { RightDrawer } from './components/RightDrawer';
 import { SettingsModal } from './components/SettingsModal';
 import { ApprovalModal } from './components/ApprovalModal';
+import { ConfirmModal } from './components/ConfirmModal';
 import { TitleBar } from './components/TitleBar';
 import { ToastStack } from './components/ToastStack';
 import { useAppStore } from './store/useAppStore';
@@ -17,6 +18,42 @@ export function App() {
   useEffect(() => {
     void hydrate();
   }, [hydrate]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey;
+      if (!mod || e.altKey) return;
+      const key = e.key.toLowerCase();
+      if (key === ',' && !e.shiftKey) {
+        e.preventDefault();
+        useAppStore.getState().setSettingsOpen(true);
+        return;
+      }
+      if (key === 'k' && !e.shiftKey) {
+        e.preventDefault();
+        const input = document.getElementById('composer-input');
+        if (input instanceof HTMLTextAreaElement) {
+          input.focus();
+          const len = input.value.length;
+          input.setSelectionRange(len, len);
+        }
+        return;
+      }
+      if (key === 'c' && e.shiftKey) {
+        e.preventDefault();
+        const state = useAppStore.getState();
+        state.setDrawerOpen(!state.isDrawerOpen);
+        return;
+      }
+      if (key === 'l' && e.shiftKey) {
+        e.preventDefault();
+        const state = useAppStore.getState();
+        state.setSidebarOpen(!state.isSidebarOpen);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
@@ -62,6 +99,7 @@ export function App() {
 
       <SettingsModal />
       <ApprovalModal />
+      <ConfirmModal />
       <ToastStack />
     </div>
   );

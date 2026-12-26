@@ -1,4 +1,4 @@
-import type { PermissionMode } from '../types';
+import type { CliToolKey, PermissionMode } from '../types';
 
 export type { PermissionMode };
 
@@ -158,8 +158,13 @@ export function getToolRisk(
   toolName: string,
   args: Record<string, unknown>,
   isMcpTool: boolean,
+  mcpReadOnlyHint?: boolean,
 ): ToolRisk {
-  if (isMcpTool || toolName.startsWith('mcp__')) return 'command';
+  if (isMcpTool || toolName.startsWith('mcp__')) {
+    // Only explicit `readOnlyHint: true` from MCP annotations earns read-only treatment;
+    // unannotated or false hints remain `command` risk.
+    return mcpReadOnlyHint === true ? 'read' : 'command';
+  }
   switch (toolName) {
     case 'read_file':
     case 'list_files':
@@ -200,15 +205,146 @@ export function describeGrantScope(
   toolName: string,
   risk: ToolRisk,
   mcpServerId?: string,
+  mcpToolName?: string,
 ): string {
   if (mcpServerId || toolName.startsWith('mcp__')) {
+    if (mcpServerId && mcpToolName) {
+      return `MCP tool "${mcpToolName}" on server "${mcpServerId}" (this session)`;
+    }
     return mcpServerId
-      ? `all tools from MCP server "${mcpServerId}" (this session)`
+      ? `MCP tools from server "${mcpServerId}" (this session)`
       : 'tools from this MCP server (this session)';
   }
   if (toolName === 'run_command') return 'all shell commands in this workspace (this session)';
-  if (risk === 'write') return 'all file edits in this workspace (this session)';
+  if (toolName === 'delete_file') return 'all file deletions in this workspace (this session)';
+  if (toolName === 'write_file' || toolName === 'apply_patch') {
+    return 'file create/edit writes (not deletions) in this workspace (this session)';
+  }
+  if (risk === 'write') return 'file edits (not deletions) in this workspace (this session)';
   return `${toolName} (this session)`;
+}
+
+const CLI_PERMISSION_LABELS: Record<CliToolKey, Record<PermissionMode, string>> = {
+  claude: {
+    plan: 'Plan (--permission-mode plan)',
+    ask: 'Ask (headless: prompts auto-denied)',
+    auto_edit: 'Auto-edit (acceptEdits; shell prompts denied headless)',
+    full_auto: 'Full auto (bypassPermissions)',
+  },
+  codebuddy: {
+    plan: 'Plan (--permission-mode plan)',
+    ask: 'Ask (headless: prompts auto-denied)',
+    auto_edit: 'Auto-edit (acceptEdits; shell auto-denied headless)',
+    full_auto: 'Full auto (--dangerously-skip-permissions)',
+  },
+  codex: {
+    plan: 'Plan (read-only sandbox)',
+    ask: 'Ask (headless: read-only sandbox, no prompts)',
+    auto_edit: 'Auto-edit (workspace-write sandbox)',
+    full_auto: 'Full auto (danger-full-access sandbox)',
+  },
+  copilot: {
+    plan: 'Plan (--plan; write/shell denied)',
+    ask: 'Ask (headless: write/shell hard-denied)',
+    auto_edit: 'Auto-edit (write allowed; shell denied)',
+    full_auto: 'Full auto (--allow-all-tools)',
+  },
+  cline: {
+    plan: 'Plan (--plan)',
+    ask: 'Ask (headless: --auto-approve false)',
+    auto_edit: 'Auto-edit (-y limited auto-approve)',
+    full_auto: 'Full auto (--auto-approve true, full yolo)',
+  },
+  opencode: {
+    plan: 'Plan (edit/bash denied via config)',
+    ask: 'Ask (headless: bash auto-rejects)',
+    auto_edit: 'Auto-edit (edits allowed; bash auto-rejects)',
+    full_auto: 'Full auto (--auto; edit/bash allowed)',
+  },
+  antigravity: {
+    plan: 'Plan (--mode plan, unverified binary)',
+    ask: 'Ask (--mode default, unverified)',
+    auto_edit: 'Auto-edit (--mode accept-edits, unverified)',
+    full_auto: 'Full auto (skip permissions, unverified)',
+  },
+};
+
+const CLI_PERMISSION_DESCRIPTIONS: Record<CliToolKey, Record<PermissionMode, string>> = {
+  claude: {
+    plan: 'Runs Claude Code headless with `--permission-mode plan`. Claude allows read/search tools; edits and shell writes are blocked by Claude\'s plan mode. Reads are not confined to the workspace by Claude.',
+    ask: 'Runs Claude headless with `--permission-mode default` (`-p` cannot display approval prompts). Unapproved write/bash tool calls are auto-denied by Claude and the denial is surfaced in chat.',
+    auto_edit: 'Runs Claude headless with `--permission-mode acceptEdits`. File edits auto-apply (already on disk) and appear in reviewable diff cards; in `-p` mode Bash commands that need approval (or classifier denial) are auto-denied rather than asked.',
+    full_auto: 'Passes `--permission-mode bypassPermissions`. Claude skips permission prompts (note: Claude refuses bypassPermissions when run as root on Linux).',
+  },
+  codebuddy: {
+    plan: 'Runs CodeBuddy headless with `--permission-mode plan`; file edits and shell writes are blocked.',
+    ask: 'Runs CodeBuddy headless with `--permission-mode default`. Non-interactive permission prompts are auto-denied by CodeBuddy (`permission prompts are not available in non-interactive mode`).',
+    auto_edit: 'Runs CodeBuddy headless with `--permission-mode acceptEdits`. File edits auto-apply; verified on CodeBuddy: Bash commands requiring approval are auto-denied headless.',
+    full_auto: 'Passes `--dangerously-skip-permissions`. CodeBuddy help states HIGH/CRITICAL risk tools may still prompt — and headless prompts auto-deny/fail.',
+  },
+  codex: {
+    plan: 'Runs `codex exec -s read-only -c approval_policy="never" --json --skip-git-repo-check -` (prompt via stdin). Workspace files cannot be modified by Codex tools; approvals are never prompted.',
+    ask: 'Headless `codex exec` cannot prompt a Nexus modal. `ask` runs with `-s read-only` + `approval_policy="never"`, so write/shell escalations are denied by Codex\'s read-only sandbox instead of hanging on a prompt.',
+    auto_edit: 'Runs `codex exec -s workspace-write -c approval_policy="never"`. Codex can edit files inside its workspace sandbox (network disabled by Codex sandbox defaults); changes appear as CLI diff cards.',
+    full_auto: 'Runs `codex exec -s danger-full-access -c approval_policy="never"`. Codex can modify files and run commands outside the workspace without sandbox prompts. Use only in trusted repos.',
+  },
+  copilot: {
+    plan: 'Passes `--plan --no-ask-user --deny-tool write --deny-tool shell`. Verified flag parsing; Copilot cannot ask in non-interactive mode.',
+    ask: 'Copilot `-p`/stdin headless cannot ask. Passes `--no-ask-user --deny-tool write --deny-tool shell` — write and shell tools are hard-denied (differs from interactive Ask).',
+    auto_edit: 'Passes `--no-ask-user --allow-tool write --deny-tool shell`. File writes auto-apply and appear as CLI diff cards; shell commands are hard-denied. Documented `write` rule kind (not `edit`).',
+    full_auto: 'Passes `--no-ask-user --allow-all-tools` (no invalid `--yes` flag). Allows Copilot tool calls including shell.',
+  },
+  cline: {
+    plan: 'Runs `cline --json --plan "<prompt>"` with prompt as positional argument (verified: `cline --json` rejects stdin-only prompts) and `CLINE_TRUST_WORKSPACE=1`. Cline never resumes headless sessions in Nexus.',
+    ask: 'Passes `--auto-approve false`. Headless Cline auto-denies tool calls that require approval (`requires approval in a TTY session`); model continues to a final response.',
+    auto_edit: 'Passes `-y` ("Auto-approve a limited tool set for unsupervised runs", e.g. editor/read_files). Limited to Cline\'s built-in unsupervised set.',
+    full_auto: 'Passes `--auto-approve true` (full yolo — auto-approves all Cline tools including editor/bash).',
+  },
+  opencode: {
+    plan: 'Sets `OPENCODE_PERMISSION`/`OPENCODE_CONFIG_CONTENT` `{"edit":"deny","bash":"deny","webfetch":"deny"}`. OpenCode removes write/bash tools; invalid tool calls are surfaced as errors.',
+    ask: 'Sets `edit: "ask", bash: "ask"`. In headless `opencode run` permission requests auto-reject (`The user rejected permission...`); parser surfaces tool errors.',
+    auto_edit: 'Sets `edit: "allow", bash: "ask"`. File edits auto-apply (tracked in diff cards); headless bash permission requests auto-reject.',
+    full_auto: 'Passes `--auto` and sets `edit: "allow", bash: "allow"`. OpenCode runs shell commands without prompting.',
+  },
+  antigravity: {
+    plan: 'Passes `--mode plan` to Antigravity (`agy`). Antigravity flags are unverified in CI (no public binary available); verify in your local `agy --help`.',
+    ask: 'Passes `--mode default`. Antigravity flags are unverified; headless prompt behavior depends on your installed `agy` version.',
+    auto_edit: 'Passes `--mode accept-edits`. Antigravity flags are unverified; file edits auto-apply and are tracked via workspace snapshots.',
+    full_auto: 'Passes `--dangerously-skip-permissions`. Antigravity flags are unverified; use with caution.',
+  },
+};
+
+export function getPermissionModeLabel(mode: PermissionMode, cliToolKey?: CliToolKey): string {
+  if (cliToolKey) return CLI_PERMISSION_LABELS[cliToolKey][mode];
+  return PERMISSION_MODE_LABELS[mode];
+}
+
+export function getPermissionModeDescription(mode: PermissionMode, cliToolKey?: CliToolKey): string {
+  if (cliToolKey) return CLI_PERMISSION_DESCRIPTIONS[cliToolKey][mode];
+  switch (mode) {
+    case 'plan':
+      return 'Read-only exploration: only advertised read tools run. Reading `.env` secret files requires explicit per-file consent even in Plan mode; shell and write tools are blocked.';
+    case 'ask':
+      return 'Read tools run automatically; file writes, deletions, shell commands, and non-read-only MCP tools prompt for approval. Use "Always" to grant per-scope session approval.';
+    case 'auto_edit':
+      return 'File edits apply immediately to disk (shown as reviewable diff cards with Revert); shell commands and non-read-only MCP tools still prompt for approval. `.env` reads always prompt.';
+    case 'full_auto':
+      return 'Write and shell tools run without prompts (except `.env` secret reads, which always require explicit consent). Not an OS containment boundary outside sandboxed Linux commands.';
+  }
+}
+
+export function getShortPermissionModeLabel(mode: PermissionMode, cliToolKey?: CliToolKey): string {
+  if (cliToolKey) return CLI_PERMISSION_LABELS[cliToolKey][mode];
+  switch (mode) {
+    case 'plan':
+      return 'Plan';
+    case 'ask':
+      return 'Ask';
+    case 'auto_edit':
+      return 'Auto-edit';
+    case 'full_auto':
+      return 'Full auto';
+  }
 }
 
 export function summarizeToolApproval(

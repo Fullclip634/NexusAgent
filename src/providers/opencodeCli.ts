@@ -13,6 +13,8 @@ export interface OpenCodeStreamState {
   sawText: boolean;
   sawError: boolean;
   lastStepCost?: number;
+  /** Last fatal error message, used by the CLI bridge for exit-code reporting. */
+  lastError?: string;
 }
 
 export function createOpenCodeStreamState(): OpenCodeStreamState {
@@ -26,10 +28,40 @@ interface OpenCodeTokens {
   cache?: { read?: number; write?: number };
 }
 
+function asRecord(value: unknown): Record<string, any> | undefined {
+  return value && typeof value === 'object' ? (value as Record<string, any>) : undefined;
+}
+
+function extractErrorText(value: unknown, depth = 0): string {
+  if (value === null || value === undefined || depth > 4) return '';
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (trimmed.startsWith('{') || trimmed.startsWith('"')) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        const inner = extractErrorText(parsed, depth + 1);
+        if (inner) return inner;
+      } catch {
+        // Not JSON — use the raw string.
+      }
+    }
+    return value;
+  }
+  if (typeof value === 'object') {
+    const rec = value as Record<string, unknown>;
+    for (const key of ['message', 'error', 'detail']) {
+      const inner = extractErrorText(rec[key], depth + 1);
+      if (inner) return inner;
+    }
+  }
+  return '';
+}
+
 /**
  * Parses JSONL events emitted by `opencode run --format json`.
  * Event shapes vary between OpenCode releases; the parser accepts both the
  * flat (`{ type, sessionID, part }`) and `properties`-wrapped envelopes.
+ * Valid JSON envelopes are never echoed into the chat transcript.
  */
 export function handleOpenCodeStreamLine(
   line: string,
@@ -58,17 +90,9 @@ export function handleOpenCodeStreamLine(
     return;
   }
 
-  const props =
-    obj.properties && typeof obj.properties === 'object'
-      ? (obj.properties as Record<string, any>)
-      : obj;
+  const props = asRecord(obj.properties) ?? obj;
   const type = String(obj.type ?? props.type ?? '');
-  const part =
-    obj.part && typeof obj.part === 'object'
-      ? (obj.part as Record<string, any>)
-      : props.part && typeof props.part === 'object'
-        ? (props.part as Record<string, any>)
-        : undefined;
+  const part = asRecord(obj.part) ?? asRecord(props.part);
 
   const sessionId =
     (typeof obj.sessionID === 'string' && obj.sessionID) ||
@@ -82,15 +106,14 @@ export function handleOpenCodeStreamLine(
   }
 
   if (type === 'error' || obj.error || props.error) {
-    const err = obj.error ?? props.error;
+    const err = obj.error ?? props.error ?? part?.error;
     const msg =
-      (typeof err === 'string' && err) ||
-      (err && typeof err === 'object' && typeof err.message === 'string'
-        ? err.message
-        : '') ||
-      (typeof obj.message === 'string' && obj.message) ||
+      extractErrorText(err) ||
+      extractErrorText(asRecord(err)?.data) ||
+      extractErrorText(obj.message) ||
       'OpenCode reported an error.';
     state.sawError = true;
+    state.lastError = msg;
     onChunk({ type: 'error', error: msg });
     return;
   }
@@ -124,7 +147,21 @@ export function handleOpenCodeStreamLine(
       (typeof props.tool === 'string' && props.tool) ||
       (typeof obj.tool === 'string' && obj.tool) ||
       'tool';
-    onChunk({ type: 'thinking', delta: `[Tool] ${name}\n` });
+    const toolState = asRecord(part?.state);
+    const status = typeof toolState?.status === 'string' ? toolState.status : '';
+    const input = asRecord(toolState?.input);
+    const errText =
+      extractErrorText(toolState?.error) ||
+      extractErrorText(input?.error) ||
+      extractErrorText(part?.error);
+    const statusSuffix = status ? ` (${status})` : '';
+    const lines = [`[Tool] ${name}${statusSuffix}`];
+    if (errText) {
+      lines.push(`error: ${errText.slice(0, 800)}`);
+    } else if (status === 'error' && toolState?.error) {
+      lines.push(`error: ${String(toolState.error).slice(0, 800)}`);
+    }
+    onChunk({ type: 'thinking', delta: `${lines.join('\n')}\n` });
     return;
   }
 
@@ -166,9 +203,8 @@ export function handleOpenCodeStreamLine(
     return;
   }
 
-  // Unknown valid JSON envelope — surface it rather than silently dropping content.
-  state.sawText = true;
-  onChunk({ type: 'text', delta: `${trimmed}\n` });
+  // Unknown valid JSON envelopes are ignored so raw JSON never leaks into chat.
+  return;
 }
 
 export const opencodeCliProvider: AgentProvider = {
@@ -188,7 +224,7 @@ export const opencodeCliProvider: AgentProvider = {
     modelConfig: ModelConfig,
     workspaceContext: WorkspaceContext,
     onChunk: (chunk: StreamChunk) => void,
-  ): Promise<void> {
+  ) {
     const isResume = Boolean(modelConfig.cliSessionId?.trim());
     const prompt = buildCliPrompt(
       messages,
@@ -212,8 +248,10 @@ export const opencodeCliProvider: AgentProvider = {
       customBinary: modelConfig.cliBinaryPath,
       argsOverride: modelConfig.cliArgsOverride,
       permissionMode: modelConfig.permissionMode,
+      mcpServers: modelConfig.mcpServers,
       cliResumeId: modelConfig.cliSessionId,
       signal: workspaceContext.signal,
+      getParsedError: () => state.lastError,
       onStdout: (chunk) => {
         lineBuffer += chunk;
         const lines = lineBuffer.split(/\r?\n/);
@@ -243,5 +281,6 @@ export const opencodeCliProvider: AgentProvider = {
         delta: 'Completed with no text output. Check the tool activity / logs or workspace diffs.',
       });
     }
+    return result;
   },
 };

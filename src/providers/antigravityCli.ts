@@ -11,6 +11,7 @@ import type {
 export interface AntigravityStreamState {
   conversationId?: string;
   sawTextDelta: boolean;
+  lastError?: string;
 }
 
 export function createAntigravityStreamState(): AntigravityStreamState {
@@ -103,12 +104,11 @@ export function handleAntigravityStreamLine(
     if (r.usage) emitUsage(r.usage as AgyUsage);
     const status = String(r.status ?? 'SUCCESS').toUpperCase();
     if (status !== 'SUCCESS') {
-      onChunk({
-        type: 'error',
-        error:
-          (typeof r.error === 'string' && r.error) ||
-          `Antigravity CLI ended with status ${status}.`,
-      });
+      const msg =
+        (typeof r.error === 'string' && r.error) ||
+        `Antigravity CLI ended with status ${status}.`;
+      state.lastError = msg;
+      onChunk({ type: 'error', error: msg });
       return;
     }
     if (!state.sawTextDelta && typeof r.response === 'string' && r.response.trim()) {
@@ -142,7 +142,7 @@ export const antigravityCliProvider: AgentProvider = {
     modelConfig: ModelConfig,
     workspaceContext: WorkspaceContext,
     onChunk: (chunk: StreamChunk) => void,
-  ): Promise<void> {
+  ) {
     const isResume = Boolean(modelConfig.cliSessionId?.trim());
     const prompt = buildCliPrompt(
       messages,
@@ -157,7 +157,7 @@ export const antigravityCliProvider: AgentProvider = {
     const processLine = (line: string) =>
       handleAntigravityStreamLine(line, state, onChunk);
 
-    await executeCliStream({
+    const result = await executeCliStream({
       cliKey: 'antigravity',
       prompt,
       workspacePath: workspaceContext.workspacePath,
@@ -165,8 +165,10 @@ export const antigravityCliProvider: AgentProvider = {
       customBinary: modelConfig.cliBinaryPath,
       argsOverride: modelConfig.cliArgsOverride,
       permissionMode: modelConfig.permissionMode,
+      mcpServers: modelConfig.mcpServers,
       cliResumeId: modelConfig.cliSessionId,
       signal: workspaceContext.signal,
+      getParsedError: () => state.lastError,
       onStdout: (chunk) => {
         lineBuffer += chunk;
         const lines = lineBuffer.split(/\r?\n/);
@@ -183,5 +185,6 @@ export const antigravityCliProvider: AgentProvider = {
     });
 
     if (lineBuffer.trim()) processLine(lineBuffer);
+    return result;
   },
 };

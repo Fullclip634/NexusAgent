@@ -52,7 +52,7 @@ export const codebuddyCliProvider: AgentProvider = {
     modelConfig: ModelConfig,
     workspaceContext: WorkspaceContext,
     onChunk: (chunk: StreamChunk) => void,
-  ): Promise<void> {
+  ) {
     const isResume = Boolean(modelConfig.cliSessionId?.trim());
     const prompt = buildCliPrompt(
       messages,
@@ -82,8 +82,10 @@ export const codebuddyCliProvider: AgentProvider = {
       customBinary: modelConfig.cliBinaryPath,
       argsOverride: modelConfig.cliArgsOverride,
       permissionMode: modelConfig.permissionMode,
+      mcpServers: modelConfig.mcpServers,
       cliResumeId: modelConfig.cliSessionId,
       signal: workspaceContext.signal,
+      getParsedError: () => state.lastError,
       onStdout: (chunk) => {
         lineBuffer += chunk;
         const lines = lineBuffer.split(/\r?\n/);
@@ -113,5 +115,6 @@ export const codebuddyCliProvider: AgentProvider = {
         delta: 'Completed with no text output. Check the tool activity / logs or workspace diffs.',
       });
     }
+    return result;
   },
 };

@@ -61,6 +61,7 @@ export function CenterPane() {
     }
   }, [activeThread?.id]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: lastContentLen intentionally re-triggers auto-scroll while a message streams
   useEffect(() => {
     const grew = messages.length !== prevCountRef.current;
     prevCountRef.current = messages.length;

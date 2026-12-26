@@ -12,14 +12,124 @@ export function isTauriRuntime(): boolean {
   );
 }
 
+const CONNECT_TIMEOUT_MS = 30_000;
+const STREAM_IDLE_TIMEOUT_MS = 120_000;
+
+/**
+ * Wraps a `Response.body` stream with an idle/read timeout that resets on every
+ * chunk, and links the caller's `AbortSignal` so cancelling aborts the transport.
+ */
+function withIdleTimeout(
+  response: Response,
+  idleMs: number,
+  transportController: AbortController,
+  externalSignal?: AbortSignal | null,
+): Response {
+  if (!response.body || response.status === 204 || response.status === 304) return response;
+
+  const reader = response.body.getReader();
+  let cancelled = false;
+  let activeTimer: ReturnType<typeof setTimeout> | null = null;
+  const clearTimer = () => {
+    if (activeTimer !== null) {
+      clearTimeout(activeTimer);
+      activeTimer = null;
+    }
+  };
+  const cleanup = () => {
+    clearTimer();
+    externalSignal?.removeEventListener('abort', onExternalAbort);
+  };
+  const onExternalAbort = () => {
+    cancelled = true;
+    clearTimer();
+    void reader.cancel().catch(() => undefined);
+  };
+  if (externalSignal) {
+    if (externalSignal.aborted) onExternalAbort();
+    else externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+
+  const wrapped = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (cancelled) {
+        cleanup();
+        controller.close();
+        return;
+      }
+      try {
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          activeTimer = setTimeout(() => {
+            cancelled = true;
+            cleanup();
+            transportController.abort();
+            void reader.cancel().catch(() => undefined);
+            reject(
+              new Error(
+                `Model stream stalled: no data received for ${Math.round(idleMs / 1000)}s (idle timeout).`,
+              ),
+            );
+          }, idleMs);
+        });
+        const result = await Promise.race([reader.read(), timeoutPromise]);
+        clearTimer();
+        if (cancelled) {
+          cleanup();
+          controller.close();
+          return;
+        }
+        if (result.done) {
+          cleanup();
+          controller.close();
+          return;
+        }
+        if (result.value) controller.enqueue(result.value);
+      } catch (err) {
+        cleanup();
+        controller.error(err);
+      }
+    },
+    async cancel() {
+      cancelled = true;
+      cleanup();
+      transportController.abort();
+      try {
+        await reader.cancel();
+      } catch {
+        // Stream may already be released.
+      }
+    },
+  });
+
+  return new Response(wrapped, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers,
+  });
+}
+
 export async function apiFetch(
   input: string,
   init?: RequestInit,
 ): Promise<Response> {
-  if (isTauriRuntime()) {
-      return tauriFetch(input, { ...init, connectTimeout: 30_000 });
+  const signal = init?.signal;
+  const transportController = new AbortController();
+  if (signal) {
+    if (signal.aborted) transportController.abort();
+    else signal.addEventListener('abort', () => transportController.abort(), { once: true });
   }
-  return window.fetch(input, init);
+  if (isTauriRuntime()) {
+    // `connectTimeout` bounds TCP/TLS connect only; wrap the body stream with an
+    // idle timeout so a stalled SSE stream cannot hang forever after headers arrive.
+    const response = await tauriFetch(input, {
+      ...init,
+      signal: transportController.signal,
+      connectTimeout: CONNECT_TIMEOUT_MS,
+    });
+    return withIdleTimeout(response, STREAM_IDLE_TIMEOUT_MS, transportController, signal);
+  }
+  const response = await window.fetch(input, { ...init, signal: transportController.signal });
+  return withIdleTimeout(response, STREAM_IDLE_TIMEOUT_MS, transportController, signal);
 }
 
 export async function pickWorkspaceFolder(): Promise<string | null> {
@@ -70,13 +180,14 @@ export function resolveWorkspacePath(
 
 export async function loadWorkspaceTree(
   workspaceRoot: string,
+  maxDepth = 10,
 ): Promise<WorkspaceNode[]> {
   if (!isTauriRuntime()) {
     return [];
   }
   return invoke<WorkspaceNode[]>('scan_workspace', {
     root: workspaceRoot,
-    maxDepth: 5,
+    maxDepth,
   });
 }
 
@@ -108,6 +219,20 @@ export async function readWorkspaceFileByRelative(
     if (/does not exist|not found|not a file/i.test(msg)) return null;
     throw err;
   }
+}
+
+/** Returns base64 content of any file (text or binary), or `null` when missing. */
+export async function readWorkspaceFileBytesBase64(
+  workspaceRoot: string,
+  relativePath: string,
+): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  resolveWorkspacePath(workspaceRoot, relativePath);
+  return invoke<string | null>('read_workspace_file_bytes_base64', {
+    workspacePath: workspaceRoot,
+    relativePath,
+    maxBytes: 5_000_000,
+  });
 }
 
 export async function writeWorkspaceFile(
@@ -146,6 +271,7 @@ export async function revertWorkspaceFile(
   relativePath: string,
   originalContent: string,
   deleteFile: boolean,
+  originalBase64?: string,
 ): Promise<void> {
   if (!isTauriRuntime()) {
     throw new Error('Reverting files on disk requires the Tauri desktop runtime.');
@@ -155,6 +281,7 @@ export async function revertWorkspaceFile(
     relativePath,
     originalContent,
     deleteFile,
+    originalBase64: originalBase64 ?? null,
   });
 }
 
@@ -163,7 +290,7 @@ export async function getRuntimeInfo(): Promise<{
   arch: string;
   version: string;
   cliWrappersSupported: boolean;
-  mcpTransportSupported: boolean;
+  mcpSupported: boolean;
 }> {
   if (!isTauriRuntime()) {
     return {
@@ -171,7 +298,7 @@ export async function getRuntimeInfo(): Promise<{
       arch: 'web',
       version: __APP_VERSION__,
       cliWrappersSupported: false,
-      mcpTransportSupported: false,
+      mcpSupported: false,
     };
   }
   return invoke('get_runtime_info');

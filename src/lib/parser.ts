@@ -145,14 +145,58 @@ function findClosingTag(
   tagName: string,
   innerStart: number,
 ): { index: number; length: number } | null {
-  const sub = raw.slice(innerStart);
-  const lineStartRe = new RegExp(`^</${tagName}\\s*>`, 'gim');
-  const m = lineStartRe.exec(sub);
-  if (m) return { index: innerStart + m.index, length: m[0].length };
-  const anyRe = new RegExp(`</${tagName}\\s*>`, 'i');
-  const m2 = anyRe.exec(sub);
-  if (m2) return { index: innerStart + m2.index, length: m2[0].length };
-  return null;
+  const closeRe = new RegExp(`</${tagName}\\s*>`, 'gi');
+  let activeFence: { char: string; len: number } | null = null;
+  let i = innerStart;
+  let atLineStart = innerStart === 0 || raw[innerStart - 1] === '\n';
+  let firstOutsideFence: { index: number; length: number } | null = null;
+
+  while (i < raw.length) {
+    const ch = raw[i];
+    if (atLineStart) {
+      let ws = i;
+      while (ws < raw.length && ws - i < 3 && raw[ws] === ' ') ws++;
+      const fc = raw[ws];
+      if (fc === '`' || fc === '~') {
+        let end = ws;
+        while (end < raw.length && raw[end] === fc) end++;
+        const len = end - ws;
+        if (len >= 3) {
+          if (!activeFence) activeFence = { char: fc, len };
+          else if (fc === activeFence.char && len >= activeFence.len) {
+            let tail = end;
+            while (tail < raw.length && raw[tail] === ' ') tail++;
+            if (tail >= raw.length || raw[tail] === '\n' || raw[tail] === '\r') activeFence = null;
+          }
+          const nl = raw.indexOf('\n', end);
+          if (nl === -1) break;
+          i = nl + 1;
+          atLineStart = true;
+          continue;
+        }
+      }
+    }
+    if (activeFence) {
+      const nl = raw.indexOf('\n', i);
+      if (nl === -1) break;
+      i = nl + 1;
+      atLineStart = true;
+      continue;
+    }
+    if (ch === '<') {
+      closeRe.lastIndex = i;
+      const m = closeRe.exec(raw);
+      if (m && m.index === i) {
+        const candidate = { index: i, length: m[0].length };
+        if (atLineStart) return candidate;
+        // Prefer a closing tag on its own line over inline `"</file_edit>"` strings in code.
+        if (!firstOutsideFence) firstOutsideFence = candidate;
+      }
+    }
+    atLineStart = ch === '\n';
+    i++;
+  }
+  return firstOutsideFence;
 }
 
 export function parseAssistantContent(
@@ -239,11 +283,17 @@ export function parseAssistantContent(
   return segments;
 }
 
+/**
+ * Extracts closed `<file_edit>` blocks by default (`isStreaming = false`) so
+ * batch Accept/Reject never writes unclosed blocks that finished-message UI
+ * renders as plain Markdown.
+ */
 export function extractFileEdits(
   raw: string,
-  messageId: string,
+  messageId = 'message',
+  isStreaming = false,
 ): Array<{ id: string; path: string; content: string }> {
-  return parseAssistantContent(raw, messageId)
+  return parseAssistantContent(raw, messageId, isStreaming)
     .filter(
       (seg): seg is Extract<ParsedSegment, { type: 'file_edit' }> =>
         seg.type === 'file_edit',
@@ -257,14 +307,15 @@ export function extractFileEdits(
 
 export function extractArtifacts(
   raw: string,
-  messageId: string,
+  messageId = 'message',
+  isStreaming = false,
 ): Array<{
   id: string;
   title: string;
   type: ArtifactType;
   content: string;
 }> {
-  return parseAssistantContent(raw, messageId)
+  return parseAssistantContent(raw, messageId, isStreaming)
     .filter(
       (seg): seg is Extract<ParsedSegment, { type: 'artifact' }> =>
         seg.type === 'artifact',

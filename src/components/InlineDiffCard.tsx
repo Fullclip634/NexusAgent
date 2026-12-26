@@ -6,7 +6,7 @@ import {
   GitCompareArrows,
   X,
 } from 'lucide-react';
-import { computeDiffStats } from '../lib/diffUtils';
+import { computeDiffStats, computeLineDiffPreview } from '../lib/diffUtils';
 import { useAppStore } from '../store/useAppStore';
 import type { FileEditStatus } from '../types';
 
@@ -47,6 +47,10 @@ export function InlineDiffCard({
   const baseOriginal = originalContent ?? '';
   const stats = useMemo(
     () => computeDiffStats(baseOriginal, proposedContent),
+    [baseOriginal, proposedContent],
+  );
+  const preview = useMemo(
+    () => computeLineDiffPreview(baseOriginal, proposedContent, 30),
     [baseOriginal, proposedContent],
   );
 
@@ -118,7 +122,7 @@ export function InlineDiffCard({
             View Diff
           </button>
 
-          {status !== 'accepted' && (
+          {status === 'pending' && (
             <button
               type="button"
               disabled={isStreaming}
@@ -145,6 +149,32 @@ export function InlineDiffCard({
           )}
         </div>
       </div>
+
+      {preview.lines.length > 0 && (
+        <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-2">
+          <div className="max-h-64 overflow-auto font-mono text-[11.5px] leading-[1.55]">
+            {preview.lines.map((line, i) => (
+              <div
+                key={i}
+                className={
+                  line.type === '+'
+                    ? 'whitespace-pre-wrap break-words text-[var(--success)]'
+                    : line.type === '-'
+                      ? 'whitespace-pre-wrap break-words text-[var(--danger)]'
+                      : 'whitespace-pre-wrap break-words text-[var(--text-muted)]'
+                }
+              >
+                {line.type} {line.text}
+              </div>
+            ))}
+          </div>
+          {preview.truncated && (
+            <div className="pt-1 text-[10.5px] text-[var(--text-muted)]">
+              Preview truncated — open View Diff for the full change.
+            </div>
+          )}
+        </div>
+      )}
 
       {errorMessage && (
         <div className="border-t border-[var(--danger)]/20 bg-[var(--danger-soft)] px-3.5 py-2 text-[12px] text-[var(--danger)]">

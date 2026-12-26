@@ -12,10 +12,22 @@ export function partitionForCompaction(messages: ChatMessage[]): {
   keepRecent: ChatMessage[];
 } {
   if (messages.length < 6) return { toSummarize: [], keepRecent: messages };
-  const cutoff = messages.length - 4;
+  const target = messages.length - 4;
+  // Cut on a real user-turn boundary so `keepRecent` never starts with an orphan
+  // assistant reply, and so prepending the summary cannot produce adjacent user turns.
+  const isTurnStart = (m: ChatMessage) =>
+    m.role === 'user' && !m.isCompactSummary && !m.localOnly;
+  let cut = -1;
+  for (let i = Math.min(target, messages.length - 1); i >= 1; i--) {
+    if (isTurnStart(messages[i])) {
+      cut = i;
+      break;
+    }
+  }
+  if (cut <= 0) return { toSummarize: [], keepRecent: messages };
   return {
-    toSummarize: messages.slice(0, cutoff),
-    keepRecent: messages.slice(cutoff),
+    toSummarize: messages.slice(0, cut),
+    keepRecent: messages.slice(cut),
   };
 }
 

@@ -3,11 +3,14 @@ export type PatchOperation = 'update' | 'add' | 'delete' | 'move';
 export interface PatchLine {
   type: ' ' | '-' | '+';
   text: string;
+  /** True when `\ No newline at end of file` immediately follows this line for its side. */
+  noNewline?: boolean;
 }
 
 export interface PatchHunk {
   oldStart: number | null;
   oldCount?: number;
+  newCount?: number;
   lines: PatchLine[];
   noNewlineAtEnd?: boolean;
 }
@@ -36,19 +39,103 @@ export interface FilePatchError {
   error: string;
 }
 
-function cleanDiffPath(raw: string): string {
-  const trimmed = raw.trim().split('\t')[0].trim().replace(/^"|"$/g, '');
-  const noPrefix = trimmed.replace(/^[ab]\//, '');
-  return noPrefix.replace(/\\/g, '/').replace(/^\.\//, '').trim();
+/** Decodes git's C-style quoted path (`"a/\303\251.txt"`, octal escapes → UTF-8). */
+function unquoteGitPath(raw: string): string {
+  const s = raw.trim();
+  if (!s.startsWith('"')) return s;
+  let end = -1;
+  for (let i = 1; i < s.length; i++) {
+    if (s[i] === '\\') {
+      i++;
+      continue;
+    }
+    if (s[i] === '"') {
+      end = i;
+      break;
+    }
+  }
+  const inner = end > 0 ? s.slice(1, end) : s.slice(1);
+  const bytes: number[] = [];
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i];
+    if (ch !== '\\') {
+      const code = inner.codePointAt(i)!;
+      if (code > 0xffff) i++;
+      for (const b of new TextEncoder().encode(String.fromCodePoint(code))) bytes.push(b);
+      continue;
+    }
+    const next = inner[++i];
+    if (next === undefined) break;
+    if (next >= '0' && next <= '7') {
+      let oct = next;
+      for (let k = 0; k < 2 && inner[i + 1] >= '0' && inner[i + 1] <= '7'; k++) {
+        oct += inner[++i];
+      }
+      bytes.push(Number.parseInt(oct, 8) & 0xff);
+    } else if (next === 'n') bytes.push(0x0a);
+    else if (next === 'r') bytes.push(0x0d);
+    else if (next === 't') bytes.push(0x09);
+    else bytes.push(next.charCodeAt(0) & 0xff);
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: false }).decode(new Uint8Array(bytes));
+  } catch {
+    return inner;
+  }
 }
 
-function parseHunkHeader(line: string): { oldStart: number; oldCount: number } | null {
-  const match = /^@@\s+-(\d+)(?:,(\d+))?\s+\+\d+(?:,\d+)?\s+@@/.exec(line.trim());
+function cleanDiffPath(raw: string): string {
+  const trimmedRaw = raw.trim();
+  let unquoted = unquoteGitPath(trimmedRaw);
+  if (!trimmedRaw.startsWith('"')) {
+    unquoted = unquoted.split('\t')[0].trim();
+  } else {
+    unquoted = unquoted.trim();
+  }
+  if (unquoted === '/dev/null') return '/dev/null';
+  const noPrefix = unquoted.replace(/^[ab]\//, '');
+  return noPrefix.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
+}
+
+interface HunkHeaderInfo {
+  oldStart: number;
+  oldCount: number;
+  newStart: number;
+  newCount: number;
+}
+
+function parseHunkHeader(line: string): HunkHeaderInfo | null {
+  const match = /^@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s+@@/.exec(line.trim());
   if (!match) return null;
   const oldStart = Number(match[1]);
   const oldCount = match[2] !== undefined ? Number(match[2]) : 1;
-  if (!Number.isFinite(oldStart) || !Number.isFinite(oldCount)) return null;
-  return { oldStart, oldCount };
+  const newStart = Number(match[3]);
+  const newCount = match[4] !== undefined ? Number(match[4]) : 1;
+  if (
+    !Number.isFinite(oldStart) ||
+    !Number.isFinite(oldCount) ||
+    !Number.isFinite(newStart) ||
+    !Number.isFinite(newCount)
+  ) {
+    return null;
+  }
+  return { oldStart, oldCount, newStart, newCount };
+}
+
+function isStructuralBoundary(line: string): boolean {
+  return (
+    line.startsWith('*** Begin Patch') ||
+    line.startsWith('*** End Patch') ||
+    line.startsWith('*** Update File:') ||
+    line.startsWith('*** Add File:') ||
+    line.startsWith('*** Delete File:') ||
+    line.startsWith('*** Move to:') ||
+    line.startsWith('diff --git') ||
+    line.startsWith('--- ') ||
+    line.startsWith('+++ ') ||
+    line.startsWith('Index: ') ||
+    line.startsWith('@@')
+  );
 }
 
 export function parsePatchInput(input: string): FilePatch[] {
@@ -56,15 +143,22 @@ export function parsePatchInput(input: string): FilePatch[] {
   const files: FilePatch[] = [];
   let current: FilePatch | null = null;
   let hunk: PatchHunk | null = null;
+  let oldRemaining = 0;
+  let newRemaining = 0;
+  let enforceCounts = false;
   let pendingOldHeader: string | null = null;
 
   const flushHunk = () => {
     if (hunk && current) {
-      if (hunk.lines.some((l) => l.type !== ' ' || l.text !== '')) {
+      const meaningful = hunk.lines.some((l) => l.type !== ' ' || l.text !== '');
+      if (meaningful || hunk.lines.length > 0) {
         current.hunks.push(hunk);
       }
     }
     hunk = null;
+    enforceCounts = false;
+    oldRemaining = 0;
+    newRemaining = 0;
   };
   const flushFile = () => {
     flushHunk();
@@ -84,7 +178,11 @@ export function parsePatchInput(input: string): FilePatch[] {
   for (let i = 0; i < lines.length; i++) {
     const rawLine = lines[i];
 
-    if (rawLine.startsWith('*** Begin Patch') || rawLine.startsWith('*** End Patch')) {
+    if (rawLine.startsWith('*** Begin Patch')) {
+      flushFile();
+      continue;
+    }
+    if (rawLine.startsWith('*** End Patch')) {
       flushFile();
       continue;
     }
@@ -92,7 +190,8 @@ export function parsePatchInput(input: string): FilePatch[] {
       flushFile();
       const path = cleanDiffPath(rawLine.slice('*** Add File:'.length));
       current = { path, isNew: true, hunks: [], operation: 'add' };
-      hunk = { oldStart: 1, oldCount: 0, lines: [] };
+      hunk = { oldStart: 1, oldCount: 0, newCount: 0, lines: [] };
+      enforceCounts = false;
       continue;
     }
     if (rawLine.startsWith('*** Update File:')) {
@@ -156,9 +255,20 @@ export function parsePatchInput(input: string): FilePatch[] {
     if (rawLine.startsWith('@@')) {
       flushHunk();
       const hdr = parseHunkHeader(rawLine);
-      hunk = hdr
-        ? { oldStart: hdr.oldStart, oldCount: hdr.oldCount, lines: [] }
-        : { oldStart: null, lines: [] };
+      if (hdr) {
+        hunk = {
+          oldStart: hdr.oldStart,
+          oldCount: hdr.oldCount,
+          newCount: hdr.newCount,
+          lines: [],
+        };
+        oldRemaining = hdr.oldCount;
+        newRemaining = hdr.newCount;
+        enforceCounts = true;
+      } else {
+        hunk = { oldStart: null, lines: [] };
+        enforceCounts = false;
+      }
       continue;
     }
 
@@ -167,6 +277,7 @@ export function parsePatchInput(input: string): FilePatch[] {
       continue;
     }
     if (rawLine.startsWith('rename to ') && current) {
+      flushHunk();
       current.operation = 'move';
       current.movePath = cleanDiffPath(rawLine.slice('rename to '.length));
       continue;
@@ -175,21 +286,68 @@ export function parsePatchInput(input: string): FilePatch[] {
       rawLine.startsWith('index ') ||
       rawLine.startsWith('new file mode') ||
       rawLine.startsWith('deleted file mode') ||
-      rawLine.startsWith('rename from ')
+      rawLine.startsWith('rename from ') ||
+      rawLine.startsWith('similarity index') ||
+      rawLine.startsWith('Binary files ')
     ) {
       continue;
     }
 
     if (!hunk) continue;
-    if (rawLine.startsWith('\\ No newline at end of file')) {
-      hunk.noNewlineAtEnd = true;
+    if (isStructuralBoundary(rawLine)) {
+      // Handled by top-level branches above on the next pass, except boundaries
+      // like `***` that reach here only when prefixed with spaces.
+      flushHunk();
       continue;
     }
+    if (rawLine.startsWith('\\ No newline at end of file')) {
+      const prev = hunk.lines[hunk.lines.length - 1];
+      if (prev) prev.noNewline = true;
+      continue;
+    }
+
+    const countsSatisfied = enforceCounts && oldRemaining <= 0 && newRemaining <= 0;
     const prefix = rawLine[0];
     if (prefix === ' ' || prefix === '-' || prefix === '+') {
+      if (countsSatisfied && prefix === ' ') {
+        // Declared hunk body is complete; stop consuming trailing lines.
+        flushHunk();
+        continue;
+      }
       hunk.lines.push({ type: prefix, text: rawLine.slice(1) });
+      if (enforceCounts) {
+        if (prefix === ' ') {
+          if (oldRemaining > 0) oldRemaining--;
+          if (newRemaining > 0) newRemaining--;
+        } else if (prefix === '-') {
+          if (oldRemaining > 0) oldRemaining--;
+        } else if (newRemaining > 0) {
+          newRemaining--;
+        }
+      }
     } else if (rawLine === '') {
-      hunk.lines.push({ type: ' ', text: '' });
+      if (enforceCounts) {
+        // Only consume an unprefixed blank line as blank context when BOTH sides
+        // still expect lines. Never invent a phantom trailing context line after
+        // the declared hunk counts are satisfied (raw `git diff` ends with `\n`).
+        if (oldRemaining > 0 && newRemaining > 0) {
+          hunk.lines.push({ type: ' ', text: '' });
+          oldRemaining--;
+          newRemaining--;
+        }
+      } else if (current.operation === 'add' || current.operation === 'update') {
+        // Bare blank line inside a Codex `@@` hunk: only keep it if another hunk
+        // line follows (avoid swallowing the blank line after a block before `***`).
+        const nextNonEmpty = lines.slice(i + 1).find((l) => l.trim() !== '') ?? '';
+        if (nextNonEmpty.startsWith('+') || nextNonEmpty.startsWith(' ') || nextNonEmpty.startsWith('-')) {
+          if (!isStructuralBoundary(nextNonEmpty)) {
+            hunk.lines.push({ type: ' ', text: '' });
+          }
+        }
+      }
+    } else {
+      // Unprefixed non-empty text inside a hunk: prose after patch body, not hunk content.
+      flushHunk();
     }
   }
   flushFile();
@@ -279,7 +437,7 @@ export function applyFilePatch(
   let searchCursor = 0;
   let additions = 0;
   let deletions = 0;
-  let stripFinalNewline = false;
+  let computedFinalNewline: boolean | null = null;
 
   for (let hIdx = 0; hIdx < filePatch.hunks.length; hIdx++) {
     const hunk = filePatch.hunks[hIdx];
@@ -308,15 +466,22 @@ export function applyFilePatch(
       };
     }
 
-    const replacement = hunk.lines
-      .filter((l) => l.type === ' ' || l.type === '+')
-      .map((l) => l.text);
+    const replacementLines = hunk.lines.filter((l) => l.type === ' ' || l.type === '+');
+    const replacement = replacementLines.map((l) => l.text);
     working.splice(start, expected.length, ...replacement);
     offset += replacement.length - expected.length;
     searchCursor = start + replacement.length;
     additions += hunk.lines.filter((l) => l.type === '+').length;
     deletions += hunk.lines.filter((l) => l.type === '-').length;
-    stripFinalNewline = Boolean(hunk.noNewlineAtEnd);
+
+    // Per-side `\ No newline` handling: only applies to the file's final line when
+    // this hunk produced that final line. For `-` old line with no newline and `+`
+    // new line WITH newline, the result correctly ends WITH a newline (and vice versa).
+    const atEndOfFile = start + replacement.length === working.length;
+    const lastOut = replacementLines[replacementLines.length - 1];
+    if (atEndOfFile && lastOut) {
+      computedFinalNewline = !lastOut.noNewline;
+    }
   }
 
   if (filePatch.operation === 'delete') {
@@ -332,7 +497,10 @@ export function applyFilePatch(
 
   let result = working.join(newline);
   const keepNewline =
-    stripFinalNewline ? false : trailingNewline || (filePatch.isNew && working.length > 0);
+    working.length > 0 &&
+    (computedFinalNewline !== null
+      ? computedFinalNewline
+      : trailingNewline || (filePatch.isNew && working.length > 0));
   if (keepNewline && result.length > 0) result += newline;
 
   const out: FilePatchResult = {

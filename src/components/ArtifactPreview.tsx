@@ -14,7 +14,7 @@ export function ArtifactPreview() {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewFailed, setPreviewFailed] = useState(false);
 
-  const previewBg = theme === 'light' ? '#faf9f5' : '#171715';
+  const previewBg = theme === 'light' ? '#f8fafc' : '#13151b';
 
   const srcDoc = useMemo(() => {
     if (!artifact) return '';

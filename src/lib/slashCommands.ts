@@ -94,8 +94,7 @@ export function extractMentionedPaths(
   const known = [...new Set(knownPaths)].sort((a, b) => b.length - a.length);
   const found = new Set<string>();
   const tokenRegex = /@(?:"([^"]+)"|([^\s@]+))/g;
-  let match: RegExpExecArray | null;
-  while ((match = tokenRegex.exec(text)) !== null) {
+  for (const match of text.matchAll(tokenRegex)) {
     const raw = (match[1] ?? match[2] ?? '').replace(/[.,;:!?]+$/, '');
     if (!raw) continue;
     const exact = known.find((p) => p === raw);

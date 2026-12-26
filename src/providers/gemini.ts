@@ -69,6 +69,9 @@ export const geminiProvider: AgentProvider = {
           generationConfig: {
             temperature: modelConfig.temperature,
             maxOutputTokens: modelConfig.maxTokens || 16_384,
+            ...(/gemini-(2\.5|3)/i.test(modelPath)
+              ? { thinkingConfig: { includeThoughts: true } }
+              : {}),
           },
           ...(toGeminiToolDefs(modelConfig.tools ?? [])
             ? { tools: toGeminiToolDefs(modelConfig.tools ?? []) }
@@ -93,6 +96,8 @@ export const geminiProvider: AgentProvider = {
 
     let sawError = false;
     let blockedFinish: string | null = null;
+    let finishReason: string | undefined;
+    let lastThoughtSignature: string | undefined;
     const allToolCalls: ToolCallRequest[] = [];
 
     await readSseStream(
@@ -156,6 +161,7 @@ export const geminiProvider: AgentProvider = {
 
         const candidate = payload.candidates?.[0];
         const fr = candidate?.finishReason;
+        if (fr) finishReason = fr;
         if (
           fr &&
           ['SAFETY', 'RECITATION', 'BLOCKLIST', 'PROHIBITED_CONTENT', 'IMAGE_SAFETY', 'SPII'].includes(fr)
@@ -163,7 +169,15 @@ export const geminiProvider: AgentProvider = {
           blockedFinish = fr;
         }
 
-        const parts = candidate?.content?.parts ?? [];
+        const rawParts = candidate?.content?.parts ?? [];
+        for (const p of rawParts) {
+          if (p.thoughtSignature) lastThoughtSignature = p.thoughtSignature;
+        }
+        const parts = rawParts.map((p) =>
+          p.functionCall && !p.thoughtSignature && lastThoughtSignature
+            ? { ...p, thoughtSignature: lastThoughtSignature }
+            : p,
+        );
         const fc = extractGeminiFunctionCalls(parts, allToolCalls.length);
         if (fc.length) allToolCalls.push(...fc);
         for (const part of parts) {
@@ -188,8 +202,24 @@ export const geminiProvider: AgentProvider = {
       return;
     }
 
+    if (!finishReason) {
+      onChunk({
+        type: 'error',
+        error:
+          'Gemini stream ended without a `finishReason` — the connection dropped or the response was interrupted. Partial output above may be incomplete.',
+      });
+      return;
+    }
+
     if (allToolCalls.length > 0) {
       onChunk({ type: 'tool_calls', toolCalls: allToolCalls });
+    }
+    if (finishReason === 'MAX_TOKENS') {
+      onChunk({
+        type: 'text',
+        delta:
+          '\n\n*[Response truncated at `MAX_TOKENS`. Increase Max Output Tokens in Settings or ask to continue.]*',
+      });
     }
     onChunk({ type: 'done' });
   },

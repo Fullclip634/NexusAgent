@@ -286,7 +286,8 @@ describe('new CLI stream parsers', () => {
       'stderr',
     );
 
-    expect(chunks.find((c) => c.type === 'session_id')?.sessionId).toBe('cl-1');
+    // Cline headless --id resume is not supported, so session ids are never surfaced.
+    expect(chunks.some((c) => c.type === 'session_id')).toBe(false);
     expect(
       chunks
         .filter((c) => c.type === 'text')

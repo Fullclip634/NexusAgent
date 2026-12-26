@@ -14,6 +14,10 @@ export interface CopilotStreamState {
   sawMessageDelta: boolean;
   sawText: boolean;
   sawError: boolean;
+  /** True when the next text block should be separated by a blank line. */
+  needsSeparator?: boolean;
+  /** Last fatal error message, used by the CLI bridge for exit-code reporting. */
+  lastError?: string;
 }
 
 export function createCopilotStreamState(): CopilotStreamState {
@@ -22,6 +26,7 @@ export function createCopilotStreamState(): CopilotStreamState {
     sawMessageDelta: false,
     sawText: false,
     sawError: false,
+    needsSeparator: false,
   };
 }
 
@@ -29,10 +34,77 @@ function asRecord(value: unknown): Record<string, any> | undefined {
   return value && typeof value === 'object' ? (value as Record<string, any>) : undefined;
 }
 
+function extractErrorText(value: unknown, depth = 0): string {
+  if (value === null || value === undefined || depth > 4) return '';
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (trimmed.startsWith('{') || trimmed.startsWith('"')) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        const inner = extractErrorText(parsed, depth + 1);
+        if (inner) return inner;
+      } catch {
+        // Not JSON — use the raw string.
+      }
+    }
+    return value;
+  }
+  if (typeof value === 'object') {
+    const rec = value as Record<string, unknown>;
+    for (const key of ['message', 'error', 'detail']) {
+      const inner = extractErrorText(rec[key], depth + 1);
+      if (inner) return inner;
+    }
+  }
+  return '';
+}
+
+function formatToolResult(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => {
+        if (typeof item === 'string') return item;
+        const rec = asRecord(item);
+        if (!rec) return '';
+        return (
+          (typeof rec.text === 'string' && rec.text) ||
+          (typeof rec.content === 'string' && rec.content) ||
+          ''
+        );
+      })
+      .filter(Boolean)
+      .join('\n');
+  }
+  const rec = asRecord(value);
+  if (!rec) return String(value);
+  const parts: string[] = [];
+  const content = formatToolResult(rec.content);
+  if (content) parts.push(content);
+  const detailed = formatToolResult(rec.detailedContent);
+  if (detailed) parts.push(detailed);
+  const result = formatToolResult(rec.result);
+  if (result) parts.push(result);
+  return parts.join('\n');
+}
+
+function emitText(state: CopilotStreamState, delta: string, onChunk: (chunk: StreamChunk) => void) {
+  if (!delta) return;
+  let text = delta;
+  if (state.needsSeparator && state.sawText) {
+    text = `\n\n${text}`;
+  }
+  state.needsSeparator = false;
+  state.sawText = true;
+  onChunk({ type: 'text', delta: text });
+}
+
 /**
  * Parses JSONL events from the GitHub Copilot CLI (`copilot --output-format json`).
  * Handles `assistant.message_delta`, `assistant.message`, `tool.*`, `result`,
- * and session lifecycle events.
+ * and session lifecycle events. Valid JSON envelopes are never echoed into the
+ * chat transcript.
  */
 export function handleCopilotStreamLine(
   line: string,
@@ -42,8 +114,7 @@ export function handleCopilotStreamLine(
   const trimmed = line.trim();
   if (!trimmed) return;
   if (!trimmed.startsWith('{')) {
-    state.sawText = true;
-    onChunk({ type: 'text', delta: `${line}\n` });
+    emitText(state, `${line}\n`, onChunk);
     return;
   }
 
@@ -52,8 +123,7 @@ export function handleCopilotStreamLine(
     obj = JSON.parse(trimmed) as Record<string, any>;
     if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new Error('bad');
   } catch {
-    state.sawText = true;
-    onChunk({ type: 'text', delta: `${line}\n` });
+    emitText(state, `${line}\n`, onChunk);
     return;
   }
 
@@ -79,8 +149,7 @@ export function handleCopilotStreamLine(
       '';
     if (delta) {
       state.sawMessageDelta = true;
-      state.sawText = true;
-      onChunk({ type: 'text', delta });
+      emitText(state, delta, onChunk);
     }
     return;
   }
@@ -92,8 +161,7 @@ export function handleCopilotStreamLine(
         (typeof data.text === 'string' && data.text) ||
         '';
       if (content) {
-        state.sawText = true;
-        onChunk({ type: 'text', delta: content });
+        emitText(state, content, onChunk);
       }
     }
     const requests = Array.isArray(data.toolRequests) ? data.toolRequests : [];
@@ -106,6 +174,7 @@ export function handleCopilotStreamLine(
       onChunk({ type: 'thinking', delta: `[Tool] ${name}\n` });
     }
     state.sawMessageDelta = false;
+    state.needsSeparator = true;
     return;
   }
 
@@ -132,11 +201,12 @@ export function handleCopilotStreamLine(
     const name =
       (typeof data.toolName === 'string' && data.toolName) ||
       (typeof data.name === 'string' && data.name);
-    const result = asRecord(data.result);
-    const detail =
-      (typeof result?.content === 'string' && result.content.slice(0, 500)) ||
-      (typeof data.error === 'string' && `error: ${data.error}`) ||
-      '';
+    const detailRaw = formatToolResult(data.result);
+    const errText = extractErrorText(data.error);
+    const detailParts: string[] = [];
+    if (errText) detailParts.push(`error: ${errText}`);
+    if (detailRaw) detailParts.push(detailRaw.slice(0, 500));
+    const detail = detailParts.join('\n');
     onChunk({
       type: 'thinking',
       delta: `[Tool] ${name ? `${name} ` : ''}completed${detail ? `\n${detail}` : ''}\n`,
@@ -145,14 +215,14 @@ export function handleCopilotStreamLine(
   }
 
   if (type === 'session.error' || type === 'error') {
-    const err = obj.error ?? data.error ?? data.message;
     const msg =
-      (typeof err === 'string' && err) ||
-      (err && typeof err === 'object' && typeof err.message === 'string'
-        ? err.message
-        : '') ||
+      extractErrorText(obj.error) ||
+      extractErrorText(data.error) ||
+      extractErrorText(data.message) ||
+      extractErrorText(obj.message) ||
       'Copilot CLI reported an error.';
     state.sawError = true;
+    state.lastError = msg;
     onChunk({ type: 'error', error: msg });
     return;
   }
@@ -185,42 +255,44 @@ export function handleCopilotStreamLine(
       }
     }
     if (data.exitCode !== undefined && Number(data.exitCode) !== 0) {
+      const msg =
+        extractErrorText(data.error) ||
+        extractErrorText(obj.error) ||
+        `Copilot CLI reported exit code ${data.exitCode}.`;
       state.sawError = true;
+      state.lastError = msg;
+      onChunk({ type: 'error', error: msg });
+    }
+    return;
+  }
+
+  if (type === 'assistant.usage') {
+    const usage = asRecord(data.usage) ?? data;
+    const input = typeof usage.inputTokens === 'number' ? usage.inputTokens : undefined;
+    const output = typeof usage.outputTokens === 'number' ? usage.outputTokens : undefined;
+    if (input !== undefined || output !== undefined) {
       onChunk({
-        type: 'error',
-        error:
-          (typeof data.error === 'string' && data.error) ||
-          `Copilot CLI reported exit code ${data.exitCode}.`,
+        type: 'usage',
+        usage: { inputTokens: input, outputTokens: output },
       });
     }
     return;
   }
 
-  if (
-    type === 'session.idle' ||
-    type === 'session.start' ||
-    type === 'session.model_change' ||
-    type === 'assistant.turn_start' ||
-    type === 'assistant.turn_end' ||
-    type === 'assistant.usage'
-  ) {
-    if (type === 'assistant.usage') {
-      const usage = asRecord(data.usage) ?? data;
-      const input = typeof usage.inputTokens === 'number' ? usage.inputTokens : undefined;
-      const output = typeof usage.outputTokens === 'number' ? usage.outputTokens : undefined;
-      if (input !== undefined || output !== undefined) {
-        onChunk({
-          type: 'usage',
-          usage: { inputTokens: input, outputTokens: output },
-        });
-      }
-    }
+  if (type === 'assistant.turn_start') {
+    state.sawMessageDelta = false;
+    state.needsSeparator = true;
     return;
   }
 
-  // Unknown valid JSON is surfaced as text so JSON answers are never dropped.
-  state.sawText = true;
-  onChunk({ type: 'text', delta: `${trimmed}\n` });
+  if (type === 'session.resume' || type === 'session.resumed') {
+    onChunk({ type: 'thinking', delta: '[Copilot] Resumed previous session.\n' });
+    return;
+  }
+
+  // Known noisy lifecycle envelopes and any unknown valid JSON are ignored so
+  // raw JSON never leaks into the chat transcript.
+  return;
 }
 
 export const copilotCliProvider: AgentProvider = {
@@ -240,7 +312,7 @@ export const copilotCliProvider: AgentProvider = {
     modelConfig: ModelConfig,
     workspaceContext: WorkspaceContext,
     onChunk: (chunk: StreamChunk) => void,
-  ): Promise<void> {
+  ) {
     const isResume = Boolean(modelConfig.cliSessionId?.trim());
     const prompt = buildCliPrompt(
       messages,
@@ -262,8 +334,10 @@ export const copilotCliProvider: AgentProvider = {
       customBinary: modelConfig.cliBinaryPath,
       argsOverride: modelConfig.cliArgsOverride,
       permissionMode: modelConfig.permissionMode,
+      mcpServers: modelConfig.mcpServers,
       cliResumeId: modelConfig.cliSessionId,
       signal: workspaceContext.signal,
+      getParsedError: () => state.lastError,
       onStdout: (chunk) => {
         lineBuffer += chunk;
         const lines = lineBuffer.split(/\r?\n/);
@@ -293,5 +367,6 @@ export const copilotCliProvider: AgentProvider = {
         delta: 'Completed with no text output. Check the tool activity / logs or workspace diffs.',
       });
     }
+    return result;
   },
 };

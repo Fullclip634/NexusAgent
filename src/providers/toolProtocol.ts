@@ -176,15 +176,23 @@ export function formatResponsesInput(
       if (m.content.trim()) out.push({ role: 'user', content: m.content });
       continue;
     }
-    if (m.role === 'assistant' && m.toolCalls?.length) {
-      if (m.content) out.push({ role: 'assistant', content: m.content });
-      for (const tc of m.toolCalls) {
-        out.push({
-          type: 'function_call',
-          call_id: tc.id,
-          name: tc.name,
-          arguments: JSON.stringify(tc.arguments ?? {}),
-        });
+    if (m.role === 'assistant' && (m.toolCalls?.length || m.responseOutputItems?.length)) {
+      if (Array.isArray(m.responseOutputItems) && m.responseOutputItems.length > 0) {
+        // Replay exact ordered output items (reasoning + function_call with their original ids)
+        // required by reasoning models when `store: false`.
+        for (const item of m.responseOutputItems) {
+          if (item && typeof item === 'object') out.push(item as Record<string, unknown>);
+        }
+      } else {
+        if (m.content) out.push({ role: 'assistant', content: m.content });
+        for (const tc of m.toolCalls ?? []) {
+          out.push({
+            type: 'function_call',
+            call_id: tc.id,
+            name: tc.name,
+            arguments: JSON.stringify(tc.arguments ?? {}),
+          });
+        }
       }
       continue;
     }
@@ -383,7 +391,14 @@ export function formatGeminiContents(messages: ProviderMessage[]) {
           }
         }
       }
-      if (m.content) parts.push({ text: m.content });
+      if (m.content) {
+        const textPart: Record<string, unknown> = { text: m.content };
+        const thoughtSig = m.thinkingBlocks?.find((b) => b.signature)?.signature;
+        if (m.role === 'assistant' && thoughtSig && !m.toolCalls?.some((tc) => tc.thoughtSignature)) {
+          textPart.thoughtSignature = thoughtSig;
+        }
+        parts.push(textPart);
+      }
       for (const img of m.attachedImages ?? []) {
         parts.push({ inlineData: { mimeType: img.mimeType, data: img.data } });
       }

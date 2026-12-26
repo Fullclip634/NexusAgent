@@ -62,7 +62,11 @@ export function CliStatusPanel() {
                   {LABELS[item.provider] ?? item.provider}
                 </div>
                 <div className="truncate text-[10px] text-[var(--text-muted)]">
-                  {item.installed ? 'Installed' : 'Not Found'}
+                  {item.installed
+                    ? 'Installed'
+                    : isDetectingClis
+                      ? 'Checking…'
+                      : 'Not Found'}
                 </div>
               </div>
             </div>

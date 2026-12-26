@@ -49,6 +49,10 @@ export interface ProviderMessage {
   attachedImages?: Array<{ data: string; mimeType: string }>;
   toolCalls?: ToolCallRequest[];
   toolResults?: ToolResultMessage[];
+  /** Marks a `/compact` summary turn so CLI prompt builders never truncate it. */
+  isCompactSummary?: boolean;
+  /** Raw OpenAI Responses output items (reasoning + function_call) for stateless replay. */
+  responseOutputItems?: unknown[];
 }
 
 export interface ModelConfig {
@@ -100,10 +104,12 @@ export interface StreamChunk {
   delta?: string;
   error?: string;
   modifiedFiles?: ModifiedWorkspaceFile[];
+  modifiedFilesTruncated?: boolean;
   toolCalls?: ToolCallRequest[];
   sessionId?: string;
   usage?: TokenUsageInfo;
   thinkingBlocks?: ThinkingBlockData[];
+  responseOutputItems?: unknown[];
 }
 
 export interface ProviderCapabilities {
@@ -116,6 +122,10 @@ export interface ProviderCapabilities {
   cliToolKey?: CliToolKey;
 }
 
+export interface ProviderRunResult {
+  startedNewSession?: boolean;
+}
+
 export interface AgentProvider {
   readonly id: ProviderId;
   readonly displayName: string;
@@ -126,7 +136,7 @@ export interface AgentProvider {
     modelConfig: ModelConfig,
     workspaceContext: WorkspaceContext,
     onChunk: (chunk: StreamChunk) => void,
-  ): Promise<void>;
+  ): Promise<ProviderRunResult | void>;
   /** Optional hook for dynamic model discovery. */
   listModels?(baseUrl: string, apiKey: string): Promise<string[]>;
 }

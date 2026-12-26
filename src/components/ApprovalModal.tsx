@@ -1,31 +1,25 @@
-import { useEffect } from 'react';
+import { useCallback, useRef } from 'react';
 import { ShieldAlert, X } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
+import { useDialogA11y } from '../hooks/useDialogA11y';
 
 export function ApprovalModal() {
   const pending = useAppStore((s) => s.pendingApproval);
   const resolveApproval = useAppStore((s) => s.resolveApproval);
-
-  useEffect(() => {
-    if (!pending) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        resolveApproval('deny');
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [pending, resolveApproval]);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const handleClose = useCallback(() => resolveApproval('deny'), [resolveApproval]);
+  useDialogA11y(dialogRef, handleClose, Boolean(pending));
 
   if (!pending) return null;
 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]">
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label="Approve agent tool call"
+        tabIndex={-1}
         className="flex max-h-[80vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in"
       >
         <div className="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-5 py-3.5">
@@ -71,16 +65,21 @@ export function ApprovalModal() {
           >
             Deny (Esc)
           </button>
+          {pending.allowSessionGrant !== false && (
+            <button
+              type="button"
+              onClick={() => resolveApproval('always')}
+              title={pending.grantScopeLabel ?? 'Allow for the rest of this session'}
+              className="rounded-lg border border-[var(--accent)] bg-[var(--bg-canvas)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--accent-text)] hover:bg-[var(--accent-soft)]"
+            >
+              {pending.grantScopeLabel
+                ? `Always: ${pending.grantScopeLabel}`
+                : 'Always allow (this session)'}
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => resolveApproval('always')}
-            title={pending.grantScopeLabel ?? 'Allow for the rest of this session'}
-            className="rounded-lg border border-[var(--accent)] bg-[var(--bg-canvas)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--accent-text)] hover:bg-[var(--accent-soft)]"
-          >
-            {pending.grantScopeLabel ? `Always: ${pending.grantScopeLabel}` : 'Always allow (this session)'}
-          </button>
-          <button
-            type="button"
+            data-autofocus
             onClick={() => resolveApproval('allow')}
             className="rounded-lg bg-[var(--accent)] px-3.5 py-1.5 text-[12.5px] font-semibold text-white hover:bg-[var(--accent-hover)]"
           >

@@ -1,9 +1,16 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
 import {
   ArrowUp,
   Check,
   ChevronDown,
   FileCode2,
+  ImagePlus,
   KeyRound,
   Paperclip,
   Shield,
@@ -11,7 +18,12 @@ import {
   Terminal,
   X,
 } from 'lucide-react';
-import { PERMISSION_MODE_LABELS } from '../lib/permissions';
+import {
+  getPermissionModeDescription,
+  getPermissionModeLabel,
+  getShortPermissionModeLabel,
+  PERMISSION_MODE_LABELS,
+} from '../lib/permissions';
 import {
   estimateTextTokens,
   formatTokenCount,
@@ -64,6 +76,7 @@ export function ComposerBar() {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const modelMenuRef = useRef<HTMLDivElement>(null);
   const attachMenuRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const activeThread = useAppStore((s) =>
     s.threads.find((t) => t.id === s.activeThreadId),
@@ -71,15 +84,19 @@ export function ComposerBar() {
   const settings = useAppStore((s) => s.settings);
   const cliStatuses = useAppStore((s) => s.cliStatuses);
   const isStreaming = useAppStore((s) => s.isStreaming);
+  const isDetectingClis = useAppStore((s) => s.isDetectingClis);
   const fileTree = useAppStore((s) => s.fileTree);
   const workspacePath = useAppStore((s) => s.workspacePath);
   const attachedFiles = useAppStore((s) => s.attachedFiles);
+  const pendingImages = useAppStore((s) => s.pendingImages);
 
   const sendMessage = useAppStore((s) => s.sendMessage);
   const stopStreaming = useAppStore((s) => s.stopStreaming);
   const setThreadModel = useAppStore((s) => s.setThreadModel);
   const attachFileFromTree = useAppStore((s) => s.attachFileFromTree);
   const removeAttachment = useAppStore((s) => s.removeAttachment);
+  const addPendingImage = useAppStore((s) => s.addPendingImage);
+  const removePendingImage = useAppStore((s) => s.removePendingImage);
   const selectWorkspaceFolder = useAppStore((s) => s.selectWorkspaceFolder);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const compactActiveThread = useAppStore((s) => s.compactActiveThread);
@@ -94,6 +111,7 @@ export function ComposerBar() {
       .slice(0, 40);
   }, [allFiles, attachSearch]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: draft intentionally triggers textarea auto-resize
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
@@ -111,8 +129,18 @@ export function ComposerBar() {
         setAttachMenuOpen(false);
       }
     };
+    const onEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setModelMenuOpen(false);
+        setAttachMenuOpen(false);
+      }
+    };
     document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onEscape);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onEscape);
+    };
   }, []);
 
   const handleSubmit = () => {
@@ -122,7 +150,7 @@ export function ComposerBar() {
     void sendMessage(text);
   };
 
-  const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+  const handleKeyDown = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       handleSubmit();
@@ -144,6 +172,34 @@ export function ComposerBar() {
   const currentModel = activeThread?.model ?? 'claude-cli';
   const currentProvider = getProvider(currentProviderId);
   const currentIsCli = isCliProvider(currentProviderId);
+  const currentCliToolKey = currentIsCli
+    ? currentProvider.capabilities.cliToolKey
+    : undefined;
+
+  const handleImageFiles = (files: FileList | null) => {
+    if (!files) return;
+    for (const file of Array.from(files)) {
+      if (!file.type.startsWith('image/')) continue;
+      if (file.size > 1_800_000) {
+        useAppStore
+          .getState()
+          .pushToast('info', `Skipped ${file.name}: image is too large (max ~1.8MB).`);
+        continue;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = typeof reader.result === 'string' ? reader.result : '';
+        const idx = result.indexOf(',');
+        if (idx < 0) return;
+        addPendingImage({
+          name: file.name,
+          mimeType: file.type,
+          data: result.slice(idx + 1),
+        });
+      };
+      reader.readAsDataURL(file);
+    }
+  };
   const currentApiCfg = currentIsCli
     ? null
     : settings.providers[currentProviderId as ApiProviderId] ?? null;
@@ -300,9 +356,36 @@ export function ComposerBar() {
             </div>
           )}
 
+          {pendingImages.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 border-b border-[var(--border-subtle)] px-3.5 py-2">
+              {pendingImages.map((img) => (
+                <span
+                  key={img.id}
+                  className="relative inline-flex items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-1 pr-2 text-[11px] text-[var(--text-secondary)]"
+                >
+                  <img
+                    src={`data:${img.mimeType};base64,${img.data}`}
+                    alt={img.name}
+                    className="h-8 w-8 rounded object-cover"
+                  />
+                  <span className="max-w-[120px] truncate">{img.name}</span>
+                  <button
+                    type="button"
+                    onClick={() => removePendingImage(img.id)}
+                    className="rounded text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    title="Remove image"
+                    aria-label={`Remove image ${img.name}`}
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+
           {/* Auto-expanding textarea */}
           <textarea
-            id="composer-textarea"
+            id="composer-input"
             ref={textareaRef}
             rows={1}
             value={draft}
@@ -324,6 +407,8 @@ export function ComposerBar() {
                 <button
                   id="attach-context-btn"
                   type="button"
+                  aria-haspopup="menu"
+                  aria-expanded={attachMenuOpen}
                   onClick={() => setAttachMenuOpen((v) => !v)}
                   className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-transparent px-2.5 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-subtle)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
                   title="Attach workspace files to prompt"
@@ -333,7 +418,11 @@ export function ComposerBar() {
                 </button>
 
                 {attachMenuOpen && (
-                  <div className="absolute bottom-10 left-0 z-40 w-72 overflow-hidden rounded-xl bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in">
+                  <div
+                    role="menu"
+                    aria-label="Attach workspace files"
+                    className="absolute bottom-10 left-0 z-40 w-72 overflow-hidden rounded-xl bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in"
+                  >
                     {!workspacePath ? (
                       <div className="p-3 text-[12px] text-[var(--text-secondary)]">
                         <p className="mb-2 leading-relaxed">
@@ -354,6 +443,7 @@ export function ComposerBar() {
                       <>
                         <div className="border-b border-[var(--border-subtle)] p-2">
                           <input
+                            // biome-ignore lint/a11y/noAutofocus: the attach popover opens on demand; focus search immediately
                             autoFocus
                             value={attachSearch}
                             onChange={(e) => setAttachSearch(e.target.value)}
@@ -399,10 +489,36 @@ export function ComposerBar() {
                 )}
               </div>
 
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  handleImageFiles(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+              <button
+                id="attach-image-btn"
+                type="button"
+                disabled={isStreaming}
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-transparent text-[var(--text-secondary)] transition-colors hover:border-[var(--border-subtle)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-50"
+                title="Attach images (PNG, JPEG, WebP, GIF · max 4, ~1.8MB each)"
+                aria-label="Attach images"
+              >
+                <ImagePlus className="h-3.5 w-3.5" />
+              </button>
+
               {/* Permission mode for workspace tools */}
               <div
                 className="flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5"
-                title="Permission policy applied to built-in/MCP tools and mapped to local CLI permission flags (Plan = read-only, Ask = confirm writes/shell, Auto-edit = auto files, ask shell, Full auto = no prompts). Custom CLI args keep the selected mode flags."
+                title={getPermissionModeDescription(
+                  settings.permissionMode,
+                  currentCliToolKey,
+                )}
               >
                 <Shield className="h-3 w-3 shrink-0 text-[var(--accent)]" />
                 <select
@@ -411,11 +527,16 @@ export function ComposerBar() {
                   onChange={(e) =>
                     updateSettings({ permissionMode: e.target.value as PermissionMode })
                   }
-                  className="h-8 max-w-[125px] cursor-pointer bg-transparent pr-1 text-[11.5px] font-medium text-[var(--text-primary)] outline-none"
+                  className="h-8 max-w-[140px] cursor-pointer bg-transparent pr-1 text-[11.5px] font-medium text-[var(--text-primary)] outline-none"
                 >
                   {(Object.keys(PERMISSION_MODE_LABELS) as PermissionMode[]).map((mode) => (
-                    <option key={mode} value={mode} className="bg-[var(--bg-elevated)] text-[var(--text-primary)]">
-                      {PERMISSION_MODE_LABELS[mode].split(' (')[0]}
+                    <option
+                      key={mode}
+                      value={mode}
+                      title={getPermissionModeLabel(mode, currentCliToolKey)}
+                      className="bg-[var(--bg-elevated)] text-[var(--text-primary)]"
+                    >
+                      {getShortPermissionModeLabel(mode, currentCliToolKey)}
                     </option>
                   ))}
                 </select>
@@ -426,6 +547,8 @@ export function ComposerBar() {
                 <button
                   id="model-switcher-btn"
                   type="button"
+                  aria-haspopup="listbox"
+                  aria-expanded={modelMenuOpen}
                   onClick={() => setModelMenuOpen((v) => !v)}
                   className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)]"
                 >
@@ -441,6 +564,9 @@ export function ComposerBar() {
                 {modelMenuOpen && (
                   <div
                     id="model-switcher-menu"
+                    role="listbox"
+                    aria-label="Select model"
+                    tabIndex={-1}
                     className="absolute bottom-10 left-0 z-40 w-[340px] overflow-hidden rounded-xl bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in"
                   >
                     <div className="max-h-96 overflow-y-auto p-1.5">
@@ -482,7 +608,13 @@ export function ComposerBar() {
                                 <span className="truncate">{provider.displayName}</span>
                               </span>
                               <span className="ml-2 flex shrink-0 items-center gap-1.5 text-[10.5px] text-[var(--text-muted)]">
-                                <span>{status?.installed ? 'Ready' : 'Not Found'}</span>
+                                <span>
+                                  {status?.installed
+                                    ? 'Ready'
+                                    : isDetectingClis
+                                      ? 'Checking…'
+                                      : 'Not Found'}
+                                </span>
                                 {selected && (
                                   <Check className="h-3.5 w-3.5 text-[var(--accent)]" />
                                 )}

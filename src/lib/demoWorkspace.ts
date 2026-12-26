@@ -26,7 +26,7 @@ const SAMPLE_ARTIFACT_HTML = `<!doctype html>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
       font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif;
-      background: #171715;
+      background: #13151b;
       color: #eceae4;
       padding: 28px;
       line-height: 1.5;
@@ -43,7 +43,7 @@ const SAMPLE_ARTIFACT_HTML = `<!doctype html>
     p { font-size: 13px; color: #a8a49a; margin-bottom: 18px; }
     .row { display: flex; gap: 10px; align-items: center; margin-bottom: 16px; }
     button {
-      background: #d97757; color: #fff; border: none; border-radius: 8px;
+      background: #6366f1; color: #fff; border: none; border-radius: 8px;
       padding: 8px 14px; font-size: 13px; font-weight: 500; cursor: pointer;
     }
     button.secondary { background: transparent; border: 1px solid rgba(255,255,255,0.14); color: #eceae4; }

@@ -80,7 +80,10 @@ describe('tool definitions and MCP registry', () => {
   it('scopes session grants sensibly', () => {
     expect(grantKeyForTool('apply_patch', 'write')).toBe('workspace:write');
     expect(grantKeyForTool('run_command', 'command')).toBe('workspace:run_command');
-    expect(grantKeyForTool('x', 'command', 'srv1')).toBe('mcp:srv1');
+    expect(grantKeyForTool('x', 'command', 'srv1')).toBe('mcp:srv1:x');
+    expect(grantKeyForTool('x', 'read', 'srv1')).toBe('mcp:srv1:x');
+    expect(grantKeyForTool('delete_file', 'command')).toBe('workspace:delete');
+    expect(grantKeyForTool('write_file', 'write')).toBe('workspace:write');
   });
 });
 

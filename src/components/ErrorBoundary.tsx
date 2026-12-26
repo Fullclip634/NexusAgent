@@ -22,15 +22,15 @@ export class ErrorBoundary extends Component<Props, State> {
   render() {
     if (this.state.error) {
       return (
-        <div className="flex h-screen w-screen flex-col items-center justify-center bg-[#171715] p-6 text-center text-[#faf9f5]">
+        <div className="flex h-screen w-screen flex-col items-center justify-center bg-[var(--bg-canvas)] p-6 text-center text-[var(--text-primary)]">
           <h1 className="text-xl font-semibold">NexusAgent hit an unexpected UI error</h1>
-          <p className="mt-2 max-w-lg text-sm text-zinc-400">
+          <p className="mt-2 max-w-lg text-sm text-[var(--text-secondary)]">
             {this.state.error.message || 'Unknown rendering error'}
           </p>
           <button
             type="button"
             onClick={() => window.location.reload()}
-            className="mt-5 rounded-lg bg-indigo-500 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-400"
+            className="mt-5 rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-medium text-white hover:bg-[var(--accent-hover)]"
           >
             Reload NexusAgent
           </button>

@@ -10,6 +10,8 @@ export interface McpToolInfo {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
+  /** MCP tool annotation `annotations.readOnlyHint`; only honored when explicitly `true`. */
+  readOnlyHint?: boolean;
 }
 
 export interface McpServerToolsReport {
@@ -39,8 +41,19 @@ export function formatMcpToolResult(raw: unknown): {
       if (block.type === 'text' && typeof block.text === 'string') {
         parts.push(block.text);
       } else if (block.type === 'image' && typeof block.data === 'string' && block.data) {
-        images.push({ data: block.data, mimeType: block.mimeType || 'image/png' });
-        parts.push(`[Image returned: ${block.mimeType ?? 'image/png'}]`);
+        const rawData = block.data.replace(/^data:[^;]+;base64,/i, '');
+        const mime = block.mimeType || 'image/png';
+        const perImageMax = 2_500_000; // ~1.8 MB binary
+        const totalMax = 6_000_000;
+        const usedTotal = images.reduce((acc, im) => acc + im.data.length, 0);
+        if (rawData.length > perImageMax || images.length >= 4 || usedTotal + rawData.length > totalMax) {
+          parts.push(
+            `[Image omitted from model context: exceeded size/count limit (${mime}, ${rawData.length} base64 chars)]`,
+          );
+        } else {
+          images.push({ data: rawData, mimeType: mime });
+          parts.push(`[Image returned: ${mime}]`);
+        }
       } else if (block.type === 'image') {
         parts.push(`[Image block missing data: ${block.mimeType ?? 'image'}]`);
       } else if (block.text) {

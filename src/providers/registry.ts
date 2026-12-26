@@ -19,7 +19,7 @@ import { codexCliProvider } from './codexCli';
 import { copilotCliProvider } from './copilotCli';
 import { geminiProvider } from './gemini';
 import { opencodeCliProvider } from './opencodeCli';
-import { customOpenAiProvider, openaiProvider } from './openai';
+import { createOpenAICompatibleProvider, customOpenAiProvider, openaiProvider } from './openai';
 import type { AgentProvider } from './types';
 
 export const OPENAI_COMPATIBLE_PREFIX = 'openai-compatible:';
@@ -296,11 +296,29 @@ export function getCliToolKey(providerId: ProviderId): CliToolKey | null {
   return CLI_TOOL_BY_PROVIDER[providerId as CliProviderId] ?? null;
 }
 
+const dynamicOpenAiProviders = new Map<string, AgentProvider>();
+
 export function getProvider(providerId: ProviderId): AgentProvider {
   const direct = PROVIDER_REGISTRY[providerId];
   if (direct) return direct;
   if (isOpenAiCompatibleProviderId(providerId)) {
-    return { ...customOpenAiProvider, id: providerId };
+    let adapter = dynamicOpenAiProviders.get(providerId);
+    if (!adapter) {
+      // Build a real adapter via the factory so its closures use this provider's
+      // capabilities (vision + usage streaming) instead of customOpenAiProvider's.
+      adapter = createOpenAICompatibleProvider({
+        id: providerId,
+        displayName: providerId.slice(OPENAI_COMPATIBLE_PREFIX.length) || 'OpenAI-Compatible',
+        shortName: 'OpenAI-Compatible',
+        defaultBaseUrl: 'https://api.openai.com/v1',
+        requireApiKey: false,
+        includeUsageStream: true,
+        supportsVision: true,
+        nativeThinking: true,
+      });
+      dynamicOpenAiProviders.set(providerId, adapter);
+    }
+    return adapter;
   }
   throw new Error(`Unknown provider: ${providerId}`);
 }

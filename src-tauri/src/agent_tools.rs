@@ -1,9 +1,12 @@
 use crate::cli_runner::kill_process_tree;
+use crate::workspace_diff::{collect_modified_files, take_workspace_snapshot, ModifiedFileInfo};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
+#[cfg(target_os = "linux")]
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use tauri::State;
 use tokio::io::AsyncReadExt;
@@ -60,6 +63,21 @@ pub struct CommandRunResult {
     pub stdout_truncated: bool,
     pub stderr_truncated: bool,
     pub duration_ms: u64,
+    pub modified_files: Vec<ModifiedFileInfo>,
+    pub modified_files_truncated: bool,
+    pub sandboxed: bool,
+    pub sandbox_mode: String,
+}
+
+/// Returns true for dotenv secret files (`.env`, `.env.local`, etc.) that must
+/// never be auto-read or surfaced through unconsented search matches.
+pub(crate) fn is_secret_file_path(rel_or_name: &str) -> bool {
+    let name = rel_or_name
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(rel_or_name)
+        .to_lowercase();
+    name == ".env" || name.starts_with(".env.")
 }
 
 pub(crate) fn search_content_lines(
@@ -117,20 +135,23 @@ fn walk_search(
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_default();
         if meta.is_dir() {
-            if TOOL_IGNORED_DIRS.contains(&name.as_str())
-                || name.starts_with('.') && name != ".github"
-            {
+            if TOOL_IGNORED_DIRS.contains(&name.as_str()) {
                 continue;
             }
             walk_search(root, &path, needle_lower, out, max);
-        } else if meta.is_file() && meta.len() <= MAX_SEARCH_FILE_BYTES {
-            if let Ok(content) = std::fs::read_to_string(&path) {
-                let rel = path
-                    .strip_prefix(root)
-                    .unwrap_or(&path)
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                search_content_lines(&rel, &content, needle_lower, out, max);
+        } else if meta.is_file()
+            && meta.len() <= MAX_SEARCH_FILE_BYTES
+            && !is_secret_file_path(&name)
+        {
+            if let Ok(bytes) = std::fs::read(&path) {
+                if let Ok(content) = crate::decode_text_bytes(&bytes) {
+                    let rel = path
+                        .strip_prefix(root)
+                        .unwrap_or(&path)
+                        .to_string_lossy()
+                        .replace('\\', "/");
+                    search_content_lines(&rel, &content, needle_lower, out, max);
+                }
             }
         }
     }
@@ -349,6 +370,176 @@ fn validate_workspace_command(cwd: &Path, command: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Resolves existing path-like tokens through symlinks and rejects any that
+/// escape the canonical workspace directory (closes `cat outside_link` bypass).
+fn validate_resolved_command_paths(cwd: &Path, command: &str) -> Result<(), String> {
+    for word in split_shell_words(command) {
+        for fragment in word.split(|c: char| {
+            matches!(
+                c,
+                '\'' | '"' | '(' | ')' | '[' | ']' | '{' | '}' | ',' | ';' | '=' | '`'
+            )
+        }) {
+            let frag = fragment.trim();
+            if frag.is_empty() || frag.starts_with('-') || frag.contains("://") {
+                continue;
+            }
+            if matches!(frag, "/dev/null" | "/dev/stdout" | "/dev/stderr") {
+                continue;
+            }
+            let candidate = if Path::new(frag).is_absolute() {
+                PathBuf::from(frag)
+            } else {
+                cwd.join(frag)
+            };
+            if std::fs::symlink_metadata(&candidate).is_err() {
+                continue;
+            }
+            if let Ok(resolved) = std::fs::canonicalize(&candidate) {
+                if !resolved.starts_with(cwd) {
+                    return Err(format!(
+                        "Command path resolves outside the workspace (symlink escape): `{frag}`"
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn push_ro_bind_or_symlink(args: &mut Vec<String>, sys_path: &str) {
+    let p = Path::new(sys_path);
+    let Ok(meta) = std::fs::symlink_metadata(p) else {
+        return;
+    };
+    if meta.file_type().is_symlink() {
+        if let Ok(target) = std::fs::read_link(p) {
+            // Absolute symlink targets like `/usr/bin` must become namespace-relative.
+            let rel_target = target
+                .strip_prefix("/")
+                .unwrap_or(&target)
+                .to_string_lossy()
+                .to_string();
+            let name = p
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            if !name.is_empty() && !rel_target.is_empty() {
+                args.push("--symlink".to_string());
+                args.push(rel_target);
+                args.push(format!("/{name}"));
+            }
+        }
+    } else if meta.is_dir() || meta.is_file() {
+        args.push("--ro-bind".to_string());
+        args.push(sys_path.to_string());
+        args.push(sys_path.to_string());
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn bwrap_available() -> bool {
+    static AVAILABLE: OnceLock<bool> = OnceLock::new();
+    *AVAILABLE.get_or_init(|| {
+        let version_ok = std::process::Command::new("bwrap")
+            .arg("--version")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !version_ok {
+            return false;
+        }
+        let mut probe = std::process::Command::new("bwrap");
+        probe.args([
+            "--die-with-parent",
+            "--unshare-pid",
+            "--ro-bind",
+            "/usr",
+            "/usr",
+            "--symlink",
+            "usr/bin",
+            "/bin",
+            "--symlink",
+            "usr/lib",
+            "/lib",
+            "--symlink",
+            "usr/lib64",
+            "/lib64",
+            "--dev",
+            "/dev",
+            "--proc",
+            "/proc",
+            "/bin/true",
+        ]);
+        probe
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn build_bwrap_shell_command(cwd: &Path, command: &str, read_only: bool) -> Command {
+    let mut args: Vec<String> = vec![
+        "--die-with-parent".into(),
+        "--new-session".into(),
+        "--unshare-pid".into(),
+        "--unshare-ipc".into(),
+    ];
+    push_ro_bind_or_symlink(&mut args, "/usr");
+    for sys in [
+        "/bin",
+        "/sbin",
+        "/lib",
+        "/lib64",
+        "/etc/alternatives",
+        "/etc/ld.so.cache",
+        "/etc/ld.so.conf",
+        "/etc/ld.so.conf.d",
+    ] {
+        push_ro_bind_or_symlink(&mut args, sys);
+    }
+    args.extend([
+        "--tmpfs".into(),
+        "/tmp".into(),
+        "--dev".into(),
+        "/dev".into(),
+        "--proc".into(),
+        "/proc".into(),
+    ]);
+    if read_only {
+        args.push("--unshare-net".into());
+        args.push("--ro-bind".into());
+        args.push(cwd.to_string_lossy().to_string());
+        args.push(cwd.to_string_lossy().to_string());
+    } else {
+        args.push("--bind".into());
+        args.push(cwd.to_string_lossy().to_string());
+        args.push(cwd.to_string_lossy().to_string());
+    }
+    args.extend([
+        "--setenv".into(),
+        "HOME".into(),
+        cwd.to_string_lossy().to_string(),
+        "--chdir".into(),
+        cwd.to_string_lossy().to_string(),
+        "/bin/sh".into(),
+        "-c".into(),
+        command.to_string(),
+    ]);
+
+    let mut std_cmd = std::process::Command::new("bwrap");
+    std_cmd.args(&args);
+    Command::from(std_cmd)
+}
+
 pub(crate) async fn run_shell_inner(
     command: String,
     workspace_path: String,
@@ -356,6 +547,7 @@ pub(crate) async fn run_shell_inner(
     run_id: Option<String>,
     cancellers: ShellCancellers,
     restrict_to_workspace: bool,
+    sandbox_read_only: bool,
 ) -> Result<CommandRunResult, String> {
     if command.trim().is_empty() {
         return Err("Command cannot be empty.".to_string());
@@ -367,6 +559,7 @@ pub(crate) async fn run_shell_inner(
     }
     if restrict_to_workspace {
         validate_workspace_command(&cwd, &command)?;
+        validate_resolved_command_paths(&cwd, &command)?;
     }
 
     // Keep the fallback sender alive for the entire run; if a watch sender is
@@ -391,7 +584,32 @@ pub(crate) async fn run_shell_inner(
         }
     }
 
-    let mut cmd = {
+    let mut sandboxed = false;
+    let mut sandbox_mode = "cwd-only".to_string();
+    let mut use_bwrap = false;
+    #[cfg(target_os = "linux")]
+    {
+        if restrict_to_workspace && bwrap_available() {
+            use_bwrap = true;
+            sandboxed = true;
+            sandbox_mode = if sandbox_read_only {
+                "bubblewrap-ro-no-net".to_string()
+            } else {
+                "bubblewrap-ws-write".to_string()
+            };
+        }
+    }
+
+    let mut cmd = if use_bwrap {
+        #[cfg(target_os = "linux")]
+        {
+            build_bwrap_shell_command(&cwd, &command, sandbox_read_only)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            unreachable!()
+        }
+    } else {
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -514,6 +732,10 @@ pub(crate) async fn run_shell_inner(
         stdout_truncated,
         stderr_truncated,
         duration_ms: started.elapsed().as_millis() as u64,
+        modified_files: Vec::new(),
+        modified_files_truncated: false,
+        sandboxed,
+        sandbox_mode,
     })
 }
 
@@ -524,18 +746,33 @@ pub async fn agent_run_command(
     timeout_ms: Option<u64>,
     run_id: Option<String>,
     restrict_to_workspace: Option<bool>,
+    sandbox_read_only: Option<bool>,
     state: State<'_, ShellRunnerState>,
 ) -> Result<CommandRunResult, String> {
     let timeout = Duration::from_millis(timeout_ms.unwrap_or(120_000).clamp(1_000, 600_000));
-    run_shell_inner(
+    let restrict = restrict_to_workspace.unwrap_or(true);
+    let before_snap = if restrict {
+        take_workspace_snapshot(Path::new(&workspace_path)).await
+    } else {
+        None
+    };
+    let mut result = run_shell_inner(
         command,
-        workspace_path,
+        workspace_path.clone(),
         timeout,
         run_id,
         state.cancellers.clone(),
-        restrict_to_workspace.unwrap_or(true),
+        restrict,
+        sandbox_read_only.unwrap_or(false),
     )
-    .await
+    .await?;
+    if restrict && !result.cancelled {
+        let (mods, truncated) =
+            collect_modified_files(Path::new(&workspace_path), before_snap).await;
+        result.modified_files = mods;
+        result.modified_files_truncated = truncated;
+    }
+    Ok(result)
 }
 
 #[tauri::command]
@@ -592,6 +829,113 @@ mod tests {
         let (text, truncated) = read_stream_capped(reader).await;
         assert!(!truncated);
         assert_eq!(text, "short output\n");
+    }
+
+    #[test]
+    fn secret_dotenv_paths_are_recognized() {
+        assert!(is_secret_file_path(".env"));
+        assert!(is_secret_file_path("config/.env.local"));
+        assert!(is_secret_file_path(".env.production"));
+        assert!(!is_secret_file_path("src/env.ts"));
+        assert!(!is_secret_file_path("environment.js"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn bubblewrap_sandbox_confines_reads_and_writes_and_tracks_modifications() {
+        if !bwrap_available() {
+            return;
+        }
+        let base = std::env::temp_dir().join(format!(
+            "nexus_bwrap_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let outside = base.join("outside");
+        let ws = base.join("ws");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::create_dir_all(&ws).unwrap();
+        std::fs::write(outside.join("secret.txt"), "TOP_SECRET").unwrap();
+        std::fs::write(ws.join("inside.txt"), "hello").unwrap();
+        std::os::unix::fs::symlink(outside.join("secret.txt"), ws.join("outside_link")).unwrap();
+
+        // 1. Symlink escape is rejected lexically/canonical-wise even without bwrap.
+        assert!(validate_resolved_command_paths(
+            &std::fs::canonicalize(&ws).unwrap(),
+            "cat outside_link"
+        )
+        .is_err());
+
+        // 2. Obfuscated host path (report 2.5 `chr(47)` bypass) bypasses lexical checks,
+        // but bubblewrap minimal root hides `/etc/hostname` and outside workspace dirs.
+        let ws_str = ws.to_string_lossy().to_string();
+        let map: ShellCancellers = Arc::new(Mutex::new(HashMap::new()));
+        assert!(validate_workspace_command(
+            &std::fs::canonicalize(&ws).unwrap(),
+            "python3 -c \"import os;print('HIDDEN_OK' if not os.path.exists(chr(47)+'etc/hostname') else 'LEAKED')\""
+        )
+        .is_ok());
+        let probe = run_shell_inner(
+            "python3 -c \"import os;print('HIDDEN_OK' if not os.path.exists(chr(47)+'etc/hostname') else 'LEAKED')\""
+                .to_string(),
+            ws_str.clone(),
+            Duration::from_secs(10),
+            None,
+            map.clone(),
+            true,
+            true,
+        )
+        .await
+        .unwrap();
+        assert!(probe.sandboxed, "expected bubblewrap sandbox active");
+        assert!(
+            probe.stdout.contains("HIDDEN_OK"),
+            "stdout: {}",
+            probe.stdout
+        );
+
+        // 3. Read-only sandbox blocks workspace writes AND external network.
+        let ro_write = run_shell_inner(
+            "echo blocked > should_fail.txt".to_string(),
+            ws_str.clone(),
+            Duration::from_secs(10),
+            None,
+            map.clone(),
+            true,
+            true,
+        )
+        .await
+        .unwrap();
+        assert_ne!(
+            ro_write.exit_code,
+            Some(0),
+            "read-only sandbox allowed write"
+        );
+        assert!(!ws.join("should_fail.txt").exists());
+
+        // 4. Workspace-write sandbox allows writing inside workspace and tracks the change.
+        let snap = take_workspace_snapshot(&ws).await;
+        let rw = run_shell_inner(
+            "printf 'new content' > created.txt".to_string(),
+            ws_str.clone(),
+            Duration::from_secs(10),
+            None,
+            map.clone(),
+            true,
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(rw.exit_code, Some(0), "stderr: {}", rw.stderr);
+        assert!(ws.join("created.txt").exists());
+        let (mods, truncated) = collect_modified_files(&ws, snap).await;
+        assert!(!truncated);
+        assert!(mods.iter().any(|m| m.relative_path == "created.txt"));
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
@@ -662,6 +1006,7 @@ mod tests {
             None,
             map.clone(),
             true,
+            false,
         )
         .await
         .unwrap();
@@ -679,6 +1024,7 @@ mod tests {
             None,
             map.clone(),
             true,
+            false,
         )
         .await
         .unwrap();
@@ -693,6 +1039,7 @@ mod tests {
                 Duration::from_secs(30),
                 Some("cancel-unit-1".to_string()),
                 map_for_task,
+                false,
                 false,
             )
             .await

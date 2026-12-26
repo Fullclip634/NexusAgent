@@ -21,6 +21,8 @@ export function LeftSidebar() {
   const workspacePath = useAppStore((s) => s.workspacePath);
   const fileTree = useAppStore((s) => s.fileTree);
   const isLoadingTree = useAppStore((s) => s.isLoadingTree);
+  const isStreaming = useAppStore((s) => s.isStreaming);
+  const isCompacting = useAppStore((s) => s.isCompacting);
 
   const createThread = useAppStore((s) => s.createThread);
   const selectThread = useAppStore((s) => s.selectThread);
@@ -37,6 +39,10 @@ export function LeftSidebar() {
   const [activeSection, setActiveSection] = useState<'threads' | 'workspace'>('threads');
 
   const folderName = workspacePath?.split(/[\\/]/).filter(Boolean).pop();
+  const runLocked = isStreaming || isCompacting;
+  const runLockedHint = runLocked
+    ? 'Stop the active run before switching or clearing threads/workspaces.'
+    : undefined;
 
   const beginRename = (id: string, currentTitle: string) => {
     setEditingId(id);
@@ -61,8 +67,10 @@ export function LeftSidebar() {
         <button
           id="new-thread-btn"
           type="button"
-          onClick={createThread}
-          className="flex w-full items-center justify-center gap-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3 py-2 text-[13px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-elevated-hover)]"
+          disabled={runLocked}
+          onClick={() => void createThread()}
+          title={runLockedHint ?? 'Create a new thread'}
+          className="flex w-full items-center justify-center gap-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3 py-2 text-[13px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-elevated-hover)] disabled:cursor-not-allowed disabled:opacity-50"
         >
           <MessageSquarePlus className="h-3.5 w-3.5 text-[var(--accent)]" />
           New Thread
@@ -122,6 +130,7 @@ export function LeftSidebar() {
                   {isEditing ? (
                     <div className="flex items-center gap-1 px-2 py-1.5">
                       <input
+                        // biome-ignore lint/a11y/noAutofocus: inline rename input is revealed by an explicit user action
                         autoFocus
                         value={draftTitle}
                         onChange={(e) => setDraftTitle(e.target.value)}
@@ -152,8 +161,10 @@ export function LeftSidebar() {
                     <div className="flex items-center justify-between px-2.5 py-2">
                       <button
                         type="button"
-                        onClick={() => selectThread(thread.id)}
-                        className="min-w-0 flex-1 text-left"
+                        disabled={runLocked}
+                        onClick={() => void selectThread(thread.id)}
+                        title={runLockedHint}
+                        className="min-w-0 flex-1 text-left disabled:cursor-not-allowed disabled:opacity-60"
                       >
                         <div className="truncate text-[13px] font-medium leading-tight">
                           {thread.title}
@@ -181,9 +192,10 @@ export function LeftSidebar() {
                           <>
                             <button
                               type="button"
+                              disabled={runLocked}
                               onClick={(e) => {
                                 e.stopPropagation();
-                                deleteThread(thread.id);
+                                void deleteThread(thread.id);
                                 setConfirmDeleteId(null);
                               }}
                               className="rounded bg-[var(--danger-soft)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--danger)]"
@@ -207,6 +219,8 @@ export function LeftSidebar() {
                         ) : (
                           <button
                             type="button"
+                            disabled={runLocked}
+                            title={runLockedHint ?? 'Delete thread'}
                             onClick={(e) => {
                               e.stopPropagation();
                               setConfirmDeleteId(thread.id);
@@ -216,8 +230,7 @@ export function LeftSidebar() {
                                 current === thread.id ? null : current,
                               );
                             }}
-                            className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-                            title="Delete thread"
+                            className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-40"
                           >
                             <Trash2 className="h-3 w-3" />
                           </button>
@@ -235,8 +248,10 @@ export function LeftSidebar() {
               <button
                 id="pick-workspace-btn"
                 type="button"
+                disabled={runLocked}
+                title={runLockedHint}
                 onClick={() => void selectWorkspaceFolder()}
-                className="flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-2 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--text-primary)]"
+                className="flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-2 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
                 <span className="truncate">
@@ -257,9 +272,10 @@ export function LeftSidebar() {
                   </button>
                   <button
                     type="button"
-                    onClick={clearWorkspace}
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--text-muted)] transition-colors hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
-                    title="Close workspace"
+                    disabled={runLocked}
+                    onClick={() => void clearWorkspace()}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--text-muted)] transition-colors hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] disabled:cursor-not-allowed disabled:opacity-50"
+                    title={runLockedHint ?? 'Close workspace'}
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>

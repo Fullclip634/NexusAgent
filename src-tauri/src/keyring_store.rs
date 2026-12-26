@@ -338,7 +338,7 @@ fn platform_set(account: &str, secret: &str) -> Result<(), String> {
             "service",
             &target,
             "account",
-            &account,
+            account,
         ])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -366,7 +366,7 @@ fn platform_set(account: &str, secret: &str) -> Result<(), String> {
 fn platform_get(account: &str) -> Result<Option<String>, String> {
     let target = target_name(account)?;
     let out = Command::new("secret-tool")
-        .args(["lookup", "service", &target, "account", &account])
+        .args(["lookup", "service", &target, "account", account])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -387,7 +387,7 @@ fn platform_get(account: &str) -> Result<Option<String>, String> {
 fn platform_delete(account: &str) -> Result<(), String> {
     let target = target_name(account)?;
     let out = Command::new("secret-tool")
-        .args(["clear", "service", &target, "account", &account])
+        .args(["clear", "service", &target, "account", account])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())

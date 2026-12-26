@@ -13,6 +13,10 @@ export interface ClaudeStreamState {
   currentMsgSawThinking: boolean;
   streamedAnyText: boolean;
   capturedSessionId?: string | null;
+  /** Last fatal error message, used by the CLI bridge for exit-code reporting. */
+  lastError?: string;
+  /** Last permission-denial notice already surfaced to the transcript. */
+  lastDenied?: string;
 }
 
 export function createClaudeStreamState(): ClaudeStreamState {
@@ -45,33 +49,7 @@ export function handleClaudeJsonLine(
     return;
   }
 
-  let obj: {
-    type?: string;
-    subtype?: string;
-    is_error?: boolean;
-    event?: {
-      type?: string;
-      delta?: { type?: string; text?: string; thinking?: string };
-      message?: { usage?: UsageShape };
-      usage?: UsageShape;
-    };
-    message?: {
-      usage?: UsageShape;
-      content?: Array<{
-        type?: string;
-        text?: string;
-        thinking?: string;
-        name?: string;
-        input?: unknown;
-      }>;
-    };
-    content?: Array<{ type?: string; text?: string; thinking?: string }>;
-    result?: string;
-    delta?: { type?: string; text?: string; thinking?: string };
-    usage?: UsageShape;
-    session_id?: string;
-    error?: string | { message?: string };
-  };
+  let obj: Record<string, any>;
 
   try {
     obj = JSON.parse(trimmed) as typeof obj;
@@ -85,6 +63,44 @@ export function handleClaudeJsonLine(
     emitFallback(`${line}\n`);
     return;
   }
+
+  const emitPermissionDenied = (detail: string) => {
+    const clipped = detail.slice(0, 500);
+    if (state.lastDenied === clipped) return;
+    state.lastDenied = clipped;
+    onChunk({ type: 'thinking', delta: `[Permission denied] ${clipped}\n` });
+    onChunk({ type: 'text', delta: `\n[Permission denied] ${clipped}\n` });
+  };
+
+  const stringifyContent = (value: unknown): string => {
+    if (value === null || value === undefined) return '';
+    if (typeof value === 'string') return value;
+    if (Array.isArray(value)) {
+      return value
+        .map((item) => {
+          if (typeof item === 'string') return item;
+          if (item && typeof item === 'object') {
+            const rec = item as Record<string, unknown>;
+            if (typeof rec.text === 'string') return rec.text;
+            if (typeof rec.content === 'string') return rec.content;
+          }
+          return '';
+        })
+        .filter(Boolean)
+        .join('\n');
+    }
+    if (typeof value === 'object') {
+      const rec = value as Record<string, unknown>;
+      if (typeof rec.text === 'string') return rec.text;
+      if (typeof rec.content === 'string') return rec.content;
+      try {
+        return JSON.stringify(value);
+      } catch {
+        return '';
+      }
+    }
+    return String(value);
+  };
 
   const emitUsage = (u?: UsageShape) => {
     if (!u || typeof u !== 'object') return;
@@ -150,6 +166,46 @@ export function handleClaudeJsonLine(
     return;
   }
 
+  if (obj.type === 'system') {
+    if (obj.subtype === 'permission_denied') {
+      const detail =
+        (typeof obj.message === 'string' && obj.message) ||
+        (typeof obj.reason === 'string' && obj.reason) ||
+        (typeof obj.tool_name === 'string' && obj.tool_name
+          ? `Tool "${obj.tool_name}" was denied by permission settings.`
+          : '') ||
+        stringifyContent(obj.error) ||
+        'Tool use was denied by permission settings.';
+      emitPermissionDenied(detail);
+      return;
+    }
+    if (obj.subtype === 'init') {
+      onChunk({ type: 'thinking', delta: '[Claude CLI] Session initialized\n' });
+    }
+    return;
+  }
+
+  if (obj.type === 'user' && Array.isArray(obj.message?.content)) {
+    for (const block of obj.message.content) {
+      if (!block || typeof block !== 'object' || block.type !== 'tool_result') continue;
+      const text = stringifyContent(block.content ?? block.text);
+      if (!text) continue;
+      if (
+        block.is_error &&
+        /permission|denied|not allowed|requires approval|approval required|blocked|disallowed/i.test(
+          text,
+        )
+      ) {
+        emitPermissionDenied(text);
+      } else if (block.is_error) {
+        onChunk({ type: 'thinking', delta: `[Tool error] ${text.slice(0, 500)}\n` });
+      } else {
+        onChunk({ type: 'thinking', delta: `[Tool result] ${text.slice(0, 300)}\n` });
+      }
+    }
+    return;
+  }
+
   if (obj.type === 'assistant' && Array.isArray(obj.message?.content)) {
     for (const block of obj.message.content) {
       if (block.type === 'thinking' && block.thinking && !state.currentMsgSawThinking) {
@@ -181,6 +237,7 @@ export function handleClaudeJsonLine(
         (typeof obj.result === 'string' && obj.result) ||
         (typeof obj.error === 'string' ? obj.error : obj.error?.message) ||
         `Claude CLI reported an error (${obj.subtype || 'unknown'}).`;
+      state.lastError = msg;
       onChunk({ type: 'error', error: msg });
       return;
     }
@@ -208,9 +265,6 @@ export function handleClaudeJsonLine(
     'message_stop',
   ]);
   if (obj.type && knownInternalTypes.has(obj.type)) {
-    if (obj.type === 'system' && obj.subtype === 'init') {
-      onChunk({ type: 'thinking', delta: '[Claude CLI] Session initialized\n' });
-    }
     return;
   }
 
@@ -237,7 +291,7 @@ export const claudeCliProvider: AgentProvider = {
     modelConfig: ModelConfig,
     workspaceContext: WorkspaceContext,
     onChunk: (chunk: StreamChunk) => void,
-  ): Promise<void> {
+  ) {
     const isResume = Boolean(modelConfig.cliSessionId?.trim());
     const prompt = buildCliPrompt(
       messages,
@@ -267,6 +321,7 @@ export const claudeCliProvider: AgentProvider = {
       permissionMode: modelConfig.permissionMode,
       cliResumeId: modelConfig.cliSessionId,
       signal: workspaceContext.signal,
+      getParsedError: () => streamState.lastError,
       onStdout: (chunk) => {
         lineBuffer += chunk;
         const lines = lineBuffer.split(/\r?\n/);
@@ -302,5 +357,6 @@ export const claudeCliProvider: AgentProvider = {
         delta: 'Completed with no text output. Check the tool activity / logs or workspace diffs.',
       });
     }
+    return result;
   },
 };
