@@ -961,6 +961,11 @@ mod tests {
         .build()
         .expect("create main webview on mock app");
 
+        // The local app origin is platform specific: `tauri://localhost` on Linux/macOS
+        // and `http://tauri.localhost` on Windows. Derive it from the real webview so the
+        // ACL check sees a local origin on every platform.
+        let webview_origin = webview.url().expect("main webview url");
+
         let url = format!("http://127.0.0.1:{port}/v1/models");
         let client_config = serde_json::json!({
             "method": "GET",
@@ -981,7 +986,7 @@ mod tests {
                 cmd: "plugin:http|fetch".to_string(),
                 callback: CallbackFn(0),
                 error: CallbackFn(1),
-                url: "tauri://localhost".parse().unwrap(),
+                url: webview_origin.clone(),
                 body: InvokeBody::Raw(Vec::new()),
                 headers,
                 invoke_key: INVOKE_KEY.to_string(),
@@ -1000,7 +1005,7 @@ mod tests {
                 cmd: "plugin:http|fetch_send".to_string(),
                 callback: CallbackFn(0),
                 error: CallbackFn(1),
-                url: "tauri://localhost".parse().unwrap(),
+                url: webview_origin.clone(),
                 body: InvokeBody::Json(serde_json::from_str(&send_body).unwrap()),
                 headers: tauri::http::HeaderMap::new(),
                 invoke_key: INVOKE_KEY.to_string(),
@@ -1023,7 +1028,7 @@ mod tests {
                 cmd: "plugin:http|fetch_read_body".to_string(),
                 callback: CallbackFn(0),
                 error: CallbackFn(1),
-                url: "tauri://localhost".parse().unwrap(),
+                url: webview_origin.clone(),
                 body: InvokeBody::Json(serde_json::json!({ "rid": rid })),
                 headers: tauri::http::HeaderMap::new(),
                 invoke_key: INVOKE_KEY.to_string(),
@@ -1059,7 +1064,7 @@ mod tests {
                 cmd: "plugin:http|fetch".to_string(),
                 callback: CallbackFn(0),
                 error: CallbackFn(1),
-                url: "tauri://localhost".parse().unwrap(),
+                url: webview_origin.clone(),
                 body: InvokeBody::Raw(Vec::new()),
                 headers: bad_headers,
                 invoke_key: INVOKE_KEY.to_string(),

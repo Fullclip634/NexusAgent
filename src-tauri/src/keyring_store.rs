@@ -53,17 +53,17 @@ fn find_binary_in_path(name: &str) -> Option<PathBuf> {
 pub fn get_keychain_status() -> KeychainStatus {
     #[cfg(windows)]
     {
-        return KeychainStatus {
+        KeychainStatus {
             available: true,
             backend: "Windows Credential Manager".to_string(),
-        };
+        }
     }
     #[cfg(target_os = "macos")]
     {
-        return KeychainStatus {
+        KeychainStatus {
             available: true,
             backend: "macOS Keychain".to_string(),
-        };
+        }
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {

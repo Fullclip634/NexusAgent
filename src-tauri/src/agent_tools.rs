@@ -547,7 +547,7 @@ pub(crate) async fn run_shell_inner(
     run_id: Option<String>,
     cancellers: ShellCancellers,
     restrict_to_workspace: bool,
-    sandbox_read_only: bool,
+    #[cfg_attr(not(target_os = "linux"), allow(unused_variables))] sandbox_read_only: bool,
 ) -> Result<CommandRunResult, String> {
     if command.trim().is_empty() {
         return Err("Command cannot be empty.".to_string());
@@ -584,21 +584,26 @@ pub(crate) async fn run_shell_inner(
         }
     }
 
-    let mut sandboxed = false;
-    let mut sandbox_mode = "cwd-only".to_string();
-    let mut use_bwrap = false;
+    // Only Linux can be sandboxed (bubblewrap); every other platform reports the
+    // unsandboxed defaults honestly in `CommandRunResult`.
     #[cfg(target_os = "linux")]
-    {
+    let (use_bwrap, sandboxed, sandbox_mode) = {
         if restrict_to_workspace && bwrap_available() {
-            use_bwrap = true;
-            sandboxed = true;
-            sandbox_mode = if sandbox_read_only {
-                "bubblewrap-ro-no-net".to_string()
-            } else {
-                "bubblewrap-ws-write".to_string()
-            };
+            (
+                true,
+                true,
+                if sandbox_read_only {
+                    "bubblewrap-ro-no-net".to_string()
+                } else {
+                    "bubblewrap-ws-write".to_string()
+                },
+            )
+        } else {
+            (false, false, "cwd-only".to_string())
         }
-    }
+    };
+    #[cfg(not(target_os = "linux"))]
+    let (use_bwrap, sandboxed, sandbox_mode) = (false, false, "cwd-only".to_string());
 
     let mut cmd = if use_bwrap {
         #[cfg(target_os = "linux")]

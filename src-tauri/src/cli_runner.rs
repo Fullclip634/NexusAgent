@@ -184,22 +184,21 @@ fn common_search_dirs() -> Vec<PathBuf> {
     dirs
 }
 
+#[cfg(unix)]
 fn is_executable_file(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
     let Ok(meta) = std::fs::metadata(path) else {
         return false;
     };
     if !meta.is_file() {
         return false;
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        meta.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    {
-        true
-    }
+    meta.permissions().mode() & 0o111 != 0
+}
+
+#[cfg(not(unix))]
+fn is_executable_file(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|meta| meta.is_file())
 }
 
 pub(crate) fn resolve_binary(binary_name: &str, custom_path: Option<&str>) -> Option<PathBuf> {
@@ -403,6 +402,7 @@ pub async fn detect_cli_tools(
     Ok(vec![a, b, c, d, e, f, g])
 }
 
+#[cfg(any(not(target_os = "windows"), test))]
 fn quote_posix_shell(value: &str) -> String {
     if value.is_empty() {
         return "''".to_string();
@@ -446,7 +446,7 @@ pub async fn launch_cli_login(
         cmd.args(["/C", "start", "", "cmd", "/K", &full_cmd]);
         cmd.spawn()
             .map_err(|e| format!("Failed to open terminal. Run manually: {full_cmd} ({e})"))?;
-        return Ok(format!("Opened terminal for `{full_cmd}`"));
+        Ok(format!("Opened terminal for `{full_cmd}`"))
     }
 
     #[cfg(not(target_os = "windows"))]
