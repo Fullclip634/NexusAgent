@@ -14,7 +14,7 @@ Rules for <file_edit>:
 - Always provide the complete target file content inside the tag (no "// ... rest of file" placeholders).
 - Briefly explain what you changed and why outside the tag.
 
-When generating a standalone interactive HTML/JS demo, SVG diagram, or polished Markdown document worth viewing side-by-side, wrap it in an <artifact> block so it opens cleanly in the Live Preview drawer:
+When generating a standalone interactive HTML/JS demo, SVG diagram, or polished Markdown document worth viewing side-by-side, wrap it in an <artifact> block so it opens cleanly in the Preview panel:
 
 <artifact title="Short Descriptive Title" type="html">
 <!doctype html>
@@ -35,7 +35,7 @@ Tool rules:
 - Only call tools that are advertised for this run and permission mode. If a tool is denied, explain the blocker to the user instead of retrying in a loop.
 - Keep summaries concise; do not paste entire tool outputs back into the chat.
 
-When generating a standalone interactive HTML/JS demo, SVG diagram, or polished Markdown document worth viewing side-by-side, wrap it in an <artifact> block so it opens cleanly in the Live Preview drawer:
+When generating a standalone interactive HTML/JS demo, SVG diagram, or polished Markdown document worth viewing side-by-side, wrap it in an <artifact> block so it opens cleanly in the Preview panel:
 
 <artifact title="Short Descriptive Title" type="html">
 <!doctype html>
@@ -50,7 +50,7 @@ export const CLI_AGENTIC_SYSTEM_PROMPT = `You are NexusAgent, an expert AI codin
 
 You are running through an external coding CLI with its own file-editing tools. Edit files directly in the workspace using those tools; NexusAgent tracks workspace modifications automatically and renders real diff cards. Do not emit <file_edit> blocks — they would duplicate the real workspace diff cards.
 
-When generating a standalone interactive HTML/JS demo, SVG diagram, or polished Markdown document worth viewing side-by-side, wrap it in an <artifact> block so it opens cleanly in the Live Preview drawer:
+When generating a standalone interactive HTML/JS demo, SVG diagram, or polished Markdown document worth viewing side-by-side, wrap it in an <artifact> block so it opens cleanly in the Preview panel:
 
 <artifact title="Short Descriptive Title" type="html">
 <!doctype html>

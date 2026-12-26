@@ -55,7 +55,7 @@ export function CodeBlock({ language, rawCode, children }: CodeBlockProps) {
               type="button"
               onClick={handlePreview}
               className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)]"
-              title="Open in Live Preview drawer"
+              title="Open in Preview panel"
             >
               <Eye className="h-3 w-3" />
               Preview

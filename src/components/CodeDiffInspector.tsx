@@ -48,12 +48,12 @@ export function CodeDiffInspector() {
           <FileCode2 className="h-4 w-4" />
         </div>
         <h3 className="text-[13.5px] font-medium text-[var(--text-primary)]">
-          Code &amp; Diff Inspector
+          Code &amp; Diff
         </h3>
         <p className="mt-1.5 max-w-[260px] text-[12px] leading-relaxed text-[var(--text-muted)]">
           Click any file in the workspace tree or click{' '}
           <span className="text-[var(--text-secondary)]">View Diff</span> on a
-          proposed AI edit to open it in Monaco.
+          proposed AI edit to view it here.
         </p>
       </div>
     );

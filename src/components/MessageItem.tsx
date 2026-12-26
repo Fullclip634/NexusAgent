@@ -136,7 +136,7 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
       <details className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 px-4 py-2.5 text-[12.5px] text-[var(--text-secondary)]">
         <summary className="flex cursor-pointer items-center gap-2 font-medium text-[var(--text-primary)]">
           <Layers className="h-3.5 w-3.5 text-[var(--accent)]" />
-          Compacted earlier conversation (click to view summary)
+          Compacted earlier messages (click to view summary)
         </summary>
         <pre className="mt-2 whitespace-pre-wrap font-sans leading-relaxed">{message.content}</pre>
       </details>
@@ -224,7 +224,10 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
 
         {!message.isStreaming && pendingBatchCount >= 2 && (
           <div className="my-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-[11.5px] text-[var(--text-secondary)]">
-            <span>{pendingBatchCount} pending file change(s)</span>
+            <span>
+              {pendingBatchCount} pending file{' '}
+              {pendingBatchCount === 1 ? 'change' : 'changes'}
+            </span>
             <div className="flex items-center gap-1.5">
               <button
                 type="button"

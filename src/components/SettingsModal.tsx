@@ -35,7 +35,8 @@ import {
 import { checkLatestRelease, type UpdateCheckResult } from '../lib/updateCheck';
 import {
   getPermissionModeDescription,
-  getPermissionModeLabel,
+  getPermissionModeSummary,
+  getShortPermissionModeLabel,
   PERMISSION_MODE_LABELS,
 } from '../lib/permissions';
 import {
@@ -871,13 +872,10 @@ export function SettingsModal() {
                     Model Context Protocol (MCP) Servers
                   </h3>
                   <p className="mt-0.5 text-[12px] leading-relaxed text-[var(--text-muted)]">
-                    MCP stdio servers (stdio transport only) run locally over JSON-RPC.
-                    Direct API providers call them through NexusAgent’s MCP tool bridge
-                    (server <code>readOnlyHint</code> is respected for risk classification).
-                    Claude Code and CodeBuddy receive them via <code>--mcp-config</code> and
-                    GitHub Copilot via <code>--additional-mcp-config</code>; the other local
-                    CLIs keep their own MCP configuration (NexusAgent shows an info notice
-                    instead of forwarding servers).
+                    MCP servers give the assistant extra tools, such as file access or API
+                    lookups, from a local process you configure. Direct API chats and the
+                    Claude Code, CodeBuddy, and GitHub Copilot CLIs can use these tools;
+                    other local CLIs keep their own MCP settings.
                   </p>
                 </div>
 
@@ -999,7 +997,7 @@ export function SettingsModal() {
 
                 <div className="space-y-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] p-3.5">
                   <div className="text-[12.5px] font-semibold text-[var(--text-primary)]">
-                    {editingMcpId ? 'Edit MCP Server' : 'Add MCP Server (stdio)'}
+                    {editingMcpId ? 'Edit MCP Server' : 'Add MCP Server'}
                   </div>
                   <div className="grid gap-2 sm:grid-cols-2">
                     <input
@@ -1083,43 +1081,42 @@ export function SettingsModal() {
                   </p>
                   <div className="grid grid-cols-2 gap-2">
                     {(Object.keys(PERMISSION_MODE_LABELS) as import('../types').PermissionMode[]).map(
-                      (mode) => (
-                        <button
-                          key={mode}
-                          type="button"
-                          title={getPermissionModeDescription(
-                            mode,
-                            activeThreadProviderId
-                              ? getCliToolKey(activeThreadProviderId) ?? undefined
-                              : undefined,
-                          )}
-                          onClick={() => updateSettings({ permissionMode: mode })}
-                          className={`rounded-xl border p-3 text-left transition-colors ${
-                            settings.permissionMode === mode
-                              ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
-                              : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--border-strong)]'
-                          }`}
-                        >
-                          <div className="text-[12px] font-semibold text-[var(--text-primary)]">
-                            {getPermissionModeLabel(
-                              mode,
-                              activeThreadProviderId
-                                ? getCliToolKey(activeThreadProviderId) ?? undefined
-                                : undefined,
-                            )}
+                      (mode) => {
+                        const toolKey = activeThreadProviderId
+                          ? getCliToolKey(activeThreadProviderId) ?? undefined
+                          : undefined;
+                        return (
+                          <div
+                            key={mode}
+                            className={`rounded-xl border p-3 transition-colors ${
+                              settings.permissionMode === mode
+                                ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                                : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--border-strong)]'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => updateSettings({ permissionMode: mode })}
+                              className="w-full text-left"
+                            >
+                              <div className="text-[12px] font-semibold text-[var(--text-primary)]">
+                                {getShortPermissionModeLabel(mode, toolKey)}
+                              </div>
+                              <div className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+                                {getPermissionModeSummary(mode, toolKey)}
+                              </div>
+                            </button>
+                            <details className="mt-1.5 text-[10.5px] leading-relaxed text-[var(--text-muted)]">
+                              <summary className="cursor-pointer select-none hover:text-[var(--text-secondary)]">
+                                Details
+                              </summary>
+                              <div className="mt-1">
+                                {renderInlineCode(getPermissionModeDescription(mode, toolKey))}
+                              </div>
+                            </details>
                           </div>
-                          <div className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
-                            {renderInlineCode(
-                              getPermissionModeDescription(
-                                mode,
-                                activeThreadProviderId
-                                  ? getCliToolKey(activeThreadProviderId) ?? undefined
-                                  : undefined,
-                              ),
-                            )}
-                          </div>
-                        </button>
-                      ),
+                        );
+                      },
                     )}
                   </div>
                 </div>
@@ -1436,8 +1433,8 @@ export function SettingsModal() {
                     </h3>
                     <p className="mt-0.5 text-[12px] text-[var(--text-muted)]">
                       {activeIsConnection
-                        ? 'OpenAI-compatible connection. Requests stream via the Tauri HTTP plugin without CORS issues.'
-                        : 'Optional direct API mode. Requests stream via Tauri HTTP plugin without CORS issues.'}
+                        ? 'OpenAI-compatible connection.'
+                        : 'Optional direct API mode.'}
                     </p>
                   </div>
                   {activeIsConnection &&

@@ -85,7 +85,7 @@ export function CenterPane() {
               <img src="/nexus-icon.svg" alt="NexusAgent" className="h-8 w-8 rounded" />
             </div>
             <h1 className="font-serif text-[28px] font-normal tracking-tight text-[var(--text-primary)]">
-              Start a new conversation
+              Start a new thread
             </h1>
             <p className="mt-2 max-w-lg text-balance text-[13.5px] leading-relaxed text-[var(--text-secondary)]">
               Open a project folder, pick a model, and describe what you need.
@@ -130,7 +130,7 @@ export function CenterPane() {
                 type="button"
                 onClick={() => openArtifact(createSampleArtifact())}
                 className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
-                title="Open a small sample artifact in the right preview drawer"
+                title="Open a small sample artifact in the Preview panel"
               >
                 <Eye className="h-3.5 w-3.5" />
                 Try a sample preview

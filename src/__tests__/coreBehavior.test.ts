@@ -70,6 +70,7 @@ import {
   describeGrantScope,
   getPermissionModeDescription,
   getPermissionModeLabel,
+  getPermissionModeSummary,
   getShortPermissionModeLabel,
   getToolRisk,
   PERMISSION_MODE_LABELS,
@@ -286,6 +287,9 @@ describe('permissions and native tool enforcement', () => {
       for (const mode of modes) {
         expect(getPermissionModeLabel(mode, key)).toBeTruthy();
         expect(getPermissionModeDescription(mode, key)).toBeTruthy();
+        expect(getPermissionModeSummary(mode, key)).toBeTruthy();
+        expect(getPermissionModeSummary(mode, key)).not.toContain('`');
+        expect(getPermissionModeSummary(mode, key)).not.toContain('--');
         expect(getShortPermissionModeLabel(mode, key)).toBeTruthy();
       }
     }
@@ -293,6 +297,10 @@ describe('permissions and native tool enforcement', () => {
     expect(getPermissionModeLabel('ask', 'codex')).toContain('read-only');
     expect(getPermissionModeLabel('full_auto', 'copilot')).toContain('--allow-all-tools');
     expect(getPermissionModeDescription('auto_edit', 'copilot')).toContain('`write`');
+    for (const mode of modes) {
+      expect(getPermissionModeSummary(mode)).toBeTruthy();
+      expect(getPermissionModeSummary(mode)).not.toContain('`');
+    }
   });
 
   it('rejects unadvertised tools in Plan mode before asking for approval', async () => {

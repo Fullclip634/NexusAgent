@@ -19,8 +19,8 @@ import {
   X,
 } from 'lucide-react';
 import {
-  getPermissionModeDescription,
   getPermissionModeLabel,
+  getPermissionModeSummary,
   getShortPermissionModeLabel,
   PERMISSION_MODE_LABELS,
 } from '../lib/permissions';
@@ -588,7 +588,7 @@ export function ComposerBar() {
               {/* Permission mode for workspace tools */}
               <div
                 className="flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5"
-                title={getPermissionModeDescription(
+                title={getPermissionModeSummary(
                   settings.permissionMode,
                   currentCliToolKey,
                 )}

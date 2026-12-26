@@ -352,7 +352,7 @@ export const copilotCliProvider: AgentProvider = {
     ) {
       guard.emit({
         type: 'text',
-        delta: 'Completed with no text output. Check the tool activity / logs or workspace diffs.',
+        delta: 'No reply received. Check the tool activity for details.',
       });
     }
     if (result.shouldEmitDone) {

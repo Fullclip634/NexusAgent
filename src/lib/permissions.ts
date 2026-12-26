@@ -317,6 +317,65 @@ const CLI_PERMISSION_DESCRIPTIONS: Record<CliToolKey, Record<PermissionMode, str
   },
 };
 
+const CLI_PERMISSION_SUMMARIES: Record<CliToolKey, Record<PermissionMode, string>> = {
+  claude: {
+    plan: 'Claude Code runs read-only: it can look around, but edits and shell commands are blocked.',
+    ask: 'Claude Code runs headless; actions that would need approval are denied instead of prompting.',
+    auto_edit: 'Claude Code can edit files automatically, but shell commands that need approval are denied.',
+    full_auto: 'Claude Code runs without permission prompts.',
+  },
+  codebuddy: {
+    plan: 'CodeBuddy runs read-only: edits and shell commands are blocked.',
+    ask: 'CodeBuddy runs headless; approval prompts are auto-denied.',
+    auto_edit: 'CodeBuddy edits files automatically; shell commands that need approval are denied.',
+    full_auto: 'CodeBuddy runs without permission prompts; some high-risk tools may still fail.',
+  },
+  codex: {
+    plan: 'Codex runs in a read-only sandbox: files cannot be changed.',
+    ask: 'Codex runs in a read-only sandbox; write and shell actions are denied instead of prompting.',
+    auto_edit: 'Codex can edit files inside its workspace sandbox; changes appear as diff cards.',
+    full_auto: 'Codex can edit files and run commands outside the workspace without prompts.',
+  },
+  copilot: {
+    plan: 'Copilot runs in plan mode; write and shell tools are denied.',
+    ask: 'Copilot runs headless; write and shell tools are denied instead of prompting.',
+    auto_edit: 'Copilot can write files, but shell commands are denied.',
+    full_auto: 'Copilot can use all tools, including shell, without prompts.',
+  },
+  cline: {
+    plan: 'Cline runs in plan mode; edits and shell commands are blocked.',
+    ask: 'Cline runs headless; tool calls that need approval are denied.',
+    auto_edit: 'Cline auto-approves a limited set of edits; other actions are denied.',
+    full_auto: 'Cline auto-approves all tools, including shell, without prompts.',
+  },
+  opencode: {
+    plan: 'OpenCode runs read-only: edits, shell, and web access are denied.',
+    ask: 'OpenCode runs headless; edit and shell requests are rejected instead of prompting.',
+    auto_edit: 'OpenCode edits files automatically; shell requests are rejected.',
+    full_auto: 'OpenCode can edit files and run shell commands without prompts.',
+  },
+  antigravity: {
+    plan: 'Antigravity runs in plan mode; edits and shell commands are blocked.',
+    ask: 'Antigravity runs with default permissions; headless behavior depends on your installed version.',
+    auto_edit: 'Antigravity edits files automatically; changes appear as diff cards.',
+    full_auto: 'Antigravity runs without permission prompts.',
+  },
+};
+
+export function getPermissionModeSummary(mode: PermissionMode, cliToolKey?: CliToolKey): string {
+  if (cliToolKey) return CLI_PERMISSION_SUMMARIES[cliToolKey][mode];
+  switch (mode) {
+    case 'plan':
+      return 'Read-only: the assistant can look around, but cannot edit files or run shell commands.';
+    case 'ask':
+      return 'The assistant asks before edits, shell commands, or non-read-only MCP tools.';
+    case 'auto_edit':
+      return 'File edits apply automatically; shell commands and non-read-only MCP tools still ask.';
+    case 'full_auto':
+      return 'Edits and shell commands run without prompts. Use only in trusted projects.';
+  }
+}
+
 export function getPermissionModeLabel(mode: PermissionMode, cliToolKey?: CliToolKey): string {
   if (cliToolKey) return CLI_PERMISSION_LABELS[cliToolKey][mode];
   return PERMISSION_MODE_LABELS[mode];
@@ -326,13 +385,13 @@ export function getPermissionModeDescription(mode: PermissionMode, cliToolKey?: 
   if (cliToolKey) return CLI_PERMISSION_DESCRIPTIONS[cliToolKey][mode];
   switch (mode) {
     case 'plan':
-      return 'Read-only exploration: only advertised read tools run. Reading secret files (`.env`, keys, `.npmrc`, etc.) requires explicit per-file consent even in Plan mode; shell and write tools are blocked.';
+      return 'Read-only exploration: only advertised read tools run. NexusAgent asks before most secret access (`.env`, keys, `.npmrc`, etc.) even in Plan mode; shell and write tools are blocked.';
     case 'ask':
-      return 'Read tools run automatically; file writes, deletions, shell commands, and non-read-only MCP tools prompt for approval. Secret file operations and shell commands that may touch secrets always prompt without session grants.';
+      return 'Read tools run automatically; file writes, deletions, shell commands, and non-read-only MCP tools prompt for approval. NexusAgent asks before most secret access, and those prompts cannot be granted for the whole session.';
     case 'auto_edit':
-      return 'Non-secret file edits apply immediately to disk (shown as reviewable diff cards with Revert); shell commands and non-read-only MCP tools still prompt. Secret file reads/writes and recursive shell searches always prompt.';
+      return 'Non-secret file edits apply immediately to disk (shown as reviewable diff cards with Revert); shell commands and non-read-only MCP tools still prompt. NexusAgent asks before most secret access.';
     case 'full_auto':
-      return 'Non-secret write and shell tools run without prompts. Secret file reads, writes, and deletions (and shell commands that may touch secrets) still always require explicit consent. Not an OS containment boundary outside sandboxed Linux commands.';
+      return 'Non-secret write and shell tools run without prompts. NexusAgent still asks before most secret access. This is not an OS containment boundary outside sandboxed Linux commands.';
   }
 }
 

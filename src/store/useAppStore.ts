@@ -813,8 +813,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     persistSettings(nextSettings);
     persistThreads(nextThreads, get().activeThreadId);
     syncProviderOrigins(nextSettings);
-    await persistApiKey(providerId, '').catch(() => undefined);
-    get().pushToast('info', 'Removed API connection and cleared its stored key.');
+    try {
+      await persistApiKey(providerId, '');
+      get().pushToast('info', 'Removed API connection and cleared its stored key.');
+    } catch (err) {
+      get().pushToast(
+        'error',
+        `Removed API connection, but could not delete its stored key: ${toErrorMessage(err)}`,
+      );
+    }
   },
 
   updateCliSettings: (tool, partial) => {

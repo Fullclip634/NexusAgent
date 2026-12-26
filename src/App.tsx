@@ -136,7 +136,7 @@ export function App() {
             <div
               id="drawer-overlay"
               role="dialog"
-              aria-label="Artifact and diff drawer"
+              aria-label="Preview panel"
               className="flex w-[min(460px,46vw)] shrink-0 border-l border-[var(--border-subtle)] shadow-[var(--shadow-popover)] animate-fade-in"
             >
               <RightDrawer />

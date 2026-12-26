@@ -297,8 +297,8 @@ export function LeftSidebar() {
               <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 text-[12px] leading-relaxed text-[var(--text-muted)]">
                 {isTauriRuntime() ? (
                   <p>
-                    Pick a local repository folder to browse files, inspect them in
-                    Monaco, attach context, and apply AI diff edits directly to disk.
+                    Pick a local repository folder to browse files, view them,
+                    attach context, and apply AI diff edits directly to disk.
                   </p>
                 ) : (
                   <p>
