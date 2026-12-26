@@ -60,7 +60,7 @@ Version: **0.3.2** · License: **MIT** ([LICENSE](LICENSE))
 
 - **Fully Offline Code / Diff Inspector (`src/lib/monacoSetup.ts`)**
   - Monaco core `Editor`, `DiffEditor`, only the language grammars actually needed (plus an inline JSON Monarch grammar with no JSON worker), and the core `editor.worker` Web Worker are bundled locally by Vite. The inspector is lazy-loaded; no CDN scripts or language-server workers are used.
-  - Google Fonts (Inter / JetBrains Mono) load when online and fall back to system fonts when offline.
+  - Inter and JetBrains Mono are self-hosted WOFF2 files in `public/fonts/` loaded via `@font-face`; the UI makes no third-party font or CDN requests.
 
 - **File Safety & Persistence**
   - File reads/writes go through contained Rust commands (`resolve_contained_path`), not the Tauri `fs` plugin. Writes are atomic (same-directory temp file + rename), reads decode UTF-8, UTF-8 BOM, UTF-16LE/BE BOM, and BOM-less UTF-16LE, and binary files can be deleted/reverted via base64 snapshots.
@@ -108,7 +108,7 @@ CI (`.github/workflows/ci.yml`) runs lint, tests, and the production build on Li
 ## Installer, Signing & Updates
 
 - **Windows NSIS `.exe`** is the primary prebuilt artifact (`.github/workflows/build-windows.yml`). A matching `.sha256` file is published with each release. Verify with `Get-FileHash <installer>.exe -Algorithm SHA256` or `certutil -hashfile <installer>.exe SHA256`.
-- **WebView2 offline installer is bundled** (`bundle.windows.webviewInstallMode: offlineInstaller`, silent). This makes the installer roughly 127 MB larger but allows installation without internet access.
+- **WebView2 bootstrapper is embedded** (`bundle.windows.webviewInstallMode: embedBootstrapper`, silent). The installer stays small (~6–10 MB) and downloads the WebView2 runtime at install time only when it is missing, so a first-time install on a machine without WebView2 needs internet access.
 - **Authenticode signing** happens only when repository secrets `WINDOWS_CERTIFICATE_BASE64` (PFX base64) and `WINDOWS_CERTIFICATE_PASSWORD` are configured. Otherwise the build logs a warning and the installer is unsigned — Windows SmartScreen may show a warning; choose **More info → Run anyway** after verifying the SHA-256 checksum.
 - **No built-in auto-updater**: **Settings → Check for updates** queries GitHub Releases, reports specific failures (rate limit, 404, scope/TLS, invalid payload), and opens the release page for a manual download.
 - **Platform status:** macOS and Linux are supported from source but no prebuilt macOS/Linux artifacts are published yet; build them locally with `npm run tauri build` and report issues.

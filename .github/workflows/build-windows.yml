@@ -101,7 +101,7 @@ jobs:
             ```
 
             ### Installer notes
-            - **WebView2 offline installer is bundled** (about 127 MB larger than the online bootstrapper). The installer works without internet access for the WebView2 runtime.
+            - **WebView2 bootstrapper is embedded** (`webviewInstallMode: embedBootstrapper`, silent). The installer stays small (~6–10 MB) and downloads the WebView2 runtime at install time only when it is missing, so a first-time install on a machine without WebView2 needs internet access.
             - **Signing:** builds are Authenticode-signed only when repository secrets `WINDOWS_CERTIFICATE_BASE64` (PFX base64) and `WINDOWS_CERTIFICATE_PASSWORD` are configured. Unsigned builds may trigger Windows SmartScreen — choose **More info → Run anyway** after verifying the SHA-256 checksum.
             - **Platform support:** only the Windows NSIS `.exe` is published as a prebuilt artifact. macOS/Linux builds are source-supported but not release-tested; build them from source (`npm install && npm run tauri build`) and report issues.
             - **No auto-updater:** use **Settings → Check for updates** to query GitHub Releases and download the new installer manually.
