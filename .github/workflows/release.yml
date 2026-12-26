@@ -365,8 +365,8 @@ jobs:
             dist/NexusAgent_*.exe.sig
             dist/NexusAgent_*.dmg
             dist/NexusAgent_*.dmg.sha256
-            dist/NexusAgent_*.app.tar.gz
-            dist/NexusAgent_*.app.tar.gz.sig
+            dist/*.app.tar.gz
+            dist/*.app.tar.gz.sig
             dist/NexusAgent_*.AppImage
             dist/NexusAgent_*.AppImage.sha256
             dist/NexusAgent_*.AppImage.sig

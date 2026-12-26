@@ -18,6 +18,7 @@ the GitHub Release body are extracted from the matching section below.
 - Run Vitest on forked workers so `vi.mock` state cannot leak between test files; the suite now passes reliably on single-core machines.
 - Keep the Codex approval bridge hook options before the trailing `-` stdin marker.
 - Publish the signed Linux `.AppImage` directly in `latest.json`; Tauri v2 signs the AppImage itself rather than a `.AppImage.tar.gz` wrapper, so the release staging step no longer fails looking for a tar.gz.
+- Upload the macOS updater archive (`NexusAgent.app.tar.gz` and its `.sig`) with the release assets; Tauri names the universal archive without a version suffix, which the previous `NexusAgent_*` glob skipped.
 
 ### Changed
 
