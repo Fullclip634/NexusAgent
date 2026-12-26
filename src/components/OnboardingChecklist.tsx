@@ -1,0 +1,198 @@
+import { type ReactNode, useEffect, useState } from 'react';
+import {
+  Check,
+  FolderOpen,
+  KeyRound,
+  RefreshCw,
+  Send,
+  X,
+} from 'lucide-react';
+import {
+  dismissOnboarding,
+  getOnboardingStatus,
+  isOnboardingDismissed,
+} from '../lib/onboarding';
+import { useAppStore } from '../store/useAppStore';
+
+function StepRow({
+  index,
+  done,
+  title,
+  detail,
+  children,
+}: {
+  index: number;
+  done: boolean;
+  title: string;
+  detail: string;
+  children?: ReactNode;
+}) {
+  return (
+    <li className="flex items-start gap-2.5">
+      <span
+        className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10.5px] font-semibold ${
+          done
+            ? 'bg-[var(--accent)] text-white'
+            : 'border border-[var(--border-strong)] text-[var(--text-muted)]'
+        }`}
+        aria-hidden="true"
+      >
+        {done ? <Check className="h-3 w-3" /> : index}
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span
+            className={`text-[12px] font-medium ${
+              done
+                ? 'text-[var(--text-secondary)] line-through decoration-[var(--text-muted)]/60'
+                : 'text-[var(--text-primary)]'
+            }`}
+          >
+            {title}
+          </span>
+          {done && (
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--accent)]">
+              Done
+            </span>
+          )}
+        </div>
+        <p className="mt-0.5 break-words text-[11px] leading-relaxed text-[var(--text-muted)]">
+          {detail}
+        </p>
+        {children && <div className="mt-1.5 flex flex-wrap gap-1.5">{children}</div>}
+      </div>
+    </li>
+  );
+}
+
+/**
+ * First-run checklist shown on an empty thread until the user has a workspace,
+ * a model (local CLI or API key), and sends their first message. Dismissible;
+ * the dismissal is remembered locally.
+ */
+export function OnboardingChecklist() {
+  const workspacePath = useAppStore((s) => s.workspacePath);
+  const cliStatuses = useAppStore((s) => s.cliStatuses);
+  const providers = useAppStore((s) => s.settings.providers);
+  const isDetectingClis = useAppStore((s) => s.isDetectingClis);
+  const selectWorkspaceFolder = useAppStore((s) => s.selectWorkspaceFolder);
+  const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
+  const detectClis = useAppStore((s) => s.detectClis);
+  const hasAnyMessage = useAppStore((s) => s.threads.some((t) => t.messages.length > 0));
+  const [dismissed, setDismissed] = useState(() => isOnboardingDismissed());
+
+  // Once the user has sent a message anywhere, the checklist has served its
+  // purpose and should not return on future empty threads.
+  useEffect(() => {
+    if (hasAnyMessage && !isOnboardingDismissed()) dismissOnboarding();
+  }, [hasAnyMessage]);
+
+  if (dismissed || hasAnyMessage) return null;
+
+  const status = getOnboardingStatus({ workspacePath, cliStatuses, providers });
+  const cliLabel = `${status.installedClis} of ${status.totalClis} local CLI${
+    status.totalClis === 1 ? '' : 's'
+  } installed`;
+  const keyLabel = `${status.apiKeysConfigured} API key${
+    status.apiKeysConfigured === 1 ? '' : 's'
+  } added`;
+  const modelDetail = status.modelReady
+    ? [status.installedClis > 0 ? cliLabel : null, status.apiKeysConfigured > 0 ? keyLabel : null]
+        .filter(Boolean)
+        .join(' · ')
+    : 'Use a local CLI subscription you already have, or add an API key.';
+
+  return (
+    <section
+      id="onboarding-checklist"
+      aria-label="Getting started"
+      className="mt-5 w-full max-w-xl rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 p-4 text-left"
+    >
+      <header className="flex items-start justify-between gap-3">
+        <div>
+          <h2 className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+            Get started
+          </h2>
+          <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+            {status.allReady
+              ? 'Everything is connected — send your first message below.'
+              : `${status.readyCount} of 2 setup steps done`}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            dismissOnboarding();
+            setDismissed(true);
+          }}
+          aria-label="Dismiss getting started checklist"
+          title="Dismiss"
+          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated-hover)] hover:text-[var(--text-primary)]"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </header>
+
+      <ol className="mt-3 space-y-2.5">
+        <StepRow
+          index={1}
+          done={status.workspaceReady}
+          title="Open a project folder"
+          detail={workspacePath ?? 'Choose the folder NexusAgent may read and edit.'}
+        >
+          {!status.workspaceReady && (
+            <button
+              type="button"
+              onClick={() => void selectWorkspaceFolder()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+            >
+              <FolderOpen className="h-3 w-3 text-[var(--accent)]" />
+              Open folder
+            </button>
+          )}
+        </StepRow>
+
+        <StepRow index={2} done={status.modelReady} title="Connect a model" detail={modelDetail}>
+          {!status.modelReady && (
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+            >
+              <KeyRound className="h-3 w-3 text-[var(--accent)]" />
+              Add a key or CLI
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={isDetectingClis}
+            onClick={() => void detectClis()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3 w-3 ${isDetectingClis ? 'animate-spin' : ''}`} />
+            {isDetectingClis ? 'Detecting…' : 'Detect local CLIs'}
+          </button>
+        </StepRow>
+
+        <StepRow
+          index={3}
+          done={false}
+          title="Send your first message"
+          detail="Pick a provider in the composer and describe what you need."
+        >
+          <button
+            type="button"
+            onClick={() => {
+              const input = document.getElementById('composer-input');
+              if (input instanceof HTMLTextAreaElement) input.focus();
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+          >
+            <Send className="h-3 w-3 text-[var(--accent)]" />
+            Focus composer
+          </button>
+        </StepRow>
+      </ol>
+    </section>
+  );
+}

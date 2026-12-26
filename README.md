@@ -2,7 +2,7 @@
 
 A desktop app for working with AI coding assistants. It runs on Windows, macOS, and Linux (Tauri v2) and connects either to local CLI subscriptions you already have — Claude Code, Codex, GitHub Copilot, OpenCode, CodeBuddy, Cline, and Google Antigravity — or to direct API providers and local OpenAI-compatible servers.
 
-Version: 0.5.1 · License: MIT ([LICENSE](LICENSE))
+Version: 0.6.0 · License: MIT ([LICENSE](LICENSE)) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
 
 ## Screenshots
 
@@ -22,23 +22,46 @@ Screenshots show a sample workspace and conversation.
 - Pick a model or CLI from a switcher that shows each provider's official mark — Claude, Claude Code, OpenAI/Codex, Gemini, DeepSeek, Antigravity, OpenCode, Copilot, CodeBuddy, Cline, Groq, OpenRouter, Ollama, LM Studio, and more. The same icons carry through Settings, the sidebar CLI panel, message headers, and the thread list.
 - Follow multi-step work with a live task checklist in the chat; it updates as the agent works and is saved with the thread.
 - Work in a project folder you choose. The assistant can read, search, edit, and run commands through built-in tools, and edits appear as reviewable diffs you can apply, undo, or edit by hand.
-- Choose how much the assistant may do without asking: Plan (read-only), Ask, Auto-edit, or Full auto (asks only for sensitive actions). Direct API chats and Claude Code ask in the approval dialog; other local CLIs run headless and deny unapproved actions. Settings → General shows a plain summary for each mode, with per-CLI flags under Details.
+- Choose how much the assistant may do without asking: Plan (read-only), Ask, Auto-edit, or Full auto (asks only for sensitive actions). Direct API chats, Claude Code, CodeBuddy, and Codex ask in the approval dialog; other local CLIs run headless and deny unapproved actions. Settings → General shows a plain summary for each mode, with per-CLI flags under Details.
 - Open a Preview panel on the right for live HTML/Markdown artifacts and a code/diff viewer for workspace files and proposed edits.
 - Add MCP servers — local stdio processes or remote Streamable HTTP / legacy SSE endpoints — to give Direct API chats and the Claude Code, CodeBuddy, GitHub Copilot, Codex, and OpenCode CLIs extra tools.
 - Store API keys in the OS keychain (Windows Credential Manager, macOS Keychain, Linux libsecret) rather than the app's JSON state or localStorage.
-- Update in-app from Settings → Check for updates: NexusAgent checks the latest release, downloads the signed installer, verifies its signature, installs it, and restarts.
+- Start from a first-run checklist on an empty thread: open a project folder, connect a local CLI or API key, then send the first message.
+- Update in-app from Settings → Check for updates on Windows, macOS, and Linux: NexusAgent checks the latest release, downloads the signed package for your platform, verifies its signature, installs it, and restarts.
 
 ## Install
 
-On Windows, download `NexusAgent_<version>_x64-setup.exe` and its `.sha256` from [Releases](https://github.com/Fullclip634/NexusAgent/releases), then verify the hash before running:
+Download the file for your platform from [Releases](https://github.com/Fullclip634/NexusAgent/releases). Every asset has a matching `.sha256` file, and all hashes are collected in `SHA256SUMS.txt`.
+
+| Platform | Download | Notes |
+| --- | --- | --- |
+| Windows (x64) | `NexusAgent_<version>_x64-setup.exe` | NSIS installer. The WebView2 bootstrapper is embedded and only downloads the runtime if it is missing. |
+| macOS (Apple silicon + Intel) | `NexusAgent_<version>_universal.dmg` | Universal app. Not Developer ID signed, so right-click → **Open** the first time. |
+| Linux (x64) | `NexusAgent_<version>_amd64.AppImage` or `.deb` | AppImage is portable; the `.deb` installs on Debian/Ubuntu. |
+
+Verify the download before running it:
 
 ```powershell
+# Windows (PowerShell)
 Get-FileHash .\NexusAgent_*_x64-setup.exe -Algorithm SHA256
 ```
 
-The installer is unsigned unless a signing certificate is configured, so Windows SmartScreen may warn you; choose More info → Run anyway after checking the hash. The WebView2 bootstrapper is embedded and only downloads the runtime if it is missing.
+```bash
+# Linux
+sha256sum -c NexusAgent_*_amd64.AppImage.sha256
+# macOS
+shasum -a 256 -c NexusAgent_*_universal.dmg.sha256
+```
 
-macOS and Linux have no prebuilt installers yet. Build from source:
+Compare the output with the matching `.sha256` file or `SHA256SUMS.txt`.
+
+The Windows installer is Authenticode-signed only when a signing certificate is configured; macOS builds are unsigned and not notarized. Expect Windows SmartScreen ("More info → Run anyway") or Gatekeeper ("right-click → Open") on unsigned builds. Neither warning means the download is unsafe, but verify the checksum before overriding it.
+
+In-app updates use **Settings → Check for updates**: NexusAgent reads the signed `latest.json` from the latest GitHub release, downloads the package for your platform, verifies its signature, installs it, and restarts.
+
+### Build from source
+
+Requires Node.js 22+, Rust stable, and the Tauri v2 system dependencies for your platform (on Linux: `libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libssl-dev pkg-config`; `bubblewrap` is optional).
 
 ```bash
 npm install
@@ -46,11 +69,9 @@ npm run tauri dev      # run in development
 npm run tauri build    # build an installer/bundle
 ```
 
-Requires Node.js 22+, Rust stable, and the Tauri v2 system dependencies for your platform (on Linux: `libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libssl-dev pkg-config`; `bubblewrap` is optional).
-
 ## Limits
 
-- Claude Code's Ask and Auto-edit modes open NexusAgent's approval dialog by default, through a loopback MCP permission tool; turn the bridge off in Settings → General to restore headless auto-deny. Other local CLIs run headless, so their approval prompts are denied by the CLI and reported in chat. Direct API chats use the same approval dialog.
+- Claude Code, CodeBuddy, and Codex route Ask and Auto-edit permission prompts to NexusAgent's approval dialog by default through a loopback bridge (MCP permission tool for Claude Code, `PreToolUse` hook for CodeBuddy, `PermissionRequest` hook for Codex). Turn the bridge off in Settings → General to restore headless auto-deny. Other local CLIs run headless, so their approval prompts are denied by the CLI and reported in chat. Direct API chats use the same approval dialog.
 - Antigravity CLI integration is verified against `agy` 1.6.4: stream-json stdin/stdout, `--mode accept-edits|auto|plan`, `--dangerously-skip-permissions`, and `--conversation` resume. Older builds fall back to `-p` prompt delivery.
 - MCP supports local stdio servers and remote Streamable HTTP or legacy SSE endpoints. NexusAgent passes its servers to Claude Code, CodeBuddy, GitHub Copilot, Codex, and OpenCode; Antigravity (`agy mcp add`) and Cline (`cline mcp`) keep their own MCP configuration.
 - Legacy SSE MCP servers are not bridged to Codex because Codex configures streamable HTTP only.
@@ -58,6 +79,7 @@ Requires Node.js 22+, Rust stable, and the Tauri v2 system dependencies for your
 - `run_command` uses a bubblewrap sandbox only on Linux when `bwrap` is installed; elsewhere it runs in the workspace folder with path checks and is not an OS sandbox.
 - The Linux keyring needs `secret-tool` and an unlocked Secret Service keyring. Without it, saving keys fails with an error instead of writing plaintext.
 - Paid APIs and real CLI binaries are not exercised in CI; tests use fixtures and loopback servers.
+- Linux packages are built on Ubuntu 22.04 (glibc 2.35) so the AppImage and `.deb` run on distributions at least that recent. macOS builds are universal but unsigned and not notarized.
 
 ## Brand icons
 
@@ -75,3 +97,9 @@ cd src-tauri && cargo fmt --all -- --check && cargo clippy --all-targets --locke
 ```
 
 CI runs lint, tests, and the production build on Linux, plus the Rust checks on Linux and Windows.
+
+## Releasing
+
+1. Update the version in `package.json`, `src-tauri/Cargo.toml`, and `src-tauri/tauri.conf.json`, and add the matching `## [x.y.z]` section to `CHANGELOG.md`.
+2. Commit, then push a tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+3. The **Build & Release** workflow builds the Windows NSIS installer, the macOS universal dmg, and the Linux AppImage/deb, merges their updater fragments into `latest.json`, and publishes the GitHub Release. The tag must match the version in `package.json`.

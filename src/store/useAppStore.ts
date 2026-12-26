@@ -474,7 +474,7 @@ interface AppState {
   sendMessage: (text: string) => Promise<void>;
   stopStreaming: () => void;
   resolveApproval: (choice: ApprovalChoice) => void;
-  /** Queues a Claude Code permission prompt coming from the desktop runtime. */
+  /** Queues a local CLI permission prompt coming from the desktop runtime. */
   receiveCliApproval: (event: CliApprovalEvent) => void;
   compactActiveThread: () => Promise<void>;
   clearActiveThread: () => Promise<void>;

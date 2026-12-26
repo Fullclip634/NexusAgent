@@ -363,39 +363,76 @@ const CLI_PERMISSION_SUMMARIES: Record<CliToolKey, Record<PermissionMode, string
   },
 };
 
-// Claude Code overrides used when NexusAgent's approval bridge is on (the default):
-// Claude Code then asks the in-app approval dialog instead of denying headlessly.
-const CLAUDE_BRIDGE_LABELS: Partial<Record<PermissionMode, string>> = {
-  ask: 'Ask (permission prompts open NexusAgent’s dialog)',
-  auto_edit: 'Auto-edit (acceptEdits; shell prompts ask in NexusAgent)',
+// Copy overrides used when NexusAgent's approval bridge is on (the default):
+// Claude Code, CodeBuddy, and Codex then ask the in-app approval dialog instead
+// of denying headlessly.
+interface BridgeCopy {
+  labels: Partial<Record<PermissionMode, string>>;
+  descriptions: Partial<Record<PermissionMode, string>>;
+  summaries: Partial<Record<PermissionMode, string>>;
+}
+
+const CLI_BRIDGE_COPY: Partial<Record<CliToolKey, BridgeCopy>> = {
+  claude: {
+    labels: {
+      ask: 'Ask (permission prompts open NexusAgent’s dialog)',
+      auto_edit: 'Auto-edit (acceptEdits; shell prompts ask in NexusAgent)',
+    },
+    descriptions: {
+      ask: 'Runs Claude Code headless with `--permission-mode default`. NexusAgent hosts a loopback MCP approval tool and passes `--permission-prompt-tool`, so write/bash calls that need permission open NexusAgent\'s approval dialog instead of being auto-denied. Turn off "Route CLI permission prompts to NexusAgent" to restore headless auto-deny.',
+      auto_edit: 'Runs Claude Code headless with `--permission-mode acceptEdits`. File edits auto-apply (already on disk) and appear in reviewable diff cards; Bash commands that need approval open NexusAgent\'s approval dialog through `--permission-prompt-tool` instead of being auto-denied.',
+    },
+    summaries: {
+      ask: 'Claude Code asks NexusAgent before edits and shell commands that need approval.',
+      auto_edit: 'Claude Code can edit files automatically; shell commands that need approval ask in NexusAgent.',
+    },
+  },
+  codebuddy: {
+    labels: {
+      ask: 'Ask (permission prompts open NexusAgent’s dialog)',
+      auto_edit: 'Auto-edit (acceptEdits; shell prompts ask in NexusAgent)',
+    },
+    descriptions: {
+      ask: 'Runs CodeBuddy headless with `--permission-mode default`. NexusAgent passes a `--settings` file whose `PreToolUse` hook routes tool calls to its loopback approval bridge, so write and shell calls that need permission open NexusAgent\'s approval dialog instead of being auto-denied. Turn off "Route CLI permission prompts to NexusAgent" to restore headless auto-deny.',
+      auto_edit: 'Runs CodeBuddy headless with `--permission-mode acceptEdits`. File edits auto-apply and appear in reviewable diff cards; shell commands that need approval open NexusAgent\'s approval dialog through the `PreToolUse` hook instead of being auto-denied.',
+    },
+    summaries: {
+      ask: 'CodeBuddy asks NexusAgent before edits and shell commands that need approval.',
+      auto_edit: 'CodeBuddy can edit files automatically; shell commands that need approval ask in NexusAgent.',
+    },
+  },
+  codex: {
+    labels: {
+      ask: 'Ask (permission requests open NexusAgent’s dialog)',
+      auto_edit: 'Auto-edit (workspace sandbox; approval requests ask in NexusAgent)',
+    },
+    descriptions: {
+      ask: 'Runs `codex exec -s read-only -c approval_policy="on-request"` with a `PermissionRequest` hook that asks NexusAgent before Codex would escalate or deny a shell action. Turn off "Route CLI permission prompts to NexusAgent" to restore `approval_policy="never"` headless denial.',
+      auto_edit: 'Runs `codex exec -s workspace-write -c approval_policy="on-request"`. Codex edits inside its workspace sandbox directly; actions that need approval open NexusAgent\'s approval dialog through the `PermissionRequest` hook instead of being denied.',
+    },
+    summaries: {
+      ask: 'Codex asks NexusAgent before shell actions that need approval.',
+      auto_edit: 'Codex edits inside its sandbox; actions that need approval ask in NexusAgent.',
+    },
+  },
 };
 
-const CLAUDE_BRIDGE_DESCRIPTIONS: Partial<Record<PermissionMode, string>> = {
-  ask: 'Runs Claude Code headless with `--permission-mode default`. NexusAgent hosts a loopback MCP approval tool and passes `--permission-prompt-tool`, so write/bash calls that need permission open NexusAgent\'s approval dialog instead of being auto-denied. Turn off "Route Claude Code permission prompts to NexusAgent" to restore headless auto-deny.',
-  auto_edit: 'Runs Claude Code headless with `--permission-mode acceptEdits`. File edits auto-apply (already on disk) and appear in reviewable diff cards; Bash commands that need approval open NexusAgent\'s approval dialog through `--permission-prompt-tool` instead of being auto-denied.',
-};
-
-const CLAUDE_BRIDGE_SUMMARIES: Partial<Record<PermissionMode, string>> = {
-  ask: 'Claude Code asks NexusAgent before edits and shell commands that need approval.',
-  auto_edit: 'Claude Code can edit files automatically; shell commands that need approval ask in NexusAgent.',
-};
-
-function claudeBridgeOverride(
+function bridgedCliCopy(
   mode: PermissionMode,
   cliToolKey: CliToolKey | undefined,
-  claudeApprovalBridge: boolean,
-  overrides: Partial<Record<PermissionMode, string>>,
+  approvalBridge: boolean,
+  field: keyof BridgeCopy,
 ): string | undefined {
-  if (cliToolKey !== 'claude' || !claudeApprovalBridge) return undefined;
-  return overrides[mode];
+  if (!cliToolKey || !approvalBridge) return undefined;
+  return CLI_BRIDGE_COPY[cliToolKey]?.[field][mode];
 }
 
 export function getPermissionModeSummary(
   mode: PermissionMode,
   cliToolKey?: CliToolKey,
-  claudeApprovalBridge = true,
+  approvalBridge = true,
 ): string {
-  const bridged = claudeBridgeOverride(mode, cliToolKey, claudeApprovalBridge, CLAUDE_BRIDGE_SUMMARIES);
+  const bridged = bridgedCliCopy(mode, cliToolKey, approvalBridge, 'summaries');
   if (bridged) return bridged;
   if (cliToolKey) return CLI_PERMISSION_SUMMARIES[cliToolKey][mode];
   switch (mode) {
@@ -413,9 +450,9 @@ export function getPermissionModeSummary(
 export function getPermissionModeLabel(
   mode: PermissionMode,
   cliToolKey?: CliToolKey,
-  claudeApprovalBridge = true,
+  approvalBridge = true,
 ): string {
-  const bridged = claudeBridgeOverride(mode, cliToolKey, claudeApprovalBridge, CLAUDE_BRIDGE_LABELS);
+  const bridged = bridgedCliCopy(mode, cliToolKey, approvalBridge, 'labels');
   if (bridged) return bridged;
   if (cliToolKey) return CLI_PERMISSION_LABELS[cliToolKey][mode];
   return PERMISSION_MODE_LABELS[mode];
@@ -424,14 +461,9 @@ export function getPermissionModeLabel(
 export function getPermissionModeDescription(
   mode: PermissionMode,
   cliToolKey?: CliToolKey,
-  claudeApprovalBridge = true,
+  approvalBridge = true,
 ): string {
-  const bridged = claudeBridgeOverride(
-    mode,
-    cliToolKey,
-    claudeApprovalBridge,
-    CLAUDE_BRIDGE_DESCRIPTIONS,
-  );
+  const bridged = bridgedCliCopy(mode, cliToolKey, approvalBridge, 'descriptions');
   if (bridged) return bridged;
   if (cliToolKey) return CLI_PERMISSION_DESCRIPTIONS[cliToolKey][mode];
   switch (mode) {
@@ -449,7 +481,7 @@ export function getPermissionModeDescription(
 export function getShortPermissionModeLabel(
   mode: PermissionMode,
   cliToolKey?: CliToolKey,
-  claudeApprovalBridge = true,
+  approvalBridge = true,
 ): string {
   // Compact labels fit narrow composer selects; full CLI-specific text belongs in
   // the select tooltip / settings cards, not truncated inside a 140px <option>.
@@ -457,9 +489,9 @@ export function getShortPermissionModeLabel(
     case 'plan':
       return 'Plan';
     case 'ask':
-      // Claude Code prompts through NexusAgent when the approval bridge is on;
-      // other headless CLIs deny instead of asking.
-      if (cliToolKey === 'claude' && claudeApprovalBridge) return 'Ask';
+      // Claude Code, CodeBuddy, and Codex prompt through NexusAgent when the
+      // approval bridge is on; other headless CLIs deny instead of asking.
+      if (cliToolKey && CLI_BRIDGE_COPY[cliToolKey] && approvalBridge) return 'Ask';
       return cliToolKey ? 'No approvals' : 'Ask';
     case 'auto_edit':
       return 'Auto-edit';

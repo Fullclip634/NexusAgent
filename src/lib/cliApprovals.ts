@@ -3,7 +3,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { isTauriRuntime } from './tauriBridge';
 import type { ApprovalChoice, ApprovalRequest } from './agentTools';
 
-/** Tauri event emitted by the Rust approval bridge for each Claude Code prompt. */
+/** Tauri event emitted by the Rust approval bridge for each local CLI prompt. */
 export const CLI_APPROVAL_EVENT = 'cli-approval-request';
 
 export interface CliApprovalEvent {
@@ -64,8 +64,8 @@ function diffLines(oldText: unknown, newText: unknown): string {
 }
 
 /**
- * Turns a Claude Code tool name + input into the same shape the built-in
- * approval dialog uses for Direct API tool calls.
+ * Turns a local CLI tool name + input (Claude Code, CodeBuddy, or Codex) into
+ * the same shape the built-in approval dialog uses for Direct API tool calls.
  */
 export function summarizeCliToolApproval(
   toolName: string,
@@ -73,8 +73,11 @@ export function summarizeCliToolApproval(
   workspacePath?: string | null,
 ): CliApprovalSummary {
   switch (toolName) {
-    case 'Bash': {
-      const command = asText(input.command);
+    case 'Bash':
+    case 'shell': {
+      const command = Array.isArray(input.command)
+        ? input.command.map((part) => asText(part)).join(' ')
+        : asText(input.command);
       const description =
         typeof input.description === 'string' ? input.description.trim() : '';
       return {
@@ -113,6 +116,19 @@ export function summarizeCliToolApproval(
           `edit ${path}${edits.length > 1 ? ` (${edits.length} changes)` : ''}`,
         ],
         detail: clip(blocks.join('\n\n') || '(no text changes)'),
+      };
+    }
+    case 'apply_patch': {
+      const patch =
+        typeof input === 'string'
+          ? input
+          : typeof input.patch === 'string'
+            ? input.patch
+            : asText(input);
+      return {
+        title: 'Edit files',
+        actionLabel: 'Apply a patch',
+        detail: clip(patch || '(empty patch)'),
       };
     }
     case 'NotebookEdit': {

@@ -1,6 +1,6 @@
 use crate::approval_bridge::{
-    ApprovalBridge, ApprovalDecision, APPROVAL_REQUEST_EVENT, APPROVAL_SERVER_NAME,
-    APPROVAL_TOOL_REF,
+    ApprovalBridge, ApprovalDecision, HookKind, APPROVAL_REQUEST_EVENT, APPROVAL_SERVER_NAME,
+    APPROVAL_TOOL_REF, HOOK_WAIT_SECONDS,
 };
 use crate::workspace_diff::{
     collect_modified_files, take_workspace_snapshot, ModifiedFileInfo, MAX_MODIFIED_RESULTS,
@@ -1707,6 +1707,7 @@ pub(crate) fn cleanup_stale_mcp_temp_files() {
     for entry in rd.filter_map(|e| e.ok()) {
         let name = entry.file_name().to_string_lossy().to_string();
         if !((name.starts_with("nexus-agent-mcp-") && name.ends_with(".json"))
+            || (name.starts_with("nexus-agent-hooks-") && name.ends_with(".json"))
             || (name.starts_with("nexus-agent-login-") && name.ends_with(".cmd")))
         {
             continue;
@@ -1801,19 +1802,19 @@ fn mcp_config_arg_path(path: &Path) -> PathBuf {
     }
 }
 
-struct McpTempFileGuard {
+struct TempConfigFileGuard {
     path: PathBuf,
     arg_path: PathBuf,
     tracked: Arc<std::sync::Mutex<HashSet<PathBuf>>>,
 }
 
-impl McpTempFileGuard {
+impl TempConfigFileGuard {
     fn arg_path(&self) -> &Path {
         &self.arg_path
     }
 }
 
-impl Drop for McpTempFileGuard {
+impl Drop for TempConfigFileGuard {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.path);
         self.tracked
@@ -1823,15 +1824,12 @@ impl Drop for McpTempFileGuard {
     }
 }
 
-fn write_mcp_config_file(
-    servers: &[crate::mcp_client::McpServerSpec],
+fn write_temp_config_file(
+    label: &str,
     session_id: &str,
+    content: &str,
     tracked: &Arc<std::sync::Mutex<HashSet<PathBuf>>>,
-    approval_entry: Option<serde_json::Value>,
-) -> Result<Option<McpTempFileGuard>, String> {
-    let Some(content) = build_mcp_servers_config_json(servers, approval_entry) else {
-        return Ok(None);
-    };
+) -> Result<TempConfigFileGuard, String> {
     let safe_session: String = session_id
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
@@ -1844,7 +1842,7 @@ fn write_mcp_config_file(
             .map(|d| d.as_nanos())
             .unwrap_or(0);
         let path = std::env::temp_dir().join(format!(
-            "nexus-agent-mcp-{safe_session}-{nanos}-{attempt}.json"
+            "nexus-agent-{label}-{safe_session}-{nanos}-{attempt}.json"
         ));
         let mut opts = std::fs::OpenOptions::new();
         opts.write(true).create_new(true);
@@ -1856,7 +1854,7 @@ fn write_mcp_config_file(
         let mut file = match opts.open(&path) {
             Ok(f) => f,
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(format!("Failed to create MCP temp config file: {e}")),
+            Err(e) => return Err(format!("Failed to create {label} temp config file: {e}")),
         };
 
         // Restrict permissions BEFORE writing any secret-bearing JSON, and remove
@@ -1868,7 +1866,7 @@ fn write_mcp_config_file(
         if let Err(e) = std::io::Write::write_all(&mut file, content.as_bytes()) {
             drop(file);
             let _ = std::fs::remove_file(&path);
-            return Err(format!("Failed to write MCP temp config file: {e}"));
+            return Err(format!("Failed to write {label} temp config file: {e}"));
         }
         drop(file);
 
@@ -1877,14 +1875,84 @@ fn write_mcp_config_file(
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(path.clone());
-        return Ok(Some(McpTempFileGuard {
+        return Ok(TempConfigFileGuard {
             path,
             arg_path,
             tracked: tracked.clone(),
-        }));
+        });
     }
 
-    Err("Could not allocate a unique MCP temp config file name.".to_string())
+    Err(format!(
+        "Could not allocate a unique {label} temp config file name."
+    ))
+}
+
+fn write_mcp_config_file(
+    servers: &[crate::mcp_client::McpServerSpec],
+    session_id: &str,
+    tracked: &Arc<std::sync::Mutex<HashSet<PathBuf>>>,
+    approval_entry: Option<serde_json::Value>,
+) -> Result<Option<TempConfigFileGuard>, String> {
+    let Some(content) = build_mcp_servers_config_json(servers, approval_entry) else {
+        return Ok(None);
+    };
+    write_temp_config_file("mcp", session_id, &content, tracked).map(Some)
+}
+
+/// CodeBuddy `--settings` payload that routes every PreToolUse hook through the
+/// loopback approval bridge. Read-only tools are answered with HTTP 204 by the
+/// bridge so CodeBuddy's normal permission rules still apply to them.
+fn codebuddy_hook_settings_json() -> String {
+    let command = format!(
+        "curl -sS --max-time {} -X POST -H \"Authorization: Bearer $NEXUS_APPROVAL_TOKEN\" -H \"Content-Type: application/json\" --data-binary @- \"$NEXUS_APPROVAL_URL\"",
+        HOOK_WAIT_SECONDS + 10
+    );
+    serde_json::json!({
+        "hooks": {
+            "PreToolUse": [{
+                "matcher": "*",
+                "hooks": [{
+                    "type": "command",
+                    "command": command,
+                    "timeout": HOOK_WAIT_SECONDS
+                }]
+            }]
+        }
+    })
+    .to_string()
+}
+
+/// Codex `-c` override that installs the PermissionRequest hook. Verified
+/// against codex-cli 0.180.0: the hook config is parsed from the inline TOML
+/// value and the hook command runs through `$SHELL -lc` (POSIX) or
+/// `cmd.exe /C` (Windows, using `commandWindows`).
+fn codex_hook_config_args() -> Vec<String> {
+    let max_time = HOOK_WAIT_SECONDS + 10;
+    let posix = format!(
+        "curl -sS --max-time {max_time} -X POST -H \"Authorization: Bearer $NEXUS_APPROVAL_TOKEN\" -H \"Content-Type: application/json\" --data-binary @- \"$NEXUS_APPROVAL_URL\""
+    );
+    let windows = format!(
+        "curl.exe -sS --max-time {max_time} -X POST -H \"Authorization: Bearer %NEXUS_APPROVAL_TOKEN%\" -H \"Content-Type: application/json\" --data-binary @- \"%NEXUS_APPROVAL_URL%\""
+    );
+    // TOML literal strings (single quotes) keep the double quotes and $/% intact;
+    // neither command contains a single quote.
+    let value = format!(
+        "hooks.PermissionRequest=[{{hooks=[{{type=\"command\",command='{posix}',commandWindows='{windows}',timeout={HOOK_WAIT_SECONDS}}}]}}]"
+    );
+    vec!["-c".to_string(), value]
+}
+
+/// Inserts Codex options before the trailing `-` stdin marker so the prompt
+/// stays the final positional argument.
+fn insert_before_codex_stdin(args: &mut Vec<String>, extra: &[String]) {
+    if extra.is_empty() {
+        return;
+    }
+    if let Some(pos) = args.iter().rposition(|a| a == "-") {
+        args.splice(pos..pos, extra.iter().cloned());
+    } else {
+        args.extend(extra.iter().cloned());
+    }
 }
 
 /// Keeps the approval bridge registered for one CLI run and denies anything
@@ -1909,29 +1977,40 @@ impl Drop for ApprovalBridgeGuard {
     }
 }
 
-/// Whether Claude Code should get NexusAgent's loopback permission-prompt tool
-/// for this run. Only Ask and Auto-edit still prompt; Plan is read-only and
-/// Full auto skips prompts. A custom `--mcp-config` replaces the generated
-/// config that carries the bridge entry, so the bridge stays off there too.
-fn claude_approval_bridge_active(
+/// Which loopback approval adapter (if any) applies to this CLI run. Only Ask
+/// and Auto-edit still prompt; Plan is read-only and Full auto skips prompts.
+/// Custom args that replace the injected configuration disable the bridge:
+/// Claude Code's `--mcp-config` and CodeBuddy's `--settings`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ApprovalBridgeAdapter {
+    Claude,
+    CodeBuddy,
+    Codex,
+}
+
+fn approval_bridge_adapter(
     provider: &str,
     effective_mode: &str,
     enabled: Option<bool>,
     args_override: Option<&[String]>,
-) -> bool {
-    if !enabled.unwrap_or(true) || provider != "claude" {
-        return false;
+) -> Option<ApprovalBridgeAdapter> {
+    if !enabled.unwrap_or(true) || !matches!(effective_mode, "ask" | "auto_edit") {
+        return None;
     }
-    if !matches!(effective_mode, "ask" | "auto_edit") {
-        return false;
+    let has_flag = |flag: &str| {
+        args_override
+            .map(|args| {
+                args.iter()
+                    .any(|a| a == flag || a.starts_with(&format!("{flag}=")))
+            })
+            .unwrap_or(false)
+    };
+    match provider {
+        "claude" if !has_flag("--mcp-config") => Some(ApprovalBridgeAdapter::Claude),
+        "codebuddy" if !has_flag("--settings") => Some(ApprovalBridgeAdapter::CodeBuddy),
+        "codex" => Some(ApprovalBridgeAdapter::Codex),
+        _ => None,
     }
-    let custom_mcp_config = args_override
-        .map(|args| {
-            args.iter()
-                .any(|a| a == "--mcp-config" || a.starts_with("--mcp-config="))
-        })
-        .unwrap_or(false);
-    !custom_mcp_config
 }
 
 /// Runs a local subscription CLI (`claude`, `codex`, `antigravity`) inside the
@@ -2036,45 +2115,60 @@ pub async fn run_agent_cli(
 
     let effective_mode = permission_mode.as_deref().unwrap_or("auto_edit");
 
-    // Claude Code can ask an MCP tool for permission instead of denying tool
-    // calls headlessly. Ask and Auto-edit are the modes that still prompt;
-    // Plan is read-only and Full auto bypasses prompts entirely. A custom
-    // `--mcp-config` replaces NexusAgent's generated config (and with it the
-    // bridge entry), so the bridge stays off in that case.
-    let approval_bridge_requested = approval_bridge.unwrap_or(true)
-        && provider == "claude"
-        && matches!(effective_mode, "ask" | "auto_edit");
-    let custom_mcp_config = args_override
-        .as_deref()
-        .map(|args| {
-            args.iter()
-                .any(|a| a == "--mcp-config" || a.starts_with("--mcp-config="))
-        })
-        .unwrap_or(false);
-    if approval_bridge_requested && custom_mcp_config {
-        let _ = app.emit(
-            "cli-stream",
-            CliStreamPayload {
-                session_id: session_id.clone(),
-                provider: provider.clone(),
-                stream: "info".to_string(),
-                chunk: "Custom --mcp-config keeps NexusAgent's approval bridge off for this Claude Code run; unapproved tool calls will be denied.\n".to_string(),
-                exit_code: None,
-                cancelled: false,
-            },
-        );
-    }
-    let approval_bridge_enabled = claude_approval_bridge_active(
+    // Claude Code, CodeBuddy, and Codex can ask NexusAgent before running
+    // tools that need permission instead of denying them headlessly. Ask and
+    // Auto-edit are the modes that still prompt; Plan is read-only and Full
+    // auto bypasses prompts entirely.
+    let bridge_adapter = approval_bridge_adapter(
         &provider,
         effective_mode,
         approval_bridge,
         args_override.as_deref(),
     );
-    let approval_bridge: Option<Arc<ApprovalBridge>> = if approval_bridge_enabled {
+    if approval_bridge.unwrap_or(true)
+        && matches!(effective_mode, "ask" | "auto_edit")
+        && bridge_adapter.is_none()
+    {
+        let message = match provider.as_str() {
+            "claude" => Some("Custom --mcp-config keeps NexusAgent's approval bridge off for this Claude Code run; unapproved tool calls will be denied.\n"),
+            "codebuddy" => Some("Custom --settings keeps NexusAgent's approval bridge off for this CodeBuddy run; unapproved tool calls will be denied.\n"),
+            _ => None,
+        };
+        if let Some(chunk) = message {
+            let _ = app.emit(
+                "cli-stream",
+                CliStreamPayload {
+                    session_id: session_id.clone(),
+                    provider: provider.clone(),
+                    stream: "info".to_string(),
+                    chunk: chunk.to_string(),
+                    exit_code: None,
+                    cancelled: false,
+                },
+            );
+        }
+    }
+    let bridge_label = match bridge_adapter {
+        Some(ApprovalBridgeAdapter::Claude) => "Claude Code",
+        Some(ApprovalBridgeAdapter::CodeBuddy) => "CodeBuddy",
+        Some(ApprovalBridgeAdapter::Codex) => "Codex",
+        None => "",
+    };
+    let approval_bridge: Option<Arc<ApprovalBridge>> = if let Some(adapter) = bridge_adapter {
         let emit_app = app.clone();
-        match ApprovalBridge::start(&session_id, move |event| {
+        let emit = move |event: crate::approval_bridge::ApprovalEvent| {
             let _ = emit_app.emit(APPROVAL_REQUEST_EVENT, event);
-        }) {
+        };
+        let started = match adapter {
+            ApprovalBridgeAdapter::Claude => ApprovalBridge::start(&session_id, emit),
+            ApprovalBridgeAdapter::CodeBuddy => {
+                ApprovalBridge::start_hook(&session_id, HookKind::CodeBuddy, effective_mode, emit)
+            }
+            ApprovalBridgeAdapter::Codex => {
+                ApprovalBridge::start_hook(&session_id, HookKind::Codex, effective_mode, emit)
+            }
+        };
+        match started {
             Ok(bridge) => {
                 let bridge = Arc::new(bridge);
                 state
@@ -2082,13 +2176,20 @@ pub async fn run_agent_cli(
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .insert(session_id.clone(), Arc::clone(&bridge));
+                let verb = if adapter == ApprovalBridgeAdapter::Codex {
+                    "Permission requests"
+                } else {
+                    "Permission prompts"
+                };
                 let _ = app.emit(
                     "cli-stream",
                     CliStreamPayload {
                         session_id: session_id.clone(),
                         provider: provider.clone(),
                         stream: "info".to_string(),
-                        chunk: "Permission prompts for this Claude Code run are routed to NexusAgent's approval dialog.\n".to_string(),
+                        chunk: format!(
+                            "{verb} for this {bridge_label} run are routed to NexusAgent's approval dialog.\n"
+                        ),
                         exit_code: None,
                         cancelled: false,
                     },
@@ -2103,7 +2204,7 @@ pub async fn run_agent_cli(
                         provider: provider.clone(),
                         stream: "info".to_string(),
                         chunk: format!(
-                            "Approval bridge unavailable ({err}); unapproved Claude Code tool calls will be denied as before.\n"
+                            "Approval bridge unavailable ({err}); unapproved {bridge_label} tool calls will be denied as before.\n"
                         ),
                         exit_code: None,
                         cancelled: false,
@@ -2120,6 +2221,46 @@ pub async fn run_agent_cli(
         session_id: session_id.clone(),
         bridge: Arc::clone(bridge),
     });
+    // CodeBuddy receives its hook config through a user-only temp settings
+    // file; the bridge URL/token travel in the process environment so they
+    // never appear in argv or on disk.
+    let codebuddy_hook_guard = if bridge_adapter == Some(ApprovalBridgeAdapter::CodeBuddy)
+        && approval_bridge.is_some()
+    {
+        match write_temp_config_file(
+            "hooks",
+            &session_id,
+            &codebuddy_hook_settings_json(),
+            &state.mcp_temp_files,
+        ) {
+            Ok(guard) => Some(guard),
+            Err(err) => {
+                let _ = app.emit(
+                    "cli-stream",
+                    CliStreamPayload {
+                        session_id: session_id.clone(),
+                        provider: provider.clone(),
+                        stream: "info".to_string(),
+                        chunk: format!(
+                            "Could not write CodeBuddy hook settings ({err}); unapproved tool calls will be denied as before.\n"
+                        ),
+                        exit_code: None,
+                        cancelled: false,
+                    },
+                );
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let codex_hook_active =
+        bridge_adapter == Some(ApprovalBridgeAdapter::Codex) && approval_bridge.is_some();
+    let codex_hook_args = if codex_hook_active {
+        codex_hook_config_args()
+    } else {
+        Vec::new()
+    };
 
     let variants = build_cli_arg_variants_with_mode(
         &provider,
@@ -2244,18 +2385,55 @@ pub async fn run_agent_cli(
             }
         }
         if !codex_mcp_args.is_empty() {
+            let mut extra = Vec::new();
             for pair in codex_mcp_args.chunks(2) {
                 if pair.len() == 2
                     && !full_args
                         .windows(2)
                         .any(|w| w[0] == pair[0] && w[1] == pair[1])
                 {
-                    full_args.push(pair[0].clone());
-                    full_args.push(pair[1].clone());
+                    extra.push(pair[0].clone());
+                    extra.push(pair[1].clone());
                 }
             }
+            insert_before_codex_stdin(&mut full_args, &extra);
         }
-        if approval_bridge.is_some()
+        if let Some(guard) = codebuddy_hook_guard.as_ref() {
+            if !full_args
+                .iter()
+                .any(|a| a == "--settings" || a.starts_with("--settings="))
+            {
+                full_args.push("--settings".to_string());
+                full_args.push(guard.arg_path().to_string_lossy().to_string());
+            }
+        }
+        if codex_hook_active {
+            // Let Codex ask instead of silently denying; the PermissionRequest
+            // hook answers through NexusAgent. Resume variants also carry
+            // `-c approval_policy="never"`, so replace it there too.
+            for arg in full_args.iter_mut() {
+                if arg == "approval_policy=\"never\"" || arg == "approval_policy=never" {
+                    *arg = "approval_policy=\"on-request\"".to_string();
+                }
+            }
+            let mut extra = Vec::new();
+            if !full_args
+                .iter()
+                .any(|a| a == "--dangerously-bypass-hook-trust")
+            {
+                extra.push("--dangerously-bypass-hook-trust".to_string());
+            }
+            if !full_args
+                .iter()
+                .any(|a| a.contains("hooks.PermissionRequest"))
+            {
+                extra.extend(codex_hook_args.iter().cloned());
+            }
+            // `-` is Codex's stdin prompt marker; options must precede it.
+            insert_before_codex_stdin(&mut full_args, &extra);
+        }
+        if bridge_adapter == Some(ApprovalBridgeAdapter::Claude)
+            && approval_bridge.is_some()
             && !full_args.iter().any(|a| {
                 a == "--permission-prompt-tool" || a.starts_with("--permission-prompt-tool=")
             })
@@ -2265,10 +2443,23 @@ pub async fn run_agent_cli(
         }
 
         let mut cmd = configure_command(&binary, &full_args);
-        if approval_bridge.is_some() {
-            // The default MCP tool-call timeout is far shorter than a human
-            // decision; keep the waiting tools/call alive for the full wait.
-            cmd.env("MCP_TOOL_TIMEOUT", "600000");
+        if let Some(bridge) = approval_bridge.as_ref() {
+            match bridge_adapter {
+                Some(ApprovalBridgeAdapter::Claude) => {
+                    // The default MCP tool-call timeout is far shorter than a human
+                    // decision; keep the waiting tools/call alive for the full wait.
+                    cmd.env("MCP_TOOL_TIMEOUT", "600000");
+                }
+                Some(ApprovalBridgeAdapter::CodeBuddy) => {
+                    cmd.env("NEXUS_APPROVAL_URL", bridge.hook_url(HookKind::CodeBuddy));
+                    cmd.env("NEXUS_APPROVAL_TOKEN", bridge.token());
+                }
+                Some(ApprovalBridgeAdapter::Codex) => {
+                    cmd.env("NEXUS_APPROVAL_URL", bridge.hook_url(HookKind::Codex));
+                    cmd.env("NEXUS_APPROVAL_TOKEN", bridge.token());
+                }
+                None => {}
+            }
         }
         if let Some(dir) = &workspace_dir {
             cmd.current_dir(dir);
@@ -3519,49 +3710,172 @@ mod tests {
     }
 
     #[test]
-    fn approval_bridge_stays_off_for_non_prompt_modes_and_custom_mcp_config() {
-        let custom = vec!["--mcp-config".to_string(), "mine.json".to_string()];
+    fn approval_bridge_adapter_covers_claude_codebuddy_codex_only_in_prompt_modes() {
+        use super::{approval_bridge_adapter, ApprovalBridgeAdapter};
         let enabled = Some(true);
-        assert!(super::claude_approval_bridge_active(
-            "claude", "ask", enabled, None
-        ));
-        assert!(super::claude_approval_bridge_active(
-            "claude",
-            "auto_edit",
-            enabled,
+        for mode in ["ask", "auto_edit"] {
+            assert_eq!(
+                approval_bridge_adapter("claude", mode, enabled, None),
+                Some(ApprovalBridgeAdapter::Claude)
+            );
+            assert_eq!(
+                approval_bridge_adapter("codebuddy", mode, enabled, None),
+                Some(ApprovalBridgeAdapter::CodeBuddy)
+            );
+            assert_eq!(
+                approval_bridge_adapter("codex", mode, enabled, None),
+                Some(ApprovalBridgeAdapter::Codex)
+            );
+        }
+        for mode in ["plan", "full_auto"] {
+            for provider in ["claude", "codebuddy", "codex"] {
+                assert_eq!(
+                    approval_bridge_adapter(provider, mode, enabled, None),
+                    None,
+                    "{provider} {mode}"
+                );
+            }
+        }
+        for provider in [
+            "copilot",
+            "opencode",
+            "cline",
+            "antigravity",
+            "codebuddy-cli",
+        ] {
+            assert_eq!(
+                approval_bridge_adapter(provider, "ask", enabled, None),
+                None,
+                "{provider}"
+            );
+        }
+        for provider in ["claude", "codebuddy", "codex"] {
+            assert_eq!(
+                approval_bridge_adapter(provider, "ask", Some(false), None),
+                None,
+                "{provider} disabled"
+            );
+        }
+
+        let mcp_custom = vec!["--mcp-config".to_string(), "mine.json".to_string()];
+        let mcp_eq = vec!["--mcp-config=other.json".to_string()];
+        assert_eq!(
+            approval_bridge_adapter("claude", "ask", enabled, Some(&mcp_custom)),
             None
-        ));
-        assert!(!super::claude_approval_bridge_active(
-            "claude", "plan", enabled, None
-        ));
-        assert!(!super::claude_approval_bridge_active(
-            "claude",
-            "full_auto",
-            enabled,
+        );
+        assert_eq!(
+            approval_bridge_adapter("claude", "ask", enabled, Some(&mcp_eq)),
             None
-        ));
-        assert!(!super::claude_approval_bridge_active(
-            "codex", "ask", enabled, None
-        ));
-        assert!(!super::claude_approval_bridge_active(
-            "claude",
-            "ask",
-            Some(false),
+        );
+        // A custom MCP config is Claude-specific and must not disable other CLIs.
+        assert_eq!(
+            approval_bridge_adapter("codebuddy", "ask", enabled, Some(&mcp_custom)),
+            Some(ApprovalBridgeAdapter::CodeBuddy)
+        );
+        assert_eq!(
+            approval_bridge_adapter("codex", "ask", enabled, Some(&mcp_custom)),
+            Some(ApprovalBridgeAdapter::Codex)
+        );
+
+        let settings_custom = vec!["--settings".to_string(), "mine.json".to_string()];
+        let settings_eq = vec!["--settings={\"model\":\"x\"}".to_string()];
+        assert_eq!(
+            approval_bridge_adapter("codebuddy", "ask", enabled, Some(&settings_custom)),
             None
-        ));
-        assert!(!super::claude_approval_bridge_active(
-            "claude",
-            "ask",
-            enabled,
-            Some(&custom)
-        ));
-        let eq_custom = vec!["--mcp-config=other.json".to_string()];
-        assert!(!super::claude_approval_bridge_active(
-            "claude",
-            "ask",
-            enabled,
-            Some(&eq_custom)
-        ));
+        );
+        assert_eq!(
+            approval_bridge_adapter("codebuddy", "ask", enabled, Some(&settings_eq)),
+            None
+        );
+        assert_eq!(
+            approval_bridge_adapter("claude", "ask", enabled, Some(&settings_custom)),
+            Some(ApprovalBridgeAdapter::Claude)
+        );
+        // Codex hooks are injected through `-c`, which user args cannot replace.
+        assert_eq!(
+            approval_bridge_adapter("codex", "ask", enabled, Some(&settings_custom)),
+            Some(ApprovalBridgeAdapter::Codex)
+        );
+    }
+
+    #[test]
+    fn codebuddy_hook_settings_route_pretooluse_to_the_bridge() {
+        let settings: serde_json::Value =
+            serde_json::from_str(&super::codebuddy_hook_settings_json()).expect("valid settings");
+        let hook = &settings["hooks"]["PreToolUse"][0];
+        assert_eq!(hook["matcher"], "*");
+        let command = hook["hooks"][0]["command"].as_str().expect("command");
+        assert_eq!(hook["hooks"][0]["type"], "command");
+        assert!(command.contains("curl -sS --max-time"));
+        assert!(command.contains("$NEXUS_APPROVAL_URL"));
+        assert!(command.contains("$NEXUS_APPROVAL_TOKEN"));
+        assert!(command.contains("--data-binary @-"));
+        assert_eq!(
+            hook["hooks"][0]["timeout"],
+            serde_json::json!(crate::approval_bridge::HOOK_WAIT_SECONDS)
+        );
+        // The bearer token itself is never written into the file; the command
+        // reads it from the environment at hook time.
+        assert!(command.contains("$NEXUS_APPROVAL_TOKEN"));
+        assert!(!super::codebuddy_hook_settings_json().contains("nexus_"));
+    }
+
+    #[test]
+    fn codex_hook_config_is_valid_toml_and_pins_the_bridge_wait() {
+        let args = super::codex_hook_config_args();
+        assert_eq!(args.len(), 2);
+        assert_eq!(args[0], "-c");
+        let value = &args[1];
+        assert!(value.contains("hooks.PermissionRequest=["));
+        assert!(value.contains("command='curl -sS --max-time"));
+        assert!(value.contains("$NEXUS_APPROVAL_URL"));
+        assert!(value.contains("$NEXUS_APPROVAL_TOKEN"));
+        assert!(value.contains("commandWindows='curl.exe -sS --max-time"));
+        assert!(value.contains("%NEXUS_APPROVAL_URL%"));
+        assert!(value.contains("timeout=605"));
+        // Single-quoted TOML literals keep double quotes and $/% intact; the
+        // generated command must not contain a single quote that would break them.
+        assert!(!value.contains("'\''"));
+        let parsed: toml::Value = toml::from_str(value).expect("valid TOML override");
+        let handler = &parsed["hooks"]["PermissionRequest"][0]["hooks"][0];
+        assert_eq!(handler["type"].as_str(), Some("command"));
+        assert_eq!(handler["timeout"].as_integer(), Some(605));
+        assert!(handler["command"].as_str().unwrap().contains("curl"));
+        assert!(handler["commandWindows"]
+            .as_str()
+            .unwrap()
+            .contains("curl.exe"));
+    }
+
+    #[test]
+    fn codex_options_are_inserted_before_the_stdin_marker() {
+        let mut args: Vec<String> = ["exec", "-s", "read-only", "--json", "-"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let extra: Vec<String> = [
+            "--dangerously-bypass-hook-trust",
+            "-c",
+            "hooks.PermissionRequest=[]",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        super::insert_before_codex_stdin(&mut args, &extra);
+        assert_eq!(args.last().map(String::as_str), Some("-"));
+        let flag_pos = args
+            .iter()
+            .position(|a| a == "--dangerously-bypass-hook-trust")
+            .expect("flag present");
+        assert!(
+            flag_pos < args.len() - 1,
+            "flag must precede the stdin marker"
+        );
+        assert_eq!(args[flag_pos + 1], "-c");
+
+        let mut no_marker = vec!["exec".to_string()];
+        super::insert_before_codex_stdin(&mut no_marker, &["-c".to_string()]);
+        assert_eq!(no_marker, vec!["exec", "-c"]);
     }
 
     #[test]

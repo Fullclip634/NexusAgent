@@ -1314,7 +1314,7 @@ export function SettingsModal() {
                     Default Permission Mode (built-in tools, MCP bridge &amp; local CLIs)
                   </div>
                   <p className="mb-2 text-[11px] text-[var(--text-muted)]">
-                    Local CLI wrappers also receive this permission mode and map it to each provider’s native flags. With the Claude Code bridge on (below), its Ask and Auto-edit prompts open NexusAgent’s approval dialog through a loopback MCP permission tool; other CLIs still run headless (unapproved actions are denied). Custom args keep those flags enforced.
+                    Local CLI wrappers also receive this permission mode and map it to each provider’s native flags. With the approval bridge on (below), Claude Code, CodeBuddy, and Codex route their Ask and Auto-edit permission prompts to NexusAgent’s approval dialog through a loopback bridge; other CLIs still run headless (unapproved actions are denied). Custom args keep those flags enforced.
                   </p>
                   <div className="grid grid-cols-2 gap-2">
                     {(Object.keys(PERMISSION_MODE_LABELS) as import('../types').PermissionMode[]).map(
@@ -1365,14 +1365,14 @@ export function SettingsModal() {
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <div className="text-[12.5px] font-semibold text-[var(--text-primary)]">
-                        Route Claude Code permission prompts to NexusAgent
+                        Route CLI permission prompts to NexusAgent
                       </div>
                       <div className="mt-0.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
-                        In Ask and Auto-edit modes, Claude Code calls a loopback MCP tool
-                        owned by NexusAgent for every tool call that needs permission, so it
-                        opens the approval dialog instead of being denied headlessly. Takes
-                        effect on the next Claude Code run. Plan is read-only and Full auto
-                        skips prompts.
+                        In Ask and Auto-edit modes, Claude Code (MCP permission tool),
+                        CodeBuddy (PreToolUse hook), and Codex (PermissionRequest hook) ask
+                        NexusAgent before running tools that need permission, so they open
+                        the approval dialog instead of being denied headlessly. Takes effect
+                        on the next run. Plan is read-only and Full auto skips prompts.
                       </div>
                     </div>
                     <button
@@ -1380,7 +1380,7 @@ export function SettingsModal() {
                       id="settings-cli-approval-bridge"
                       role="switch"
                       aria-checked={settings.cliApprovalBridge !== false}
-                      aria-label="Route Claude Code permission prompts to NexusAgent"
+                      aria-label="Route CLI permission prompts to NexusAgent"
                       onClick={() =>
                         updateSettings({ cliApprovalBridge: settings.cliApprovalBridge === false })
                       }

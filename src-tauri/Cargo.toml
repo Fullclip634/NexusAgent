@@ -1,6 +1,6 @@
 [package]
 name = "nexus-agent"
-version = "0.5.1"
+version = "0.6.0"
 description = "Unified desktop AI coding and chat workbench"
 authors = ["NexusAgent"]
 edition = "2021"
@@ -27,3 +27,4 @@ tokio = { version = "1", features = ["process", "io-util", "sync", "rt", "macros
 
 [dev-dependencies]
 tauri = { version = "2", features = ["test"] }
+toml = "1"

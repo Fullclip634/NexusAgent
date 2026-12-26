@@ -44,7 +44,7 @@ export function App() {
     void hydrate();
   }, [hydrate]);
 
-  // Claude Code permission prompts arrive from the Rust approval bridge; queue
+  // Local CLI permission prompts arrive from the Rust approval bridge; queue
   // them into the same approval dialog used for Direct API tool calls.
   useEffect(() => {
     let unlisten: (() => void) | null = null;

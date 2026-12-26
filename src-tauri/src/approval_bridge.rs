@@ -1,19 +1,24 @@
-//! Loopback MCP server that lets Claude Code ask NexusAgent to approve or deny
-//! tool calls instead of silently denying them in headless `-p` mode.
+//! Loopback approval server that lets local CLIs ask NexusAgent to approve or
+//! deny tool calls instead of silently denying them in headless mode.
 //!
-//! Claude Code's `--permission-prompt-tool mcp__nexus_approvals__approve` makes
-//! the CLI call an MCP tool whenever a tool would otherwise open an interactive
-//! permission dialog. This module hosts that single MCP tool over Streamable
-//! HTTP on 127.0.0.1 with a per-run bearer token, forwards each request to the
-//! UI as a `cli-approval-request` event, and answers with the JSON contract the
-//! CLI expects in a single text content block:
+//! Two wire formats share one loopback HTTP listener (127.0.0.1, per-run bearer
+//! token) and one pending-request queue:
 //!
-//! * allow — `{"behavior":"allow","updatedInput":{}}`
-//! * deny  — `{"behavior":"deny","message":"..."}`
+//! * **Claude Code** — `--permission-prompt-tool mcp__nexus_approvals__approve`
+//!   makes the CLI call an MCP tool over Streamable HTTP (`/mcp`) whenever a
+//!   tool would otherwise open an interactive permission dialog. The answer is
+//!   a single text content block with `{"behavior":"allow","updatedInput":{}}`
+//!   or `{"behavior":"deny","message":"..."}`. Verified against `claude`
+//!   2.1.358: `initialize`, `notifications/initialized`, `tools/list`, then one
+//!   blocking `tools/call` per prompt.
+//! * **CodeBuddy** — a `PreToolUse` hook (`/hook/codebuddy`) posts its stdin
+//!   JSON and reads `hookSpecificOutput.permissionDecision` (`allow`/`deny`).
+//!   Read-only tools pass through with HTTP 204 so only calls that would prompt
+//!   reach the user.
+//! * **Codex** — a `PermissionRequest` hook (`/hook/codex`) posts its stdin JSON
+//!   and reads `hookSpecificOutput.decision.behavior` (`allow`/`deny`).
 //!
-//! Verified against `claude` 2.1.358: the CLI performs `initialize`,
-//! `notifications/initialized`, `tools/list`, then one blocking `tools/call`
-//! per permission prompt and accepts plain `application/json` responses.
+//! Hook adapters are only started for Ask and Auto-edit runs.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -35,7 +40,36 @@ pub const APPROVAL_TOOL_REF: &str = "mcp__nexus_approvals__approve";
 pub const APPROVAL_REQUEST_EVENT: &str = "cli-approval-request";
 /// Maximum time a tool call waits for the user before being denied.
 pub const APPROVAL_WAIT: Duration = Duration::from_secs(600);
+/// Hook command wait, a few seconds longer than the bridge wait so a timed-out
+/// bridge answer still reaches the CLI as a clean deny instead of a killed hook.
+pub const HOOK_WAIT_SECONDS: u64 = 605;
+/// Hook endpoint used by the CodeBuddy `PreToolUse` adapter.
+pub const HOOK_PATH_CODEBUDDY: &str = "/hook/codebuddy";
+/// Hook endpoint used by the Codex `PermissionRequest` adapter.
+pub const HOOK_PATH_CODEX: &str = "/hook/codex";
 const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
+
+/// Which hook wire contract a bridge serves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HookKind {
+    CodeBuddy,
+    Codex,
+}
+
+impl HookKind {
+    fn path(self) -> &'static str {
+        match self {
+            HookKind::CodeBuddy => HOOK_PATH_CODEBUDDY,
+            HookKind::Codex => HOOK_PATH_CODEX,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct HookPolicy {
+    kind: HookKind,
+    mode: String,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -111,6 +145,7 @@ struct Inner {
     emit: Arc<dyn Fn(ApprovalEvent) + Send + Sync>,
     pending: Mutex<HashMap<String, Arc<Pending>>>,
     counter: AtomicU64,
+    hook_policy: Option<HookPolicy>,
 }
 
 /// A running loopback MCP server for one CLI run.
@@ -128,6 +163,40 @@ impl ApprovalBridge {
     where
         F: Fn(ApprovalEvent) + Send + Sync + 'static,
     {
+        Self::start_with_policy(session_id, None, emit)
+    }
+
+    /// Starts a bridge that serves a hook-based CLI adapter instead of the
+    /// Claude Code MCP tool. `mode` decides which CodeBuddy tool calls need a
+    /// prompt; Codex only calls its `PermissionRequest` hook when it already
+    /// needs approval.
+    pub fn start_hook<F>(
+        session_id: &str,
+        kind: HookKind,
+        mode: &str,
+        emit: F,
+    ) -> Result<Self, String>
+    where
+        F: Fn(ApprovalEvent) + Send + Sync + 'static,
+    {
+        Self::start_with_policy(
+            session_id,
+            Some(HookPolicy {
+                kind,
+                mode: mode.to_string(),
+            }),
+            emit,
+        )
+    }
+
+    fn start_with_policy<F>(
+        session_id: &str,
+        hook_policy: Option<HookPolicy>,
+        emit: F,
+    ) -> Result<Self, String>
+    where
+        F: Fn(ApprovalEvent) + Send + Sync + 'static,
+    {
         let listener = TcpListener::bind(("127.0.0.1", 0))
             .map_err(|e| format!("Failed to bind approval bridge: {e}"))?;
         let port = listener
@@ -142,6 +211,7 @@ impl ApprovalBridge {
             emit: Arc::new(emit),
             pending: Mutex::new(HashMap::new()),
             counter: AtomicU64::new(0),
+            hook_policy,
         });
         let accept_inner = Arc::clone(&inner);
         let accept_thread = thread::Builder::new()
@@ -165,6 +235,16 @@ impl ApprovalBridge {
                 "Authorization": format!("Bearer {}", self.token),
             },
         })
+    }
+
+    /// Loopback URL a hook command POSTs its stdin JSON to.
+    pub fn hook_url(&self, kind: HookKind) -> String {
+        format!("http://127.0.0.1:{}{}", self.port, kind.path())
+    }
+
+    /// Per-run bearer token passed to hook commands through the environment.
+    pub fn token(&self) -> &str {
+        &self.token
     }
 
     /// Delivers the user's decision to a waiting `tools/call`. Returns false
@@ -394,18 +474,166 @@ fn route_request(
         .with_header("WWW-Authenticate", "Bearer");
     }
 
-    let path_ok = path == "/mcp" || path.starts_with("/mcp?");
-    if !path_ok {
-        return HttpResponse::json(404, json!({ "error": "not found" }));
+    if path == "/mcp" || path.starts_with("/mcp?") {
+        return match method {
+            "POST" => handle_post(body, inner),
+            // Streamable HTTP clients may probe for a standalone SSE stream.
+            "GET" => HttpResponse::empty(405).with_header("Allow", "POST, DELETE"),
+            "DELETE" => HttpResponse::empty(204),
+            _ => HttpResponse::empty(405).with_header("Allow", "POST, DELETE"),
+        };
     }
 
-    match method {
-        "POST" => handle_post(body, inner),
-        // Streamable HTTP clients may probe for a standalone SSE stream.
-        "GET" => HttpResponse::empty(405).with_header("Allow", "POST, DELETE"),
-        "DELETE" => HttpResponse::empty(204),
-        _ => HttpResponse::empty(405).with_header("Allow", "POST, DELETE"),
+    let hook_kind = match path {
+        HOOK_PATH_CODEBUDDY => Some(HookKind::CodeBuddy),
+        HOOK_PATH_CODEX => Some(HookKind::Codex),
+        _ => None,
+    };
+    if let Some(kind) = hook_kind {
+        let served = inner
+            .hook_policy
+            .as_ref()
+            .map(|policy| policy.kind == kind)
+            .unwrap_or(false);
+        if !served {
+            return HttpResponse::json(404, json!({ "error": "not found" }));
+        }
+        if method != "POST" {
+            return HttpResponse::empty(405).with_header("Allow", "POST");
+        }
+        return handle_hook_post(body, inner, kind);
     }
+
+    HttpResponse::json(404, json!({ "error": "not found" }))
+}
+
+/// Whether a hook-observed tool call should be shown to the user.
+///
+/// Codex only fires `PermissionRequest` when its own policy needs approval, so
+/// every request is forwarded. CodeBuddy fires `PreToolUse` for every tool, so
+/// read-only tools pass through and Auto-edit only asks for shell commands
+/// (edits are already auto-applied by `acceptEdits`).
+fn hook_needs_approval(kind: HookKind, mode: &str, tool_name: &str) -> bool {
+    match kind {
+        HookKind::Codex => true,
+        HookKind::CodeBuddy => {
+            let name = tool_name.trim().to_ascii_lowercase();
+            let read_only = matches!(
+                name.as_str(),
+                "read"
+                    | "glob"
+                    | "grep"
+                    | "ls"
+                    | "list"
+                    | "list_files"
+                    | "search_files"
+                    | "read_file"
+                    | "todowrite"
+                    | "update_tasks"
+                    | "task"
+                    | "agent"
+                    | "skill"
+                    | "notebookread"
+            );
+            if read_only {
+                return false;
+            }
+            match mode {
+                "auto_edit" => matches!(
+                    name.as_str(),
+                    "bash"
+                        | "shell"
+                        | "exec_command"
+                        | "local_shell"
+                        | "run_command"
+                        | "powershell"
+                        | "cmd"
+                        | "terminal"
+                ),
+                _ => true,
+            }
+        }
+    }
+}
+
+fn codebuddy_hook_response(decision: ApprovalDecision, deny_reason: &str) -> Value {
+    let (permission_decision, reason) = if decision.allows() {
+        ("allow", "Approved in NexusAgent.")
+    } else {
+        ("deny", deny_reason)
+    };
+    json!({
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": permission_decision,
+            "permissionDecisionReason": reason,
+        }
+    })
+}
+
+fn codex_hook_response(decision: ApprovalDecision, deny_reason: &str) -> Value {
+    if decision.allows() {
+        json!({
+            "hookSpecificOutput": {
+                "hookEventName": "PermissionRequest",
+                "decision": { "behavior": "allow" },
+            }
+        })
+    } else {
+        json!({
+            "hookSpecificOutput": {
+                "hookEventName": "PermissionRequest",
+                "decision": { "behavior": "deny", "message": deny_reason },
+            }
+        })
+    }
+}
+
+fn handle_hook_post(body: &[u8], inner: &Arc<Inner>, kind: HookKind) -> HttpResponse {
+    let payload: Value = match serde_json::from_slice(body) {
+        Ok(value) => value,
+        // Empty 400: the hook exits 0 with no output, so the CLI falls back to
+        // its normal headless decision (deny) instead of trusting a bad request.
+        Err(_) => return HttpResponse::empty(400),
+    };
+    let Some(tool_name) = payload
+        .get("tool_name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+    else {
+        return HttpResponse::empty(400);
+    };
+    let raw_input = payload.get("tool_input").cloned().unwrap_or(Value::Null);
+    let input = if raw_input.is_object() {
+        raw_input
+    } else if raw_input.is_null() {
+        json!({})
+    } else {
+        json!({ "value": raw_input })
+    };
+    let tool_use_id = payload
+        .get("tool_use_id")
+        .or_else(|| payload.get("call_id"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+
+    let mode = inner
+        .hook_policy
+        .as_ref()
+        .map(|policy| policy.mode.as_str())
+        .unwrap_or("ask");
+    if !hook_needs_approval(kind, mode, &tool_name) {
+        return HttpResponse::empty(204);
+    }
+
+    let (decision, deny_reason) = request_approval(inner, tool_name, input, tool_use_id);
+    let response = match kind {
+        HookKind::CodeBuddy => codebuddy_hook_response(decision, deny_reason),
+        HookKind::Codex => codex_hook_response(decision, deny_reason),
+    };
+    HttpResponse::json(200, response)
 }
 
 fn handle_post(body: &[u8], inner: &Arc<Inner>) -> HttpResponse {
@@ -537,6 +765,18 @@ fn handle_tools_call(params: &Value, inner: &Arc<Inner>) -> Value {
         .and_then(Value::as_str)
         .map(str::to_string);
 
+    let (decision, reason) = request_approval(inner, tool_name, input, tool_use_id);
+    tool_result_text(approval_response_json(decision, reason))
+}
+
+/// Queues one approval request for the UI and blocks until the user answers,
+/// the bridge shuts down, or [`APPROVAL_WAIT`] elapses.
+fn request_approval(
+    inner: &Arc<Inner>,
+    tool_name: String,
+    input: Value,
+    tool_use_id: Option<String>,
+) -> (ApprovalDecision, &'static str) {
     let request_id = format!(
         "req-{}-{}",
         inner.session_id,
@@ -562,16 +802,16 @@ fn handle_tools_call(params: &Value, inner: &Arc<Inner>) -> Value {
         map.remove(&request_id);
     }
     if inner.shutdown.load(Ordering::SeqCst) {
-        return tool_result_text(approval_response_json(
+        return (
             ApprovalDecision::Deny,
             "NexusAgent stopped this CLI run before the action was approved.",
-        ));
+        );
     }
     let reason = match decision {
         ApprovalDecision::Allow | ApprovalDecision::Always => "",
         ApprovalDecision::Deny => "The user denied this tool call in NexusAgent.",
     };
-    tool_result_text(approval_response_json(decision, reason))
+    (decision, reason)
 }
 
 #[cfg(test)]
@@ -843,6 +1083,183 @@ mod tests {
         assert!(url.starts_with("http://127.0.0.1:"));
         assert!(url.ends_with("/mcp"));
         assert_eq!(entry["headers"]["Authorization"], format!("Bearer {token}"));
+    }
+
+    fn start_hook_with_channel(
+        kind: HookKind,
+        mode: &str,
+    ) -> (ApprovalBridge, mpsc::Receiver<ApprovalEvent>, String) {
+        let (tx, rx) = mpsc::channel();
+        let bridge = ApprovalBridge::start_hook("sess-1", kind, mode, move |ev| {
+            let _ = tx.send(ev);
+        })
+        .expect("start hook bridge");
+        let token = bridge.token().to_string();
+        (bridge, rx, token)
+    }
+
+    #[test]
+    fn hook_endpoints_require_token_and_matching_kind() {
+        let (bridge, _rx, token) = start_hook_with_channel(HookKind::CodeBuddy, "ask");
+        assert!(bridge
+            .hook_url(HookKind::CodeBuddy)
+            .ends_with("/hook/codebuddy"));
+        assert!(bridge.hook_url(HookKind::Codex).ends_with("/hook/codex"));
+        let body = json!({ "tool_name": "Bash", "tool_input": { "command": "ls" } }).to_string();
+        let (status, _, _) = send(bridge.port, "", "POST", HOOK_PATH_CODEBUDDY, Some(&body));
+        assert_eq!(status, 401);
+        let (status, _, _) = send(bridge.port, &token, "POST", HOOK_PATH_CODEX, Some(&body));
+        assert_eq!(status, 404);
+        let (status, _, _) = send(bridge.port, &token, "GET", HOOK_PATH_CODEBUDDY, None);
+        assert_eq!(status, 405);
+    }
+
+    #[test]
+    fn codebuddy_hook_asks_for_shell_in_ask_and_auto_edit_and_skips_reads() {
+        for (mode, tool, expect_prompt) in [
+            ("ask", "Bash", true),
+            ("ask", "Write", true),
+            ("ask", "Read", false),
+            ("auto_edit", "Bash", true),
+            ("auto_edit", "Write", false),
+            ("auto_edit", "Read", false),
+        ] {
+            let (bridge, rx, token) = start_hook_with_channel(HookKind::CodeBuddy, mode);
+            let body = json!({
+                "hook_event_name": "PreToolUse",
+                "tool_name": tool,
+                "tool_input": { "command": "echo hi", "file_path": "a.txt" },
+                "tool_use_id": "call_1"
+            })
+            .to_string();
+            let port = bridge.port;
+            let token_for_thread = token.clone();
+            let path = HOOK_PATH_CODEBUDDY.to_string();
+            let handle =
+                thread::spawn(move || send(port, &token_for_thread, "POST", &path, Some(&body)));
+            if expect_prompt {
+                let event = rx
+                    .recv_timeout(Duration::from_secs(5))
+                    .expect("approval event");
+                assert_eq!(event.tool_name, tool);
+                assert_eq!(event.tool_use_id.as_deref(), Some("call_1"));
+                assert!(bridge.resolve(&event.request_id, ApprovalDecision::Allow));
+                let (status, text, _) = handle.join().expect("join");
+                assert_eq!(status, 200);
+                let response: Value = serde_json::from_str(&text).unwrap();
+                assert_eq!(
+                    response["hookSpecificOutput"]["hookEventName"],
+                    "PreToolUse"
+                );
+                assert_eq!(
+                    response["hookSpecificOutput"]["permissionDecision"],
+                    "allow"
+                );
+            } else {
+                let (status, text, _) = handle.join().expect("join");
+                assert_eq!(status, 204, "tool {tool} in mode {mode}");
+                assert!(text.is_empty());
+                assert!(rx.try_recv().is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn codebuddy_hook_returns_deny_decision_and_reason() {
+        let (bridge, rx, token) = start_hook_with_channel(HookKind::CodeBuddy, "ask");
+        let port = bridge.port;
+        let token_for_thread = token.clone();
+        let handle = thread::spawn(move || {
+            send(
+                port,
+                &token_for_thread,
+                "POST",
+                HOOK_PATH_CODEBUDDY,
+                Some(
+                    &json!({ "tool_name": "Bash", "tool_input": { "command": "rm -rf ." } })
+                        .to_string(),
+                ),
+            )
+        });
+        let event = rx.recv_timeout(Duration::from_secs(5)).expect("event");
+        assert!(bridge.resolve(&event.request_id, ApprovalDecision::Deny));
+        let (status, text, _) = handle.join().expect("join");
+        assert_eq!(status, 200);
+        let response: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(response["hookSpecificOutput"]["permissionDecision"], "deny");
+        assert!(response["hookSpecificOutput"]["permissionDecisionReason"]
+            .as_str()
+            .unwrap()
+            .contains("denied"));
+    }
+
+    #[test]
+    fn codex_hook_returns_permission_request_decision_contract() {
+        for (decision, expected) in [
+            (ApprovalDecision::Allow, "allow"),
+            (ApprovalDecision::Deny, "deny"),
+            (ApprovalDecision::Always, "allow"),
+        ] {
+            let (bridge, rx, token) = start_hook_with_channel(HookKind::Codex, "ask");
+            let port = bridge.port;
+            let token_for_thread = token.clone();
+            let handle = thread::spawn(move || {
+                send(
+                    port,
+                    &token_for_thread,
+                    "POST",
+                    HOOK_PATH_CODEX,
+                    Some(
+                        &json!({
+                            "hook_event_name": "PermissionRequest",
+                            "tool_name": "shell",
+                            "tool_input": { "command": ["echo", "hi"] },
+                            "call_id": "call_9"
+                        })
+                        .to_string(),
+                    ),
+                )
+            });
+            let event = rx.recv_timeout(Duration::from_secs(5)).expect("event");
+            assert_eq!(event.tool_name, "shell");
+            assert_eq!(event.input["command"][0], "echo");
+            assert_eq!(event.tool_use_id.as_deref(), Some("call_9"));
+            assert!(bridge.resolve(&event.request_id, decision));
+            let (status, text, _) = handle.join().expect("join");
+            assert_eq!(status, 200);
+            let response: Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(
+                response["hookSpecificOutput"]["hookEventName"],
+                "PermissionRequest"
+            );
+            assert_eq!(
+                response["hookSpecificOutput"]["decision"]["behavior"],
+                expected
+            );
+            if expected == "deny" {
+                assert!(response["hookSpecificOutput"]["decision"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("denied"));
+            }
+        }
+    }
+
+    #[test]
+    fn hook_rejects_malformed_body_without_prompting() {
+        let (bridge, rx, token) = start_hook_with_channel(HookKind::CodeBuddy, "ask");
+        let (status, text, _) = send(
+            bridge.port,
+            &token,
+            "POST",
+            HOOK_PATH_CODEBUDDY,
+            Some("not json"),
+        );
+        assert_eq!(status, 400);
+        assert!(text.is_empty());
+        let (status, _, _) = send(bridge.port, &token, "POST", HOOK_PATH_CODEBUDDY, Some("{}"));
+        assert_eq!(status, 400);
+        assert!(rx.try_recv().is_err());
     }
 
     /// Minimal stand-in for the Anthropic Messages API: first call answers with

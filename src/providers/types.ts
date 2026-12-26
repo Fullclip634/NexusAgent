@@ -77,7 +77,7 @@ export interface ModelConfig {
   tools?: AgentToolDefinition[];
   /** Persistent CLI session/conversation/thread ID for resume. */
   cliSessionId?: string;
-  /** Route Claude Code permission prompts through NexusAgent's approval dialog. */
+  /** Route local CLI permission prompts through NexusAgent's approval dialog. */
   approvalBridge?: boolean;
 }
 

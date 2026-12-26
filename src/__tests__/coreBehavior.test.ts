@@ -296,7 +296,8 @@ describe('permissions and native tool enforcement', () => {
       }
     }
     expect(getPermissionModeLabel('plan')).toBe(PERMISSION_MODE_LABELS.plan);
-    expect(getPermissionModeLabel('ask', 'codex')).toContain('read-only');
+    expect(getPermissionModeLabel('ask', 'codex')).toContain('NexusAgent');
+    expect(getPermissionModeLabel('ask', 'codex', false)).toContain('read-only');
     expect(getPermissionModeLabel('full_auto', 'copilot')).toContain('--allow-all-tools');
     expect(getPermissionModeDescription('auto_edit', 'copilot')).toContain('`write`');
     for (const mode of modes) {
@@ -306,37 +307,35 @@ describe('permissions and native tool enforcement', () => {
   });
 
   it('labels CLI ask mode as No approvals and explains what is blocked per CLI', () => {
-    const keys: CliToolKey[] = [
-      'codebuddy',
-      'codex',
-      'copilot',
-      'cline',
-      'opencode',
-      'antigravity',
-    ];
+    const unbridged: CliToolKey[] = ['copilot', 'cline', 'opencode', 'antigravity'];
     expect(getShortPermissionModeLabel('ask')).toBe('Ask');
-    for (const key of keys) {
+    for (const key of unbridged) {
       expect(getShortPermissionModeLabel('ask', key)).toBe('No approvals');
       expect(getPermissionModeLabel('ask', key)).toContain('No approvals');
       const summary = getPermissionModeSummary('ask', key);
       expect(summary.startsWith('No approvals:')).toBe(true);
       expect(summary).toMatch(/denied|rejected|blocked|depends/);
     }
-    // Claude Code asks through NexusAgent's approval dialog by default and
-    // falls back to the headless "No approvals" wording when the bridge is off.
-    expect(getShortPermissionModeLabel('ask', 'claude')).toBe('Ask');
-    expect(getShortPermissionModeLabel('ask', 'claude', false)).toBe('No approvals');
-    expect(getPermissionModeLabel('ask', 'claude')).toContain('NexusAgent');
-    expect(getPermissionModeSummary('ask', 'claude')).toContain('asks NexusAgent');
+    // Claude Code, CodeBuddy, and Codex ask through NexusAgent's approval
+    // dialog by default and fall back to the headless wording when the bridge
+    // is off.
+    for (const key of ['claude', 'codebuddy', 'codex'] as CliToolKey[]) {
+      expect(getShortPermissionModeLabel('ask', key)).toBe('Ask');
+      expect(getShortPermissionModeLabel('ask', key, false)).toBe('No approvals');
+      expect(getPermissionModeLabel('ask', key)).toContain('NexusAgent');
+      expect(getPermissionModeSummary('ask', key)).toContain('asks NexusAgent');
+      expect(getPermissionModeLabel('ask', key, false)).toContain('No approvals');
+      expect(getPermissionModeSummary('ask', key, false).startsWith('No approvals:')).toBe(true);
+      expect(getPermissionModeDescription('ask', key, false)).not.toContain('NexusAgent');
+    }
     expect(getPermissionModeDescription('ask', 'claude')).toContain('--permission-prompt-tool');
-    expect(getShortPermissionModeLabel('ask', 'claude', false)).toBe('No approvals');
-    expect(getPermissionModeLabel('ask', 'claude', false)).toContain('No approvals');
-    expect(getPermissionModeSummary('ask', 'claude', false).startsWith('No approvals:')).toBe(true);
-    expect(getPermissionModeDescription('ask', 'claude', false)).not.toContain(
-      '--permission-prompt-tool',
-    );
+    expect(getPermissionModeDescription('ask', 'codebuddy')).toContain('--settings');
+    expect(getPermissionModeDescription('ask', 'codebuddy')).toContain('PreToolUse');
+    expect(getPermissionModeDescription('ask', 'codex')).toContain('approval_policy');
+    expect(getPermissionModeDescription('ask', 'codex')).toContain('PermissionRequest');
     expect(getPermissionModeLabel('auto_edit', 'copilot')).toContain('shell denied');
     expect(getPermissionModeLabel('auto_edit', 'claude')).toContain('shell');
+    expect(getPermissionModeLabel('auto_edit', 'codebuddy')).toContain('shell');
     expect(getPermissionModeLabel('auto_edit', 'codex')).toContain('sandbox');
     expect(PERMISSION_MODE_LABELS.full_auto).toBe('Full auto (asks only for sensitive actions)');
     expect(getPermissionModeSummary('full_auto')).toContain('secret');

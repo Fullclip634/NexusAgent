@@ -5,6 +5,7 @@ import { createSampleArtifact } from '../lib/demoWorkspace';
 import { useAppStore } from '../store/useAppStore';
 import { ComposerBar } from './ComposerBar';
 import { MessageItem } from './MessageItem';
+import { OnboardingChecklist } from './OnboardingChecklist';
 import { ProviderBadge } from './ProviderIcon';
 
 const STARTER_PROMPTS = [
@@ -104,6 +105,8 @@ export function CenterPane() {
             <p className="mt-2 max-w-lg text-balance text-[13.5px] leading-relaxed text-[var(--text-secondary)]">
               Open a project folder, pick a model, and describe what you need.
             </p>
+
+            <OnboardingChecklist />
 
             <div
               className="mt-5 flex flex-wrap items-center justify-center gap-x-3 gap-y-2"
