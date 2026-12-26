@@ -17,6 +17,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: npm run lint
       - run: npm test
       - run: npm run build
 
@@ -44,10 +45,14 @@ jobs:
             libgtk-3-dev \
             librsvg2-dev \
             libssl-dev \
-            pkg-config
+            pkg-config \
+            bubblewrap
       - name: Check formatting
         working-directory: src-tauri
         run: cargo fmt --all -- --check
+      - name: Clippy (deny warnings)
+        working-directory: src-tauri
+        run: cargo clippy --all-targets --locked -- -D warnings
       - name: Check and test Rust backend
         working-directory: src-tauri
         run: cargo test --locked
