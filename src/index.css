@@ -343,3 +343,9 @@ body,
 .terminal-host .xterm {
   padding: 6px 8px;
 }
+
+/* xterm.css paints the viewport black, which shows through the padding above
+   in light themes. Match it to the theme background the terminal renders on. */
+.terminal-host .xterm .xterm-viewport {
+  background-color: var(--bg-code);
+}

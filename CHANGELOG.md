@@ -5,6 +5,12 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.7.1] - 2026-12-27
+
+### Fixed
+
+- Give the terminal viewport the theme background (`--bg-code`). xterm's stylesheet paints `.xterm-viewport` black, which showed through the terminal's padding as a thick black frame around the output in light themes.
+
 ## [0.7.0] - 2026-12-27
 
 ### Added
