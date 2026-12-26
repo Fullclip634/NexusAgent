@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -51,6 +52,9 @@ import type {
   ProviderId,
   WorkspaceNode,
 } from '../types';
+
+const COMPOSER_MIN_HEIGHT = 42;
+const COMPOSER_MAX_HEIGHT = 180;
 
 function flattenFiles(nodes: WorkspaceNode[]): WorkspaceNode[] {
   const files: WorkspaceNode[] = [];
@@ -115,13 +119,42 @@ export function ComposerBar() {
       .slice(0, 40);
   }, [allFiles, attachSearch]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: draft intentionally triggers textarea auto-resize
+  // Fit the textarea to its content. The composer mounts inside a resizable
+  // panel whose width can still be zero during the first effect run, so an
+  // empty draft leaves the CSS min-height in place instead of locking in a
+  // height measured from a wrapped placeholder. Width changes (panel resize)
+  // re-fit through the ResizeObserver below.
+  const fitTextarea = useCallback((text?: string) => {
+    const el = textareaRef.current;
+    if (!el || el.clientWidth === 0) return;
+    if (!(text ?? el.value)) {
+      el.style.height = '';
+      return;
+    }
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(
+      Math.max(el.scrollHeight, COMPOSER_MIN_HEIGHT),
+      COMPOSER_MAX_HEIGHT,
+    )}px`;
+  }, []);
+
+  useEffect(() => {
+    fitTextarea(draft);
+  }, [draft, fitTextarea]);
+
   useEffect(() => {
     const el = textareaRef.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
-  }, [draft]);
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    let lastWidth = el.clientWidth;
+    const observer = new ResizeObserver(() => {
+      const width = el.clientWidth;
+      if (width === lastWidth) return;
+      lastWidth = width;
+      fitTextarea();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [fitTextarea]);
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
