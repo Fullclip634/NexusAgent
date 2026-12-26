@@ -4,6 +4,18 @@ A desktop app for working with AI coding assistants. It runs on Windows, macOS, 
 
 Version: 0.4.1 · License: MIT ([LICENSE](LICENSE))
 
+## Screenshots
+
+![NexusAgent overview: chat with a task checklist and reviewable diff, workspace file tree, MCP server settings, and the model switcher](docs/screenshots/overview.png)
+
+| Main view, light theme | MCP servers: stdio, Streamable HTTP, and legacy SSE |
+| --- | --- |
+| ![NexusAgent main view in light theme](docs/screenshots/main-light.png) | ![MCP server settings showing stdio, HTTP, and SSE transports](docs/screenshots/mcp-settings-dark.png) |
+| **Project workspace** | **Model and CLI switcher** |
+| ![Workspace tab with a project file tree](docs/screenshots/workspace-dark.png) | ![Model switcher listing local CLIs and direct API providers](docs/screenshots/model-switcher-dark.png) |
+
+Screenshots show a sample workspace and conversation.
+
 ## What it does
 
 - Chat in threads with streaming replies, Markdown, code blocks, file and image attachments, and a context-window meter.
@@ -45,7 +57,6 @@ Requires Node.js 22+, Rust stable, and the Tauri v2 system dependencies for your
 - Secret-file protection is best-effort. NexusAgent asks before most secret access (`.env`, keys, `.npmrc`, and shell commands that reference them), but this is not a guarantee for every route and not a sandbox.
 - `run_command` uses a bubblewrap sandbox only on Linux when `bwrap` is installed; elsewhere it runs in the workspace folder with path checks and is not an OS sandbox.
 - The Linux keyring needs `secret-tool` and an unlocked Secret Service keyring. Without it, saving keys fails with an error instead of writing plaintext.
-- IPv6 literal endpoints such as `http://[::1]:3000` are not supported by the HTTP allowlist; use `localhost` or `127.0.0.1`.
 - Paid APIs and real CLI binaries are not exercised in CI; tests use fixtures and loopback servers.
 
 ## Brand icons
