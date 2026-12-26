@@ -393,8 +393,29 @@ fn get_runtime_info() -> serde_json::Value {
     })
 }
 
+/// True when any path segment targets `.git` metadata (`.git/config`,
+/// `.git/hooks/*`, `.git` itself). Trailing dots/spaces are ignored because
+/// Windows normalizes them away, which would otherwise bypass the check.
+fn is_git_metadata_path(relative_path: &str) -> bool {
+    relative_path
+        .trim()
+        .replace('\\', "/")
+        .split('/')
+        .any(|segment| {
+            segment
+                .trim()
+                .trim_end_matches(['.', ' '])
+                .eq_ignore_ascii_case(".git")
+        })
+}
+
 fn resolve_contained_path(workspace_path: &str, relative_path: &str) -> Result<PathBuf, String> {
     let normalized = relative_path.trim().replace('\\', "/");
+    if is_git_metadata_path(&normalized) {
+        return Err(format!(
+            "Access to `.git` metadata is blocked: {relative_path}"
+        ));
+    }
     let root = std::fs::canonicalize(workspace_path)
         .map_err(|e| format!("Invalid workspace path `{workspace_path}`: {e}"))?;
 
@@ -635,6 +656,11 @@ fn resolve_contained_parent_target(
     allow_root: bool,
 ) -> Result<(PathBuf, PathBuf), String> {
     let normalized = relative_path.trim().replace('\\', "/");
+    if is_git_metadata_path(&normalized) {
+        return Err(format!(
+            "Access to `.git` metadata is blocked: {relative_path}"
+        ));
+    }
     let root = std::fs::canonicalize(workspace_path)
         .map_err(|e| format!("Invalid workspace path `{workspace_path}`: {e}"))?;
     if allow_root && (normalized.is_empty() || normalized == ".") {
@@ -1140,6 +1166,55 @@ mod tests {
         .unwrap();
         assert!(!file.exists());
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn git_metadata_paths_are_blocked_for_reads_writes_and_tree_ops() {
+        let root = make_temp_dir("gitguard");
+        let root_str = root.to_string_lossy().to_string();
+        std::fs::create_dir_all(root.join(".git/hooks")).unwrap();
+        std::fs::write(root.join(".git/config"), "[core]\n").unwrap();
+        std::fs::write(root.join("a.txt"), "hello").unwrap();
+
+        assert!(
+            write_workspace_file_safe(root_str.clone(), ".git/config".into(), "x".into()).is_err()
+        );
+        assert!(write_workspace_file_safe(
+            root_str.clone(),
+            ".git/hooks/pre-commit".into(),
+            "x".into()
+        )
+        .is_err());
+        assert!(
+            write_workspace_file_safe(root_str.clone(), ".GIT/config".into(), "x".into()).is_err()
+        );
+        assert!(
+            write_workspace_file_safe(root_str.clone(), "sub/.git/config".into(), "x".into())
+                .is_err()
+        );
+        assert!(read_workspace_file_safe(root_str.clone(), ".git/config".into(), None).is_err());
+        assert!(
+            read_workspace_file_bytes_base64(root_str.clone(), ".git/config".into(), None).is_err()
+        );
+        assert!(delete_workspace_file_safe(root_str.clone(), ".git/config".into()).is_err());
+        assert!(
+            create_workspace_entry(root_str.clone(), ".git/hooks/pre-commit".into(), false)
+                .await
+                .is_err()
+        );
+        assert!(
+            rename_workspace_entry(root_str.clone(), "a.txt".into(), ".git/config".into())
+                .await
+                .is_err()
+        );
+        assert!(delete_workspace_entry_safe(root_str.clone(), ".git".into())
+            .await
+            .is_err());
+
+        // Lookalike names remain writable.
+        write_workspace_file_safe(root_str, ".gitignore".into(), "node_modules\n".into()).unwrap();
+        assert!(root.join(".gitignore").exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 

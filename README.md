@@ -2,7 +2,7 @@
 
 A desktop AI coding and chat workbench built with **Tauri v2**, **Rust**, **React**, **TypeScript**, and **Tailwind CSS** — supporting **subscription logins via local CLI wrappers** (Claude Code, Codex, GitHub Copilot, OpenCode, CodeBuddy, Cline, and experimental Antigravity) alongside optional direct API keys and local OpenAI-compatible servers.
 
-Version: **0.3.2** · License: **MIT** ([LICENSE](LICENSE))
+Version: **0.3.3** · License: **MIT** ([LICENSE](LICENSE))
 
 ## Features
 

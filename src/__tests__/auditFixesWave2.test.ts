@@ -53,6 +53,19 @@ describe('secret shell command guard', () => {
     expect(commandMayExposeSecrets('findstr /s KEY *.*')).toBe(true);
     expect(commandMayExposeSecrets('cat ~/.ssh/id_rsa')).toBe(true);
     expect(commandMayExposeSecrets('type .npmrc')).toBe(true);
+    // Shell glob / bracket / brace patterns and recursive-search spellings.
+    expect(commandMayExposeSecrets('cat .en*')).toBe(true);
+    expect(commandMayExposeSecrets('cat .e?v')).toBe(true);
+    expect(commandMayExposeSecrets('cat .[e]nv')).toBe(true);
+    expect(commandMayExposeSecrets('cat .e{nv,}')).toBe(true);
+    expect(commandMayExposeSecrets("cat .e''nv")).toBe(true);
+    expect(commandMayExposeSecrets('cat *')).toBe(true);
+    expect(commandMayExposeSecrets('type *')).toBe(true);
+    expect(commandMayExposeSecrets('type .en*')).toBe(true);
+    expect(commandMayExposeSecrets('grep -d recurse KEY .')).toBe(true);
+    expect(commandMayExposeSecrets('grep --directories=recurse KEY .')).toBe(true);
+    expect(commandMayExposeSecrets('grep --directories recurse KEY .')).toBe(true);
+    expect(commandMayExposeSecrets('git grep KEY')).toBe(true);
   });
 
   it('does not flag ordinary commands or process.env references', () => {
@@ -60,6 +73,9 @@ describe('secret shell command guard', () => {
     expect(commandMayExposeSecrets('node -e "console.log(process.env.HOME)"')).toBe(false);
     expect(commandMayExposeSecrets('git status')).toBe(false);
     expect(commandMayExposeSecrets('cat src/app.ts')).toBe(false);
+    expect(commandMayExposeSecrets('cat *.ts')).toBe(false);
+    expect(commandMayExposeSecrets('grep KEY src/main.ts')).toBe(false);
+    expect(commandMayExposeSecrets('ls *.json')).toBe(false);
   });
 
   it('classifies expanded secret file names but not lookalikes', () => {

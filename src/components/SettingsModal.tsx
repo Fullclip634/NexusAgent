@@ -586,7 +586,7 @@ export function SettingsModal() {
               id="settings-modal-title"
               className="text-[15px] font-semibold text-[var(--text-primary)]"
             >
-              CLIs, Providers &amp; Settings
+              Settings
             </h2>
             <p className="text-[12px] text-[var(--text-muted)]">
               Configure subscription CLIs, MCP servers, and API credentials stored in your OS keychain.
@@ -1176,9 +1176,9 @@ export function SettingsModal() {
                         Agentic Coding Mode
                       </div>
                       <div className="mt-0.5 text-[11.5px] text-[var(--text-secondary)]">
-                        Direct API runs use native tool calling; local CLIs edit the
-                        workspace directly. Both show reviewable diff cards and live
-                        artifact previews.
+                        The model reads files, edits the workspace, and runs
+                        commands with your approval. Every edit shows up as a
+                        reviewable diff and previews update live.
                       </div>
                     </button>
                     <button

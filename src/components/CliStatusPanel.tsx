@@ -33,8 +33,12 @@ export function CliStatusPanel() {
           onClick={() => setExpanded((v) => !v)}
           aria-expanded={expanded}
           aria-controls="cli-status-list"
-          className="flex min-w-0 flex-1 items-center gap-1.5 rounded text-left text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
-          title={expanded ? 'Collapse CLI status' : 'Show local CLI status'}
+          className="flex min-w-0 flex-1 items-center gap-1 rounded text-left text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
+          title={
+            expanded
+              ? 'Collapse CLI status'
+              : `Show local CLI status (${installedCount}/${cliStatuses.length} installed)`
+          }
         >
           {expanded ? (
             <ChevronDown className="h-3 w-3 shrink-0" aria-hidden="true" />
@@ -42,10 +46,7 @@ export function CliStatusPanel() {
             <ChevronRight className="h-3 w-3 shrink-0" aria-hidden="true" />
           )}
           <Terminal className="h-3 w-3 shrink-0 text-[var(--accent)]" aria-hidden="true" />
-          <span className="truncate">Local CLIs</span>
-          <span className="ml-auto shrink-0 font-mono text-[10px] font-medium normal-case tracking-normal">
-            {installedCount}/{cliStatuses.length} ready
-          </span>
+          <span className="whitespace-nowrap">Local CLIs</span>
         </button>
         <button
           id="refresh-cli-status-btn"
@@ -64,6 +65,9 @@ export function CliStatusPanel() {
 
       {expanded && (
         <div id="cli-status-list" className="mt-2 max-h-56 space-y-1.5 overflow-y-auto pr-0.5">
+          <div className="px-1 pb-1 text-[10px] font-medium text-[var(--text-muted)]">
+            {installedCount} of {cliStatuses.length} installed
+          </div>
           {cliStatuses.map((item) => (
             <div
               key={item.provider}

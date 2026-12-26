@@ -88,10 +88,9 @@ export function CenterPane() {
               Start a new conversation
             </h1>
             <p className="mt-2 max-w-md text-[13.5px] leading-relaxed text-[var(--text-secondary)]">
-              Open a project folder and type your own request — or pick a model:
-              Claude, Codex, Antigravity, OpenCode, GitHub Copilot, CodeBuddy, or
-              Cline CLIs, plus DeepSeek and any OpenAI-compatible API or Ollama
-              endpoint.
+              Open a project folder and describe what you need. Use a local CLI
+              subscription or any API / Ollama endpoint; edits arrive as
+              reviewable diffs and shell commands ask before running.
             </p>
 
             <div className="mt-7 grid w-full gap-2.5 @md:grid-cols-3 text-left">
@@ -102,7 +101,7 @@ export function CenterPane() {
                     key={item.label}
                     type="button"
                     onClick={() => void sendMessage(item.text)}
-                    className="flex flex-col gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3.5 transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated-hover)]"
+                    className="flex flex-col items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3.5 text-center transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated-hover)]"
                   >
                     <Icon className="h-4 w-4 text-[var(--accent)]" />
                     <span className="text-[12.5px] font-medium leading-snug text-[var(--text-primary)]">

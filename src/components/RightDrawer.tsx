@@ -16,7 +16,7 @@ export function RightDrawer() {
   return (
     <aside
       id="right-drawer"
-      className="flex h-full flex-col bg-[var(--bg-drawer)]"
+      className="flex h-full w-full min-w-0 flex-col bg-[var(--bg-drawer)]"
     >
       <div className="flex h-10 shrink-0 items-center gap-1 border-b border-[var(--border-subtle)] px-2">
         <button

@@ -319,6 +319,15 @@ export function resolveWorkspacePath(
   if (firstSegment.includes(':')) {
     throw new Error(`Invalid relative path (drive prefixes rejected): ${relativePath}`);
   }
+  // `.git` internals are off-limits to file tools: `.git/config` can define
+  // commands (e.g. core.fsmonitor) that Git runs on ordinary reads like `git status`.
+  const targetsGitMetadata = normalizedRel.split('/').some((segment) => {
+    const cleaned = segment.trim().replace(/[. ]+$/g, '').toLowerCase();
+    return cleaned === '.git';
+  });
+  if (targetsGitMetadata) {
+    throw new Error(`Access to .git metadata is blocked: ${relativePath}`);
+  }
   return joinPath(workspaceRoot, normalizedRel);
 }
 

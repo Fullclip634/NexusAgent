@@ -128,6 +128,210 @@ pub(crate) fn is_secret_file_path(rel_or_name: &str) -> bool {
     false
 }
 
+/// Representative secret basenames used to decide whether a shell glob pattern
+/// (`cat .en*`, `cat .e?v`, `cat .[e]nv`, `cat *`, `type *`) could expand to a
+/// secret file on POSIX shells or Windows `cmd.exe`.
+const SECRET_BASENAMES: &[&str] = &[
+    ".env",
+    ".env.local",
+    ".env.production",
+    ".env.development",
+    ".env.test",
+    ".envrc",
+    ".npmrc",
+    ".pypirc",
+    ".netrc",
+    ".git-credentials",
+    ".pgpass",
+    ".htpasswd",
+    "credentials",
+    "credentials.json",
+    "credentials.yaml",
+    "credentials.yml",
+    "secrets.json",
+    "secrets.yaml",
+    "secrets.yml",
+    "id_rsa",
+    "id_dsa",
+    "id_ecdsa",
+    "id_ed25519",
+    "server.pem",
+    "private.key",
+    "cert.p12",
+    "app.pfx",
+    "store.jks",
+    "app.keystore",
+];
+
+fn glob_matches(pattern: &str, text: &str) -> bool {
+    let p: Vec<char> = pattern.to_lowercase().chars().collect();
+    let t: Vec<char> = text.to_lowercase().chars().collect();
+    glob_match_slices(&p, &t)
+}
+
+fn glob_match_slices(p: &[char], t: &[char]) -> bool {
+    if p.is_empty() {
+        return t.is_empty();
+    }
+    match p[0] {
+        '*' => {
+            let rest = &p[1..];
+            if rest.is_empty() {
+                return true;
+            }
+            for i in 0..=t.len() {
+                if glob_match_slices(rest, &t[i..]) {
+                    return true;
+                }
+            }
+            false
+        }
+        '?' => !t.is_empty() && glob_match_slices(&p[1..], &t[1..]),
+        '[' => {
+            if let Some(close_rel) = p.iter().skip(1).position(|c| *c == ']') {
+                let end = close_rel + 1;
+                if t.is_empty() {
+                    return false;
+                }
+                let mut class = &p[1..end];
+                let negate = class
+                    .first()
+                    .map(|c| *c == '!' || *c == '^')
+                    .unwrap_or(false);
+                if negate {
+                    class = &class[1..];
+                }
+                let mut matched = false;
+                let mut k = 0;
+                while k < class.len() {
+                    if k + 2 < class.len() && class[k + 1] == '-' {
+                        if t[0] >= class[k] && t[0] <= class[k + 2] {
+                            matched = true;
+                        }
+                        k += 3;
+                    } else {
+                        if t[0] == class[k] {
+                            matched = true;
+                        }
+                        k += 1;
+                    }
+                }
+                if matched == negate {
+                    return false;
+                }
+                glob_match_slices(&p[end + 1..], &t[1..])
+            } else {
+                !t.is_empty() && t[0] == '[' && glob_match_slices(&p[1..], &t[1..])
+            }
+        }
+        c => !t.is_empty() && t[0] == c && glob_match_slices(&p[1..], &t[1..]),
+    }
+}
+
+fn expand_braces(pattern: &str) -> Vec<String> {
+    if let Some(open) = pattern.find('{') {
+        if let Some(rel_close) = pattern[open + 1..].find('}') {
+            let close = open + 1 + rel_close;
+            let options: Vec<&str> = pattern[open + 1..close].split(',').collect();
+            if options.len() >= 2 {
+                let prefix = &pattern[..open];
+                let suffix = &pattern[close + 1..];
+                let mut out = Vec::new();
+                for option in options {
+                    for expanded in expand_braces(&format!("{prefix}{option}{suffix}")) {
+                        if out.len() < 32 {
+                            out.push(expanded);
+                        }
+                    }
+                }
+                return out;
+            }
+        }
+    }
+    vec![pattern.to_string()]
+}
+
+/// True when a shell word (possibly quoted, braced, or globbed) could name or
+/// expand to a secret file: `.env`, `.e''nv`, `.en*`, `.e?v`, `.[e]nv`, `*`.
+fn word_could_match_secret(word: &str) -> bool {
+    let cleaned = word
+        .trim()
+        .trim_matches(|c| c == '"' || c == '\'')
+        .replace('\\', "/")
+        .to_lowercase();
+    if cleaned.is_empty() {
+        return false;
+    }
+    for variant in expand_braces(&cleaned) {
+        let base = variant.rsplit('/').find(|s| !s.is_empty()).unwrap_or("");
+        if base.is_empty() {
+            continue;
+        }
+        if is_secret_file_path(base) {
+            return true;
+        }
+        if (base.contains('*') || base.contains('?') || base.contains('['))
+            && SECRET_BASENAMES.iter().any(|name| glob_matches(base, name))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Detects recursive content searches (`grep -r`, GNU `grep -d recurse`,
+/// `--directories=recurse`, `rg`, `findstr /s`, `git grep`) that can read
+/// secret files anywhere under the workspace.
+fn command_is_recursive_content_search(command: &str) -> bool {
+    for segment in command.to_lowercase().split([';', '|', '&', '\n']) {
+        let words: Vec<&str> = segment
+            .split_whitespace()
+            .map(|w| w.trim_matches(|c| c == '"' || c == '\''))
+            .collect();
+        for (i, word) in words.iter().enumerate() {
+            let base = word.rsplit('/').next().unwrap_or(word);
+            match base {
+                "grep" | "egrep" | "fgrep" => {
+                    let mut j = i + 1;
+                    while j < words.len() {
+                        let arg = words[j];
+                        if matches!(arg, "--recursive" | "--dereference-recursive") {
+                            return true;
+                        }
+                        if matches!(arg, "-d" | "--directories")
+                            && words.get(j + 1).map(|n| *n == "recurse").unwrap_or(false)
+                        {
+                            return true;
+                        }
+                        if arg.starts_with("--directories=") && arg.contains("recurse") {
+                            return true;
+                        }
+                        if let Some(rest) = arg.strip_prefix("-d") {
+                            if rest.starts_with("recurse") {
+                                return true;
+                            }
+                        }
+                        if arg.starts_with('-')
+                            && !arg.starts_with("--")
+                            && arg[1..].chars().any(|c| c == 'r' || c == 'R')
+                        {
+                            return true;
+                        }
+                        j += 1;
+                    }
+                }
+                "rg" => return true,
+                "findstr" if words.iter().any(|a| a.eq_ignore_ascii_case("/s")) => {
+                    return true;
+                }
+                "git" if words.get(i + 1).is_some_and(|n| *n == "grep") => return true,
+                _ => {}
+            }
+        }
+    }
+    false
+}
+
 pub(crate) fn search_content_lines(
     relative_path: &str,
     content: &str,
@@ -451,7 +655,17 @@ fn validate_workspace_command(
             ));
         }
     }
+    if !allow_secret_access && command_is_recursive_content_search(command) {
+        return Err(
+            "Recursive content search can read secret files (`.env`, keys) in the workspace; use the search_files tool or approve secret access explicitly.".to_string(),
+        );
+    }
     for word in split_shell_words(command) {
+        if !allow_secret_access && word_could_match_secret(&word) {
+            return Err(format!(
+                "Command references a pattern that could match secret/credential files (`{word}`); unconsented shell access to secret files is blocked."
+            ));
+        }
         for fragment in word.split(|c: char| {
             matches!(
                 c,
@@ -1015,6 +1229,21 @@ mod tests {
             "echo $HOME",
             "cat $HOME/.bashrc",
             "type %USERPROFILE%\\secret",
+            // Shell glob, bracket, quote-concatenation, and brace bypasses.
+            "cat .en*",
+            "cat .e?v",
+            "cat .[e]nv",
+            "cat .e{nv,}",
+            "cat .e''nv",
+            "cat *",
+            "type *",
+            "type .en*",
+            // GNU grep recursive spellings.
+            "grep -d recurse KEY .",
+            "grep --directories=recurse KEY .",
+            "grep --directories recurse KEY .",
+            "grep -drecurse KEY .",
+            "git grep KEY",
         ] {
             assert!(
                 validate_workspace_command(&cwd, bad, false).is_err(),
@@ -1024,8 +1253,23 @@ mod tests {
         // Explicit per-call user consent permits in-workspace secret path tokens,
         // but never disables workspace containment or home env var blocks.
         assert!(validate_workspace_command(&cwd, "cat .env", true).is_ok());
+        assert!(validate_workspace_command(&cwd, "cat .en*", true).is_ok());
+        assert!(validate_workspace_command(&cwd, "grep -d recurse KEY .", true).is_ok());
         assert!(validate_workspace_command(&cwd, "cat ../.env", true).is_err());
         assert!(validate_workspace_command(&cwd, "cat $HOME/.env", true).is_err());
+        // Non-secret commands stay allowed without consent.
+        for ok in [
+            "cat src/main.rs",
+            "cat *.ts",
+            "grep KEY src/main.rs",
+            "grep -n KEY README.md",
+            "ls src",
+        ] {
+            assert!(
+                validate_workspace_command(&cwd, ok, false).is_ok(),
+                "expected allowed: {ok}"
+            );
+        }
     }
 
     #[cfg(target_os = "linux")]

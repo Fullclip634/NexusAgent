@@ -37,7 +37,6 @@ export function App() {
   const isSidebarOpen = useAppStore((s) => s.isSidebarOpen);
   const isDrawerOpen = useAppStore((s) => s.isDrawerOpen);
   const setSidebarOpen = useAppStore((s) => s.setSidebarOpen);
-  const setDrawerOpen = useAppStore((s) => s.setDrawerOpen);
   const narrow = useNarrowViewport();
 
   useEffect(() => {
@@ -107,8 +106,10 @@ export function App() {
       <TitleBar />
 
       {narrow ? (
-        <div className="relative min-h-0 flex-1 overflow-hidden">
-          <CenterPane />
+        <div className="relative flex min-h-0 flex-1 overflow-hidden">
+          <div className="flex h-full min-w-0 flex-1">
+            <CenterPane />
+          </div>
 
           {isSidebarOpen && (
             <>
@@ -130,22 +131,16 @@ export function App() {
           )}
 
           {isDrawerOpen && (
-            <>
-              <button
-                type="button"
-                aria-label="Close drawer"
-                className="absolute inset-0 z-20 cursor-default bg-black/40"
-                onClick={() => setDrawerOpen(false)}
-              />
-              <div
-                id="drawer-overlay"
-                role="dialog"
-                aria-label="Artifact and diff drawer"
-                className="absolute inset-y-0 right-0 z-30 flex w-[min(460px,92vw)] shadow-[var(--shadow-popover)] animate-fade-in"
-              >
-                <RightDrawer />
-              </div>
-            </>
+            // Narrow layout keeps the conversation visible: the drawer docks
+            // beside the chat instead of covering it with a full-screen backdrop.
+            <div
+              id="drawer-overlay"
+              role="dialog"
+              aria-label="Artifact and diff drawer"
+              className="flex w-[min(460px,46vw)] shrink-0 border-l border-[var(--border-subtle)] shadow-[var(--shadow-popover)] animate-fade-in"
+            >
+              <RightDrawer />
+            </div>
           )}
         </div>
       ) : (

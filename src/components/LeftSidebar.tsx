@@ -322,7 +322,7 @@ export function LeftSidebar() {
           className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-[12.5px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
         >
           <Settings className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-          <span>CLI Paths &amp; Settings</span>
+          <span>Settings</span>
         </button>
       </div>
     </aside>
