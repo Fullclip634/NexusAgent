@@ -1,6 +1,7 @@
 import { createId } from '../lib/diffUtils';
 import { buildCliPrompt, executeCliStream } from './cliBridge';
 import { createChunkErrorGuard } from './streamErrors';
+import { countCompletedTasks, tasksFromClaudeTodoWrite } from '../lib/tasks';
 import type {
   AgentProvider,
   ModelConfig,
@@ -212,6 +213,17 @@ export function handleClaudeJsonLine(
       if (block.type === 'thinking' && block.thinking && !state.currentMsgSawThinking) {
         onChunk({ type: 'thinking', delta: `${block.thinking}\n` });
       } else if (block.type === 'tool_use' && block.name) {
+        if (block.name === 'TodoWrite') {
+          const tasks = tasksFromClaudeTodoWrite(block.input);
+          if (tasks) {
+            onChunk({ type: 'tasks', tasks });
+            onChunk({
+              type: 'thinking',
+              delta: `[Tasks] ${countCompletedTasks(tasks)}/${tasks.length} done\n`,
+            });
+            continue;
+          }
+        }
         const inputPreview =
           typeof block.input === 'object' && block.input !== null
             ? JSON.stringify(block.input).slice(0, 220)

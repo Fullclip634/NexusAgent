@@ -18,6 +18,7 @@ import { useAppStore } from '../store/useAppStore';
 import type { ChatMessage, TokenUsageInfo } from '../types';
 import { CodeBlock } from './CodeBlock';
 import { InlineDiffCard } from './InlineDiffCard';
+import { TaskChecklist } from './TaskChecklist';
 import { ThinkingBlock } from './ThinkingBlock';
 
 function extractNodeText(node: ReactNode): string {
@@ -220,6 +221,10 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
             content={message.thinking}
             isStreaming={message.isStreaming && !message.content}
           />
+        )}
+
+        {message.tasks && message.tasks.length > 0 && (
+          <TaskChecklist tasks={message.tasks} />
         )}
 
         {!message.isStreaming && pendingBatchCount >= 2 && (

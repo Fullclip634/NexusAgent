@@ -22,8 +22,9 @@ import {
 } from './permissions';
 import { commandMayExposeSecrets, isSecretFilePath } from './secretFiles';
 import { computeDiffStats, createId } from './diffUtils';
+import { countCompletedTasks, normalizeTaskList } from './tasks';
 import { toErrorMessage } from './errors';
-import type { ModifiedWorkspaceFile } from '../types';
+import type { ModifiedWorkspaceFile, TaskItem } from '../types';
 import type { AgentToolDefinition } from '../providers/types';
 
 export { isSecretFilePath } from './secretFiles';
@@ -46,6 +47,8 @@ export interface ToolExecutionOutput {
   modifiedFiles?: ModifiedWorkspaceFile[];
   modifiedFilesTruncated?: boolean;
   images?: Array<{ data: string; mimeType: string }>;
+  /** Full checklist snapshot when the update_tasks tool ran. */
+  tasks?: TaskItem[];
 }
 
 export type McpToolLookupResult = {
@@ -103,6 +106,33 @@ export function getBuiltinToolDefinitions(mode: PermissionMode): AgentToolDefini
           max_results: { type: 'number', description: 'Maximum matches (default 60)' },
         },
         required: ['query'],
+      },
+    },
+    {
+      name: 'update_tasks',
+      description:
+        'Replace the task checklist shown in the chat. Use it to plan multi-step work and keep progress current: keep at most one item in_progress, and mark an item done only after the work is actually finished. This only updates the checklist and changes no files, so it is allowed in every permission mode including Plan.',
+      parameters: {
+        type: 'object',
+        properties: {
+          tasks: {
+            type: 'array',
+            description: 'The full ordered task list (replaces any previous list).',
+            items: {
+              type: 'object',
+              properties: {
+                content: { type: 'string', description: 'Short description of the task' },
+                status: {
+                  type: 'string',
+                  enum: ['pending', 'in_progress', 'done'],
+                  description: 'Task state',
+                },
+              },
+              required: ['content', 'status'],
+            },
+          },
+        },
+        required: ['tasks'],
       },
     },
   ];
@@ -831,6 +861,24 @@ export async function executeAgentTool(
             ? { modifiedFiles: result.modifiedFiles }
             : {}),
           ...(result.modifiedFilesTruncated ? { modifiedFilesTruncated: true } : {}),
+        };
+      }
+
+      case 'update_tasks': {
+        const tasks = normalizeTaskList(args.tasks);
+        if (!tasks) {
+          return {
+            content:
+              'tasks must be an array of items with { content, status } where status is pending, in_progress, or done.',
+            isError: true,
+          };
+        }
+        if (tasks.length === 0) {
+          return { content: 'Task checklist cleared.', tasks };
+        }
+        return {
+          content: `Task checklist updated: ${countCompletedTasks(tasks)} of ${tasks.length} done.`,
+          tasks,
         };
       }
 

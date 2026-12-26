@@ -1,6 +1,7 @@
 import { createId } from '../lib/diffUtils';
 import { buildCliPrompt, executeCliStream } from './cliBridge';
 import { createChunkErrorGuard } from './streamErrors';
+import { countCompletedTasks, tasksFromCodexTodoList } from '../lib/tasks';
 import type {
   AgentProvider,
   ModelConfig,
@@ -118,6 +119,15 @@ export function handleCodexStreamLine(
         type: 'thinking',
         delta: `[Web search]${query ? ` ${query}` : ''}\n`,
       });
+    } else if (itemType === 'todo_list') {
+      const tasks = tasksFromCodexTodoList(item.items);
+      if (tasks) {
+        onChunk({ type: 'tasks', tasks });
+        onChunk({
+          type: 'thinking',
+          delta: `[Tasks] ${countCompletedTasks(tasks)}/${tasks.length} done\n`,
+        });
+      }
     } else if (itemType === 'collab_tool_call' && type === 'item.completed') {
       onChunk({
         type: 'thinking',

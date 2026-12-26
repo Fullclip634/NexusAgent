@@ -25,9 +25,8 @@ import {
   PERMISSION_MODE_LABELS,
 } from '../lib/permissions';
 import {
+  describeContextUsage,
   estimateTextTokens,
-  formatTokenCount,
-  parseContextWindowSize,
 } from '../lib/slashCommands';
 import type { PermissionMode } from '../types';
 import {
@@ -316,9 +315,7 @@ export function ComposerBar() {
     const preset = MODEL_PRESETS.find(
       (p) => p.providerId === currentProviderId && p.id === currentModel,
     );
-    const windowSize = parseContextWindowSize(preset?.contextWindow, 200_000);
-    const pct = Math.min(100, Math.round((tokens / windowSize) * 100));
-    return { tokens, windowSize, pct };
+    return describeContextUsage(tokens, preset?.contextWindow);
   }, [activeThread?.messages, attachedFiles, currentProviderId, currentModel]);
 
   const applyCustomModel = () => {
@@ -828,19 +825,21 @@ export function ComposerBar() {
         {/* Context meter and quick compaction */}
         <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1 text-[10.5px] text-[var(--text-muted)]">
           <div className="flex items-center gap-2">
-            <span>≈{formatTokenCount(contextStats.tokens)} / {formatTokenCount(contextStats.windowSize)} tokens ({contextStats.pct}%)</span>
-            <div className="h-1 w-16 overflow-hidden rounded-full bg-[var(--border-subtle)]">
-              <div
-                className={`h-full rounded-full ${
-                  contextStats.pct >= 85
-                    ? 'bg-[var(--danger)]'
-                    : contextStats.pct >= 65
-                      ? 'bg-amber-500'
-                      : 'bg-[var(--accent)]'
-                }`}
-                style={{ width: `${contextStats.pct}%` }}
-              />
-            </div>
+            <span>{contextStats.label}</span>
+            {contextStats.pct !== null && (
+              <div className="h-1 w-16 overflow-hidden rounded-full bg-[var(--border-subtle)]">
+                <div
+                  className={`h-full rounded-full ${
+                    contextStats.pct >= 85
+                      ? 'bg-[var(--danger)]'
+                      : contextStats.pct >= 65
+                        ? 'bg-amber-500'
+                        : 'bg-[var(--accent)]'
+                  }`}
+                  style={{ width: `${contextStats.pct}%` }}
+                />
+              </div>
+            )}
           </div>
           <div className="flex items-center gap-2">
             <span className="hidden sm:inline">@file to attach · / for commands</span>

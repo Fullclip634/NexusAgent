@@ -1,6 +1,7 @@
 import { createId } from '../lib/diffUtils';
 import { buildCliPrompt, executeCliStream } from './cliBridge';
 import { createChunkErrorGuard, extractErrorText } from './streamErrors';
+import { countCompletedTasks, tasksFromOpenCodeTodos } from '../lib/tasks';
 import type {
   AgentProvider,
   ModelConfig,
@@ -126,6 +127,17 @@ export function handleOpenCodeStreamLine(
     const toolState = asRecord(part?.state);
     const status = typeof toolState?.status === 'string' ? toolState.status : '';
     const input = asRecord(toolState?.input);
+    if (name === 'todowrite') {
+      const tasks = tasksFromOpenCodeTodos(input);
+      if (tasks) {
+        onChunk({ type: 'tasks', tasks });
+        onChunk({
+          type: 'thinking',
+          delta: `[Tasks] ${countCompletedTasks(tasks)}/${tasks.length} done\n`,
+        });
+        return;
+      }
+    }
     const errText =
       extractErrorText(toolState?.error) ||
       extractErrorText(input?.error) ||

@@ -266,7 +266,7 @@ describe('permissions and native tool enforcement', () => {
 
   it('advertises only read tools in Plan mode', () => {
     const planNames = getBuiltinToolDefinitions('plan').map((t) => t.name);
-    expect(planNames).toEqual(['read_file', 'list_files', 'search_files']);
+    expect(planNames).toEqual(['read_file', 'list_files', 'search_files', 'update_tasks']);
     const askNames = getBuiltinToolDefinitions('ask').map((t) => t.name);
     expect(askNames).toContain('run_command');
     expect(askNames).toContain('apply_patch');

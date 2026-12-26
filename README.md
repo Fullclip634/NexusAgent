@@ -7,6 +7,7 @@ Version: 0.3.5 · License: MIT ([LICENSE](LICENSE))
 ## What it does
 
 - Chat in threads with streaming replies, Markdown, code blocks, file and image attachments, and a context-window meter.
+- Follow multi-step work with a live task checklist in the chat; it updates as the agent works and is saved with the thread.
 - Work in a project folder you choose. The assistant can read, search, edit, and run commands through built-in tools, and edits appear as reviewable diffs you can accept, revert, or edit by hand.
 - Choose how much the assistant may do without asking: Plan (read-only), Ask before edits, Auto-edit (ask for shell), or Full auto (no prompts). Settings → General shows a plain summary for each mode, with per-CLI flags under Details.
 - Open a Preview panel on the right for live HTML/Markdown artifacts and a code/diff viewer for workspace files and proposed edits.

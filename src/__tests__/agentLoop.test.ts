@@ -52,7 +52,7 @@ describe('compaction helpers', () => {
 describe('tool definitions and MCP registry', () => {
   it('excludes write and shell tools in plan mode', () => {
     const planNames = getBuiltinToolDefinitions('plan').map((t) => t.name);
-    expect(planNames).toEqual(['read_file', 'list_files', 'search_files']);
+    expect(planNames).toEqual(['read_file', 'list_files', 'search_files', 'update_tasks']);
     const full = getBuiltinToolDefinitions('auto_edit').map((t) => t.name);
     expect(full).toContain('apply_patch');
     expect(full).toContain('write_file');

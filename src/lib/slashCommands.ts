@@ -65,12 +65,16 @@ export function estimateTextTokens(text: string): number {
   return Math.ceil(count);
 }
 
-export function parseContextWindowSize(raw?: string, fallback = 200_000): number {
-  if (!raw) return fallback;
+/**
+ * Parses a model's advertised context window (e.g. "200k", "1M").
+ * Returns null when the limit is unknown — callers must not guess a fallback.
+ */
+export function parseContextWindowSize(raw?: string): number | null {
+  if (!raw) return null;
   const m = /^([\d.]+)\s*([km])?$/i.exec(raw.trim());
-  if (!m) return fallback;
+  if (!m) return null;
   const base = Number.parseFloat(m[1]);
-  if (Number.isNaN(base) || base <= 0) return fallback;
+  if (Number.isNaN(base) || base <= 0) return null;
   const unit = m[2]?.toLowerCase();
   if (unit === 'm') return Math.round(base * 1_000_000);
   if (unit === 'k') return Math.round(base * 1_000);
@@ -81,6 +85,35 @@ export function formatTokenCount(tokens: number): string {
   if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(2)}M`;
   if (tokens >= 1_000) return `${(tokens / 1_000).toFixed(1)}k`;
   return String(tokens);
+}
+
+export interface ContextUsage {
+  tokens: number;
+  /** Known model limit, or null when the model has no advertised window. */
+  windowSize: number | null;
+  /** Percentage of the window used, or null when the limit is unknown. */
+  pct: number | null;
+  /** Meter text: "≈1.2k tokens" when unknown, "≈1.2k / 200.0k tokens (1%)" when known. */
+  label: string;
+}
+
+export function describeContextUsage(tokens: number, contextWindow?: string): ContextUsage {
+  const windowSize = parseContextWindowSize(contextWindow);
+  if (windowSize === null) {
+    return {
+      tokens,
+      windowSize: null,
+      pct: null,
+      label: `≈${formatTokenCount(tokens)} tokens`,
+    };
+  }
+  const pct = Math.min(100, Math.round((tokens / windowSize) * 100));
+  return {
+    tokens,
+    windowSize,
+    pct,
+    label: `≈${formatTokenCount(tokens)} / ${formatTokenCount(windowSize)} tokens (${pct}%)`,
+  };
 }
 
 /**

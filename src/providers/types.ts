@@ -4,6 +4,7 @@ import type {
   ModifiedWorkspaceFile,
   PermissionMode,
   ProviderId,
+  TaskItem,
   TokenUsageInfo,
 } from '../types';
 
@@ -94,6 +95,7 @@ export type StreamChunkType =
   | 'thinking'
   | 'modified_files'
   | 'tool_calls'
+  | 'tasks'
   | 'session_id'
   | 'usage'
   | 'done'
@@ -105,6 +107,8 @@ export interface StreamChunk {
   error?: string;
   modifiedFiles?: ModifiedWorkspaceFile[];
   modifiedFilesTruncated?: boolean;
+  /** Full task checklist snapshot from a CLI todo event. */
+  tasks?: TaskItem[];
   toolCalls?: ToolCallRequest[];
   sessionId?: string;
   usage?: TokenUsageInfo;

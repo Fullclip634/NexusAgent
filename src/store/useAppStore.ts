@@ -1891,6 +1891,10 @@ export const useAppStore = create<AppState>((set, get) => ({
                 ...m,
                 tokenUsage: mergeTokenUsage(m.tokenUsage, chunk.usage!),
               }));
+            } else if (chunk.type === 'tasks' && chunk.tasks) {
+              flushBuffered();
+              const tasks = chunk.tasks;
+              updateAssistant((m) => ({ ...m, tasks }));
             }
           },
         );
@@ -2212,6 +2216,10 @@ export const useAppStore = create<AppState>((set, get) => ({
             const out = await executeAgentTool(call.name, call.arguments, toolCtx);
             if (out.modifiedFiles?.length) modifiedInRound.push(...out.modifiedFiles);
             if (out.modifiedFilesTruncated) truncatedInRound = true;
+            if (out.tasks) {
+              const tasks = out.tasks;
+              updateAssistant((m) => ({ ...m, tasks }));
+            }
             updateAssistant((m) => ({
               ...m,
               thinking: `${m.thinking ?? ''}  → ${call.name}: ${out.isError ? 'error' : 'ok'}\n`,

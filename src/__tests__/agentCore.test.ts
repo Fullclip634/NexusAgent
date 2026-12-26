@@ -6,6 +6,7 @@ import {
   isReadOnlyShellCommand,
 } from '../lib/permissions';
 import {
+  describeContextUsage,
   estimateTextTokens,
   expandSlashPrompt,
   extractMentionedPaths,
@@ -165,8 +166,32 @@ describe('slash commands, context meter, mentions, and updates', () => {
   it('computes context windows and token formatting', () => {
     expect(parseContextWindowSize('200k')).toBe(200_000);
     expect(parseContextWindowSize('1M')).toBe(1_000_000);
+    expect(parseContextWindowSize(undefined)).toBeNull();
+    expect(parseContextWindowSize('')).toBeNull();
+    expect(parseContextWindowSize('not-a-size')).toBeNull();
+    expect(parseContextWindowSize('0')).toBeNull();
     expect(estimateTextTokens('abcd')).toBe(1);
     expect(formatTokenCount(12_400)).toBe('12.4k');
+  });
+
+  it('shows only the token count when a model has no known context limit', () => {
+    const unknown = describeContextUsage(1_200, undefined);
+    expect(unknown.windowSize).toBeNull();
+    expect(unknown.pct).toBeNull();
+    expect(unknown.label).toBe('≈1.2k tokens');
+
+    const unknownCliPreset = describeContextUsage(1_200, undefined);
+    expect(unknownCliPreset.label).not.toContain('/');
+    expect(unknownCliPreset.label).not.toContain('%');
+
+    const known = describeContextUsage(2_000, '200k');
+    expect(known.windowSize).toBe(200_000);
+    expect(known.pct).toBe(1);
+    expect(known.label).toBe('≈2.0k / 200.0k tokens (1%)');
+
+    const full = describeContextUsage(500_000, '200k');
+    expect(full.pct).toBe(100);
+    expect(full.label).toBe('≈500.0k / 200.0k tokens (100%)');
   });
 
   it('extracts exact, quoted, and unambiguous filename @mentions', () => {

@@ -192,11 +192,21 @@ export interface ArtifactItem {
   createdAt: number;
 }
 
+export type TaskStatus = 'pending' | 'in_progress' | 'done';
+
+export interface TaskItem {
+  id: string;
+  content: string;
+  status: TaskStatus;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant' | 'system';
   content: string;
   thinking?: string;
+  /** Live task checklist for this turn (from update_tasks or CLI todo events). */
+  tasks?: TaskItem[];
   attachments?: AttachedFile[];
   providerId?: ProviderId;
   model?: string;
