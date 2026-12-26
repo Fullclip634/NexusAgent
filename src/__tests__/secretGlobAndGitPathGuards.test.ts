@@ -12,6 +12,13 @@ describe('secret globs are never read-only auto-approved', () => {
     'cat .e?v',
     'cat .[e]nv',
     'cat .e{nv,}',
+    'cat .\\env',
+    'cat .e\\nv',
+    'cat .git/config',
+    'cat terraform.tfstate',
+    'git show',
+    'git log -p',
+    'git log --patch HEAD~1',
     'grep -d recurse KEY .',
     'grep --directories=recurse KEY .',
     'cat *',
@@ -32,7 +39,14 @@ describe('secret globs are never read-only auto-approved', () => {
   });
 
   it('keeps ordinary read-only commands auto-approved', () => {
-    for (const command of ['cat src/app.ts', 'cat *.ts', 'ls src', 'git status', 'git diff']) {
+    for (const command of [
+      'cat src/app.ts',
+      'cat *.ts',
+      'ls src',
+      'git status',
+      'git diff',
+      'git log --oneline -5',
+    ]) {
       expect(isReadOnlyShellCommand(command), command).toBe(true);
       expect(getToolRisk('run_command', { command }, false), command).toBe('read');
     }

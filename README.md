@@ -2,7 +2,7 @@
 
 A desktop app for working with AI coding assistants. It runs on Windows, macOS, and Linux (Tauri v2) and connects either to local CLI subscriptions you already have — Claude Code, Codex, GitHub Copilot, OpenCode, CodeBuddy, Cline, and Google Antigravity — or to direct API providers and local OpenAI-compatible servers.
 
-Version: 0.6.0 · License: MIT ([LICENSE](LICENSE)) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
+Version: 0.6.1 · License: MIT ([LICENSE](LICENSE)) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
 
 ## Screenshots
 

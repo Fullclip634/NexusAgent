@@ -782,7 +782,7 @@ export function SettingsModal() {
               Settings
             </h2>
             <p className="text-[12px] text-[var(--text-muted)]">
-              Configure local CLI subscriptions, MCP servers, and API credentials. Secrets are stored in your OS keychain.
+              Connect local CLI tools, MCP servers, and API providers. Secrets stay in your OS keychain.
             </p>
           </div>
           <button
@@ -801,7 +801,7 @@ export function SettingsModal() {
           {/* Nav */}
           <nav className="w-52 shrink-0 overflow-y-auto border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] p-2.5">
             <div className="mb-1 px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              Subscriptions
+              Local tools
             </div>
             <button
               id="settings-tab-clis"
@@ -848,7 +848,7 @@ export function SettingsModal() {
 
             <div className="mb-1 flex items-center justify-between px-2.5 py-1">
               <span className="text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                Direct API (Optional)
+                API connections
               </span>
               <button
                 type="button"
@@ -932,10 +932,10 @@ export function SettingsModal() {
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">
-                      Local Subscription CLI Wrappers
+                      Local CLI assistants
                     </h3>
                     <p className="mt-0.5 text-[12px] text-[var(--text-muted)]">
-                      Use existing CLI subscriptions directly inside your workspace without API keys.
+                      Use the AI CLI tools you already have — no API key needed.
                     </p>
                   </div>
                   <button
@@ -1002,7 +1002,7 @@ export function SettingsModal() {
                       <div className="grid gap-2 sm:grid-cols-2">
                         <div>
                           <div className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
-                            Custom Binary Path (optional)
+                            Program path (optional)
                           </div>
                           <div className="flex items-center gap-1.5">
                             <input
@@ -1012,7 +1012,7 @@ export function SettingsModal() {
                                 updateCliSettings(key, { binaryPath: e.target.value })
                               }
                               onBlur={() => void detectClis()}
-                              placeholder={status?.resolvedPath ?? `Auto-detect (${key})`}
+                              placeholder="Detected automatically"
                               className="min-w-0 flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
                             />
                             <button
@@ -1028,7 +1028,7 @@ export function SettingsModal() {
                         </div>
                         <div>
                           <div className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
-                            Custom Args Override (optional)
+                            Extra launch options (optional)
                           </div>
                           <input
                             type="text"
@@ -1036,28 +1036,34 @@ export function SettingsModal() {
                             onChange={(e) =>
                               updateCliSettings(key, { customArgs: e.target.value })
                             }
-                            placeholder={meta.argsHint}
+                            placeholder="Optional — leave empty for defaults"
+                            title={meta.argsHint}
                             className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
                           />
                         </div>
                       </div>
 
-                      <div className="break-all font-mono text-[10.5px] text-[var(--text-muted)]">
-                        {cliPreviews[key] ? (
-                          <>
-                            Resolved: {cliPreviews[key]!.binary}{' '}
-                            {cliPreviews[key]!.args.join(' ')}
-                            {' · '}
-                            {cliPreviews[key]!.promptTransport === 'stdin'
-                              ? 'Prompt via stdin'
-                              : cliPreviews[key]!.promptTransport === 'argv-positional'
-                                ? 'Prompt as final positional argument'
-                                : 'Prompt as CLI argument'}
-                          </>
-                        ) : (
-                          <>Default: {meta.defaultCmd}</>
-                        )}
-                      </div>
+                      <details className="text-[10.5px] text-[var(--text-muted)]">
+                        <summary className="cursor-pointer select-none hover:text-[var(--text-secondary)]">
+                          Technical details
+                        </summary>
+                        <div className="mt-1 break-all font-mono">
+                          {cliPreviews[key] ? (
+                            <>
+                              Resolved: {cliPreviews[key]!.binary}{' '}
+                              {cliPreviews[key]!.args.join(' ')}
+                              {' · '}
+                              {cliPreviews[key]!.promptTransport === 'stdin'
+                                ? 'Prompt via stdin'
+                                : cliPreviews[key]!.promptTransport === 'argv-positional'
+                                  ? 'Prompt as final positional argument'
+                                  : 'Prompt as CLI argument'}
+                            </>
+                          ) : (
+                            <>Default: {meta.defaultCmd}</>
+                          )}
+                        </div>
+                      </details>
                     </div>
                   );
                 })}

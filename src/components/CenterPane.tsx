@@ -6,7 +6,7 @@ import { useAppStore } from '../store/useAppStore';
 import { ComposerBar } from './ComposerBar';
 import { MessageItem } from './MessageItem';
 import { OnboardingChecklist } from './OnboardingChecklist';
-import { ProviderBadge } from './ProviderIcon';
+import { ProviderIcon } from './ProviderIcon';
 
 const STARTER_PROMPTS = [
   {
@@ -99,7 +99,7 @@ export function CenterPane() {
             <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--bg-elevated)] ring-1 ring-[var(--border-strong)]">
               <img src="/nexus-icon.svg" alt="NexusAgent" className="h-8 w-8 rounded" />
             </div>
-            <h1 className="font-serif text-[28px] font-normal tracking-tight text-[var(--text-primary)]">
+            <h1 className="text-[26px] font-semibold tracking-tight text-[var(--text-primary)]">
               Start a new thread
             </h1>
             <p className="mt-2 max-w-lg text-balance text-[13.5px] leading-relaxed text-[var(--text-secondary)]">
@@ -109,7 +109,7 @@ export function CenterPane() {
             <OnboardingChecklist />
 
             <div
-              className="mt-5 flex flex-wrap items-center justify-center gap-x-3 gap-y-2"
+              className="mt-5 flex flex-col items-center gap-2"
               role="group"
               aria-label="Supported providers and CLIs"
             >
@@ -118,12 +118,14 @@ export function CenterPane() {
               </span>
               <div className="flex flex-wrap items-center justify-center gap-1.5">
                 {PROVIDER_SHOWCASE.map((item) => (
-                  <ProviderBadge
+                  <span
                     key={item.providerId}
-                    providerId={item.providerId}
-                    size={28}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)]"
                     title={item.label}
-                  />
+                  >
+                    <ProviderIcon providerId={item.providerId} size={14} />
+                    <span>{item.label}</span>
+                  </span>
                 ))}
               </div>
             </div>

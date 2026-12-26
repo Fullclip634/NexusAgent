@@ -69,21 +69,38 @@ pub struct CommandRunResult {
     pub sandbox_mode: String,
 }
 
-/// Returns true for secret/credential files (`.env*`, private keys, `.npmrc`,
-/// credential stores) that must never be auto-read or surfaced through
-/// unconsented search matches. Keep in sync with `src/lib/secretFiles.ts`.
-pub(crate) fn is_secret_file_path(rel_or_name: &str) -> bool {
-    let cleaned = rel_or_name
-        .trim()
-        .trim_matches(|c| c == '"' || c == '\'')
-        .replace('\\', "/")
-        .to_lowercase();
+fn normalize_secret_segment(segment: &str) -> &str {
+    let trimmed = segment.trim_end_matches(['.', ' ']);
+    if trimmed.is_empty() {
+        segment
+    } else {
+        trimmed
+    }
+}
+
+fn is_secret_cleaned_path(cleaned: &str) -> bool {
     if cleaned.is_empty() {
         return false;
     }
-    let base = cleaned.rsplit('/').find(|s| !s.is_empty()).unwrap_or("");
+    let segments: Vec<&str> = cleaned
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .map(normalize_secret_segment)
+        .collect();
+    let base = segments.last().copied().unwrap_or("");
+    if base.is_empty() {
+        return false;
+    }
     if base == ".env" || base.starts_with(".env.") || base == ".envrc" {
         return true;
+    }
+    // `.git/config` (and submodule/worktree configs) can embed remote URLs with
+    // credentials. File tools already refuse `.git` internals; shell reads must
+    // not treat them as harmless.
+    if let Some(git_idx) = segments.iter().position(|s| *s == ".git") {
+        if segments.len() > git_idx + 1 && (base == "config" || base == "config.worktree") {
+            return true;
+        }
     }
     if matches!(
         base,
@@ -103,7 +120,11 @@ pub(crate) fn is_secret_file_path(rel_or_name: &str) -> bool {
     ) {
         return true;
     }
-    if cleaned == ".docker/config.json" || cleaned.ends_with("/.docker/config.json") {
+    if segments.len() >= 2 && segments[segments.len() - 2] == ".docker" && base == "config.json" {
+        return true;
+    }
+    // Terraform state can contain plaintext credentials and provider tokens.
+    if base == "terraform.tfstate" || base.ends_with(".tfstate") || base.contains(".tfstate.") {
         return true;
     }
     if [".pem", ".key", ".p12", ".pfx", ".keystore", ".jks"]
@@ -126,6 +147,92 @@ pub(crate) fn is_secret_file_path(rel_or_name: &str) -> bool {
         }
     }
     false
+}
+
+/// Removes POSIX shell quoting and backslash escapes from one shell word.
+/// `.\env` and `.e\nv` both collapse to `.env` in a POSIX shell, which is why
+/// treating backslashes only as Windows path separators missed them.
+fn posix_unescape_word(raw: &str) -> String {
+    let mut out = String::new();
+    let mut quote: Option<char> = None;
+    let mut chars = raw.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match quote {
+            Some('\'') => {
+                if ch == '\'' {
+                    quote = None;
+                } else {
+                    out.push(ch);
+                }
+            }
+            Some('"') => {
+                if ch == '"' {
+                    quote = None;
+                } else if ch == '\\' {
+                    if let Some(&next) = chars.peek() {
+                        if matches!(next, '"' | '\\' | '$' | '`') {
+                            out.push(next);
+                            chars.next();
+                        } else {
+                            // Inside double quotes a backslash before other characters is literal.
+                            out.push(ch);
+                        }
+                    } else {
+                        out.push(ch);
+                    }
+                } else {
+                    out.push(ch);
+                }
+            }
+            _ => match ch {
+                '\'' | '"' => quote = Some(ch),
+                '\\' => {
+                    if let Some(next) = chars.next() {
+                        if next != '\n' {
+                            out.push(next);
+                        }
+                    } else {
+                        out.push(ch);
+                    }
+                }
+                _ => out.push(ch),
+            },
+        }
+    }
+    out
+}
+
+/// Path interpretations for a shell word/path:
+/// - Windows: backslash is a path separator.
+/// - POSIX shell: backslash escapes the next character and quotes are removed.
+///
+/// Checking both keeps the guard conservative on every platform.
+fn secret_path_variants(raw: &str) -> Vec<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let unquoted = trimmed.trim_matches(|c| c == '"' || c == '\'');
+    let mut variants = vec![unquoted.replace('\\', "/").to_lowercase()];
+    let posix = posix_unescape_word(trimmed).to_lowercase();
+    if !posix.is_empty() && !variants.contains(&posix) {
+        variants.push(posix.clone());
+    }
+    let posix_separators = posix.replace('\\', "/");
+    if !posix_separators.is_empty() && !variants.contains(&posix_separators) {
+        variants.push(posix_separators);
+    }
+    variants
+}
+
+/// Returns true for secret/credential files (`.env*`, private keys, `.npmrc`,
+/// credential stores, `.git/config`, Terraform state) that must never be
+/// auto-read or surfaced through unconsented search matches. Keep in sync with
+/// `src/lib/secretFiles.ts`.
+pub(crate) fn is_secret_file_path(rel_or_name: &str) -> bool {
+    secret_path_variants(rel_or_name)
+        .iter()
+        .any(|variant| is_secret_cleaned_path(variant))
 }
 
 /// Representative secret basenames used to decide whether a shell glob pattern
@@ -151,6 +258,8 @@ const SECRET_BASENAMES: &[&str] = &[
     "secrets.json",
     "secrets.yaml",
     "secrets.yml",
+    "terraform.tfstate",
+    "terraform.tfstate.backup",
     "id_rsa",
     "id_dsa",
     "id_ecdsa",
@@ -251,29 +360,41 @@ fn expand_braces(pattern: &str) -> Vec<String> {
     vec![pattern.to_string()]
 }
 
-/// True when a shell word (possibly quoted, braced, or globbed) could name or
-/// expand to a secret file: `.env`, `.e''nv`, `.en*`, `.e?v`, `.[e]nv`, `*`.
+/// True when a shell word (possibly quoted, braced, escaped, or globbed) could
+/// name or expand to a secret file: `.env`, `.e''nv`, `.\env`, `.e\nv`,
+/// `.en*`, `.e?v`, `.[e]nv`, `*`.
 fn word_could_match_secret(word: &str) -> bool {
-    let cleaned = word
-        .trim()
-        .trim_matches(|c| c == '"' || c == '\'')
-        .replace('\\', "/")
-        .to_lowercase();
-    if cleaned.is_empty() {
+    let trimmed = word.trim();
+    if trimmed.is_empty() {
         return false;
     }
-    for variant in expand_braces(&cleaned) {
-        let base = variant.rsplit('/').find(|s| !s.is_empty()).unwrap_or("");
-        if base.is_empty() {
-            continue;
-        }
-        if is_secret_file_path(base) {
-            return true;
-        }
-        if (base.contains('*') || base.contains('?') || base.contains('['))
-            && SECRET_BASENAMES.iter().any(|name| glob_matches(base, name))
-        {
-            return true;
+    for normalized in secret_path_variants(trimmed) {
+        for variant in expand_braces(&normalized) {
+            let segments: Vec<&str> = variant
+                .split('/')
+                .filter(|s| !s.is_empty())
+                .map(normalize_secret_segment)
+                .collect();
+            let base = segments.last().copied().unwrap_or("");
+            if base.is_empty() {
+                continue;
+            }
+            if is_secret_cleaned_path(&variant) {
+                return true;
+            }
+            if base.contains('*') || base.contains('?') || base.contains('[') {
+                if SECRET_BASENAMES.iter().any(|name| glob_matches(base, name)) {
+                    return true;
+                }
+                // Globs inside `.git/` can expand to config/config.worktree.
+                if let Some(git_idx) = segments.iter().position(|s| *s == ".git") {
+                    if segments.len() > git_idx + 1
+                        && (glob_matches(base, "config") || glob_matches(base, "config.worktree"))
+                    {
+                        return true;
+                    }
+                }
+            }
         }
     }
     false
@@ -327,6 +448,134 @@ fn command_is_recursive_content_search(command: &str) -> bool {
                 "git" if words.get(i + 1).is_some_and(|n| *n == "grep") => return true,
                 _ => {}
             }
+        }
+    }
+    false
+}
+
+fn split_shell_segments(command: &str) -> Vec<String> {
+    let mut segments = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    let mut chars = command.chars();
+    while let Some(ch) = chars.next() {
+        match quote {
+            Some(q) => {
+                current.push(ch);
+                if ch == q {
+                    quote = None;
+                } else if ch == '\\' && q == '"' {
+                    if let Some(next) = chars.next() {
+                        current.push(next);
+                    }
+                }
+            }
+            None => match ch {
+                '"' | '\'' => {
+                    quote = Some(ch);
+                    current.push(ch);
+                }
+                '\\' => {
+                    current.push(ch);
+                    if let Some(next) = chars.next() {
+                        current.push(next);
+                    }
+                }
+                ';' | '|' | '&' | '\n' => {
+                    if !current.trim().is_empty() {
+                        segments.push(current.trim().to_string());
+                    }
+                    current.clear();
+                }
+                _ => current.push(ch),
+            },
+        }
+    }
+    if !current.trim().is_empty() {
+        segments.push(current.trim().to_string());
+    }
+    segments
+}
+
+fn git_log_arg_prints_patch(arg: &str) -> bool {
+    let lower = arg.to_lowercase();
+    if matches!(
+        lower.as_str(),
+        "-p" | "--patch" | "-u" | "--raw" | "--cc" | "--full-diff" | "--word-diff"
+    ) || lower.starts_with("--patch-")
+        || lower.starts_with("--word-diff=")
+        || arg.starts_with("-L")
+    {
+        return true;
+    }
+    if lower.starts_with('-') && !lower.starts_with("--") {
+        let flags = &lower[1..];
+        if flags.contains('p') || flags.contains('u') {
+            return true;
+        }
+    }
+    false
+}
+
+/// Git commands that print repository file contents or patches. A committed
+/// `.env` or other secret stays readable in history even after deletion, so
+/// `git show` and `git log -p` must require explicit secret-access consent.
+fn command_prints_git_content(command: &str) -> bool {
+    for segment in split_shell_segments(command) {
+        let tokens: Vec<String> = split_shell_words(&segment)
+            .into_iter()
+            .map(|token| posix_unescape_word(&token))
+            .collect();
+        let mut index = 0;
+        while index < tokens.len() && tokens[index].contains('=') && !tokens[index].starts_with('-')
+        {
+            index += 1;
+        }
+        if index >= tokens.len() {
+            continue;
+        }
+        let program = tokens[index]
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(tokens[index].as_str());
+        if program != "git" && program != "git.exe" {
+            continue;
+        }
+        index += 1;
+        while index < tokens.len() {
+            let token = tokens[index].as_str();
+            if token == "--" {
+                index += 1;
+                break;
+            }
+            if matches!(
+                token,
+                "-C" | "-c"
+                    | "--git-dir"
+                    | "--work-tree"
+                    | "--namespace"
+                    | "--config-env"
+                    | "--exec-path"
+            ) {
+                index += 2;
+                continue;
+            }
+            if token.starts_with('-') {
+                index += 1;
+                continue;
+            }
+            break;
+        }
+        if index >= tokens.len() {
+            continue;
+        }
+        let subcommand = tokens[index].to_lowercase();
+        let args = &tokens[index + 1..];
+        if subcommand == "show" {
+            return true;
+        }
+        if subcommand == "log" && args.iter().any(|arg| git_log_arg_prints_patch(arg)) {
+            return true;
         }
     }
     false
@@ -658,6 +907,11 @@ fn validate_workspace_command(
     if !allow_secret_access && command_is_recursive_content_search(command) {
         return Err(
             "Recursive content search can read secret files (`.env`, keys) in the workspace; use the search_files tool or approve secret access explicitly.".to_string(),
+        );
+    }
+    if !allow_secret_access && command_prints_git_content(command) {
+        return Err(
+            "Git commands that print patches or file contents can expose committed secrets; approve secret access explicitly or use metadata-only output (for example `git log --oneline`).".to_string(),
         );
     }
     for word in split_shell_words(command) {
@@ -1197,6 +1451,11 @@ mod tests {
             ".docker/config.json",
             ".envrc",
             "secrets.yaml",
+            ".git/config",
+            "sub/.git/config.worktree",
+            "terraform.tfstate",
+            "prod.tfstate.backup",
+            ".e\\nv",
         ] {
             assert!(is_secret_file_path(secret), "expected secret: {secret}");
         }
@@ -1206,6 +1465,8 @@ mod tests {
             "src/env.ts",
             "package.json",
             "config.json",
+            ".git/HEAD",
+            "docs/git/config.md",
         ] {
             assert!(
                 !is_secret_file_path(non_secret),
@@ -1244,6 +1505,23 @@ mod tests {
             "grep --directories recurse KEY .",
             "grep -drecurse KEY .",
             "git grep KEY",
+            // POSIX backslash escapes that collapse to `.env` in a real shell.
+            "cat .\\env",
+            "cat .e\\nv",
+            "cat .\\e\\nv",
+            // `.git/config` and Terraform state can contain credentials.
+            "cat .git/config",
+            "cat .git\\config",
+            "cat terraform.tfstate",
+            "cat prod.tfstate.backup",
+            // Git history patches/blobs can contain committed secrets.
+            "git show",
+            "git show HEAD",
+            "git log -p",
+            "git log -1 --patch",
+            "git -C repo log -p --all",
+            "g\\it show",
+            "git log -\\p",
         ] {
             assert!(
                 validate_workspace_command(&cwd, bad, false).is_err(),
@@ -1255,6 +1533,8 @@ mod tests {
         assert!(validate_workspace_command(&cwd, "cat .env", true).is_ok());
         assert!(validate_workspace_command(&cwd, "cat .en*", true).is_ok());
         assert!(validate_workspace_command(&cwd, "grep -d recurse KEY .", true).is_ok());
+        assert!(validate_workspace_command(&cwd, "git show", true).is_ok());
+        assert!(validate_workspace_command(&cwd, "git log -p", true).is_ok());
         assert!(validate_workspace_command(&cwd, "cat ../.env", true).is_err());
         assert!(validate_workspace_command(&cwd, "cat $HOME/.env", true).is_err());
         // Non-secret commands stay allowed without consent.
@@ -1264,6 +1544,9 @@ mod tests {
             "grep KEY src/main.rs",
             "grep -n KEY README.md",
             "ls src",
+            "git status",
+            "git log --oneline -5",
+            "git log -1 --pretty=format:\"%h %s\"",
         ] {
             assert!(
                 validate_workspace_command(&cwd, ok, false).is_ok(),

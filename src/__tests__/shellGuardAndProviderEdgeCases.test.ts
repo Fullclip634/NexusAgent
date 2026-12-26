@@ -66,12 +66,32 @@ describe('secret shell command guard', () => {
     expect(commandMayExposeSecrets('grep --directories=recurse KEY .')).toBe(true);
     expect(commandMayExposeSecrets('grep --directories recurse KEY .')).toBe(true);
     expect(commandMayExposeSecrets('git grep KEY')).toBe(true);
+    // POSIX backslash escapes that collapse to `.env` in a real shell.
+    expect(commandMayExposeSecrets('cat .\\env')).toBe(true);
+    expect(commandMayExposeSecrets('cat .e\\nv')).toBe(true);
+    expect(commandMayExposeSecrets('cat .\\e\\nv')).toBe(true);
+    expect(commandMayExposeSecrets('head -n 5 .\\env')).toBe(true);
+    // `.git/config` can embed credentials; Terraform state can hold secrets.
+    expect(commandMayExposeSecrets('cat .git/config')).toBe(true);
+    expect(commandMayExposeSecrets('cat .git\\config')).toBe(true);
+    expect(commandMayExposeSecrets('cat terraform.tfstate')).toBe(true);
+    expect(commandMayExposeSecrets('cat prod.tfstate.backup')).toBe(true);
+    // Git history patches/blobs can contain committed secrets.
+    expect(commandMayExposeSecrets('git show')).toBe(true);
+    expect(commandMayExposeSecrets('git show HEAD')).toBe(true);
+    expect(commandMayExposeSecrets('git log -p')).toBe(true);
+    expect(commandMayExposeSecrets('git log -1 --patch')).toBe(true);
+    expect(commandMayExposeSecrets('git -C repo log -p --all')).toBe(true);
+    expect(commandMayExposeSecrets('g\\it show')).toBe(true);
+    expect(commandMayExposeSecrets('git log -\\p')).toBe(true);
   });
 
   it('does not flag ordinary commands or process.env references', () => {
     expect(commandMayExposeSecrets('npm test')).toBe(false);
     expect(commandMayExposeSecrets('node -e "console.log(process.env.HOME)"')).toBe(false);
     expect(commandMayExposeSecrets('git status')).toBe(false);
+    expect(commandMayExposeSecrets('git log --oneline -5')).toBe(false);
+    expect(commandMayExposeSecrets('git log -1 --pretty=format:"%h %s"')).toBe(false);
     expect(commandMayExposeSecrets('cat src/app.ts')).toBe(false);
     expect(commandMayExposeSecrets('cat *.ts')).toBe(false);
     expect(commandMayExposeSecrets('grep KEY src/main.ts')).toBe(false);
@@ -85,6 +105,13 @@ describe('secret shell command guard', () => {
     expect(isSecretFilePath('deploy.key')).toBe(true);
     expect(isSecretFilePath('.npmrc')).toBe(true);
     expect(isSecretFilePath('config/credentials.json')).toBe(true);
+    expect(isSecretFilePath('.git/config')).toBe(true);
+    expect(isSecretFilePath('sub/.git/config.worktree')).toBe(true);
+    expect(isSecretFilePath('terraform.tfstate')).toBe(true);
+    expect(isSecretFilePath('terraform.tfstate.backup')).toBe(true);
+    expect(isSecretFilePath('.e\\nv')).toBe(true);
+    expect(isSecretFilePath('.git/HEAD')).toBe(false);
+    expect(isSecretFilePath('docs/git/config.md')).toBe(false);
     expect(isSecretFilePath('src/keys.ts')).toBe(false);
   });
 });

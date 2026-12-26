@@ -6,8 +6,9 @@ export default defineConfig({
     __APP_VERSION__: JSON.stringify(pkg.version),
   },
   test: {
-    // Use VM-backed workers (native import mechanism) so ESM modules like
-    // `@vitest/runner` are never loaded twice due to Windows drive-letter casing.
-    pool: 'vmThreads',
+    // Forked workers isolate the module graph per test file. vmThreads can leak
+    // vi.mock state between files on low-core machines, producing order-dependent
+    // failures; forks also avoid the Windows drive-letter ESM double-load issue.
+    pool: 'forks',
   },
 });

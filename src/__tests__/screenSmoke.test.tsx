@@ -1,0 +1,46 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: vi.fn(),
+  Resource: class Resource {},
+  convertFileSrc: (path: string) => path,
+}));
+vi.mock('@tauri-apps/api/event', () => ({
+  listen: vi.fn(async () => () => undefined),
+}));
+vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }));
+vi.mock('@tauri-apps/plugin-shell', () => ({ open: vi.fn() }));
+vi.mock('@tauri-apps/plugin-updater', () => ({ check: vi.fn() }));
+vi.mock('@tauri-apps/plugin-process', () => ({ relaunch: vi.fn() }));
+
+import { App } from '../App';
+import { CenterPane } from '../components/CenterPane';
+import { useAppStore } from '../store/useAppStore';
+
+describe('main screen smoke tests', () => {
+  beforeEach(() => {
+    useAppStore.setState({
+      isSettingsOpen: false,
+      isSidebarOpen: true,
+      isDrawerOpen: false,
+    });
+  });
+
+  it('renders the empty-thread welcome with labeled providers and the sans heading', () => {
+    const html = renderToStaticMarkup(<CenterPane />);
+    expect(html).toContain('Start a new thread');
+    expect(html).toContain('aria-label="Supported providers and CLIs"');
+    expect(html).toContain('Claude Code');
+    expect(html).toContain('OpenAI Codex');
+    expect(html).toContain('DeepSeek API');
+    expect(html).not.toContain('font-serif');
+  });
+
+  it('renders the full app shell with center pane and title bar', () => {
+    const html = renderToStaticMarkup(<App />);
+    expect(html).toContain('id="center-pane"');
+    expect(html).toContain('id="nexus-titlebar"');
+    expect(html).toContain('Start a new thread');
+  });
+});

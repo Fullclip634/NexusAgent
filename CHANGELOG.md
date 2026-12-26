@@ -5,6 +5,25 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.6.1] - 2026-12-27
+
+### Security
+
+- Block POSIX backslash-obfuscated secret reads (`cat .\env`, `cat .e\nv`) on Linux and macOS in both the TypeScript and Rust shell guards.
+- Treat `.git/config`, `.git/config.worktree`, and Terraform state files (`*.tfstate`, `*.tfstate.backup`) as secret files that require explicit per-call consent.
+- Require explicit consent for `git show` and `git log -p`/`--patch` output, since committed secrets remain readable in Git history.
+
+### Fixed
+
+- Run Vitest on forked workers so `vi.mock` state cannot leak between test files; the suite now passes reliably on single-core machines.
+- Keep the Codex approval bridge hook options before the trailing `-` stdin marker.
+
+### Changed
+
+- Use the app's sans-serif heading on the welcome screen and show provider names next to their logos.
+- Replace developer-facing Settings labels (`Local Subscription CLI Wrappers`, `Custom Binary Path`, `Custom Args Override`) with plain-language labels, shorter placeholders, and a collapsed **Technical details** section for raw flags.
+- Move `cli_runner` unit tests into a separate module and add smoke tests for the welcome screen, Settings screen, and app shell.
+
 ## [0.6.0] - 2026-12-27
 
 ### Added
