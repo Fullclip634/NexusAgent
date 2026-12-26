@@ -151,7 +151,7 @@ jobs:
             ### Local CLI compatibility (verified versions)
             | CLI | Requirement / notes |
             | --- | --- |
-            | Claude Code | `claude` 2.x; `claude auth login`; prompt via stdin; `--mcp-config` bridged |
+            | Claude Code | `claude` 2.x; `claude auth login`; prompt via stdin; `--mcp-config` bridged; Ask/Auto-edit prompts open NexusAgent's approval dialog |
             | Codex | `codex` ≥ 0.180; `codex exec -s <sandbox> -c approval_policy="never" --json ... -`; `codex login` |
             | GitHub Copilot | `copilot` 1.0.x; `copilot login`; prompt via stdin; `--additional-mcp-config` bridged |
             | OpenCode | `opencode` 1.19.x; `opencode auth login`; prompt via stdin |
@@ -160,7 +160,7 @@ jobs:
             | Antigravity (`agy`) | Integration exists but binary is not publicly verified — treat as experimental |
 
             ### MCP scope
-            MCP servers use **stdio transport only**. NexusAgent bridges enabled servers into Direct API runs and into Claude Code, CodeBuddy and GitHub Copilot CLI runs; the other CLIs keep their own MCP configuration. MCP tools are classified as read-only only when the server advertises `readOnlyHint: true`.
+            MCP servers support local **stdio** processes and remote **Streamable HTTP** or legacy **SSE** endpoints. NexusAgent bridges enabled servers into Direct API runs and into Claude Code, CodeBuddy, GitHub Copilot, Codex, and OpenCode CLI runs (legacy SSE is not bridged to Codex); Antigravity and Cline keep their own MCP configuration. MCP tools are classified as read-only only when the server advertises `readOnlyHint: true`.
 
             See `README.md` for full permission-mode, sandbox, and security details.
 

@@ -363,7 +363,40 @@ const CLI_PERMISSION_SUMMARIES: Record<CliToolKey, Record<PermissionMode, string
   },
 };
 
-export function getPermissionModeSummary(mode: PermissionMode, cliToolKey?: CliToolKey): string {
+// Claude Code overrides used when NexusAgent's approval bridge is on (the default):
+// Claude Code then asks the in-app approval dialog instead of denying headlessly.
+const CLAUDE_BRIDGE_LABELS: Partial<Record<PermissionMode, string>> = {
+  ask: 'Ask (permission prompts open NexusAgent’s dialog)',
+  auto_edit: 'Auto-edit (acceptEdits; shell prompts ask in NexusAgent)',
+};
+
+const CLAUDE_BRIDGE_DESCRIPTIONS: Partial<Record<PermissionMode, string>> = {
+  ask: 'Runs Claude Code headless with `--permission-mode default`. NexusAgent hosts a loopback MCP approval tool and passes `--permission-prompt-tool`, so write/bash calls that need permission open NexusAgent\'s approval dialog instead of being auto-denied. Turn off "Route Claude Code permission prompts to NexusAgent" to restore headless auto-deny.',
+  auto_edit: 'Runs Claude Code headless with `--permission-mode acceptEdits`. File edits auto-apply (already on disk) and appear in reviewable diff cards; Bash commands that need approval open NexusAgent\'s approval dialog through `--permission-prompt-tool` instead of being auto-denied.',
+};
+
+const CLAUDE_BRIDGE_SUMMARIES: Partial<Record<PermissionMode, string>> = {
+  ask: 'Claude Code asks NexusAgent before edits and shell commands that need approval.',
+  auto_edit: 'Claude Code can edit files automatically; shell commands that need approval ask in NexusAgent.',
+};
+
+function claudeBridgeOverride(
+  mode: PermissionMode,
+  cliToolKey: CliToolKey | undefined,
+  claudeApprovalBridge: boolean,
+  overrides: Partial<Record<PermissionMode, string>>,
+): string | undefined {
+  if (cliToolKey !== 'claude' || !claudeApprovalBridge) return undefined;
+  return overrides[mode];
+}
+
+export function getPermissionModeSummary(
+  mode: PermissionMode,
+  cliToolKey?: CliToolKey,
+  claudeApprovalBridge = true,
+): string {
+  const bridged = claudeBridgeOverride(mode, cliToolKey, claudeApprovalBridge, CLAUDE_BRIDGE_SUMMARIES);
+  if (bridged) return bridged;
   if (cliToolKey) return CLI_PERMISSION_SUMMARIES[cliToolKey][mode];
   switch (mode) {
     case 'plan':
@@ -377,12 +410,29 @@ export function getPermissionModeSummary(mode: PermissionMode, cliToolKey?: CliT
   }
 }
 
-export function getPermissionModeLabel(mode: PermissionMode, cliToolKey?: CliToolKey): string {
+export function getPermissionModeLabel(
+  mode: PermissionMode,
+  cliToolKey?: CliToolKey,
+  claudeApprovalBridge = true,
+): string {
+  const bridged = claudeBridgeOverride(mode, cliToolKey, claudeApprovalBridge, CLAUDE_BRIDGE_LABELS);
+  if (bridged) return bridged;
   if (cliToolKey) return CLI_PERMISSION_LABELS[cliToolKey][mode];
   return PERMISSION_MODE_LABELS[mode];
 }
 
-export function getPermissionModeDescription(mode: PermissionMode, cliToolKey?: CliToolKey): string {
+export function getPermissionModeDescription(
+  mode: PermissionMode,
+  cliToolKey?: CliToolKey,
+  claudeApprovalBridge = true,
+): string {
+  const bridged = claudeBridgeOverride(
+    mode,
+    cliToolKey,
+    claudeApprovalBridge,
+    CLAUDE_BRIDGE_DESCRIPTIONS,
+  );
+  if (bridged) return bridged;
   if (cliToolKey) return CLI_PERMISSION_DESCRIPTIONS[cliToolKey][mode];
   switch (mode) {
     case 'plan':
@@ -396,14 +446,20 @@ export function getPermissionModeDescription(mode: PermissionMode, cliToolKey?: 
   }
 }
 
-export function getShortPermissionModeLabel(mode: PermissionMode, cliToolKey?: CliToolKey): string {
+export function getShortPermissionModeLabel(
+  mode: PermissionMode,
+  cliToolKey?: CliToolKey,
+  claudeApprovalBridge = true,
+): string {
   // Compact labels fit narrow composer selects; full CLI-specific text belongs in
   // the select tooltip / settings cards, not truncated inside a 140px <option>.
   switch (mode) {
     case 'plan':
       return 'Plan';
     case 'ask':
-      // Headless CLIs cannot show approval prompts; the mode denies instead of asking.
+      // Claude Code prompts through NexusAgent when the approval bridge is on;
+      // other headless CLIs deny instead of asking.
+      if (cliToolKey === 'claude' && claudeApprovalBridge) return 'Ask';
       return cliToolKey ? 'No approvals' : 'Ask';
     case 'auto_edit':
       return 'Auto-edit';

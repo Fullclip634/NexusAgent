@@ -345,6 +345,7 @@ export const claudeCliProvider: AgentProvider = {
       argsOverride: modelConfig.cliArgsOverride,
       mcpServers: modelConfig.mcpServers,
       permissionMode: modelConfig.permissionMode,
+      approvalBridge: modelConfig.approvalBridge,
       cliResumeId: modelConfig.cliSessionId,
       signal: workspaceContext.signal,
       getParsedError: () => streamState.lastError,

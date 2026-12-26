@@ -632,6 +632,7 @@ export function ComposerBar() {
                 title={getPermissionModeSummary(
                   settings.permissionMode,
                   currentCliToolKey,
+                  settings.cliApprovalBridge !== false,
                 )}
               >
                 <Shield className="h-3 w-3 shrink-0 text-[var(--accent)]" />
@@ -647,10 +648,18 @@ export function ComposerBar() {
                     <option
                       key={mode}
                       value={mode}
-                      title={getPermissionModeLabel(mode, currentCliToolKey)}
+                      title={getPermissionModeLabel(
+                        mode,
+                        currentCliToolKey,
+                        settings.cliApprovalBridge !== false,
+                      )}
                       className="bg-[var(--bg-elevated)] text-[var(--text-primary)]"
                     >
-                      {getShortPermissionModeLabel(mode, currentCliToolKey)}
+                      {getShortPermissionModeLabel(
+                        mode,
+                        currentCliToolKey,
+                        settings.cliApprovalBridge !== false,
+                      )}
                     </option>
                   ))}
                 </select>

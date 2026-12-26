@@ -2,7 +2,7 @@
 
 A desktop app for working with AI coding assistants. It runs on Windows, macOS, and Linux (Tauri v2) and connects either to local CLI subscriptions you already have — Claude Code, Codex, GitHub Copilot, OpenCode, CodeBuddy, Cline, and Google Antigravity — or to direct API providers and local OpenAI-compatible servers.
 
-Version: 0.4.2 · License: MIT ([LICENSE](LICENSE))
+Version: 0.5.0 · License: MIT ([LICENSE](LICENSE))
 
 ## Screenshots
 
@@ -22,7 +22,7 @@ Screenshots show a sample workspace and conversation.
 - Pick a model or CLI from a switcher that shows each provider's official mark — Claude, Claude Code, OpenAI/Codex, Gemini, DeepSeek, Antigravity, OpenCode, Copilot, CodeBuddy, Cline, Groq, OpenRouter, Ollama, LM Studio, and more. The same icons carry through Settings, the sidebar CLI panel, message headers, and the thread list.
 - Follow multi-step work with a live task checklist in the chat; it updates as the agent works and is saved with the thread.
 - Work in a project folder you choose. The assistant can read, search, edit, and run commands through built-in tools, and edits appear as reviewable diffs you can apply, undo, or edit by hand.
-- Choose how much the assistant may do without asking: Plan (read-only), Ask before edits (Direct API) or No approvals (CLIs), Auto-edit (Direct API asks for shell; CLIs deny or sandbox shell per CLI), or Full auto (asks only for sensitive actions). Settings → General shows a plain summary for each mode, with per-CLI flags under Details.
+- Choose how much the assistant may do without asking: Plan (read-only), Ask, Auto-edit, or Full auto (asks only for sensitive actions). Direct API chats and Claude Code ask in the approval dialog; other local CLIs run headless and deny unapproved actions. Settings → General shows a plain summary for each mode, with per-CLI flags under Details.
 - Open a Preview panel on the right for live HTML/Markdown artifacts and a code/diff viewer for workspace files and proposed edits.
 - Add MCP servers — local stdio processes or remote Streamable HTTP / legacy SSE endpoints — to give Direct API chats and the Claude Code, CodeBuddy, GitHub Copilot, Codex, and OpenCode CLIs extra tools.
 - Store API keys in the OS keychain (Windows Credential Manager, macOS Keychain, Linux libsecret) rather than the app's JSON state or localStorage.
@@ -50,7 +50,7 @@ Requires Node.js 22+, Rust stable, and the Tauri v2 system dependencies for your
 
 ## Limits
 
-- Local CLIs run headless, so their "No approvals" mode cannot show approval prompts: unapproved tool calls are denied by the CLI and reported in chat. Direct API chats use "Ask before edits" instead, which can prompt.
+- Claude Code's Ask and Auto-edit modes open NexusAgent's approval dialog by default, through a loopback MCP permission tool; turn the bridge off in Settings → General to restore headless auto-deny. Other local CLIs run headless, so their approval prompts are denied by the CLI and reported in chat. Direct API chats use the same approval dialog.
 - Antigravity CLI integration is verified against `agy` 1.6.4: stream-json stdin/stdout, `--mode accept-edits|auto|plan`, `--dangerously-skip-permissions`, and `--conversation` resume. Older builds fall back to `-p` prompt delivery.
 - MCP supports local stdio servers and remote Streamable HTTP or legacy SSE endpoints. NexusAgent passes its servers to Claude Code, CodeBuddy, GitHub Copilot, Codex, and OpenCode; Antigravity (`agy mcp add`) and Cline (`cline mcp`) keep their own MCP configuration.
 - Legacy SSE MCP servers are not bridged to Codex because Codex configures streamable HTTP only.

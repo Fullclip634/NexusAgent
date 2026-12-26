@@ -446,6 +446,7 @@ export async function executeCliStream(params: {
   argsOverride?: string[];
   mcpServers?: McpServerConfig[];
   permissionMode?: PermissionMode;
+  approvalBridge?: boolean;
   cliResumeId?: string;
   claudeSessionId?: string;
   timeoutMs?: number;
@@ -559,6 +560,7 @@ export async function executeCliStream(params: {
       argsOverride: params.argsOverride ?? null,
       mcpServers: params.mcpServers?.length ? params.mcpServers : null,
       permissionMode: params.permissionMode ?? null,
+      approvalBridge: params.approvalBridge ?? null,
       cliResumeId: resumeId,
       timeoutMs: params.timeoutMs ?? null,
     });

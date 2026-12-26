@@ -1,6 +1,6 @@
 [package]
 name = "nexus-agent"
-version = "0.4.2"
+version = "0.5.0"
 description = "Unified desktop AI coding and chat workbench"
 authors = ["NexusAgent"]
 edition = "2021"

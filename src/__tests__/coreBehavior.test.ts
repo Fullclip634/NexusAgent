@@ -307,7 +307,6 @@ describe('permissions and native tool enforcement', () => {
 
   it('labels CLI ask mode as No approvals and explains what is blocked per CLI', () => {
     const keys: CliToolKey[] = [
-      'claude',
       'codebuddy',
       'codex',
       'copilot',
@@ -323,6 +322,19 @@ describe('permissions and native tool enforcement', () => {
       expect(summary.startsWith('No approvals:')).toBe(true);
       expect(summary).toMatch(/denied|rejected|blocked|depends/);
     }
+    // Claude Code asks through NexusAgent's approval dialog by default and
+    // falls back to the headless "No approvals" wording when the bridge is off.
+    expect(getShortPermissionModeLabel('ask', 'claude')).toBe('Ask');
+    expect(getShortPermissionModeLabel('ask', 'claude', false)).toBe('No approvals');
+    expect(getPermissionModeLabel('ask', 'claude')).toContain('NexusAgent');
+    expect(getPermissionModeSummary('ask', 'claude')).toContain('asks NexusAgent');
+    expect(getPermissionModeDescription('ask', 'claude')).toContain('--permission-prompt-tool');
+    expect(getShortPermissionModeLabel('ask', 'claude', false)).toBe('No approvals');
+    expect(getPermissionModeLabel('ask', 'claude', false)).toContain('No approvals');
+    expect(getPermissionModeSummary('ask', 'claude', false).startsWith('No approvals:')).toBe(true);
+    expect(getPermissionModeDescription('ask', 'claude', false)).not.toContain(
+      '--permission-prompt-tool',
+    );
     expect(getPermissionModeLabel('auto_edit', 'copilot')).toContain('shell denied');
     expect(getPermissionModeLabel('auto_edit', 'claude')).toContain('shell');
     expect(getPermissionModeLabel('auto_edit', 'codex')).toContain('sandbox');

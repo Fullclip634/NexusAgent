@@ -1314,7 +1314,7 @@ export function SettingsModal() {
                     Default Permission Mode (built-in tools, MCP bridge &amp; local CLIs)
                   </div>
                   <p className="mb-2 text-[11px] text-[var(--text-muted)]">
-                    Local CLI wrappers also receive this permission mode and map it to each provider’s native flags. For CLIs, Ask becomes No approvals (headless prompts are denied) and Auto-edit shell handling is CLI-specific; custom args keep those flags enforced.
+                    Local CLI wrappers also receive this permission mode and map it to each provider’s native flags. With the Claude Code bridge on (below), its Ask and Auto-edit prompts open NexusAgent’s approval dialog through a loopback MCP permission tool; other CLIs still run headless (unapproved actions are denied). Custom args keep those flags enforced.
                   </p>
                   <div className="grid grid-cols-2 gap-2">
                     {(Object.keys(PERMISSION_MODE_LABELS) as import('../types').PermissionMode[]).map(
@@ -1322,6 +1322,7 @@ export function SettingsModal() {
                         const toolKey = activeThreadProviderId
                           ? getCliToolKey(activeThreadProviderId) ?? undefined
                           : undefined;
+                        const claudeBridge = settings.cliApprovalBridge !== false;
                         return (
                           <div
                             key={mode}
@@ -1337,10 +1338,10 @@ export function SettingsModal() {
                               className="w-full text-left"
                             >
                               <div className="text-[12px] font-semibold text-[var(--text-primary)]">
-                                {getPermissionModeLabel(mode, toolKey)}
+                                {getPermissionModeLabel(mode, toolKey, claudeBridge)}
                               </div>
                               <div className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
-                                {getPermissionModeSummary(mode, toolKey)}
+                                {getPermissionModeSummary(mode, toolKey, claudeBridge)}
                               </div>
                             </button>
                             <details className="mt-1.5 text-[10.5px] leading-relaxed text-[var(--text-muted)]">
@@ -1348,13 +1349,55 @@ export function SettingsModal() {
                                 Details
                               </summary>
                               <div className="mt-1">
-                                {renderInlineCode(getPermissionModeDescription(mode, toolKey))}
+                                {renderInlineCode(
+                                  getPermissionModeDescription(mode, toolKey, claudeBridge),
+                                )}
                               </div>
                             </details>
                           </div>
                         );
                       },
                     )}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+                        Route Claude Code permission prompts to NexusAgent
+                      </div>
+                      <div className="mt-0.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                        In Ask and Auto-edit modes, Claude Code calls a loopback MCP tool
+                        owned by NexusAgent for every tool call that needs permission, so it
+                        opens the approval dialog instead of being denied headlessly. Takes
+                        effect on the next Claude Code run. Plan is read-only and Full auto
+                        skips prompts.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      id="settings-cli-approval-bridge"
+                      role="switch"
+                      aria-checked={settings.cliApprovalBridge !== false}
+                      aria-label="Route Claude Code permission prompts to NexusAgent"
+                      onClick={() =>
+                        updateSettings({ cliApprovalBridge: settings.cliApprovalBridge === false })
+                      }
+                      className={`relative h-6 w-11 shrink-0 rounded-full border transition-colors ${
+                        settings.cliApprovalBridge !== false
+                          ? 'border-[var(--accent)] bg-[var(--accent)]'
+                          : 'border-[var(--border-strong)] bg-[var(--bg-elevated)]'
+                      }`}
+                    >
+                      <span
+                        className={`absolute top-0.5 h-4.5 w-4.5 rounded-full bg-white transition-transform ${
+                          settings.cliApprovalBridge !== false
+                            ? 'translate-x-[22px]'
+                            : 'translate-x-0.5'
+                        }`}
+                      />
+                    </button>
                   </div>
                 </div>
 

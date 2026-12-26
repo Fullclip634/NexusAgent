@@ -35,6 +35,8 @@ export interface ApprovalRequest {
   toolName: string;
   title: string;
   detail: string;
+  /** Plain-language subtitle; defaults to describeToolAction(toolName). */
+  actionLabel?: string;
   filesSummary?: string[];
   grantScopeLabel?: string;
   /** When false, the approval dialog hides the session-wide "Always" grant option. */

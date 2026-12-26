@@ -1,4 +1,5 @@
 mod agent_tools;
+mod approval_bridge;
 mod artifact_preview;
 mod cli_runner;
 mod http_fetch;
@@ -11,8 +12,8 @@ use agent_tools::{agent_run_command, agent_search_files, cancel_agent_shell, She
 use artifact_preview::{publish_artifact_preview, ArtifactStore};
 use base64::Engine;
 use cli_runner::{
-    cancel_agent_cli, detect_cli_tools, launch_cli_login, preview_cli_invocations, run_agent_cli,
-    CliRunnerState,
+    cancel_agent_cli, detect_cli_tools, launch_cli_login, preview_cli_invocations,
+    resolve_cli_approval, run_agent_cli, CliRunnerState,
 };
 use http_fetch::{api_http_fetch, cancel_api_http_fetch, set_allowed_api_origins, ApiHttpState};
 use keyring_store::{delete_api_key, get_api_key, get_keychain_status, set_api_key};
@@ -965,6 +966,7 @@ pub fn run() {
             preview_cli_invocations,
             run_agent_cli,
             cancel_agent_cli,
+            resolve_cli_approval,
             get_keychain_status,
             set_api_key,
             get_api_key,

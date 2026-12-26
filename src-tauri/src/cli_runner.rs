@@ -1,3 +1,7 @@
+use crate::approval_bridge::{
+    ApprovalBridge, ApprovalDecision, APPROVAL_REQUEST_EVENT, APPROVAL_SERVER_NAME,
+    APPROVAL_TOOL_REF,
+};
 use crate::workspace_diff::{
     collect_modified_files, take_workspace_snapshot, ModifiedFileInfo, MAX_MODIFIED_RESULTS,
 };
@@ -30,6 +34,7 @@ pub struct CliRunnerState {
     cancellers: Arc<Mutex<HashMap<String, watch::Sender<bool>>>>,
     active_pids: Arc<std::sync::Mutex<HashSet<u32>>>,
     mcp_temp_files: Arc<std::sync::Mutex<HashSet<PathBuf>>>,
+    approval_bridges: Arc<std::sync::Mutex<HashMap<String, Arc<ApprovalBridge>>>>,
 }
 
 impl CliRunnerState {
@@ -62,6 +67,17 @@ impl CliRunnerState {
         };
         for f in files {
             let _ = std::fs::remove_file(f);
+        }
+
+        let bridges: Vec<Arc<ApprovalBridge>> = {
+            let mut map = self
+                .approval_bridges
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            map.drain().map(|(_, bridge)| bridge).collect()
+        };
+        for bridge in bridges {
+            bridge.cancel_all();
         }
     }
 }
@@ -1178,7 +1194,12 @@ fn strip_managed_permission_args(
 ) -> Vec<String> {
     let value_flags: &[&str] = match provider {
         "codex" => &["-s", "--sandbox", "-a", "--ask-for-approval"],
-        "claude" | "codebuddy" => &["--permission-mode", "--allowedTools", "--allowed-tools"],
+        "claude" | "codebuddy" => &[
+            "--permission-mode",
+            "--allowedTools",
+            "--allowed-tools",
+            "--permission-prompt-tool",
+        ],
         "antigravity" => &[
             "--permission-mode",
             "--allowedTools",
@@ -1544,7 +1565,10 @@ fn mcp_config_key(name: &str) -> String {
         .collect()
 }
 
-fn build_mcp_servers_config_json(servers: &[crate::mcp_client::McpServerSpec]) -> Option<String> {
+fn build_mcp_servers_config_json(
+    servers: &[crate::mcp_client::McpServerSpec],
+    approval_entry: Option<serde_json::Value>,
+) -> Option<String> {
     let mut map = serde_json::Map::new();
     for s in servers.iter().filter(|s| s.enabled) {
         let key = mcp_config_key(&s.name);
@@ -1581,6 +1605,9 @@ fn build_mcp_servers_config_json(servers: &[crate::mcp_client::McpServerSpec]) -
             }
         };
         map.insert(key, entry);
+    }
+    if let Some(entry) = approval_entry {
+        map.insert(APPROVAL_SERVER_NAME.to_string(), entry);
     }
     if map.is_empty() {
         return None;
@@ -1800,8 +1827,9 @@ fn write_mcp_config_file(
     servers: &[crate::mcp_client::McpServerSpec],
     session_id: &str,
     tracked: &Arc<std::sync::Mutex<HashSet<PathBuf>>>,
+    approval_entry: Option<serde_json::Value>,
 ) -> Result<Option<McpTempFileGuard>, String> {
-    let Some(content) = build_mcp_servers_config_json(servers) else {
+    let Some(content) = build_mcp_servers_config_json(servers, approval_entry) else {
         return Ok(None);
     };
     let safe_session: String = session_id
@@ -1859,6 +1887,53 @@ fn write_mcp_config_file(
     Err("Could not allocate a unique MCP temp config file name.".to_string())
 }
 
+/// Keeps the approval bridge registered for one CLI run and denies anything
+/// still waiting as soon as the run ends (normally, on error, or on cancel).
+struct ApprovalBridgeGuard {
+    bridges: Arc<std::sync::Mutex<HashMap<String, Arc<ApprovalBridge>>>>,
+    session_id: String,
+    bridge: Arc<ApprovalBridge>,
+}
+
+impl Drop for ApprovalBridgeGuard {
+    fn drop(&mut self) {
+        self.bridge.cancel_all();
+        let mut map = self.bridges.lock().unwrap_or_else(|e| e.into_inner());
+        let is_current = map
+            .get(&self.session_id)
+            .map(|cur| Arc::ptr_eq(cur, &self.bridge))
+            .unwrap_or(false);
+        if is_current {
+            map.remove(&self.session_id);
+        }
+    }
+}
+
+/// Whether Claude Code should get NexusAgent's loopback permission-prompt tool
+/// for this run. Only Ask and Auto-edit still prompt; Plan is read-only and
+/// Full auto skips prompts. A custom `--mcp-config` replaces the generated
+/// config that carries the bridge entry, so the bridge stays off there too.
+fn claude_approval_bridge_active(
+    provider: &str,
+    effective_mode: &str,
+    enabled: Option<bool>,
+    args_override: Option<&[String]>,
+) -> bool {
+    if !enabled.unwrap_or(true) || provider != "claude" {
+        return false;
+    }
+    if !matches!(effective_mode, "ask" | "auto_edit") {
+        return false;
+    }
+    let custom_mcp_config = args_override
+        .map(|args| {
+            args.iter()
+                .any(|a| a == "--mcp-config" || a.starts_with("--mcp-config="))
+        })
+        .unwrap_or(false);
+    !custom_mcp_config
+}
+
 /// Runs a local subscription CLI (`claude`, `codex`, `antigravity`) inside the
 /// selected workspace directory and streams stdout/stderr chunks to the frontend
 /// via `"cli-stream"` Tauri events.
@@ -1890,6 +1965,7 @@ pub async fn run_agent_cli(
     args_override: Option<Vec<String>>,
     mcp_servers: Option<Vec<crate::mcp_client::McpServerSpec>>,
     permission_mode: Option<String>,
+    approval_bridge: Option<bool>,
     cli_resume_id: Option<String>,
     timeout_ms: Option<u64>,
 ) -> Result<CliRunResult, String> {
@@ -1960,6 +2036,91 @@ pub async fn run_agent_cli(
 
     let effective_mode = permission_mode.as_deref().unwrap_or("auto_edit");
 
+    // Claude Code can ask an MCP tool for permission instead of denying tool
+    // calls headlessly. Ask and Auto-edit are the modes that still prompt;
+    // Plan is read-only and Full auto bypasses prompts entirely. A custom
+    // `--mcp-config` replaces NexusAgent's generated config (and with it the
+    // bridge entry), so the bridge stays off in that case.
+    let approval_bridge_requested = approval_bridge.unwrap_or(true)
+        && provider == "claude"
+        && matches!(effective_mode, "ask" | "auto_edit");
+    let custom_mcp_config = args_override
+        .as_deref()
+        .map(|args| {
+            args.iter()
+                .any(|a| a == "--mcp-config" || a.starts_with("--mcp-config="))
+        })
+        .unwrap_or(false);
+    if approval_bridge_requested && custom_mcp_config {
+        let _ = app.emit(
+            "cli-stream",
+            CliStreamPayload {
+                session_id: session_id.clone(),
+                provider: provider.clone(),
+                stream: "info".to_string(),
+                chunk: "Custom --mcp-config keeps NexusAgent's approval bridge off for this Claude Code run; unapproved tool calls will be denied.\n".to_string(),
+                exit_code: None,
+                cancelled: false,
+            },
+        );
+    }
+    let approval_bridge_enabled = claude_approval_bridge_active(
+        &provider,
+        effective_mode,
+        approval_bridge,
+        args_override.as_deref(),
+    );
+    let approval_bridge: Option<Arc<ApprovalBridge>> = if approval_bridge_enabled {
+        let emit_app = app.clone();
+        match ApprovalBridge::start(&session_id, move |event| {
+            let _ = emit_app.emit(APPROVAL_REQUEST_EVENT, event);
+        }) {
+            Ok(bridge) => {
+                let bridge = Arc::new(bridge);
+                state
+                    .approval_bridges
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(session_id.clone(), Arc::clone(&bridge));
+                let _ = app.emit(
+                    "cli-stream",
+                    CliStreamPayload {
+                        session_id: session_id.clone(),
+                        provider: provider.clone(),
+                        stream: "info".to_string(),
+                        chunk: "Permission prompts for this Claude Code run are routed to NexusAgent's approval dialog.\n".to_string(),
+                        exit_code: None,
+                        cancelled: false,
+                    },
+                );
+                Some(bridge)
+            }
+            Err(err) => {
+                let _ = app.emit(
+                    "cli-stream",
+                    CliStreamPayload {
+                        session_id: session_id.clone(),
+                        provider: provider.clone(),
+                        stream: "info".to_string(),
+                        chunk: format!(
+                            "Approval bridge unavailable ({err}); unapproved Claude Code tool calls will be denied as before.\n"
+                        ),
+                        exit_code: None,
+                        cancelled: false,
+                    },
+                );
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let _approval_guard = approval_bridge.as_ref().map(|bridge| ApprovalBridgeGuard {
+        bridges: Arc::clone(&state.approval_bridges),
+        session_id: session_id.clone(),
+        bridge: Arc::clone(bridge),
+    });
+
     let variants = build_cli_arg_variants_with_mode(
         &provider,
         &prompt,
@@ -1990,19 +2151,20 @@ pub async fn run_agent_cli(
     // via OPENCODE_CONFIG_CONTENT (see below); Antigravity and Cline use their own
     // MCP configuration.
     let mcp_config_guard = if matches!(provider.as_str(), "claude" | "codebuddy" | "copilot") {
-        match mcp_servers.as_deref() {
-            Some(servers) => {
-                match write_mcp_config_file(servers, &session_id, &state.mcp_temp_files) {
-                    Ok(guard) => guard,
-                    Err(err) => {
-                        remove_owned_canceller(&state.cancellers, &session_id, &cancel_tx).await;
-                        return Err(format!(
-                            "Failed to prepare MCP config for {provider}: {err}"
-                        ));
-                    }
+        let servers = mcp_servers.as_deref().unwrap_or(&[]);
+        let bridge_entry = approval_bridge.as_ref().map(|b| b.mcp_server_entry());
+        if !servers.is_empty() || bridge_entry.is_some() {
+            match write_mcp_config_file(servers, &session_id, &state.mcp_temp_files, bridge_entry) {
+                Ok(guard) => guard,
+                Err(err) => {
+                    remove_owned_canceller(&state.cancellers, &session_id, &cancel_tx).await;
+                    return Err(format!(
+                        "Failed to prepare MCP config for {provider}: {err}"
+                    ));
                 }
             }
-            None => None,
+        } else {
+            None
         }
     } else {
         None
@@ -2093,8 +2255,21 @@ pub async fn run_agent_cli(
                 }
             }
         }
+        if approval_bridge.is_some()
+            && !full_args.iter().any(|a| {
+                a == "--permission-prompt-tool" || a.starts_with("--permission-prompt-tool=")
+            })
+        {
+            full_args.push("--permission-prompt-tool".to_string());
+            full_args.push(APPROVAL_TOOL_REF.to_string());
+        }
 
         let mut cmd = configure_command(&binary, &full_args);
+        if approval_bridge.is_some() {
+            // The default MCP tool-call timeout is far shorter than a human
+            // decision; keep the waiting tools/call alive for the full wait.
+            cmd.env("MCP_TOOL_TIMEOUT", "600000");
+        }
         if let Some(dir) = &workspace_dir {
             cmd.current_dir(dir);
         }
@@ -2475,6 +2650,28 @@ pub async fn cancel_agent_cli(
         return Ok(true);
     }
     Ok(false)
+}
+
+/// Answers a Claude Code permission prompt with the user's decision.
+/// Returns false when the request is no longer waiting (run ended or timed out).
+#[tauri::command]
+pub fn resolve_cli_approval(
+    state: State<'_, CliRunnerState>,
+    session_id: String,
+    request_id: String,
+    decision: ApprovalDecision,
+) -> Result<bool, String> {
+    let bridge = {
+        let map = state
+            .approval_bridges
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        map.get(&session_id).cloned()
+    };
+    let Some(bridge) = bridge else {
+        return Ok(false);
+    };
+    Ok(bridge.resolve(&request_id, decision))
 }
 
 #[cfg(test)]
@@ -3173,7 +3370,7 @@ mod tests {
             },
         ];
         let json: serde_json::Value =
-            serde_json::from_str(&build_mcp_servers_config_json(&servers).unwrap()).unwrap();
+            serde_json::from_str(&build_mcp_servers_config_json(&servers, None).unwrap()).unwrap();
         let map = json["mcpServers"].as_object().unwrap();
         assert_eq!(map["local_fs"]["command"], "npx");
         assert_eq!(map["local_fs"]["env"]["ROOT"], "/work");
@@ -3300,7 +3497,7 @@ mod tests {
             headers: None,
             enabled: true,
         }];
-        let guard = write_mcp_config_file(&servers, "sess-1", &tracked)
+        let guard = write_mcp_config_file(&servers, "sess-1", &tracked, None)
             .unwrap()
             .expect("config written");
         let p = guard.path.clone();
@@ -3319,5 +3516,110 @@ mod tests {
         drop(guard);
         assert!(!p.exists(), "guard drop removes temp config file");
         assert!(tracked.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn approval_bridge_stays_off_for_non_prompt_modes_and_custom_mcp_config() {
+        let custom = vec!["--mcp-config".to_string(), "mine.json".to_string()];
+        let enabled = Some(true);
+        assert!(super::claude_approval_bridge_active(
+            "claude", "ask", enabled, None
+        ));
+        assert!(super::claude_approval_bridge_active(
+            "claude",
+            "auto_edit",
+            enabled,
+            None
+        ));
+        assert!(!super::claude_approval_bridge_active(
+            "claude", "plan", enabled, None
+        ));
+        assert!(!super::claude_approval_bridge_active(
+            "claude",
+            "full_auto",
+            enabled,
+            None
+        ));
+        assert!(!super::claude_approval_bridge_active(
+            "codex", "ask", enabled, None
+        ));
+        assert!(!super::claude_approval_bridge_active(
+            "claude",
+            "ask",
+            Some(false),
+            None
+        ));
+        assert!(!super::claude_approval_bridge_active(
+            "claude",
+            "ask",
+            enabled,
+            Some(&custom)
+        ));
+        let eq_custom = vec!["--mcp-config=other.json".to_string()];
+        assert!(!super::claude_approval_bridge_active(
+            "claude",
+            "ask",
+            enabled,
+            Some(&eq_custom)
+        ));
+    }
+
+    #[test]
+    fn claude_custom_args_cannot_override_approval_prompt_tool() {
+        let custom = vec![
+            "--permission-prompt-tool".to_string(),
+            "mcp__other__approve".to_string(),
+            "--model".to_string(),
+            "opus".to_string(),
+        ];
+        let variants = build_cli_arg_variants_with_mode(
+            "claude",
+            "do the thing",
+            Some(&custom),
+            false,
+            Some("ask"),
+        );
+        assert!(!variants[0].args.iter().any(|a| a == "mcp__other__approve"));
+        assert!(variants[0].args.iter().any(|a| a == "--model"));
+        assert!(variants[0]
+            .args
+            .windows(2)
+            .any(|w| w == ["--permission-mode", "default"]));
+    }
+
+    #[test]
+    fn approval_bridge_entry_is_merged_into_claude_mcp_config() {
+        let entry = serde_json::json!({
+            "type": "http",
+            "url": "http://127.0.0.1:43210/mcp",
+            "headers": { "Authorization": "Bearer tok" }
+        });
+        // Bridge-only config (user has no MCP servers) still produces a file.
+        let json: serde_json::Value =
+            serde_json::from_str(&build_mcp_servers_config_json(&[], Some(entry.clone())).unwrap())
+                .unwrap();
+        assert_eq!(json["mcpServers"]["nexus_approvals"], entry);
+
+        // User servers and the bridge coexist; a user server cannot shadow the bridge key.
+        let servers = vec![crate::mcp_client::McpServerSpec {
+            id: "a".into(),
+            name: "nexus approvals".into(),
+            transport: None,
+            command: "node".into(),
+            args: vec![],
+            env: None,
+            url: None,
+            headers: None,
+            enabled: true,
+        }];
+        let merged: serde_json::Value =
+            serde_json::from_str(&build_mcp_servers_config_json(&servers, Some(entry)).unwrap())
+                .unwrap();
+        assert_eq!(
+            merged["mcpServers"]["nexus_approvals"]["url"],
+            "http://127.0.0.1:43210/mcp"
+        );
+        assert_eq!(merged["mcpServers"].as_object().unwrap().len(), 1);
+        assert!(build_mcp_servers_config_json(&[], None).is_none());
     }
 }

@@ -31,7 +31,7 @@ export function ApprovalModal() {
                 {pending.title}
               </h3>
               <p className="text-[11px] text-[var(--text-muted)]">
-                Action: {describeToolAction(pending.toolName)}
+                Action: {pending.actionLabel ?? describeToolAction(pending.toolName)}
               </p>
             </div>
           </div>

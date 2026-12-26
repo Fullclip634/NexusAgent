@@ -8,6 +8,7 @@ import { ApprovalModal } from './components/ApprovalModal';
 import { ConfirmModal } from './components/ConfirmModal';
 import { TitleBar } from './components/TitleBar';
 import { ToastStack } from './components/ToastStack';
+import { listenCliApprovalRequests } from './lib/cliApprovals';
 import { useAppStore } from './store/useAppStore';
 
 /**
@@ -42,6 +43,23 @@ export function App() {
   useEffect(() => {
     void hydrate();
   }, [hydrate]);
+
+  // Claude Code permission prompts arrive from the Rust approval bridge; queue
+  // them into the same approval dialog used for Direct API tool calls.
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+    void listenCliApprovalRequests((event) => {
+      useAppStore.getState().receiveCliApproval(event);
+    }).then((dispose) => {
+      if (disposed) dispose();
+      else unlisten = dispose;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
 
   // Panels start open for desktop widths; when the window is narrow they would
   // cover the conversation as overlays, so start them closed.

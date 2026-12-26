@@ -160,6 +160,8 @@ export interface AppSettings {
   maxToolRounds?: number;
   customSystemPrompt: string;
   permissionMode: PermissionMode;
+  /** Route Claude Code permission prompts to the in-app approval dialog (default true). */
+  cliApprovalBridge?: boolean;
   mcpServers: McpServerConfig[];
   cliProviders: Record<CliToolKey, CliProviderSettings>;
   providers: ProviderSettingsMap;

@@ -47,6 +47,11 @@ import {
   sanitizeSettingsForPersistence,
 } from '../lib/keychain';
 import { listMcpTools } from '../lib/mcpBridge';
+import {
+  buildCliApprovalRequest,
+  resolveCliApproval,
+  type CliApprovalEvent,
+} from '../lib/cliApprovals';
 import { readPersistedValue, writePersistedValue } from '../lib/storage';
 import {
   createWorkspaceEntry,
@@ -469,6 +474,8 @@ interface AppState {
   sendMessage: (text: string) => Promise<void>;
   stopStreaming: () => void;
   resolveApproval: (choice: ApprovalChoice) => void;
+  /** Queues a Claude Code permission prompt coming from the desktop runtime. */
+  receiveCliApproval: (event: CliApprovalEvent) => void;
   compactActiveThread: () => Promise<void>;
   clearActiveThread: () => Promise<void>;
   rollbackTurn: (messageId: string) => Promise<void>;
@@ -1865,6 +1872,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             cliArgsOverride: splitCustomArgs(cliCfg?.customArgs),
             mcpServers: enabledMcpServers,
             permissionMode: settings.permissionMode,
+            approvalBridge: settings.cliApprovalBridge !== false,
             cliSessionId: cliResumeId,
             sessionId,
           },
@@ -2385,6 +2393,31 @@ export const useAppStore = create<AppState>((set, get) => ({
     next?.resolve(choice);
     const head = approvalQueue[0];
     set({ pendingApproval: head ? head.request : null });
+  },
+
+  receiveCliApproval: (event) => {
+    // Drop prompts from a run that already ended or was cancelled; the bridge
+    // is gone by then and the request can no longer be answered.
+    if (activeCliSessionId !== event.sessionId) {
+      void resolveCliApproval(event.sessionId, event.requestId, 'deny');
+      return;
+    }
+    // "Allow for this session" grants are tracked in the same set as Direct
+    // API tool approvals, so a permission-mode or workspace change clears both.
+    const grantKey = `cli:${event.toolName}`;
+    if (sessionGrants.has(grantKey)) {
+      void resolveCliApproval(event.sessionId, event.requestId, 'allow');
+      return;
+    }
+    const request = buildCliApprovalRequest(event, get().workspacePath);
+    approvalQueue.push({
+      request,
+      resolve: (choice) => {
+        if (choice === 'always') sessionGrants.add(grantKey);
+        void resolveCliApproval(event.sessionId, event.requestId, choice);
+      },
+    });
+    set({ pendingApproval: approvalQueue[0].request });
   },
 
   requestConfirm: (request) =>
