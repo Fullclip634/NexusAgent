@@ -35,6 +35,7 @@ import {
   DEFAULT_DEEPSEEK_CONNECTION_ID,
   getCliToolKey,
   getConnectionLabel,
+  getConnectionPreset,
   getPresetLabel,
   getProvider,
   isCliProvider,
@@ -43,6 +44,7 @@ import {
   OPENAI_COMPATIBLE_PREFIX,
 } from '../providers';
 import { useAppStore } from '../store/useAppStore';
+import { ProviderBadge, ProviderIcon } from './ProviderIcon';
 import type {
   ApiProviderId,
   ModelPreset,
@@ -264,6 +266,10 @@ export function ComposerBar() {
   const currentConnectionLabel = currentIsConnection
     ? getConnectionLabel(currentProviderId as ApiProviderId, settings.providers)
     : null;
+  const currentPresetKey =
+    !currentIsCli && currentApiCfg
+      ? getConnectionPreset(currentProviderId as ApiProviderId, currentApiCfg)?.key
+      : undefined;
   const currentLabel = currentIsCli
     ? currentProvider.shortName
     : currentIsConnection
@@ -623,11 +629,12 @@ export function ComposerBar() {
                   onClick={() => setModelMenuOpen((v) => !v)}
                   className="inline-flex h-8 min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)]"
                 >
-                  {currentIsCli ? (
-                    <Terminal className="h-3 w-3 text-[var(--accent)]" />
-                  ) : (
-                    <KeyRound className="h-3 w-3 text-[var(--accent)]" />
-                  )}
+                  <ProviderIcon
+                    providerId={currentProviderId}
+                    preset={currentPresetKey}
+                    model={currentModel}
+                    size={15}
+                  />
                   <span className="max-w-[130px] truncate sm:max-w-[205px]">{currentLabel}</span>
                   <ChevronDown className="h-3.5 w-3.5 text-[var(--text-muted)]" />
                 </button>
@@ -671,17 +678,17 @@ export function ComposerBar() {
                                   : 'text-[var(--text-secondary)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]'
                               }`}
                             >
-                              <span className="flex min-w-0 items-center gap-2 font-medium">
-                                <span
-                                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                                    status?.installed
-                                      ? 'bg-[var(--success)]'
-                                      : 'bg-[var(--text-muted)]/60'
-                                  }`}
-                                />
+                              <span className="flex min-w-0 items-center gap-2.5 font-medium">
+                                <ProviderBadge providerId={providerId} size={22} />
                                 <span className="truncate">{provider.displayName}</span>
                               </span>
-                              <span className="ml-2 flex shrink-0 items-center gap-1.5 text-[10.5px] text-[var(--text-muted)]">
+                              <span
+                                className={`ml-2 flex shrink-0 items-center gap-1.5 text-[10.5px] ${
+                                  status?.installed
+                                    ? 'text-[var(--success)]'
+                                    : 'text-[var(--text-muted)]'
+                                }`}
+                              >
                                 <span>
                                   {status?.installed
                                     ? 'Installed'
@@ -720,10 +727,19 @@ export function ComposerBar() {
                           const groupLabel = isConnection
                             ? getConnectionLabel(providerId, settings.providers)
                             : getProvider(providerId).displayName;
+                          const groupPresetKey = getConnectionPreset(providerId, cfg)?.key;
                           return (
                             <div key={providerId} className="mb-1 last:mb-0">
                               <div className="flex items-center justify-between px-2.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
-                                <span>{groupLabel}</span>
+                                <span className="flex items-center gap-2">
+                                  <ProviderIcon
+                                    providerId={providerId}
+                                    preset={groupPresetKey}
+                                    model={cfg.customModel}
+                                    size={14}
+                                  />
+                                  <span>{groupLabel}</span>
+                                </span>
                                 {!configured && <span>API key missing</span>}
                               </div>
                               {models.map((preset) => {
@@ -751,8 +767,16 @@ export function ComposerBar() {
                                         : 'text-[var(--text-secondary)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]'
                                     }`}
                                   >
-                                    <span className="truncate font-medium">
-                                      {preset.label}
+                                    <span className="flex min-w-0 items-center gap-2">
+                                      <ProviderIcon
+                                        providerId={preset.providerId}
+                                        preset={groupPresetKey}
+                                        model={preset.id}
+                                        size={14}
+                                      />
+                                      <span className="truncate font-medium">
+                                        {preset.label}
+                                      </span>
                                     </span>
                                     <span className="ml-2 flex shrink-0 items-center gap-1.5 text-[10.5px] text-[var(--text-muted)]">
                                       {preset.contextWindow && (

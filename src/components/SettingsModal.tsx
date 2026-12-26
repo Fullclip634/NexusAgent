@@ -57,6 +57,7 @@ import {
   splitCustomArgs,
 } from '../providers';
 import { useAppStore } from '../store/useAppStore';
+import { ProviderBadge, ProviderIcon } from './ProviderIcon';
 import type {
   ApiProviderId,
   CliToolKey,
@@ -792,7 +793,15 @@ export function SettingsModal() {
                       : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/60 hover:text-[var(--text-primary)]'
                   }`}
                 >
-                  <span className="truncate">{label}</span>
+                  <span className="flex min-w-0 items-center gap-2">
+                    <ProviderIcon
+                      providerId={id}
+                      preset={getConnectionPreset(id, settings.providers[id])?.key}
+                      model={settings.providers[id]?.customModel}
+                      size={14}
+                    />
+                    <span className="truncate">{label}</span>
+                  </span>
                   <span
                     className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                       configured ? 'bg-[var(--success)]' : 'bg-[var(--border-strong)]'
@@ -866,14 +875,8 @@ export function SettingsModal() {
                       className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5 space-y-2.5"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span
-                            className={`h-2 w-2 rounded-full ${
-                              status?.installed
-                                ? 'bg-[var(--success)]'
-                                : 'bg-[var(--text-muted)]/60'
-                            }`}
-                          />
+                        <div className="flex items-center gap-2.5">
+                          <ProviderBadge providerId={key} size={26} />
                           <span className="text-[13px] font-semibold text-[var(--text-primary)]">
                             {meta.title}
                           </span>
@@ -1452,12 +1455,13 @@ export function SettingsModal() {
                         key={preset.key}
                         type="button"
                         onClick={() => handleNewPresetChange(preset.key)}
-                        className={`rounded-md border px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+                        className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
                           newPresetKey === preset.key
                             ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
                             : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]'
                         }`}
                       >
+                        <ProviderIcon providerId={preset.key} preset={preset.key} size={13} />
                         {preset.label}
                       </button>
                     ))}
@@ -1562,17 +1566,26 @@ export function SettingsModal() {
             ) : activeProviderCfg && isApiTab && activeProviderId ? (
               <div className="space-y-4">
                 <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">
-                      {activeIsConnection
-                        ? getConnectionLabel(activeProviderId, settings.providers)
-                        : getProvider(activeProviderId).displayName}
-                    </h3>
-                    <p className="mt-0.5 text-[12px] text-[var(--text-muted)]">
-                      {activeIsConnection
-                        ? 'OpenAI-compatible connection.'
-                        : 'Optional direct API mode.'}
-                    </p>
+                  <div className="flex items-start gap-3">
+                    <ProviderBadge
+                      providerId={activeProviderId}
+                      preset={activePreset?.key}
+                      model={activeProviderCfg.customModel}
+                      size={36}
+                      className="mt-0.5"
+                    />
+                    <div>
+                      <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">
+                        {activeIsConnection
+                          ? getConnectionLabel(activeProviderId, settings.providers)
+                          : getProvider(activeProviderId).displayName}
+                      </h3>
+                      <p className="mt-0.5 text-[12px] text-[var(--text-muted)]">
+                        {activeIsConnection
+                          ? 'OpenAI-compatible connection.'
+                          : 'Optional direct API mode.'}
+                      </p>
+                    </div>
                   </div>
                   {activeIsConnection &&
                     activeProviderId !== DEFAULT_DEEPSEEK_CONNECTION_ID && (
@@ -1619,12 +1632,13 @@ export function SettingsModal() {
                               onClick={() =>
                                 handleApplyPreset(activeProviderId, preset.key)
                               }
-                              className={`rounded-md border px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+                              className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
                                 active
                                   ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
                                   : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]'
                               }`}
                             >
+                              <ProviderIcon providerId={preset.key} preset={preset.key} size={13} />
                               {preset.label}
                             </button>
                           );

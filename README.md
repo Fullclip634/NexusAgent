@@ -2,11 +2,12 @@
 
 A desktop app for working with AI coding assistants. It runs on Windows, macOS, and Linux (Tauri v2) and connects either to local CLI subscriptions you already have — Claude Code, Codex, GitHub Copilot, OpenCode, CodeBuddy, Cline, and experimental Antigravity — or to direct API providers and local OpenAI-compatible servers.
 
-Version: 0.3.9 · License: MIT ([LICENSE](LICENSE))
+Version: 0.4.0 · License: MIT ([LICENSE](LICENSE))
 
 ## What it does
 
 - Chat in threads with streaming replies, Markdown, code blocks, file and image attachments, and a context-window meter.
+- Pick a model or CLI from a switcher that shows each provider's official mark — Claude, Claude Code, OpenAI/Codex, Gemini, DeepSeek, Antigravity, OpenCode, Copilot, CodeBuddy, Cline, Groq, OpenRouter, Ollama, LM Studio, and more. The same icons carry through Settings, the sidebar CLI panel, message headers, and the thread list.
 - Follow multi-step work with a live task checklist in the chat; it updates as the agent works and is saved with the thread.
 - Work in a project folder you choose. The assistant can read, search, edit, and run commands through built-in tools, and edits appear as reviewable diffs you can apply, undo, or edit by hand.
 - Choose how much the assistant may do without asking: Plan (read-only), Ask before edits (Direct API) or No approvals (CLIs), Auto-edit (Direct API asks for shell; CLIs deny or sandbox shell per CLI), or Full auto (asks only for sensitive actions). Settings → General shows a plain summary for each mode, with per-CLI flags under Details.
@@ -45,6 +46,12 @@ Requires Node.js 22+, Rust stable, and the Tauri v2 system dependencies for your
 - The Linux keyring needs `secret-tool` and an unlocked Secret Service keyring. Without it, saving keys fails with an error instead of writing plaintext.
 - IPv6 literal endpoints such as `http://[::1]:3000` are not supported by the HTTP allowlist; use `localhost` or `127.0.0.1`.
 - Paid APIs and real CLI binaries are not exercised in CI; tests use fixtures and loopback servers.
+
+## Brand icons
+
+Provider icons are bundled inline SVGs, so they render offline, follow the light/dark theme, and stay within the app's CSP. Monochrome marks (OpenAI, OpenCode, Cline, LM Studio, Ollama) use `currentColor`; color marks keep their official brand colors and gradients.
+
+All marks remain trademarks of their respective owners and are used only to identify the provider a thread is talking to. NexusAgent is not affiliated with or endorsed by them. Sources and licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Development
 

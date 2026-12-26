@@ -11,9 +11,20 @@ import {
 } from 'lucide-react';
 import { formatRelativeTime } from '../lib/diffUtils';
 import { isTauriRuntime } from '../lib/tauriBridge';
+import { getPresetLabel, getProvider, isCliProvider } from '../providers';
 import { useAppStore } from '../store/useAppStore';
+import type { ProviderId } from '../types';
 import { CliStatusPanel } from './CliStatusPanel';
 import { FileTree } from './FileTree';
+import { ProviderIcon } from './ProviderIcon';
+
+function formatThreadModel(providerId: ProviderId, model: string): string {
+  if (isCliProvider(providerId)) return getProvider(providerId).shortName;
+  if (providerId === 'custom' || providerId.startsWith('openai-compatible:')) {
+    return model;
+  }
+  return getPresetLabel(providerId, model).replace(/ \((?:API|Responses API)\)$/, '');
+}
 
 export function LeftSidebar() {
   const threads = useAppStore((s) => s.threads);
@@ -170,7 +181,14 @@ export function LeftSidebar() {
                           {thread.title}
                         </div>
                         <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
-                          <span className="truncate">{thread.model}</span>
+                          <ProviderIcon
+                            providerId={thread.providerId}
+                            model={thread.model}
+                            size={12}
+                          />
+                          <span className="truncate">
+                            {formatThreadModel(thread.providerId, thread.model)}
+                          </span>
                           <span>·</span>
                           <span className="shrink-0">{formatRelativeTime(thread.updatedAt)}</span>
                         </div>

@@ -19,6 +19,7 @@ import type { ChatMessage, TokenUsageInfo } from '../types';
 import { CodeBlock } from './CodeBlock';
 import { InlineDiffCard } from './InlineDiffCard';
 import { TaskChecklist } from './TaskChecklist';
+import { ProviderBadge } from './ProviderIcon';
 import { ThinkingBlock } from './ThinkingBlock';
 
 function extractNodeText(node: ReactNode): string {
@@ -202,15 +203,19 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
   return (
     <article className="flex flex-col gap-1 animate-fade-in">
       <div className="mb-1 flex items-center gap-2 text-[12px] text-[var(--text-muted)]">
-        <span className="flex h-5 w-5 items-center justify-center rounded-md bg-[var(--accent-soft)] text-[var(--accent)]">
-          <Sparkles className="h-3 w-3" />
-        </span>
+        {message.providerId ? (
+          <ProviderBadge
+            providerId={message.providerId}
+            model={message.model}
+            size={22}
+          />
+        ) : (
+          <span className="flex h-5 w-5 items-center justify-center rounded-md bg-[var(--accent-soft)] text-[var(--accent)]">
+            <Sparkles className="h-3 w-3" />
+          </span>
+        )}
         <span className="font-medium text-[var(--text-secondary)]">
-          {provider
-            ? providerIsCli
-              ? provider.shortName
-              : `${provider.shortName} · ${modelLabel}`
-            : modelLabel}
+          {provider && providerIsCli ? provider.shortName : modelLabel}
         </span>
         {message.isStreaming && (
           <span className="text-[11px] text-[var(--text-muted)]">streaming…</span>

@@ -5,6 +5,7 @@ import { createSampleArtifact } from '../lib/demoWorkspace';
 import { useAppStore } from '../store/useAppStore';
 import { ComposerBar } from './ComposerBar';
 import { MessageItem } from './MessageItem';
+import { ProviderBadge } from './ProviderIcon';
 
 const STARTER_PROMPTS = [
   {
@@ -23,6 +24,19 @@ const STARTER_PROMPTS = [
     text: 'Inspect the test setup in this project, run the existing test suite, and investigate any failures or gaps. Propose and apply fixes using workspace tools.',
   },
 ];
+
+const PROVIDER_SHOWCASE = [
+  { providerId: 'claude-cli', label: 'Claude Code' },
+  { providerId: 'codex-cli', label: 'OpenAI Codex' },
+  { providerId: 'antigravity-cli', label: 'Google Antigravity' },
+  { providerId: 'opencode-cli', label: 'OpenCode' },
+  { providerId: 'copilot-cli', label: 'GitHub Copilot' },
+  { providerId: 'codebuddy-cli', label: 'CodeBuddy / WorkBuddy' },
+  { providerId: 'cline-cli', label: 'Cline' },
+  { providerId: 'anthropic', label: 'Claude API' },
+  { providerId: 'gemini', label: 'Google Gemini API' },
+  { providerId: 'openai-compatible:deepseek', label: 'DeepSeek API' },
+] as const;
 
 export function CenterPane() {
   const activeThread = useAppStore((s) =>
@@ -91,7 +105,27 @@ export function CenterPane() {
               Open a project folder, pick a model, and describe what you need.
             </p>
 
-            <div className="mt-7 grid w-full gap-2.5 @lg:grid-cols-3">
+            <div
+              className="mt-5 flex flex-wrap items-center justify-center gap-x-3 gap-y-2"
+              role="group"
+              aria-label="Supported providers and CLIs"
+            >
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Works with
+              </span>
+              <div className="flex flex-wrap items-center justify-center gap-1.5">
+                {PROVIDER_SHOWCASE.map((item) => (
+                  <ProviderBadge
+                    key={item.providerId}
+                    providerId={item.providerId}
+                    size={28}
+                    title={item.label}
+                  />
+                ))}
+              </div>
+            </div>
+
+            <div className="mt-6 grid w-full gap-2.5 @lg:grid-cols-3">
               {STARTER_PROMPTS.map((item) => {
                 const Icon = item.icon;
                 return (

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ChevronDown, ChevronRight, LogIn, RefreshCw, Terminal } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import type { CliToolKey } from '../types';
+import { ProviderBadge } from './ProviderIcon';
 
 const LABELS: Record<CliToolKey, string> = {
   claude: 'Claude CLI',
@@ -79,11 +80,7 @@ export function CliStatusPanel() {
               }
             >
               <div className="flex min-w-0 items-center gap-2">
-                <span
-                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                    item.installed ? 'bg-[var(--success)]' : 'bg-[var(--text-muted)]/60'
-                  }`}
-                />
+                <ProviderBadge providerId={item.provider} size={22} />
                 <div className="min-w-0">
                   <div className="truncate text-[11.5px] font-medium leading-tight text-[var(--text-primary)]">
                     {LABELS[item.provider] ?? item.provider}

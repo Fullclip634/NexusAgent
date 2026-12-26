@@ -6,8 +6,14 @@ import {
   Sun,
   TerminalSquare,
 } from 'lucide-react';
-import { getProvider, isCliProvider } from '../providers';
+import {
+  getConnectionLabel,
+  getProvider,
+  isCliProvider,
+  isOpenAiCompatibleProviderId,
+} from '../providers';
 import { useAppStore } from '../store/useAppStore';
+import { ProviderIcon } from './ProviderIcon';
 
 export function TitleBar() {
   const isSidebarOpen = useAppStore((s) => s.isSidebarOpen);
@@ -25,6 +31,12 @@ export function TitleBar() {
   const folderName = workspacePath?.split(/[\\/]/).filter(Boolean).pop();
   const provider = activeThread ? getProvider(activeThread.providerId) : null;
   const usingCli = activeThread ? isCliProvider(activeThread.providerId) : false;
+  const providerLabel = activeThread
+    ? isOpenAiCompatibleProviderId(activeThread.providerId) ||
+      activeThread.providerId === 'custom'
+      ? getConnectionLabel(activeThread.providerId, settings.providers)
+      : provider?.shortName
+    : null;
 
   return (
     <header
@@ -68,7 +80,12 @@ export function TitleBar() {
       <div className="flex items-center gap-1">
         {provider && activeThread && (
           <span className="hidden md:inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium text-[var(--text-muted)]">
-            <span className="text-[var(--text-secondary)]">{provider.shortName}</span>
+            <ProviderIcon
+              providerId={activeThread.providerId}
+              model={activeThread.model}
+              size={14}
+            />
+            <span className="text-[var(--text-secondary)]">{providerLabel}</span>
             {!usingCli && (
               <>
                 <span>·</span>
