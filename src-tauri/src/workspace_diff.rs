@@ -97,7 +97,13 @@ fn normalize_rel(raw: &str) -> String {
     replaced.strip_prefix("./").unwrap_or(&replaced).to_string()
 }
 
-fn parse_porcelain_z(bytes: &[u8]) -> BTreeMap<String, String> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct GitStatusEntry {
+    pub code: String,
+    pub orig_rel: Option<String>,
+}
+
+fn parse_porcelain_z(bytes: &[u8]) -> BTreeMap<String, GitStatusEntry> {
     let mut map = BTreeMap::new();
     let mut tokens = bytes.split(|b| *b == 0).filter(|t| !t.is_empty());
     while let Some(tok) = tokens.next() {
@@ -107,10 +113,15 @@ fn parse_porcelain_z(bytes: &[u8]) -> BTreeMap<String, String> {
         let xy = String::from_utf8_lossy(&tok[..2]).to_string();
         let rel = normalize_rel(&String::from_utf8_lossy(&tok[3..]));
         let is_rename_or_copy = xy.contains('R') || xy.contains('C');
-        if is_rename_or_copy {
+        let orig_rel = if is_rename_or_copy {
             // In `-z` output the field order is `XY <newPath>\0<origPath>\0`.
-            let _orig = tokens.next();
-        }
+            tokens
+                .next()
+                .map(|t| normalize_rel(&String::from_utf8_lossy(t)))
+                .filter(|s| !s.is_empty())
+        } else {
+            None
+        };
         if rel.is_empty() {
             continue;
         }
@@ -128,12 +139,18 @@ fn parse_porcelain_z(bytes: &[u8]) -> BTreeMap<String, String> {
         } else {
             "M".to_string()
         };
-        map.insert(rel, code);
+        map.insert(
+            rel,
+            GitStatusEntry {
+                code,
+                orig_rel: orig_rel.filter(|o| !o.is_empty()),
+            },
+        );
     }
     map
 }
 
-async fn git_status_entries(workspace_dir: &Path) -> Option<BTreeMap<String, String>> {
+async fn git_status_entries(workspace_dir: &Path) -> Option<BTreeMap<String, GitStatusEntry>> {
     let mut cmd = Command::new("git");
     cmd.args(["status", "--porcelain", "-z", "-uall"])
         .current_dir(workspace_dir)
@@ -224,11 +241,16 @@ pub(crate) async fn take_workspace_snapshot(workspace_dir: &Path) -> Option<Work
     }
     if let Some(statuses) = git_status_entries(workspace_dir).await {
         let mut files: BTreeMap<String, Option<SnapFile>> = BTreeMap::new();
-        for (idx, rel) in statuses.keys().enumerate() {
-            if idx >= MAX_SNAPSHOT_DIRTY_FILES {
+        for (rel, entry) in &statuses {
+            if files.len() >= MAX_SNAPSHOT_DIRTY_FILES {
                 break;
             }
             files.insert(rel.clone(), read_file_snap(&workspace_dir.join(rel)));
+            if let Some(orig) = &entry.orig_rel {
+                if files.len() < MAX_SNAPSHOT_DIRTY_FILES {
+                    files.insert(orig.clone(), read_file_snap(&workspace_dir.join(orig)));
+                }
+            }
         }
         return Some(WorkspaceSnapshot {
             is_git: true,
@@ -287,10 +309,54 @@ pub(crate) async fn collect_modified_files(
         for rel in before.files.keys() {
             candidates.insert(rel.clone());
         }
+        // Renames/copies have no clean `HEAD:<newPath>` — decompose each rename into
+        // a deletion entry for `<origPath>` and a new-file entry for `<newPath>` so
+        // diff cards show both paths and rollback restores old + removes new.
+        let mut handled_paths: BTreeSet<String> = BTreeSet::new();
+        for (new_rel, status_entry) in &after_statuses {
+            let Some(orig_rel) = status_entry.orig_rel.as_ref().filter(|o| *o != new_rel) else {
+                continue;
+            };
+            let orig_snap: Option<SnapFile> = match before.files.get(orig_rel) {
+                Some(entry) => entry.clone(),
+                None => git_show_head_bytes(workspace_dir, orig_rel)
+                    .await
+                    .map(SnapFile::from_bytes),
+            };
+            let cur_full = workspace_dir.join(new_rel);
+            let cur_snap = if cur_full.is_file() {
+                match read_file_snap(&cur_full) {
+                    Some(s) => Some(s),
+                    None => continue, // oversized/unreadable new file — don't misattribute
+                }
+            } else {
+                None
+            };
+            if let Some(orig_s) = orig_snap.as_ref() {
+                results.push(changed_entry(
+                    orig_rel.clone(),
+                    "D".to_string(),
+                    Some(orig_s),
+                    None,
+                ));
+            }
+            results.push(changed_entry(
+                new_rel.clone(),
+                "R".to_string(),
+                None,
+                cur_snap.as_ref(),
+            ));
+            handled_paths.insert(orig_rel.clone());
+            handled_paths.insert(new_rel.clone());
+        }
+
         for rel in candidates {
+            if handled_paths.contains(&rel) {
+                continue;
+            }
             let code = after_statuses
                 .get(&rel)
-                .cloned()
+                .map(|e| e.code.clone())
                 .unwrap_or_else(|| "M".to_string());
             let full_path = workspace_dir.join(&rel);
             let cur_exists = std::fs::symlink_metadata(&full_path)
@@ -372,10 +438,18 @@ mod tests {
             b"R  b.txt\0a.txt\0 M keep.txt\0R  \xc3\xa92.txt\0\xc3\xa9.txt\0?? new file.txt\0";
         let map = parse_porcelain_z(raw);
         assert_eq!(map.len(), 4);
-        assert_eq!(map.get("b.txt").map(String::as_str), Some("R"));
-        assert_eq!(map.get("keep.txt").map(String::as_str), Some("M"));
-        assert_eq!(map.get("é2.txt").map(String::as_str), Some("R"));
-        assert_eq!(map.get("new file.txt").map(String::as_str), Some("??"));
+        assert_eq!(map.get("b.txt").map(|e| e.code.as_str()), Some("R"));
+        assert_eq!(
+            map.get("b.txt").and_then(|e| e.orig_rel.as_deref()),
+            Some("a.txt")
+        );
+        assert_eq!(map.get("keep.txt").map(|e| e.code.as_str()), Some("M"));
+        assert_eq!(
+            map.get("keep.txt").and_then(|e| e.orig_rel.as_deref()),
+            None
+        );
+        assert_eq!(map.get("é2.txt").map(|e| e.code.as_str()), Some("R"));
+        assert_eq!(map.get("new file.txt").map(|e| e.code.as_str()), Some("??"));
         assert!(!map.contains_key("a.txt"));
     }
 
@@ -425,5 +499,64 @@ mod tests {
         assert!(!diffs.iter().any(|d| d.relative_path == "stay.txt"));
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn git_clean_rename_reports_old_deleted_and_new_added_for_rollback() {
+        fn git(dir: &Path, args: &[&str]) {
+            let out = std::process::Command::new("git")
+                .args(args)
+                .current_dir(dir)
+                .stdin(Stdio::null())
+                .output()
+                .expect("run git");
+            assert!(
+                out.status.success(),
+                "git {:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+        let dir = std::env::temp_dir().join(format!(
+            "nexus_git_rename_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        git(&dir, &["init", "-q"]);
+        git(&dir, &["config", "user.email", "test@example.com"]);
+        git(&dir, &["config", "user.name", "Test"]);
+        git(&dir, &["config", "commit.gpgsign", "false"]);
+        std::fs::write(dir.join("old_name.ts"), "export const value = 42;\n").unwrap();
+        git(&dir, &["add", "."]);
+        git(&dir, &["commit", "-q", "-m", "init"]);
+
+        let before = take_workspace_snapshot(&dir).await;
+        git(&dir, &["mv", "old_name.ts", "new_name.ts"]);
+        let (files, truncated) = collect_modified_files(&dir, before).await;
+        assert!(!truncated);
+        let old_entry = files
+            .iter()
+            .find(|f| f.relative_path == "old_name.ts")
+            .expect("old path reported");
+        assert!(
+            old_entry.is_deleted,
+            "old path must be marked deleted: {old_entry:?}"
+        );
+        assert_eq!(old_entry.original_content, "export const value = 42;\n");
+        let new_entry = files
+            .iter()
+            .find(|f| f.relative_path == "new_name.ts")
+            .expect("new path reported");
+        assert!(
+            new_entry.is_new,
+            "new path must be marked new: {new_entry:?}"
+        );
+        assert_eq!(new_entry.current_content, "export const value = 42;\n");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -156,33 +156,42 @@ fn scan_skills_dir(
     }
 }
 
+/// Shared between skill discovery and `read_skill_file_safe` so only these
+/// canonical skill roots can ever be read through the skill-file command.
+pub(crate) const WORKSPACE_SKILL_DIRS: &[&str] = &[
+    ".agents/skills",
+    ".codex/skills",
+    ".claude/skills",
+    ".nexus/skills",
+    ".gemini/skills",
+];
+
 #[tauri::command]
 pub fn list_workspace_skills(workspace_path: String) -> Result<Vec<SkillInfo>, String> {
     let mut results = Vec::new();
     let root = PathBuf::from(&workspace_path);
     if !workspace_path.trim().is_empty() && root.is_dir() {
         // Workspace-scoped skills take precedence over user-global skills.
-        for rel_dir in [".agents/skills", ".codex/skills", ".claude/skills"] {
-            let clean_source = rel_dir.split('/').nth(1).unwrap_or("agents");
+        for rel_dir in WORKSPACE_SKILL_DIRS {
+            let clean_source = rel_dir
+                .split('/')
+                .next()
+                .unwrap_or("agents")
+                .trim_start_matches('.');
             scan_skills_dir(&root.join(rel_dir), Some(&root), clean_source, &mut results);
         }
     }
 
     if let Ok(home) = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")) {
         let home_path = PathBuf::from(home);
-        scan_skills_dir(
-            &home_path.join(".agents/skills"),
-            None,
-            "user",
-            &mut results,
-        );
-        scan_skills_dir(
-            &home_path.join(".claude/skills"),
-            None,
-            "user",
-            &mut results,
-        );
-        scan_skills_dir(&home_path.join(".codex/skills"), None, "user", &mut results);
+        for rel_dir in WORKSPACE_SKILL_DIRS {
+            let clean_source = rel_dir
+                .split('/')
+                .next()
+                .unwrap_or("agents")
+                .trim_start_matches('.');
+            scan_skills_dir(&home_path.join(rel_dir), None, clean_source, &mut results);
+        }
     }
 
     Ok(results)

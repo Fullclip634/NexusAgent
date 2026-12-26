@@ -1,5 +1,6 @@
 import { createId } from '../lib/diffUtils';
 import { buildCliPrompt, executeCliStream } from './cliBridge';
+import { createChunkErrorGuard } from './streamErrors';
 import type {
   AgentProvider,
   ModelConfig,
@@ -153,9 +154,20 @@ export const antigravityCliProvider: AgentProvider = {
     const sessionId = modelConfig.sessionId ?? createId('cli-antigravity');
     const state = createAntigravityStreamState();
     let lineBuffer = '';
+    const guard = createChunkErrorGuard(onChunk);
 
     const processLine = (line: string) =>
-      handleAntigravityStreamLine(line, state, onChunk);
+      handleAntigravityStreamLine(line, state, guard.emit);
+
+    const flushLineBuffer = () => {
+      if (!lineBuffer.trim()) {
+        lineBuffer = '';
+        return;
+      }
+      const trailing = lineBuffer;
+      lineBuffer = '';
+      processLine(trailing);
+    };
 
     const result = await executeCliStream({
       cliKey: 'antigravity',
@@ -169,6 +181,8 @@ export const antigravityCliProvider: AgentProvider = {
       cliResumeId: modelConfig.cliSessionId,
       signal: workspaceContext.signal,
       getParsedError: () => state.lastError,
+      hasEmittedError: guard.hasError,
+      flushStdout: flushLineBuffer,
       onStdout: (chunk) => {
         lineBuffer += chunk;
         const lines = lineBuffer.split(/\r?\n/);
@@ -176,15 +190,18 @@ export const antigravityCliProvider: AgentProvider = {
         for (const l of lines) processLine(l);
       },
       onStderr: (chunk) => {
-        onChunk({ type: 'thinking', delta: chunk });
+        guard.emit({ type: 'thinking', delta: chunk });
       },
       onInfo: (chunk) => {
-        onChunk({ type: 'thinking', delta: chunk });
+        guard.emit({ type: 'thinking', delta: chunk });
       },
-      onChunk,
+      onChunk: guard.emit,
     });
 
-    if (lineBuffer.trim()) processLine(lineBuffer);
+    flushLineBuffer();
+    if (result.shouldEmitDone) {
+      guard.emit({ type: 'done' });
+    }
     return result;
   },
 };

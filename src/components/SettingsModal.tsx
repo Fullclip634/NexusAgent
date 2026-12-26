@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
-import { open as openExternalUrl } from '@tauri-apps/plugin-shell';
 import {
   Blocks,
   Eye,
@@ -16,12 +15,20 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { apiFetch, getRuntimeInfo, isTauriRuntime } from '../lib/tauriBridge';
+import {
+  apiFetch,
+  getRuntimeInfo,
+  isTauriRuntime,
+  openExternalUrlSafe,
+} from '../lib/tauriBridge';
 import { createId } from '../lib/diffUtils';
 import { toErrorMessage } from '../lib/errors';
 import { useDialogA11y } from '../hooks/useDialogA11y';
 import { disconnectMcpServer, testMcpServer } from '../lib/mcpBridge';
 import {
+  deleteMcpServerEnvSecrets,
+  loadSecretAccountStrict,
+  mcpEnvAccount,
   persistApiKey,
   persistMcpServerEnvSecrets,
 } from '../lib/keychain';
@@ -70,8 +77,8 @@ const CLI_META: Record<
   },
   antigravity: {
     title: 'Google Antigravity CLI (agy)',
-    defaultCmd: 'agy --input-format stream-json --output-format stream-json --mode <mode> (prompt via stdin NDJSON; CLI availability unverified)',
-    argsHint: '--input-format stream-json --output-format stream-json (omit {{prompt}} for stdin; binary unverified)',
+    defaultCmd: 'agy --input-format stream-json --output-format stream-json --mode <mode> (prompt via stdin NDJSON; experimental integration)',
+    argsHint: '--input-format stream-json --output-format stream-json (omit {{prompt}} for stdin; experimental — check `agy --help` for supported flags)',
   },
   opencode: {
     title: 'OpenCode CLI',
@@ -98,8 +105,24 @@ const CLI_META: Record<
 interface CliPreview {
   binary: string;
   args: string[];
-  stdin_prompt?: string | null;
-  prompt_transport: string;
+  stdinPrompt?: string | null;
+  promptTransport: string;
+}
+
+/** Renders inline `code` spans in permission descriptions as styled <code>. */
+function renderInlineCode(text: string) {
+  return text.split(/(`[^`]+`)/g).map((part, index) =>
+    part.startsWith('`') && part.endsWith('`') && part.length > 2 ? (
+      <code
+        key={index}
+        className="rounded bg-[var(--bg-elevated)] px-1 py-0.5 font-mono text-[10.5px] text-[var(--text-primary)]"
+      >
+        {part.slice(1, -1)}
+      </code>
+    ) : (
+      <span key={index}>{part}</span>
+    ),
+  );
 }
 
 export function SettingsModal() {
@@ -164,6 +187,7 @@ export function SettingsModal() {
   const [mcpArgs, setMcpArgs] = useState('');
   const [mcpEnvText, setMcpEnvText] = useState('');
   const [editingMcpId, setEditingMcpId] = useState<string | null>(null);
+  const [mcpUnloadedKeys, setMcpUnloadedKeys] = useState<string[]>([]);
   const [testingMcpId, setTestingMcpId] = useState<string | null>(null);
   const [mcpResults, setMcpResults] = useState<
     Record<string, { toolNames: string[]; error?: string }>
@@ -277,7 +301,11 @@ export function SettingsModal() {
       enabled: existing?.enabled ?? true,
     };
     try {
-      const persistedMeta = await persistMcpServerEnvSecrets(draft, existing?.env);
+      const persistedMeta = await persistMcpServerEnvSecrets(draft, existing?.env, {
+        // Keys whose stored secret could not be read while editing are preserved
+        // when their line is left empty instead of being silently deleted.
+        preserveEmptyKeys: existing ? mcpUnloadedKeys : undefined,
+      });
       const mergedServer = { ...draft, ...persistedMeta };
       void disconnectMcpServer(draft.id);
       if (existing) {
@@ -290,6 +318,7 @@ export function SettingsModal() {
         updateSettings({ mcpServers: [...settings.mcpServers, mergedServer] });
       }
       setEditingMcpId(null);
+      setMcpUnloadedKeys([]);
       setMcpName('');
       setMcpCommand('');
       setMcpArgs('');
@@ -305,15 +334,35 @@ export function SettingsModal() {
     }
   };
 
-  const handleStartEditMcp = (serverId: string) => {
+  const handleStartEditMcp = async (serverId: string) => {
     const server = settings.mcpServers.find((s) => s.id === serverId);
     if (!server) return;
     setEditingMcpId(server.id);
     setMcpName(server.name);
     setMcpCommand(server.command);
     setMcpArgs(server.args.join(' '));
-    const entries = Object.entries(server.env ?? {});
-    setMcpEnvText(entries.map(([k, v]) => `${k}=${v}`).join('\n'));
+    const env: Record<string, string> = { ...(server.env ?? {}) };
+    const unloaded: string[] = [];
+    for (const key of server.envKeys ?? []) {
+      if (env[key] !== undefined && env[key] !== '') continue;
+      try {
+        const value = await loadSecretAccountStrict(mcpEnvAccount(server.id, key));
+        if (value !== null) env[key] = value;
+        else unloaded.push(key);
+      } catch {
+        // Keychain locked/denied: keep the stored secret intact rather than wiping it.
+        unloaded.push(key);
+      }
+    }
+    const keys = [...new Set([...Object.keys(env), ...unloaded])];
+    setMcpUnloadedKeys(unloaded);
+    setMcpEnvText(keys.map((k) => `${k}=${env[k] ?? ''}`).join('\n'));
+    if (unloaded.length > 0) {
+      pushToast(
+        'info',
+        `Could not read ${unloaded.length} stored secret(s) from the OS keychain; leaving those lines empty preserves them.`,
+      );
+    }
   };
 
   const handleCheckUpdates = async () => {
@@ -339,8 +388,7 @@ export function SettingsModal() {
 
   const handleOpenReleasePage = async (url: string) => {
     try {
-      if (isTauriRuntime()) await openExternalUrl(url);
-      else window.open(url, '_blank', 'noopener,noreferrer');
+      await openExternalUrlSafe(url);
     } catch {
       pushToast('info', `Download at ${url}`);
     }
@@ -558,7 +606,7 @@ export function SettingsModal() {
         {/* Body */}
         <div className="flex min-h-0 flex-1">
           {/* Nav */}
-          <nav className="w-52 shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] p-2.5">
+          <nav className="w-52 shrink-0 overflow-y-auto border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] p-2.5">
             <div className="mb-1 px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
               Subscriptions
             </div>
@@ -737,8 +785,16 @@ export function SettingsModal() {
 
                         <button
                           type="button"
+                          disabled={!isTauriRuntime() || !status?.installed}
+                          title={
+                            !isTauriRuntime()
+                              ? 'External terminal login requires the Tauri desktop app'
+                              : !status?.installed
+                                ? 'CLI not detected — install it or set the binary path first'
+                                : `Run ${status?.loginCommand ?? 'login'} in a terminal`
+                          }
                           onClick={() => void launchLogin(key)}
-                          className="inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--text-primary)] hover:border-[var(--accent)]"
+                          className="inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--text-primary)] hover:border-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           <LogIn className="h-3 w-3 text-[var(--accent)]" />
                           Login / Authenticate
@@ -794,9 +850,9 @@ export function SettingsModal() {
                             Resolved: {cliPreviews[key]!.binary}{' '}
                             {cliPreviews[key]!.args.join(' ')}
                             {' · '}
-                            {cliPreviews[key]!.prompt_transport === 'stdin'
+                            {cliPreviews[key]!.promptTransport === 'stdin'
                               ? 'Prompt via stdin'
-                              : cliPreviews[key]!.prompt_transport === 'argv-positional'
+                              : cliPreviews[key]!.promptTransport === 'argv-positional'
                                 ? 'Prompt as final positional argument'
                                 : 'Prompt as CLI argument'}
                           </>
@@ -885,7 +941,7 @@ export function SettingsModal() {
                             type="button"
                             aria-label={`Edit ${server.name}`}
                             title="Edit server"
-                            onClick={() => handleStartEditMcp(server.id)}
+                            onClick={() => void handleStartEditMcp(server.id)}
                             className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                           >
                             Edit
@@ -896,6 +952,7 @@ export function SettingsModal() {
                             title="Remove server"
                             onClick={() => {
                               void disconnectMcpServer(server.id);
+                              void deleteMcpServerEnvSecrets(server).catch(() => undefined);
                               updateSettings({
                                 mcpServers: settings.mcpServers.filter(
                                   (s) => s.id !== server.id,
@@ -974,6 +1031,12 @@ export function SettingsModal() {
                     placeholder="Environment secrets (KEY=VALUE per line, stored in OS keychain)"
                     className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                   />
+                  {editingMcpId && mcpUnloadedKeys.length > 0 && (
+                    <div className="text-[11px] text-[var(--text-secondary)]">
+                      Stored secrets that could not be read ({mcpUnloadedKeys.join(', ')}) are kept
+                      unchanged if left empty.
+                    </div>
+                  )}
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
@@ -988,6 +1051,7 @@ export function SettingsModal() {
                         type="button"
                         onClick={() => {
                           setEditingMcpId(null);
+                          setMcpUnloadedKeys([]);
                           setMcpName('');
                           setMcpCommand('');
                           setMcpArgs('');
@@ -1045,11 +1109,13 @@ export function SettingsModal() {
                             )}
                           </div>
                           <div className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
-                            {getPermissionModeDescription(
-                              mode,
-                              activeThreadProviderId
-                                ? getCliToolKey(activeThreadProviderId) ?? undefined
-                                : undefined,
+                            {renderInlineCode(
+                              getPermissionModeDescription(
+                                mode,
+                                activeThreadProviderId
+                                  ? getCliToolKey(activeThreadProviderId) ?? undefined
+                                  : undefined,
+                              ),
                             )}
                           </div>
                         </button>
@@ -1110,8 +1176,9 @@ export function SettingsModal() {
                         Agentic Coding Mode
                       </div>
                       <div className="mt-0.5 text-[11.5px] text-[var(--text-secondary)]">
-                        Emits structured &lt;file_edit&gt; diff cards and live
-                        &lt;artifact&gt; previews.
+                        Direct API runs use native tool calling; local CLIs edit the
+                        workspace directly. Both show reviewable diff cards and live
+                        artifact previews.
                       </div>
                     </button>
                     <button

@@ -72,18 +72,35 @@ export function resolveInitialApiKey(
 }
 
 export async function loadSecretAccount(account: string): Promise<string | null> {
-  if (!isTauriRuntime()) {
-    try {
-      return window.localStorage.getItem(`${BROWSER_KEY_PREFIX}${account}`);
-    } catch {
-      return null;
-    }
-  }
   try {
-    return await invoke<string | null>('get_api_key', { account });
+    return await loadSecretAccountStrict(account);
   } catch {
     return null;
   }
+}
+
+/**
+ * Like `loadSecretAccount`, but propagates keychain read errors (locked vault,
+ * permission denied, backend failure) instead of silently returning `null`.
+ * Settings editors must use this so a failed read cannot wipe a saved secret.
+ */
+export async function loadSecretAccountStrict(account: string): Promise<string | null> {
+  if (!isTauriRuntime()) {
+    return window.localStorage.getItem(`${BROWSER_KEY_PREFIX}${account}`);
+  }
+  return await invoke<string | null>('get_api_key', { account });
+}
+
+export async function deleteSecretAccount(account: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    try {
+      window.localStorage.removeItem(`${BROWSER_KEY_PREFIX}${account}`);
+    } catch {
+      // Ignore storage errors in preview mode.
+    }
+    return;
+  }
+  await invoke('delete_api_key', { account });
 }
 
 export async function persistSecretAccount(
@@ -118,18 +135,27 @@ export async function persistApiKey(
   return persistSecretAccount(providerId, apiKey);
 }
 
-/** Persists MCP env values into the OS keychain and returns cleaned metadata. */
+/**
+ * Persists MCP env values into the OS keychain and returns cleaned metadata.
+ * `preserveEmptyKeys` lists keys whose previous keychain value could NOT be
+ * loaded during editing: an empty `KEY=` line for such a key leaves the stored
+ * secret untouched instead of deleting it. Removing a key's line still deletes
+ * it (unless the line was never loaded — removal of a failed-load row also keeps
+ * the secret unless explicitly confirmed by the caller via `removeKeys`).
+ */
 export async function persistMcpServerEnvSecrets(
   server: McpServerConfig,
   oldEnv?: Record<string, string>,
+  options?: { preserveEmptyKeys?: Iterable<string> },
 ): Promise<{ env?: Record<string, string>; envKeys?: string[] }> {
+  const preserveEmpty = new Set(options?.preserveEmptyKeys ?? []);
   const nextEnv = server.env ?? {};
   const oldKeys = new Set([
     ...(server.envKeys ?? []),
     ...Object.keys(oldEnv ?? {}),
   ]);
   for (const oldKey of oldKeys) {
-    if (!(oldKey in nextEnv)) {
+    if (!(oldKey in nextEnv) && !preserveEmpty.has(oldKey)) {
       await persistSecretAccount(mcpEnvAccount(server.id, oldKey), '').catch(
         () => undefined,
       );
@@ -137,13 +163,16 @@ export async function persistMcpServerEnvSecrets(
   }
   const liveEnv: Record<string, string> = {};
   const envKeys: string[] = [];
+  for (const k of oldKeys) {
+    if (preserveEmpty.has(k) && !(k in nextEnv)) envKeys.push(k);
+  }
   for (const [k, v] of Object.entries(nextEnv)) {
     if (!k.trim()) continue;
-    envKeys.push(k);
+    if (!envKeys.includes(k)) envKeys.push(k);
     if (v) {
       await persistSecretAccount(mcpEnvAccount(server.id, k), v);
       liveEnv[k] = v;
-    } else {
+    } else if (!preserveEmpty.has(k)) {
       await persistSecretAccount(mcpEnvAccount(server.id, k), '');
     }
   }
@@ -151,6 +180,18 @@ export async function persistMcpServerEnvSecrets(
     ...(Object.keys(liveEnv).length > 0 ? { env: liveEnv } : {}),
     ...(envKeys.length > 0 ? { envKeys } : {}),
   };
+}
+
+/** Deletes all keychain env secrets belonging to an MCP server (on server removal). */
+export async function deleteMcpServerEnvSecrets(server: McpServerConfig): Promise<void> {
+  const keys = new Set([
+    ...(server.envKeys ?? []),
+    ...Object.keys(server.env ?? {}),
+  ]);
+  for (const key of keys) {
+    if (!key.trim()) continue;
+    await persistSecretAccount(mcpEnvAccount(server.id, key), '');
+  }
 }
 
 /** Loads MCP env secret values from the OS keychain into memory for a run. */

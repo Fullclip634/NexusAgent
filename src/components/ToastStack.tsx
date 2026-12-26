@@ -8,28 +8,37 @@ export function ToastStack() {
   if (toasts.length === 0) return null;
 
   return (
-    <div className="pointer-events-none fixed bottom-4 right-4 z-50 flex flex-col gap-2">
+    <div
+      className="pointer-events-none fixed bottom-4 right-4 z-50 flex flex-col gap-2"
+      role="region"
+      aria-label="Notifications"
+    >
       {toasts.map((toast) => (
         <div
           key={toast.id}
+          role="status"
+          aria-live={toast.kind === 'error' ? 'assertive' : 'polite'}
+          aria-atomic="true"
           className="pointer-events-auto flex max-w-sm items-center gap-2.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-[12.5px] text-[var(--text-primary)] shadow-[var(--shadow-popover)] animate-fade-in"
         >
           {toast.kind === 'success' && (
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--success)]" />
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--success)]" aria-hidden="true" />
           )}
           {toast.kind === 'error' && (
-            <AlertCircle className="h-4 w-4 shrink-0 text-[var(--danger)]" />
+            <AlertCircle className="h-4 w-4 shrink-0 text-[var(--danger)]" aria-hidden="true" />
           )}
           {toast.kind === 'info' && (
-            <Info className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+            <Info className="h-4 w-4 shrink-0 text-[var(--accent)]" aria-hidden="true" />
           )}
           <span className="flex-1 leading-snug">{toast.message}</span>
           <button
             type="button"
             onClick={() => dismissToast(toast.id)}
+            aria-label="Dismiss notification"
+            title="Dismiss notification"
             className="rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
           >
-            <X className="h-3.5 w-3.5" />
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         </div>
       ))}

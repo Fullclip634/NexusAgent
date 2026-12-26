@@ -1,13 +1,17 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
   FileCode2,
   FileJson,
+  FilePlus2,
   FileText,
   Folder,
   FolderOpen,
+  FolderPlus,
   Paperclip,
+  Pencil,
+  Trash2,
 } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import type { WorkspaceNode } from '../types';
@@ -27,11 +31,26 @@ function renderFileIcon(name: string) {
   ) {
     return <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />;
   }
-  if (lower.endsWith('.json') || lower.endsWith('.toml') || lower.endsWith('.yaml') || lower.endsWith('.yml')) {
+  if (
+    lower.endsWith('.json') ||
+    lower.endsWith('.toml') ||
+    lower.endsWith('.yaml') ||
+    lower.endsWith('.yml')
+  ) {
     return <FileJson className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />;
   }
   return <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />;
 }
+
+function splitParent(relativePath: string): { parent: string; name: string } {
+  const idx = relativePath.lastIndexOf('/');
+  return idx >= 0
+    ? { parent: relativePath.slice(0, idx), name: relativePath.slice(idx + 1) }
+    : { parent: '', name: relativePath };
+}
+
+const rowActionClass =
+  'flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--text-muted)] opacity-0 transition-opacity hover:bg-[var(--bg-elevated-hover)] hover:text-[var(--text-primary)] focus-visible:opacity-100 group-hover:opacity-100';
 
 interface TreeRowProps {
   node: WorkspaceNode;
@@ -40,8 +59,13 @@ interface TreeRowProps {
 
 function TreeRow({ node, depth }: TreeRowProps) {
   const [expanded, setExpanded] = useState(depth < 1);
+  const [renaming, setRenaming] = useState(false);
+  const [renameDraft, setRenameDraft] = useState(node.name);
   const openFileInInspector = useAppStore((s) => s.openFileInInspector);
   const attachFileFromTree = useAppStore((s) => s.attachFileFromTree);
+  const renameWorkspaceEntry = useAppStore((s) => s.renameWorkspaceEntry);
+  const deleteWorkspaceEntry = useAppStore((s) => s.deleteWorkspaceEntry);
+  const revealWorkspaceEntry = useAppStore((s) => s.revealWorkspaceEntry);
   const inspectorPath = useAppStore((s) => s.inspector?.path);
   const isAttached = useAppStore((s) =>
     s.attachedFiles.some((f) => f.path === node.path),
@@ -49,27 +73,114 @@ function TreeRow({ node, depth }: TreeRowProps) {
 
   const isSelected = !node.isDir && inspectorPath === node.path;
 
+  const beginRename = () => {
+    setRenameDraft(node.name);
+    setRenaming(true);
+  };
+
+  const commitRename = () => {
+    const nextName = renameDraft.trim();
+    if (!nextName || nextName === node.name) {
+      setRenaming(false);
+      return;
+    }
+    const { parent } = splitParent(node.relativePath);
+    const nextPath = parent ? `${parent}/${nextName}` : nextName;
+    setRenaming(false);
+    void renameWorkspaceEntry(node.relativePath, nextPath);
+  };
+
+  const actionButtons = (
+    <div className="ml-1 flex shrink-0 items-center gap-0.5">
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          void revealWorkspaceEntry(node.relativePath);
+        }}
+        className={rowActionClass}
+        title="Reveal in file manager"
+        aria-label={`Reveal ${node.name} in file manager`}
+      >
+        <FolderOpen className="h-3 w-3" />
+      </button>
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          beginRename();
+        }}
+        className={rowActionClass}
+        title="Rename"
+        aria-label={`Rename ${node.name}`}
+      >
+        <Pencil className="h-3 w-3" />
+      </button>
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          void deleteWorkspaceEntry(node.relativePath, node.isDir);
+        }}
+        className={`${rowActionClass} hover:text-[var(--danger)]`}
+        title="Delete"
+        aria-label={`Delete ${node.name}`}
+      >
+        <Trash2 className="h-3 w-3" />
+      </button>
+    </div>
+  );
+
+  if (renaming) {
+    return (
+      <div
+        style={{ paddingLeft: `${depth * 12 + 8}px` }}
+        className="flex items-center gap-1 py-1 pr-1.5"
+      >
+        <input
+          // biome-ignore lint/a11y/noAutofocus: rename input is revealed by an explicit user action
+          autoFocus
+          value={renameDraft}
+          onChange={(e) => setRenameDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') commitRename();
+            if (e.key === 'Escape') setRenaming(false);
+          }}
+          onBlur={() => setRenaming(false)}
+          aria-label={`New name for ${node.name}`}
+          className="min-w-0 flex-1 rounded-md bg-[var(--bg-input)] px-1.5 py-0.5 text-[12px] text-[var(--text-primary)] outline-none ring-1 ring-[var(--accent)]"
+        />
+      </div>
+    );
+  }
+
   if (node.isDir) {
     return (
       <div>
-        <button
-          type="button"
-          onClick={() => setExpanded((v) => !v)}
+        <div
           style={{ paddingLeft: `${depth * 12 + 8}px` }}
-          className="flex w-full items-center gap-1.5 rounded-md py-1 pr-2 text-left text-[12.5px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+          className="group flex items-center rounded-md pr-1.5 text-[12.5px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
         >
-          {expanded ? (
-            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
-          ) : (
-            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
-          )}
-          {expanded ? (
-            <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
-          ) : (
-            <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
-          )}
-          <span className="truncate">{node.name}</span>
-        </button>
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            aria-expanded={expanded}
+            className="flex min-w-0 flex-1 items-center gap-1.5 py-1 text-left"
+          >
+            {expanded ? (
+              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+            ) : (
+              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+            )}
+            {expanded ? (
+              <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+            ) : (
+              <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+            )}
+            <span className="truncate">{node.name}</span>
+          </button>
+          {actionButtons}
+        </div>
         {expanded && node.children && node.children.length > 0 && (
           <div>
             {node.children.map((child) => (
@@ -111,9 +222,11 @@ function TreeRow({ node, depth }: TreeRowProps) {
             : 'text-[var(--text-muted)] opacity-0 hover:bg-[var(--bg-elevated-hover)] hover:text-[var(--text-primary)] focus-visible:opacity-100 group-hover:opacity-100'
         }`}
         title={isAttached ? 'Attached to prompt' : 'Attach file to prompt context'}
+        aria-label={isAttached ? `${node.name} attached to prompt` : `Attach ${node.name} to prompt`}
       >
         <Paperclip className="h-3 w-3" />
       </button>
+      {actionButtons}
     </div>
   );
 }
@@ -123,19 +236,156 @@ interface FileTreeProps {
 }
 
 export function FileTree({ nodes }: FileTreeProps) {
-  if (nodes.length === 0) {
-    return (
-      <p className="px-2 py-2 text-[12px] text-[var(--text-muted)]">
-        No readable files found in this folder.
-      </p>
-    );
-  }
+  const [filter, setFilter] = useState('');
+  const [creating, setCreating] = useState<{ isDir: boolean } | null>(null);
+  const [createDraft, setCreateDraft] = useState('');
+  const createWorkspaceEntry = useAppStore((s) => s.createWorkspaceEntry);
+  const openFileInInspector = useAppStore((s) => s.openFileInInspector);
+
+  const matches = useMemo(() => {
+    const query = filter.trim().toLowerCase();
+    if (!query) return null;
+    const results: WorkspaceNode[] = [];
+    const walk = (list: WorkspaceNode[]) => {
+      for (const node of list) {
+        if (results.length >= 80) return;
+        if (
+          node.relativePath.toLowerCase().includes(query) ||
+          node.name.toLowerCase().includes(query)
+        ) {
+          results.push(node);
+        }
+        if (node.isDir && node.children) walk(node.children);
+      }
+    };
+    walk(nodes);
+    return results;
+  }, [filter, nodes]);
+
+  const submitCreate = () => {
+    if (!creating) return;
+    const trimmed = createDraft.trim();
+    if (!trimmed) return;
+    void createWorkspaceEntry(trimmed, creating.isDir);
+    setCreating(null);
+    setCreateDraft('');
+  };
 
   return (
-    <div className="space-y-0.5 py-1">
-      {nodes.map((node) => (
-        <TreeRow key={node.path} node={node} depth={0} />
-      ))}
+    <div className="space-y-1 py-1">
+      <div className="flex items-center gap-1 px-2">
+        <input
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          placeholder="Filter files…"
+          aria-label="Filter workspace files"
+          className="min-w-0 flex-1 rounded-md bg-[var(--bg-canvas)] px-2 py-1 text-[11.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none ring-1 ring-[var(--border-subtle)] focus:ring-[var(--accent)]"
+        />
+        <button
+          type="button"
+          onClick={() => {
+            setCreating({ isDir: false });
+            setCreateDraft('');
+          }}
+          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+          title="New file"
+          aria-label="New file"
+        >
+          <FilePlus2 className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setCreating({ isDir: true });
+            setCreateDraft('');
+          }}
+          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+          title="New folder"
+          aria-label="New folder"
+        >
+          <FolderPlus className="h-3.5 w-3.5" />
+        </button>
+      </div>
+
+      {creating && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            submitCreate();
+          }}
+          className="flex items-center gap-1 px-2"
+        >
+          <input
+            // biome-ignore lint/a11y/noAutofocus: create input is revealed by an explicit user action
+            autoFocus
+            value={createDraft}
+            onChange={(e) => setCreateDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                setCreating(null);
+                setCreateDraft('');
+              }
+            }}
+            placeholder={creating.isDir ? 'folder/path' : 'path/to/file.ts'}
+            aria-label={creating.isDir ? 'New folder path' : 'New file path'}
+            className="min-w-0 flex-1 rounded-md bg-[var(--bg-input)] px-2 py-1 font-mono text-[11.5px] text-[var(--text-primary)] outline-none ring-1 ring-[var(--accent)]"
+          />
+          <button
+            type="submit"
+            className="rounded-md bg-[var(--accent)] px-2 py-1 text-[11px] font-medium text-white hover:bg-[var(--accent-hover)]"
+          >
+            Create
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setCreating(null);
+              setCreateDraft('');
+            }}
+            className="rounded-md px-1.5 py-1 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+          >
+            Cancel
+          </button>
+        </form>
+      )}
+
+      {nodes.length === 0 ? (
+        <p className="px-2 py-2 text-[12px] text-[var(--text-muted)]">
+          No readable files found in this folder.
+        </p>
+      ) : matches ? (
+        <div className="space-y-0.5">
+          {matches.length === 0 ? (
+            <p className="px-2 py-2 text-[12px] text-[var(--text-muted)]">
+              No files match “{filter}”.
+            </p>
+          ) : (
+            matches.map((node) => (
+              <button
+                key={node.path}
+                type="button"
+                onClick={() => {
+                  if (!node.isDir) void openFileInInspector(node);
+                }}
+                className="flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+              >
+                {node.isDir ? (
+                  <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                ) : (
+                  renderFileIcon(node.name)
+                )}
+                <span className="truncate font-mono">{node.relativePath}</span>
+              </button>
+            ))
+          )}
+        </div>
+      ) : (
+        <div className="space-y-0.5">
+          {nodes.map((node) => (
+            <TreeRow key={node.path} node={node} depth={0} />
+          ))}
+        </div>
+      )}
     </div>
   );
 }

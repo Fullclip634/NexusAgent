@@ -48,12 +48,17 @@ import {
 import { listMcpTools } from '../lib/mcpBridge';
 import { readPersistedValue, writePersistedValue } from '../lib/storage';
 import {
+  createWorkspaceEntry,
+  deleteWorkspaceEntry,
   flattenTreePaths,
   loadWorkspaceTree,
   pickWorkspaceFolder,
   readWorkspaceFileByRelative,
   readWorkspaceFileBytesBase64,
+  renameWorkspaceEntry,
+  revealWorkspacePathInOs,
   revertWorkspaceFile,
+  syncAllowedApiOrigins,
   writeWorkspaceFile,
 } from '../lib/tauriBridge';
 import {
@@ -152,8 +157,16 @@ const STORAGE_KEY_WORKSPACE = 'workspace_v1';
 
 let activeAbortController: AbortController | null = null;
 let activeCliSessionId: string | null = null;
-let approvalResolver: ((choice: ApprovalChoice) => void) | null = null;
-let confirmResolver: ((confirmed: boolean) => void) | null = null;
+interface PendingApprovalEntry {
+  request: ApprovalRequest;
+  resolve: (choice: ApprovalChoice) => void;
+}
+interface PendingConfirmEntry {
+  request: ConfirmRequest;
+  resolve: (confirmed: boolean) => void;
+}
+const approvalQueue: PendingApprovalEntry[] = [];
+const confirmQueue: PendingConfirmEntry[] = [];
 const sessionGrants = new Set<string>();
 
 export interface PendingImageAttachment {
@@ -285,6 +298,28 @@ function scheduleApiKeyPersist(
   }, 500);
 }
 
+function syncProviderOrigins(settings: AppSettings) {
+  void syncAllowedApiOrigins(
+    Object.values(settings.providers)
+      .map((cfg) => cfg?.baseUrl ?? '')
+      .filter(Boolean),
+  );
+}
+
+function defaultThreadTarget(settings: AppSettings): {
+  providerId: ProviderId;
+  model: string;
+} {
+  const deepseek = settings.providers[DEFAULT_DEEPSEEK_CONNECTION_ID];
+  if (deepseek?.apiKey?.trim()) {
+    return {
+      providerId: DEFAULT_DEEPSEEK_CONNECTION_ID,
+      model: deepseek.customModel.trim() || 'deepseek-chat',
+    };
+  }
+  return { providerId: 'claude-cli', model: 'claude-cli' };
+}
+
 function applyThemeClass(theme: ThemeMode) {
   if (typeof document === 'undefined') return;
   document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -397,6 +432,10 @@ interface AppState {
   selectWorkspaceFolder: () => Promise<void>;
   refreshWorkspaceTree: () => Promise<void>;
   clearWorkspace: () => Promise<void>;
+  createWorkspaceEntry: (relativePath: string, isDir: boolean) => Promise<void>;
+  renameWorkspaceEntry: (oldRelativePath: string, newRelativePath: string) => Promise<void>;
+  deleteWorkspaceEntry: (relativePath: string, isDir: boolean) => Promise<void>;
+  revealWorkspaceEntry: (relativePath: string) => Promise<void>;
   attachFileFromTree: (node: WorkspaceNode) => Promise<void>;
   removeAttachment: (path: string) => void;
   clearAttachments: () => void;
@@ -468,34 +507,51 @@ function sanitizeContextMessagesForPersistence(
   }));
 }
 
+const PERSIST_EMBEDDED_BUDGET_BYTES = 1_500_000;
+
+function estimateSerializedBytes(value: unknown): number {
+  try {
+    return JSON.stringify(value).length;
+  } catch {
+    return 0;
+  }
+}
+
 function persistThreads(threads: Thread[], activeThreadId: string) {
   const sanitized = threads.map((t) => {
-    let latestDetectedIdx = -1;
-    for (let i = t.messages.length - 1; i >= 0; i--) {
-      const msg = t.messages[i];
-      if (msg.role === 'assistant' && msg.detectedFiles?.length) {
-        latestDetectedIdx = i;
-        break;
-      }
-    }
-    return {
-      ...t,
-      messages: t.messages.map((m, idx) => {
-        const { attachedImages: _attachedImages, ...rest } = m;
-        const cleaned: ChatMessage = {
-          ...rest,
-          isStreaming: false,
-          attachments: m.attachments?.map((a) => ({ ...a, content: '' })),
-          contextMessages: m.contextMessages
-            ? sanitizeContextMessagesForPersistence(m.contextMessages)
-            : undefined,
-        };
-        if (idx !== latestDetectedIdx && cleaned.detectedFiles) {
-          delete cleaned.detectedFiles;
+    // Keep per-thread image/attachment payloads under a storage budget so
+    // localStorage writes never fail wholesale; strip only when over budget.
+    let mediaBudget = PERSIST_EMBEDDED_BUDGET_BYTES;
+    const messages = t.messages.map((m) => {
+      const cleaned: ChatMessage = {
+        ...m,
+        isStreaming: false,
+        contextMessages: m.contextMessages
+          ? sanitizeContextMessagesForPersistence(m.contextMessages)
+          : undefined,
+      };
+      if (m.attachedImages?.length) {
+        const cost = estimateSerializedBytes(m.attachedImages);
+        if (cost <= mediaBudget) {
+          mediaBudget -= cost;
+        } else {
+          delete cleaned.attachedImages;
         }
-        return cleaned;
-      }),
-    };
+      }
+      if (m.attachments?.length) {
+        cleaned.attachments = m.attachments.map((a) => {
+          if (!a.content) return { ...a, content: '' };
+          const cost = estimateSerializedBytes(a.content);
+          if (cost <= mediaBudget) {
+            mediaBudget -= cost;
+            return { ...a };
+          }
+          return { ...a, content: '' };
+        });
+      }
+      return cleaned;
+    });
+    return { ...t, messages };
   });
   void writePersistedValue<PersistedThreadsPayload>(STORAGE_KEY_THREADS, {
     threads: sanitized,
@@ -648,6 +704,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
     // Immediately scrub any legacy plaintext keys from disk storage.
     persistSettings(mergedSettings);
+    syncProviderOrigins(mergedSettings);
 
     await Promise.all([
       get().detectClis(),
@@ -667,10 +724,19 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   updateSettings: (partial) => {
-    const next: AppSettings = { ...get().settings, ...partial };
+    const prev = get().settings;
+    const next: AppSettings = { ...prev, ...partial };
     if (partial.theme) applyThemeClass(partial.theme);
+    if (
+      partial.permissionMode !== undefined &&
+      partial.permissionMode !== prev.permissionMode
+    ) {
+      // Session "Always" grants must never survive a permission-mode change.
+      sessionGrants.clear();
+    }
     set({ settings: next });
     persistSettings(next);
+    if (partial.mcpServers !== undefined) syncProviderOrigins(next);
   },
 
   updateProviderSettings: (providerId, partial) => {
@@ -693,6 +759,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     };
     set({ settings: next });
     persistSettings(next);
+    syncProviderOrigins(next);
     if (partial.apiKey !== undefined) {
       scheduleApiKeyPersist(providerId, partial.apiKey, (message) =>
         get().pushToast('error', message),
@@ -735,10 +802,17 @@ export const useAppStore = create<AppState>((set, get) => ({
         updatedAt: Date.now(),
       };
     });
+    const pendingKeyTimer = apiKeySaveTimers[providerId];
+    if (pendingKeyTimer) {
+      clearTimeout(pendingKeyTimer);
+      delete apiKeySaveTimers[providerId];
+    }
+    delete apiKeyErrorNotifiedAt[providerId];
     const nextSettings: AppSettings = { ...prev, providers };
     set({ settings: nextSettings, threads: nextThreads });
     persistSettings(nextSettings);
     persistThreads(nextThreads, get().activeThreadId);
+    syncProviderOrigins(nextSettings);
     await persistApiKey(providerId, '').catch(() => undefined);
     get().pushToast('info', 'Removed API connection and cleared its stored key.');
   },
@@ -896,6 +970,76 @@ export const useAppStore = create<AppState>((set, get) => ({
     persistThreads(nextThreads, activeId);
   },
 
+  createWorkspaceEntry: async (relativePath, isDir) => {
+    const root = get().workspacePath;
+    if (!root) return;
+    const trimmed = relativePath.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    if (!trimmed) return;
+    try {
+      await createWorkspaceEntry(root, trimmed, isDir);
+      await get().refreshWorkspaceTree();
+      get().pushToast('success', `${isDir ? 'Folder' : 'File'} created: ${trimmed}`);
+    } catch (err) {
+      get().pushToast('error', toErrorMessage(err, 'Could not create entry.'));
+    }
+  },
+
+  renameWorkspaceEntry: async (oldRelativePath, newRelativePath) => {
+    const root = get().workspacePath;
+    if (!root) return;
+    const trimmed = newRelativePath.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    if (!trimmed || trimmed === oldRelativePath) return;
+    try {
+      await renameWorkspaceEntry(root, oldRelativePath, trimmed);
+      await get().refreshWorkspaceTree();
+      get().pushToast('success', `Renamed to ${trimmed}`);
+    } catch (err) {
+      get().pushToast('error', toErrorMessage(err, 'Could not rename entry.'));
+    }
+  },
+
+  deleteWorkspaceEntry: async (relativePath, isDir) => {
+    const root = get().workspacePath;
+    if (!root) return;
+    const secret = isSecretFilePath(relativePath);
+    const ok = await get().requestConfirm({
+      title: isDir ? 'Delete folder?' : 'Delete file?',
+      message: secret
+        ? `"${relativePath}" looks like a secret/credential file. Permanently delete it from disk?`
+        : `Permanently delete "${relativePath}" from the workspace? This cannot be undone.`,
+      confirmLabel: 'Delete',
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await deleteWorkspaceEntry(root, relativePath);
+      const prefix = `${relativePath}/`;
+      const inspectorPath = get().inspector?.relativePath;
+      set({
+        attachedFiles: get().attachedFiles.filter(
+          (f) => f.relativePath !== relativePath && !f.relativePath.startsWith(prefix),
+        ),
+        ...(inspectorPath === relativePath || inspectorPath?.startsWith(prefix)
+          ? { inspector: null }
+          : {}),
+      });
+      await get().refreshWorkspaceTree();
+      get().pushToast('success', `Deleted ${relativePath}`);
+    } catch (err) {
+      get().pushToast('error', toErrorMessage(err, 'Could not delete entry.'));
+    }
+  },
+
+  revealWorkspaceEntry: async (relativePath) => {
+    const root = get().workspacePath;
+    if (!root) return;
+    try {
+      await revealWorkspacePathInOs(root, relativePath);
+    } catch (err) {
+      get().pushToast('error', toErrorMessage(err, 'Could not reveal entry in file manager.'));
+    }
+  },
+
   attachFileFromTree: async (node) => {
     if (node.isDir) return;
     if (get().attachedFiles.some((f) => f.path === node.path)) {
@@ -908,6 +1052,15 @@ export const useAppStore = create<AppState>((set, get) => ({
         'Attachment limit reached (12 files). Remove a file before attaching more.',
       );
       return;
+    }
+    if (isSecretFilePath(node.relativePath)) {
+      const ok = await get().requestConfirm({
+        title: 'Attach secret file?',
+        message: `"${node.relativePath}" looks like a secret/credential file. Its contents will be sent to the model provider when you send a message. Attach anyway?`,
+        confirmLabel: 'Attach secret file',
+        danger: true,
+      });
+      if (!ok) return;
     }
     try {
       const content = await readWorkspaceFileByRelative(
@@ -1164,8 +1317,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (!ok) return;
     }
     const current = get().threads.find((t) => t.id === get().activeThreadId);
-    const providerId: ProviderId = current?.providerId ?? 'claude-cli';
-    const model = current?.model ?? 'claude-cli';
+    const fallbackTarget = defaultThreadTarget(get().settings);
+    const providerId: ProviderId = current?.providerId ?? fallbackTarget.providerId;
+    const model = current?.model ?? fallbackTarget.model;
     const now = Date.now();
     const newThread: Thread = {
       id: createId('thread'),
@@ -1260,11 +1414,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     const wasActive = get().activeThreadId === threadId;
     const remaining = get().threads.filter((t) => t.id !== threadId);
     if (remaining.length === 0) {
+      const deletedThread = get().threads.find((t) => t.id === threadId);
+      const fallbackTarget = defaultThreadTarget(get().settings);
       const fresh: Thread = {
         id: createId('thread'),
         title: 'New Thread',
-        providerId: 'claude-cli',
-        model: 'claude-cli',
+        providerId: deletedThread?.providerId ?? fallbackTarget.providerId,
+        model: deletedThread?.model ?? fallbackTarget.model,
         messages: [],
         workspacePath: get().workspacePath,
         createdAt: Date.now(),
@@ -1379,6 +1535,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           providerId: activeThread.providerId,
           model: activeThread.model,
           content: 'Switched permission mode to **Plan (read-only)** for built-in and MCP tools. Send a prompt (or use `/plan <task>`) to explore safely before editing.',
+          localOnly: true,
           createdAt: Date.now(),
         };
         const next = threads.map((t) =>
@@ -1397,6 +1554,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         role: 'assistant',
         providerId: activeThread.providerId,
         model: activeThread.model,
+        localOnly: true,
         content: [
           '### NexusAgent commands',
           '- `/clear` — clear this thread’s messages (keeps thread & settings)',
@@ -1406,7 +1564,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           '- `/explain [focus]` — explain code architecture and flow',
           '- `/test [focus]` — write or improve tests and run them',
           '- `/fix [issue]` — diagnose and fix an issue',
-          '- `/skill-name [args]` — run an installed skill (`.agents/skills`, `.codex/skills`, `.claude/skills`)',
+          '- `/skill-name [args]` — run an installed skill (`.agents/skills`, `.codex/skills`, `.claude/skills`, `.nexus/skills`, `.gemini/skills`)',
           '- `@filename` or `@"path with spaces"` — attach matching workspace files inline',
         ].join('\n'),
         createdAt: Date.now(),
@@ -1456,9 +1614,21 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     // Auto-attach @mentioned workspace files so both API and CLI receive their contents.
     const knownRelPaths = flattenTreePaths(fileTree, 1200).filter((p) => !p.endsWith('/'));
-    const mentionRels = workspacePath
+    let mentionRels = workspacePath
       ? extractMentionedPaths(trimmedInput, knownRelPaths).slice(0, 6)
       : [];
+    const secretMentions = mentionRels.filter((rel) => isSecretFilePath(rel));
+    if (secretMentions.length > 0) {
+      const ok = await get().requestConfirm({
+        title: 'Attach secret file(s)?',
+        message: `You mentioned secret/credential file(s): ${secretMentions.join(', ')}. Their contents will be sent to the model provider. Attach them anyway?`,
+        confirmLabel: 'Attach secret files',
+        danger: true,
+      });
+      if (!ok) {
+        mentionRels = mentionRels.filter((rel) => !isSecretFilePath(rel));
+      }
+    }
     const mentionAttachments: AttachedFile[] = [];
     for (const rel of mentionRels) {
       const content = await readWorkspaceFileByRelative(workspacePath!, rel).catch(() => null);
@@ -1580,8 +1750,8 @@ export const useAppStore = create<AppState>((set, get) => ({
           resolve('deny');
           return;
         }
-        approvalResolver = resolve;
-        set({ pendingApproval: req });
+        approvalQueue.push({ request: req, resolve });
+        set({ pendingApproval: approvalQueue[0].request });
       });
 
     try {
@@ -1634,10 +1804,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
 
       if (isCli) {
-        if (enabledMcpServers.length > 0 && cliKey === 'claude') {
+        if (
+          enabledMcpServers.length > 0 &&
+          cliKey &&
+          ['claude', 'codebuddy', 'copilot'].includes(cliKey)
+        ) {
+          const mcpFlag = cliKey === 'copilot' ? '--additional-mcp-config' : '--mcp-config';
           updateAssistant((m) => ({
             ...m,
-            thinking: `${m.thinking ?? ''}[MCP] Passing ${enabledMcpServers.length} MCP server config(s) natively to Claude CLI via --mcp-config.\n`,
+            thinking: `${m.thinking ?? ''}[MCP] Passing ${enabledMcpServers.length} MCP server config(s) natively to ${cliKey} CLI via ${mcpFlag}.\n`,
           }));
         }
         const cliResumeId = activeThread.cliSessionIds?.[providerId];
@@ -1650,7 +1825,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
         const cliConversation: ProviderMessage[] = nextThreads
           .find((t) => t.id === activeThreadId)!
-          .messages.filter((m) => m.id !== assistantMsgId && !m.error)
+          .messages.filter((m) => m.id !== assistantMsgId && !m.error && !m.localOnly)
           .map((m) => {
             let content = m.id === userMsg.id ? effectivePrompt : m.content;
             if (m.id !== userMsg.id && m.role === 'user' && m.attachments?.length) {
@@ -1732,7 +1907,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         // Direct API mode: native function-calling agent loop over built-in + MCP tools.
         const rawHistory = nextThreads
           .find((t) => t.id === activeThreadId)!
-          .messages.filter((m) => m.id !== assistantMsgId && !m.error);
+          .messages.filter((m) => m.id !== assistantMsgId && !m.error && !m.localOnly);
 
         const mappedHistory: ProviderMessage[] = [];
         for (const m of rawHistory) {
@@ -1854,14 +2029,17 @@ export const useAppStore = create<AppState>((set, get) => ({
         for (let round = 0; ; round++) {
           if (controller.signal.aborted) break;
           if (round >= maxToolRounds) {
+            const notice = `[Stopped after ${maxToolRounds} tool rounds — send a follow-up message to continue.]`;
             updateAssistant((m) => ({
               ...m,
+              content: m.content ? `${m.content}\n\n${notice}` : notice,
               thinking: `${m.thinking ?? ''}\n[Agent] Reached maximum of ${maxToolRounds} tool rounds for this turn. Send a follow-up to continue.\n`,
             }));
             break;
           }
 
           let roundText = '';
+          let roundThinking = '';
           let roundThinkingBlocks: import('../providers/types').ThinkingBlockData[] = [];
           let roundHadError = false;
           let roundErrorMessage = '';
@@ -1889,6 +2067,7 @@ export const useAppStore = create<AppState>((set, get) => ({
                   bufferedText += chunk.delta;
                   scheduleFlush();
                 } else if (chunk.type === 'thinking' && chunk.delta) {
+                  roundThinking += chunk.delta;
                   bufferedThinking += chunk.delta;
                   scheduleFlush();
                 } else if (chunk.type === 'tool_calls' && chunk.toolCalls) {
@@ -1973,6 +2152,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             {
               role: 'assistant',
               content: roundText,
+              ...(roundThinking.trim() ? { thinking: roundThinking } : {}),
               toolCalls: roundToolCalls,
               ...(roundThinkingBlocks.length > 0
                 ? { thinkingBlocks: roundThinkingBlocks }
@@ -1985,6 +2165,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           turnToolMessages.push({
             role: 'assistant',
             content: roundText,
+            ...(roundThinking.trim() ? { thinking: roundThinking } : {}),
             ...(roundThinkingBlocks.length > 0
               ? { thinkingBlocks: roundThinkingBlocks }
               : {}),
@@ -2097,16 +2278,18 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
 
         if (turnToolMessages.length > 0 && !controller.signal.aborted) {
-          const transcript: ToolTranscriptMessage[] = [
-            ...turnToolMessages,
-            {
+          const transcript: ToolTranscriptMessage[] = [...turnToolMessages];
+          // Never persist an empty assistant turn: it corrupts replayed history
+          // (and tool-result-only endings are valid without a trailing message).
+          if (lastRoundText.trim() || lastRoundResponseItems.length > 0) {
+            transcript.push({
               role: 'assistant',
               content: lastRoundText,
               ...(lastRoundResponseItems.length > 0
                 ? { responseOutputItems: lastRoundResponseItems }
                 : {}),
-            },
-          ];
+            });
+          }
           updateAssistant((m) => ({ ...m, contextMessages: transcript }));
         }
       }
@@ -2145,7 +2328,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       flushBuffered();
       const isOwner = activeAbortController === controller;
       if (isOwner) {
-        if (approvalResolver) get().resolveApproval('deny');
+        while (approvalQueue.length > 0) get().resolveApproval('deny');
         activeAbortController = null;
         set({ isStreaming: false });
       }
@@ -2157,7 +2340,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   stopStreaming: () => {
-    if (approvalResolver) get().resolveApproval('deny');
+    while (approvalQueue.length > 0) get().resolveApproval('deny');
     let cancellationPending = false;
     if (activeCliSessionId) {
       // The CLI runner only resolves after the process tree is killed and the
@@ -2180,23 +2363,23 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   resolveApproval: (choice) => {
-    const resolver = approvalResolver;
-    approvalResolver = null;
-    set({ pendingApproval: null });
-    resolver?.(choice);
+    const next = approvalQueue.shift();
+    next?.resolve(choice);
+    const head = approvalQueue[0];
+    set({ pendingApproval: head ? head.request : null });
   },
 
   requestConfirm: (request) =>
     new Promise<boolean>((resolve) => {
-      confirmResolver = resolve;
-      set({ pendingConfirm: request });
+      confirmQueue.push({ request, resolve });
+      set({ pendingConfirm: confirmQueue[0].request });
     }),
 
   resolveConfirm: (confirmed) => {
-    const resolver = confirmResolver;
-    confirmResolver = null;
-    set({ pendingConfirm: null });
-    resolver?.(confirmed);
+    const next = confirmQueue.shift();
+    next?.resolve(confirmed);
+    const head = confirmQueue[0];
+    set({ pendingConfirm: head ? head.request : null });
   },
 
   clearActiveThread: async () => {
@@ -2298,7 +2481,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const nextMessages = [summaryMsg, ...keepRecent];
       const nextThreads = get().threads.map((t) =>
         t.id === thread.id
-          ? { ...t, messages: nextMessages, updatedAt: Date.now() }
+          ? { ...t, messages: nextMessages, cliSessionIds: {}, updatedAt: Date.now() }
           : t,
       );
       set({ threads: nextThreads });
@@ -2527,6 +2710,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       status: FileEditStatus,
       errorMessage?: string,
       originalContent?: string,
+      wasNew?: boolean,
     ) => {
       const nextThreads: Thread[] = get().threads.map((t) =>
         t.id === ownerThreadId
@@ -2544,6 +2728,7 @@ export const useAppStore = create<AppState>((set, get) => ({
                       errorMessage,
                       originalContent:
                         originalContent ?? prevEntry?.originalContent,
+                      wasNew: wasNew ?? prevEntry?.wasNew,
                     },
                   },
                 };
@@ -2577,7 +2762,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (cliFile && !cliFile.isDeleted && content === cliFile.currentContent) {
         // Change is already written to disk by the tool/CLI. Keep is a review decision only;
         // never overwrite newer user edits on disk with a stale snapshot.
-        setStatus('accepted', undefined, cliFile.originalContent);
+        setStatus('accepted', undefined, cliFile.originalContent, cliFile.isNew);
         patchInspectorAccepted(content);
         await get().refreshWorkspaceTree();
         get().pushToast('success', `Kept changes in ${relativePath}`);
@@ -2592,7 +2777,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         if (stillThere !== null) {
           await revertWorkspaceFile(workspacePath, relativePath, '', true);
         }
-        setStatus('accepted', undefined, cliFile.originalContent);
+        setStatus('accepted', undefined, cliFile.originalContent, cliFile.isNew);
         patchInspectorAccepted('');
         await get().refreshWorkspaceTree();
         get().pushToast('success', `Kept deletion of ${relativePath}`);
@@ -2621,6 +2806,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         'accepted',
         undefined,
         cliFile ? cliFile.originalContent : (prevDisk ?? ''),
+        cliFile ? cliFile.isNew : prevDisk === null,
       );
       patchInspectorAccepted(content);
       await get().refreshWorkspaceTree();
@@ -2762,27 +2948,34 @@ export const useAppStore = create<AppState>((set, get) => ({
     );
     if (prevEntry?.status === 'accepted' && workspacePath && acceptedEdit) {
       try {
+        const wasNew = Boolean(prevEntry.wasNew);
         const currentDisk = await readWorkspaceFileByRelative(
           workspacePath,
           acceptedEdit.path,
         ).catch(() => null);
-        if (currentDisk !== null && currentDisk !== acceptedEdit.content) {
+        const alreadyClean = wasNew && currentDisk === null;
+        if (!alreadyClean && currentDisk !== null && currentDisk !== acceptedEdit.content) {
           const msg = `File ${acceptedEdit.path} has external edits since it was accepted; refusing to overwrite your changes automatically.`;
           setStatus('error', msg);
           get().pushToast('error', msg);
           return;
         }
-        await revertWorkspaceFile(
-          workspacePath,
-          acceptedEdit.path,
-          prevEntry.originalContent ?? '',
-          false,
-          undefined,
-        );
+        if (!alreadyClean) {
+          await revertWorkspaceFile(
+            workspacePath,
+            acceptedEdit.path,
+            prevEntry.originalContent ?? '',
+            wasNew,
+            undefined,
+          );
+        }
         setStatus('rejected');
-        patchInspectorRejected(prevEntry.originalContent ?? '');
+        patchInspectorRejected(wasNew ? '' : (prevEntry.originalContent ?? ''));
         await get().refreshWorkspaceTree();
-        get().pushToast('info', `Reverted accepted edit to ${acceptedEdit.path}`);
+        get().pushToast(
+          'info',
+          wasNew ? `Removed new file ${acceptedEdit.path}` : `Reverted accepted edit to ${acceptedEdit.path}`,
+        );
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Failed to revert file.';
         setStatus('error', msg);

@@ -31,7 +31,11 @@ export function CodeBlock({ language, rawCode, children }: CodeBlockProps) {
       normalizedLang === 'svg' || rawCode.trimStart().startsWith('<svg');
     openArtifact({
       id: `code-preview-${Date.now()}`,
-      title: looksLikeSvg ? 'SVG Preview' : 'HTML Preview',
+      title: looksLikeSvg
+        ? 'SVG Preview'
+        : normalizedLang === 'xml'
+          ? 'XML Preview'
+          : 'HTML Preview',
       type: looksLikeSvg ? 'svg' : 'html',
       content: rawCode,
       messageId: 'code-block',

@@ -11,9 +11,39 @@ const MAX_ARTIFACT_BYTES: usize = 8_000_000;
 /// Dedicated CSP for the `artifact:` custom protocol. The main window CSP
 /// (`script-src 'self'`, plus Tauri's injected hashes) cannot be relaxed for a
 /// `srcDoc` iframe, so previews are served from their own origin with inline
-/// scripts explicitly allowed. Everything else is locked down: no network
-/// access, no embedding, no plugins, opaque sandboxed origin.
-const ARTIFACT_CSP: &str = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob: data:; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com data:; img-src data: blob: https:; media-src data: blob: https:; connect-src 'none'; frame-src 'none'; child-src 'none'; worker-src blob: data:; object-src 'none'; base-uri 'none'; form-action 'none'";
+/// scripts explicitly allowed. Everything else is locked down: ZERO network
+/// access (including images, media, fonts, and workers — prevents `<img>`
+/// exfiltration beacons carrying workspace secrets), no embedding, no plugins,
+/// no forms, opaque sandboxed origin.
+pub(crate) const ARTIFACT_CSP: &str = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; media-src data: blob:; connect-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+
+/// Injects an equivalent `<meta http-equiv="Content-Security-Policy">` into HTML
+/// for non-Tauri browser preview (`srcDoc` iframes do not receive the custom
+/// protocol response header). Idempotent if a CSP meta tag is already present.
+pub(crate) fn inject_csp_meta(html: &str, csp: &str) -> String {
+    if html
+        .to_ascii_lowercase()
+        .contains("http-equiv=\"content-security-policy\"")
+        || html
+            .to_ascii_lowercase()
+            .contains("http-equiv='content-security-policy'")
+    {
+        return html.to_string();
+    }
+    let meta = format!("<meta http-equiv=\"Content-Security-Policy\" content=\"{csp}\">");
+    let lower = html.to_ascii_lowercase();
+    if let Some(head_pos) = lower.find("<head>") {
+        let insert_at = head_pos + "<head>".len();
+        return format!("{}{}{}", &html[..insert_at], meta, &html[insert_at..]);
+    }
+    if let Some(html_pos) = lower.find("<html") {
+        if let Some(close) = html[html_pos..].find('>') {
+            let insert_at = html_pos + close + 1;
+            return format!("{}{}{}", &html[..insert_at], meta, &html[insert_at..]);
+        }
+    }
+    format!("{meta}{html}")
+}
 
 #[derive(Default)]
 struct ArtifactState {
@@ -95,6 +125,7 @@ pub fn handle_artifact_protocol(
         );
     };
 
+    let body_html = inject_csp_meta(&html, ARTIFACT_CSP);
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
@@ -102,7 +133,7 @@ pub fn handle_artifact_protocol(
         .header(header::CACHE_CONTROL, "no-store")
         .header("X-Content-Type-Options", "nosniff")
         .header(header::REFERRER_POLICY, "no-referrer")
-        .body(html.into_bytes())
+        .body(body_html.into_bytes())
         .unwrap_or_else(|_| {
             text_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -135,10 +166,12 @@ mod tests {
             .unwrap_or("");
         assert!(csp.contains("script-src 'unsafe-inline'"));
         assert!(csp.contains("connect-src 'none'"));
-        assert_eq!(
-            String::from_utf8(response.into_body()).unwrap(),
-            "<html><body><script>1</script></body></html>"
-        );
+        assert!(!csp.contains("https:"));
+        assert!(csp.contains("img-src data: blob:"));
+        assert!(csp.contains("media-src data: blob:"));
+        let body = String::from_utf8(response.into_body()).unwrap();
+        assert!(body.contains("<meta http-equiv=\"Content-Security-Policy\""));
+        assert!(body.contains("<script>1</script>"));
     }
 
     #[test]
@@ -153,7 +186,12 @@ mod tests {
         );
         let ok = handle_artifact_protocol(&store, &request_for(&format!("/{second}?v=1")));
         assert_eq!(ok.status(), StatusCode::OK);
-        assert_eq!(String::from_utf8(ok.into_body()).unwrap(), "second");
+        assert_eq!(
+            String::from_utf8(ok.into_body()).unwrap(),
+            format!(
+                "<meta http-equiv=\"Content-Security-Policy\" content=\"{ARTIFACT_CSP}\">second"
+            )
+        );
         assert_eq!(
             handle_artifact_protocol(&store, &request_for("/missing")).status(),
             StatusCode::NOT_FOUND

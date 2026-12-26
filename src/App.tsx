@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
 import { CenterPane } from './components/CenterPane';
 import { LeftSidebar } from './components/LeftSidebar';
@@ -10,14 +10,48 @@ import { TitleBar } from './components/TitleBar';
 import { ToastStack } from './components/ToastStack';
 import { useAppStore } from './store/useAppStore';
 
+/**
+ * Below this width the resizable three-pane layout gets too cramped, so the
+ * sidebar and drawer become dismissible overlays and the center pane gets the
+ * full window width. Tauri's minimum window width (960px) falls into this mode.
+ */
+const NARROW_BREAKPOINT = 1024;
+
+function useNarrowViewport(): boolean {
+  const [narrow, setNarrow] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < NARROW_BREAKPOINT : false,
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia(`(max-width: ${NARROW_BREAKPOINT - 1}px)`);
+    const onChange = () => setNarrow(mq.matches);
+    onChange();
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+  return narrow;
+}
+
 export function App() {
   const hydrate = useAppStore((s) => s.hydrate);
   const isSidebarOpen = useAppStore((s) => s.isSidebarOpen);
   const isDrawerOpen = useAppStore((s) => s.isDrawerOpen);
+  const setSidebarOpen = useAppStore((s) => s.setSidebarOpen);
+  const setDrawerOpen = useAppStore((s) => s.setDrawerOpen);
+  const narrow = useNarrowViewport();
 
   useEffect(() => {
     void hydrate();
   }, [hydrate]);
+
+  // Panels start open for desktop widths; when the window is narrow they would
+  // cover the conversation as overlays, so start them closed.
+  useEffect(() => {
+    if (!narrow) return;
+    const state = useAppStore.getState();
+    if (state.isSidebarOpen) state.setSidebarOpen(false);
+    if (state.isDrawerOpen) state.setDrawerOpen(false);
+  }, [narrow]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -55,47 +89,104 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
+  // Escape dismisses narrow-screen overlays.
+  useEffect(() => {
+    if (!narrow) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      const state = useAppStore.getState();
+      if (state.isDrawerOpen) state.setDrawerOpen(false);
+      else if (state.isSidebarOpen) state.setSidebarOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [narrow]);
+
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <TitleBar />
 
-      <div className="min-h-0 flex-1">
-        <PanelGroup direction="horizontal" autoSaveId="nexus-agent-layout">
+      {narrow ? (
+        <div className="relative min-h-0 flex-1 overflow-hidden">
+          <CenterPane />
+
           {isSidebarOpen && (
             <>
-              <Panel
-                id="sidebar-panel"
-                order={1}
-                defaultSize={20}
-                minSize={15}
-                maxSize={34}
+              <button
+                type="button"
+                aria-label="Close sidebar"
+                className="absolute inset-0 z-20 cursor-default bg-black/40"
+                onClick={() => setSidebarOpen(false)}
+              />
+              <div
+                id="sidebar-overlay"
+                role="dialog"
+                aria-label="Threads and workspace"
+                className="absolute inset-y-0 left-0 z-30 flex w-72 max-w-[85vw] shadow-[var(--shadow-popover)] animate-fade-in"
               >
                 <LeftSidebar />
-              </Panel>
-              <PanelResizeHandle className="panel-resize-handle" />
+              </div>
             </>
           )}
-
-          <Panel id="center-panel" order={2} minSize={32}>
-            <CenterPane />
-          </Panel>
 
           {isDrawerOpen && (
             <>
-              <PanelResizeHandle className="panel-resize-handle" />
-              <Panel
-                id="drawer-panel"
-                order={3}
-                defaultSize={34}
-                minSize={22}
-                maxSize={52}
+              <button
+                type="button"
+                aria-label="Close drawer"
+                className="absolute inset-0 z-20 cursor-default bg-black/40"
+                onClick={() => setDrawerOpen(false)}
+              />
+              <div
+                id="drawer-overlay"
+                role="dialog"
+                aria-label="Artifact and diff drawer"
+                className="absolute inset-y-0 right-0 z-30 flex w-[min(460px,92vw)] shadow-[var(--shadow-popover)] animate-fade-in"
               >
                 <RightDrawer />
-              </Panel>
+              </div>
             </>
           )}
-        </PanelGroup>
-      </div>
+        </div>
+      ) : (
+        <div className="min-h-0 flex-1">
+          <PanelGroup direction="horizontal" autoSaveId="nexus-agent-layout">
+            {isSidebarOpen && (
+              <>
+                <Panel
+                  id="sidebar-panel"
+                  order={1}
+                  defaultSize={20}
+                  minSize={16}
+                  maxSize={32}
+                >
+                  <LeftSidebar />
+                </Panel>
+                <PanelResizeHandle className="panel-resize-handle" />
+              </>
+            )}
+
+            <Panel id="center-panel" order={2} minSize={36}>
+              <CenterPane />
+            </Panel>
+
+            {isDrawerOpen && (
+              <>
+                <PanelResizeHandle className="panel-resize-handle" />
+                <Panel
+                  id="drawer-panel"
+                  order={3}
+                  defaultSize={32}
+                  minSize={22}
+                  maxSize={50}
+                >
+                  <RightDrawer />
+                </Panel>
+              </>
+            )}
+          </PanelGroup>
+        </div>
+      )}
 
       <SettingsModal />
       <ApprovalModal />

@@ -1,5 +1,6 @@
 import { createId } from '../lib/diffUtils';
 import { buildCliPrompt, executeCliStream } from './cliBridge';
+import { createChunkErrorGuard, extractErrorText } from './streamErrors';
 import type {
   AgentProvider,
   ModelConfig,
@@ -10,7 +11,6 @@ import type {
 
 export interface CopilotStreamState {
   sessionId?: string;
-  sawAllowedDelta: boolean;
   sawMessageDelta: boolean;
   sawText: boolean;
   sawError: boolean;
@@ -22,7 +22,6 @@ export interface CopilotStreamState {
 
 export function createCopilotStreamState(): CopilotStreamState {
   return {
-    sawAllowedDelta: false,
     sawMessageDelta: false,
     sawText: false,
     sawError: false,
@@ -32,31 +31,6 @@ export function createCopilotStreamState(): CopilotStreamState {
 
 function asRecord(value: unknown): Record<string, any> | undefined {
   return value && typeof value === 'object' ? (value as Record<string, any>) : undefined;
-}
-
-function extractErrorText(value: unknown, depth = 0): string {
-  if (value === null || value === undefined || depth > 4) return '';
-  if (typeof value === 'string') {
-    const trimmed = value.trim();
-    if (trimmed.startsWith('{') || trimmed.startsWith('"')) {
-      try {
-        const parsed: unknown = JSON.parse(trimmed);
-        const inner = extractErrorText(parsed, depth + 1);
-        if (inner) return inner;
-      } catch {
-        // Not JSON — use the raw string.
-      }
-    }
-    return value;
-  }
-  if (typeof value === 'object') {
-    const rec = value as Record<string, unknown>;
-    for (const key of ['message', 'error', 'detail']) {
-      const inner = extractErrorText(rec[key], depth + 1);
-      if (inner) return inner;
-    }
-  }
-  return '';
 }
 
 function formatToolResult(value: unknown): string {
@@ -323,8 +297,19 @@ export const copilotCliProvider: AgentProvider = {
     const sessionId = modelConfig.sessionId ?? createId('cli-copilot');
     const state = createCopilotStreamState();
     let lineBuffer = '';
+    const guard = createChunkErrorGuard(onChunk);
 
-    const processLine = (line: string) => handleCopilotStreamLine(line, state, onChunk);
+    const processLine = (line: string) => handleCopilotStreamLine(line, state, guard.emit);
+
+    const flushLineBuffer = () => {
+      if (!lineBuffer.trim()) {
+        lineBuffer = '';
+        return;
+      }
+      const trailing = lineBuffer;
+      lineBuffer = '';
+      processLine(trailing);
+    };
 
     const result = await executeCliStream({
       cliKey: 'copilot',
@@ -338,6 +323,8 @@ export const copilotCliProvider: AgentProvider = {
       cliResumeId: modelConfig.cliSessionId,
       signal: workspaceContext.signal,
       getParsedError: () => state.lastError,
+      hasEmittedError: guard.hasError,
+      flushStdout: flushLineBuffer,
       onStdout: (chunk) => {
         lineBuffer += chunk;
         const lines = lineBuffer.split(/\r?\n/);
@@ -345,27 +332,31 @@ export const copilotCliProvider: AgentProvider = {
         for (const l of lines) processLine(l);
       },
       onStderr: (chunk) => {
-        onChunk({ type: 'thinking', delta: chunk });
+        guard.emit({ type: 'thinking', delta: chunk });
       },
       onInfo: (chunk) => {
-        onChunk({ type: 'thinking', delta: chunk });
+        guard.emit({ type: 'thinking', delta: chunk });
       },
-      onChunk,
+      onChunk: guard.emit,
     });
 
-    if (lineBuffer.trim()) processLine(lineBuffer);
+    flushLineBuffer();
 
     if (
       !state.sawText &&
       !state.sawError &&
+      !guard.hasError() &&
       !result.cancelled &&
       result.exitCode === 0 &&
       !result.timedOut
     ) {
-      onChunk({
+      guard.emit({
         type: 'text',
         delta: 'Completed with no text output. Check the tool activity / logs or workspace diffs.',
       });
+    }
+    if (result.shouldEmitDone) {
+      guard.emit({ type: 'done' });
     }
     return result;
   },

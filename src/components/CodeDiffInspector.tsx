@@ -1,7 +1,7 @@
 import '../lib/monacoSetup';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Editor, { DiffEditor, type DiffOnMount } from '@monaco-editor/react';
-import { Check, FileCode2, Save, X } from 'lucide-react';
+import { Check, Columns2, FileCode2, Save, X } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 
 export function CodeDiffInspector() {
@@ -24,6 +24,7 @@ export function CodeDiffInspector() {
   const saveInspectorFile = useAppStore((s) => s.saveInspectorFile);
   const acceptFileEdit = useAppStore((s) => s.acceptFileEdit);
   const rejectFileEdit = useAppStore((s) => s.rejectFileEdit);
+  const [sideBySide, setSideBySide] = useState(false);
   const diffSubRef = useRef<{ dispose: () => void } | null>(null);
 
   useEffect(() => {
@@ -74,6 +75,22 @@ export function CodeDiffInspector() {
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
+          {inspector.mode === 'diff' && (
+            <button
+              type="button"
+              aria-pressed={sideBySide}
+              onClick={() => setSideBySide((v) => !v)}
+              title={sideBySide ? 'Switch to inline diff view' : 'Switch to side-by-side diff view'}
+              className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+                sideBySide
+                  ? 'border-[var(--accent)]/50 bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                  : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <Columns2 className="h-3 w-3" />
+              Side by side
+            </button>
+          )}
           {inspector.mode === 'diff' && inspector.messageId && inspector.editId ? (
             <>
               {inspector.editStatus === 'accepted' ? (
@@ -149,7 +166,7 @@ export function CodeDiffInspector() {
             options={{
               readOnly: false,
               originalEditable: false,
-              renderSideBySide: false,
+              renderSideBySide: sideBySide,
               wordWrap: 'on',
               diffWordWrap: 'on',
               minimap: { enabled: false },

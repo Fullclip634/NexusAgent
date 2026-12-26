@@ -72,10 +72,13 @@ export function ComposerBar() {
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [attachSearch, setAttachSearch] = useState('');
   const [customModelInput, setCustomModelInput] = useState('');
+  const [slashIndex, setSlashIndex] = useState(0);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const modelMenuRef = useRef<HTMLDivElement>(null);
   const attachMenuRef = useRef<HTMLDivElement>(null);
+  const modelButtonRef = useRef<HTMLButtonElement>(null);
+  const attachButtonRef = useRef<HTMLButtonElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const activeThread = useAppStore((s) =>
@@ -151,6 +154,24 @@ export function ComposerBar() {
   };
 
   const handleKeyDown = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    if (slashSuggestions.length > 0) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setSlashIndex((i) => (i + 1) % slashSuggestions.length);
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setSlashIndex((i) => (i - 1 + slashSuggestions.length) % slashSuggestions.length);
+        return;
+      }
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault();
+        const chosen = slashSuggestions[Math.min(slashIndex, slashSuggestions.length - 1)];
+        if (chosen) setDraft(`/${chosen.name} `);
+        return;
+      }
+    }
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       handleSubmit();
@@ -164,6 +185,40 @@ export function ComposerBar() {
         e.preventDefault();
         setDraft(lastUser.content);
       }
+    }
+  };
+
+  // Move focus into an opened popover so keyboard users can arrow through it.
+  useEffect(() => {
+    if (!modelMenuOpen) return;
+    const menu = modelMenuRef.current?.querySelector<HTMLElement>('#model-switcher-menu');
+    menu?.focus();
+  }, [modelMenuOpen]);
+  useEffect(() => {
+    if (!attachMenuOpen) return;
+    const search = attachMenuRef.current?.querySelector<HTMLInputElement>(
+      'input[type="text"], input:not([type])',
+    );
+    search?.focus();
+  }, [attachMenuOpen]);
+
+  const handleMenuArrowNav = (e: ReactKeyboardEvent<HTMLElement>, itemSelector: string) => {
+    const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>(itemSelector));
+    if (items.length === 0) return;
+    const active = document.activeElement as HTMLElement | null;
+    const currentIndex = active ? items.indexOf(active) : -1;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      items[(currentIndex + 1 + items.length) % items.length]?.focus();
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      items[(currentIndex - 1 + items.length) % items.length]?.focus();
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      items[0]?.focus();
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      items[items.length - 1]?.focus();
     }
   };
 
@@ -308,6 +363,11 @@ export function ComposerBar() {
     return all.filter((c) => c.name.startsWith(query)).slice(0, 6);
   }, [draft]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset highlight when the typed command changes
+  useEffect(() => {
+    setSlashIndex(0);
+  }, [draft]);
+
   return (
     <div className="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 pb-4 pt-3">
       <div className="mx-auto w-full max-w-3xl">
@@ -336,16 +396,26 @@ export function ComposerBar() {
           )}
 
           {slashSuggestions.length > 0 && (
-            <div className="mx-2 mt-2 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] shadow-sm">
-              {slashSuggestions.map((cmd) => (
+            <div
+              role="listbox"
+              aria-label="Slash commands"
+              tabIndex={-1}
+              className="mx-2 mt-2 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] shadow-sm"
+            >
+              {slashSuggestions.map((cmd, index) => (
                 <button
                   key={cmd.name}
                   type="button"
+                  role="option"
+                  aria-selected={index === slashIndex}
                   onMouseDown={(e) => {
                     e.preventDefault();
                     setDraft(`/${cmd.name} `);
                   }}
-                  className="flex w-full items-center justify-between px-3 py-1.5 text-left text-[12px] hover:bg-[var(--bg-canvas)]"
+                  onMouseEnter={() => setSlashIndex(index)}
+                  className={`flex w-full items-center justify-between px-3 py-1.5 text-left text-[12px] ${
+                    index === slashIndex ? 'bg-[var(--bg-canvas)]' : ''
+                  }`}
                 >
                   <span className="font-mono font-medium text-[var(--accent-text)]">
                     /{cmd.name}
@@ -400,17 +470,18 @@ export function ComposerBar() {
           />
 
           {/* Bottom controls bar */}
-          <div className="flex items-center justify-between gap-2 px-2.5 pb-2.5 pt-1">
-            <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 pb-2.5 pt-1">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
               {/* Context Attachment Button */}
               <div className="relative" ref={attachMenuRef}>
                 <button
                   id="attach-context-btn"
+                  ref={attachButtonRef}
                   type="button"
                   aria-haspopup="menu"
                   aria-expanded={attachMenuOpen}
                   onClick={() => setAttachMenuOpen((v) => !v)}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-transparent px-2.5 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-subtle)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+                  className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-transparent px-2.5 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-subtle)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
                   title="Attach workspace files to prompt"
                 >
                   <Paperclip className="h-3.5 w-3.5" />
@@ -421,7 +492,8 @@ export function ComposerBar() {
                   <div
                     role="menu"
                     aria-label="Attach workspace files"
-                    className="absolute bottom-10 left-0 z-40 w-72 overflow-hidden rounded-xl bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in"
+                    onKeyDown={(e) => handleMenuArrowNav(e, '[role="menuitem"]')}
+                    className="absolute bottom-10 left-0 z-40 w-72 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in"
                   >
                     {!workspacePath ? (
                       <div className="p-3 text-[12px] text-[var(--text-secondary)]">
@@ -465,12 +537,13 @@ export function ComposerBar() {
                                 <button
                                   key={file.path}
                                   type="button"
+                                  role="menuitem"
                                   onClick={() => {
                                     void attachFileFromTree(file);
                                     setAttachMenuOpen(false);
                                     setAttachSearch('');
                                   }}
-                                  className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]"
+                                  className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)] focus:bg-[var(--bg-canvas)] focus:text-[var(--text-primary)] focus:outline-none"
                                 >
                                   <span className="truncate font-mono">
                                     {file.relativePath}
@@ -527,7 +600,7 @@ export function ComposerBar() {
                   onChange={(e) =>
                     updateSettings({ permissionMode: e.target.value as PermissionMode })
                   }
-                  className="h-8 max-w-[140px] cursor-pointer bg-transparent pr-1 text-[11.5px] font-medium text-[var(--text-primary)] outline-none"
+                  className="h-8 max-w-[110px] cursor-pointer bg-transparent pr-1 text-[11.5px] font-medium text-[var(--text-primary)] outline-none sm:max-w-[140px]"
                 >
                   {(Object.keys(PERMISSION_MODE_LABELS) as PermissionMode[]).map((mode) => (
                     <option
@@ -546,18 +619,19 @@ export function ComposerBar() {
               <div className="relative" ref={modelMenuRef}>
                 <button
                   id="model-switcher-btn"
+                  ref={modelButtonRef}
                   type="button"
                   aria-haspopup="listbox"
                   aria-expanded={modelMenuOpen}
                   onClick={() => setModelMenuOpen((v) => !v)}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)]"
+                  className="inline-flex h-8 min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)]"
                 >
                   {currentIsCli ? (
                     <Terminal className="h-3 w-3 text-[var(--accent)]" />
                   ) : (
                     <KeyRound className="h-3 w-3 text-[var(--accent)]" />
                   )}
-                  <span className="max-w-[205px] truncate">{currentLabel}</span>
+                  <span className="max-w-[130px] truncate sm:max-w-[205px]">{currentLabel}</span>
                   <ChevronDown className="h-3.5 w-3.5 text-[var(--text-muted)]" />
                 </button>
 
@@ -567,7 +641,8 @@ export function ComposerBar() {
                     role="listbox"
                     aria-label="Select model"
                     tabIndex={-1}
-                    className="absolute bottom-10 left-0 z-40 w-[340px] overflow-hidden rounded-xl bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in"
+                    onKeyDown={(e) => handleMenuArrowNav(e, '[role="option"]')}
+                    className="absolute bottom-10 left-0 z-40 w-[340px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in focus:outline-none"
                   >
                     <div className="max-h-96 overflow-y-auto p-1.5">
                       {/* Subscription CLIs */}
@@ -587,6 +662,8 @@ export function ComposerBar() {
                             <button
                               key={providerId}
                               type="button"
+                              role="option"
+                              aria-selected={selected}
                               onClick={() => {
                                 setThreadModel(providerId, providerId);
                                 setModelMenuOpen(false);
@@ -660,6 +737,8 @@ export function ComposerBar() {
                                   <button
                                     key={`${preset.providerId}-${preset.id}`}
                                     type="button"
+                                    role="option"
+                                    aria-selected={selected}
                                     onClick={() => {
                                       setThreadModel(
                                         preset.providerId,
@@ -726,7 +805,7 @@ export function ComposerBar() {
                 id="stop-stream-btn"
                 type="button"
                 onClick={stopStreaming}
-                className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--text-primary)] text-[var(--bg-canvas)] transition-opacity hover:opacity-90"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--text-primary)] text-[var(--bg-canvas)] transition-opacity hover:opacity-90"
                 title="Stop running agent / stream"
               >
                 <Square className="h-3.5 w-3.5 fill-current" />
@@ -737,7 +816,7 @@ export function ComposerBar() {
                 type="button"
                 disabled={!draft.trim()}
                 onClick={handleSubmit}
-                className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--accent)] text-white transition-colors hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:bg-[var(--bg-elevated)] disabled:text-[var(--text-muted)]"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--accent)] text-white transition-colors hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:bg-[var(--bg-elevated)] disabled:text-[var(--text-muted)]"
                 title="Send message (Enter)"
               >
                 <ArrowUp className="h-4 w-4" />
@@ -747,7 +826,7 @@ export function ComposerBar() {
         </div>
 
         {/* Context meter and quick compaction */}
-        <div className="mt-1.5 flex items-center justify-between gap-3 px-1 text-[10.5px] text-[var(--text-muted)]">
+        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1 text-[10.5px] text-[var(--text-muted)]">
           <div className="flex items-center gap-2">
             <span>≈{formatTokenCount(contextStats.tokens)} / {formatTokenCount(contextStats.windowSize)} tokens ({contextStats.pct}%)</span>
             <div className="h-1 w-16 overflow-hidden rounded-full bg-[var(--border-subtle)]">

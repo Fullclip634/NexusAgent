@@ -32,6 +32,16 @@ export interface CliRunResult {
   modifiedFilesTruncated?: boolean;
 }
 
+/**
+ * Result of `executeCliStream`. `shouldEmitDone` is true only when the run
+ * finished cleanly and no fatal `error` chunk was emitted; adapters must emit
+ * the terminal `{ type: 'done' }` chunk themselves after flushing their output
+ * parsers so trailing text/session chunks are never delivered after `done`.
+ */
+export interface CliStreamOutcome extends CliRunResult {
+  shouldEmitDone: boolean;
+}
+
 export interface CliInvocationPreview {
   binary: string;
   args: string[];
@@ -59,7 +69,7 @@ export function getFallbackCliInvocationPreviews(
   const bin = customBinary?.trim() || FALLBACK_CLI_META[provider].binaryName;
   const wrapPrompt = (args: string[]) =>
     argsOverride?.length
-      ? args.map((a) => (a.includes('{{prompt}}') ? a.replaceAll('{{prompt}}', '{{prompt}}') : a))
+      ? args.map((a) => a.replaceAll('{{prompt}}', 'Your message here'))
       : args;
   if (argsOverride?.length) {
     const hasPlaceholder = argsOverride.some((a) => a.includes('{{prompt}}'));
@@ -158,16 +168,22 @@ export function getFallbackCliInvocationPreviews(
     return [
       {
         binary: bin,
-        args: ['run', '--format', 'json', ...extra],
-        stdinPrompt: 'Your message here',
-        promptTransport: 'stdin',
+        args: ['run', '--format', 'json', ...extra, '{{prompt}}'],
+        stdinPrompt: null,
+        promptTransport: 'argv',
       },
     ];
   }
+  const agyPerm: Record<PermissionMode, string[]> = {
+    plan: ['--mode', 'plan'],
+    ask: ['--mode', 'default'],
+    auto_edit: ['--mode', 'accept-edits'],
+    full_auto: ['--dangerously-skip-permissions'],
+  };
   return [
     {
       binary: bin,
-      args: ['--print', '--output-format', 'json', '{{prompt}}'],
+      args: ['--output-format', 'stream-json', ...agyPerm[permissionMode], '-p', '{{prompt}}'],
       stdinPrompt: null,
       promptTransport: 'argv',
     },
@@ -354,14 +370,70 @@ export function buildCliPrompt(
   return sections.filter(Boolean).join('\n\n');
 }
 
+/**
+ * Shell-like tokenizer for user-entered custom CLI arguments. Supports single
+ * quotes, double quotes, backslash escapes, and empty quoted tokens so flags
+ * like `--flag="hello world"` stay intact as a single argument.
+ */
 export function splitCustomArgs(raw?: string): string[] | undefined {
-  const trimmed = raw?.trim();
-  if (!trimmed) return undefined;
+  const input = raw?.trim();
+  if (!input) return undefined;
   const tokens: string[] = [];
-  const regex = /"([^"]*)"|'([^']*)'|(\S+)/g;
-  for (const match of trimmed.matchAll(regex)) {
-    tokens.push(match[1] ?? match[2] ?? match[3]);
+  let current = '';
+  let hasCurrent = false;
+  let quote: '"' | "'" | null = null;
+
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (quote === "'") {
+      if (ch === "'") {
+        quote = null;
+      } else {
+        current += ch;
+      }
+      hasCurrent = true;
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === '"') {
+        quote = null;
+      } else if (ch === '\\' && i + 1 < input.length) {
+        const next = input[i + 1];
+        if (next === '"' || next === '\\') {
+          current += next;
+          i++;
+        } else {
+          current += ch;
+        }
+      } else {
+        current += ch;
+      }
+      hasCurrent = true;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      hasCurrent = true;
+      continue;
+    }
+    if (ch === '\\' && i + 1 < input.length) {
+      current += input[i + 1];
+      hasCurrent = true;
+      i++;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      if (hasCurrent) {
+        tokens.push(current);
+        current = '';
+        hasCurrent = false;
+      }
+      continue;
+    }
+    current += ch;
+    hasCurrent = true;
   }
+  if (hasCurrent) tokens.push(current);
   return tokens.length > 0 ? tokens : undefined;
 }
 
@@ -382,11 +454,13 @@ export async function executeCliStream(params: {
   onStderr: (chunk: string) => void;
   onInfo: (chunk: string) => void;
   onChunk: (chunk: StreamChunk) => void;
+  /** Flushes any buffered partial output line; invoked before final errors/done. */
+  flushStdout?: () => void;
   /** Optional parser-specific root-cause getter used when exit code is non-zero. */
   getParsedError?: () => string | undefined;
   /** True when the parser already surfaced a fatal `error` chunk to the UI. */
   hasEmittedError?: () => boolean;
-}): Promise<CliRunResult> {
+}): Promise<CliStreamOutcome> {
   if (!isTauriRuntime()) {
     throw new Error(
       `Local CLI execution (\`${params.cliKey}\`) requires the Tauri desktop app (\`npm run tauri dev\`). You can switch to Direct API / Ollama or launch the desktop shell.`,
@@ -398,9 +472,23 @@ export async function executeCliStream(params: {
   const emittedErrors: string[] = [];
   const emitChunk = (chunk: StreamChunk) => {
     if (chunk.type === 'error' && chunk.error) {
-      emittedErrors.push(chunk.error);
+      const msg = chunk.error.trim();
+      if (
+        msg &&
+        emittedErrors.some((prev) => prev === msg || prev.includes(msg) || msg.includes(prev))
+      ) {
+        return;
+      }
+      if (msg) emittedErrors.push(msg);
     }
     params.onChunk(chunk);
+  };
+  const flushBufferedOutput = () => {
+    try {
+      params.flushStdout?.();
+    } catch {
+      // Parsing a trailing partial line must never mask the CLI result/error.
+    }
   };
   const cleanStderrTail = (raw: string): string => {
     const lines = raw
@@ -441,6 +529,7 @@ export async function executeCliStream(params: {
         cancelled: true,
         usedFallback: false,
         modifiedFiles: [],
+        shouldEmitDone: false,
       };
     }
     params.signal.addEventListener('abort', onAbort, { once: true });
@@ -474,6 +563,10 @@ export async function executeCliStream(params: {
       timeoutMs: params.timeoutMs ?? null,
     });
 
+    // All stdout events have been delivered by the time `run_agent_cli`
+    // resolves; flush any trailing partial line before modified-files/errors.
+    flushBufferedOutput();
+
     const modified = Array.isArray(result.modifiedFiles) ? result.modifiedFiles : [];
     if (modified.length > 0 || result.modifiedFilesTruncated) {
       emitChunk({
@@ -489,11 +582,11 @@ export async function executeCliStream(params: {
     if (!result.cancelled && result.timedOut) {
       const msg = `\`${params.cliKey}\` timed out and was stopped.`;
       if (!emittedErrors.includes(msg)) emitChunk({ type: 'error', error: msg });
-      return result;
+      return { ...result, shouldEmitDone: false };
     }
 
     if (!result.cancelled && result.exitCode !== null && result.exitCode !== 0) {
-      if (params.hasEmittedError?.()) return result;
+      if (params.hasEmittedError?.()) return { ...result, shouldEmitDone: false };
       const specific = parsedReason || emittedErrors[emittedErrors.length - 1] || stderrReason;
       const probe = `${specific}\n${stderrTail}`;
       const looksAuth =
@@ -505,16 +598,16 @@ export async function executeCliStream(params: {
       if (!emittedErrors.some((e) => errorText.includes(e) || e.includes(errorText))) {
         emitChunk({ type: 'error', error: errorText });
       }
-      return result;
+      return { ...result, shouldEmitDone: false };
     }
 
     // A parser-emitted fatal `error` chunk (even on exit 0) means the turn failed —
     // never follow it with a clean `done`.
-    if (!result.cancelled && !params.hasEmittedError?.() && emittedErrors.length === 0) {
-      emitChunk({ type: 'done' });
-    }
-    return result;
+    const shouldEmitDone =
+      !result.cancelled && !params.hasEmittedError?.() && emittedErrors.length === 0;
+    return { ...result, shouldEmitDone };
   } catch (err) {
+    flushBufferedOutput();
     throw new Error(toErrorMessage(err));
   } finally {
     if (params.signal) {

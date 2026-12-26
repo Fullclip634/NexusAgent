@@ -69,15 +69,63 @@ pub struct CommandRunResult {
     pub sandbox_mode: String,
 }
 
-/// Returns true for dotenv secret files (`.env`, `.env.local`, etc.) that must
-/// never be auto-read or surfaced through unconsented search matches.
+/// Returns true for secret/credential files (`.env*`, private keys, `.npmrc`,
+/// credential stores) that must never be auto-read or surfaced through
+/// unconsented search matches. Keep in sync with `src/lib/secretFiles.ts`.
 pub(crate) fn is_secret_file_path(rel_or_name: &str) -> bool {
-    let name = rel_or_name
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(rel_or_name)
+    let cleaned = rel_or_name
+        .trim()
+        .trim_matches(|c| c == '"' || c == '\'')
+        .replace('\\', "/")
         .to_lowercase();
-    name == ".env" || name.starts_with(".env.")
+    if cleaned.is_empty() {
+        return false;
+    }
+    let base = cleaned.rsplit('/').find(|s| !s.is_empty()).unwrap_or("");
+    if base == ".env" || base.starts_with(".env.") || base == ".envrc" {
+        return true;
+    }
+    if matches!(
+        base,
+        ".npmrc"
+            | ".pypirc"
+            | ".netrc"
+            | ".git-credentials"
+            | ".pgpass"
+            | ".htpasswd"
+            | "credentials"
+            | "credentials.json"
+            | "credentials.yaml"
+            | "credentials.yml"
+            | "secrets.json"
+            | "secrets.yaml"
+            | "secrets.yml"
+    ) {
+        return true;
+    }
+    if cleaned == ".docker/config.json" || cleaned.ends_with("/.docker/config.json") {
+        return true;
+    }
+    if [".pem", ".key", ".p12", ".pfx", ".keystore", ".jks"]
+        .iter()
+        .any(|ext| base.ends_with(ext))
+    {
+        return true;
+    }
+    if let Some(rest) = base.strip_prefix("id_") {
+        for prefix in ["rsa", "dsa", "ecdsa", "ed25519"] {
+            if let Some(suffix) = rest.strip_prefix(prefix) {
+                let boundary_ok = suffix.is_empty()
+                    || suffix.starts_with('.')
+                    || suffix.starts_with('_')
+                    || suffix.starts_with('-');
+                if boundary_ok && !base.ends_with(".pub") {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 pub(crate) fn search_content_lines(
@@ -139,17 +187,17 @@ fn walk_search(
                 continue;
             }
             walk_search(root, &path, needle_lower, out, max);
-        } else if meta.is_file()
-            && meta.len() <= MAX_SEARCH_FILE_BYTES
-            && !is_secret_file_path(&name)
-        {
+        } else if meta.is_file() && meta.len() <= MAX_SEARCH_FILE_BYTES {
+            let rel = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            if is_secret_file_path(&rel) {
+                continue;
+            }
             if let Ok(bytes) = std::fs::read(&path) {
                 if let Ok(content) = crate::decode_text_bytes(&bytes) {
-                    let rel = path
-                        .strip_prefix(root)
-                        .unwrap_or(&path)
-                        .to_string_lossy()
-                        .replace('\\', "/");
                     search_content_lines(&rel, &content, needle_lower, out, max);
                 }
             }
@@ -158,23 +206,30 @@ fn walk_search(
 }
 
 #[tauri::command]
-pub fn agent_search_files(
+pub async fn agent_search_files(
     root: String,
     query: String,
     max_results: Option<usize>,
 ) -> Result<Vec<SearchMatch>, String> {
-    let root_path = PathBuf::from(&root);
-    if !root_path.is_dir() {
-        return Err(format!("Workspace directory does not exist: {root}"));
-    }
-    let needle = query.trim().to_lowercase();
-    if needle.is_empty() {
-        return Err("Search query cannot be empty.".to_string());
-    }
-    let max = max_results.unwrap_or(60).min(MAX_SEARCH_MATCHES);
-    let mut results = Vec::new();
-    walk_search(&root_path, &root_path, &needle, &mut results, max);
-    Ok(results)
+    // Run blocking directory walking/file reads off Tauri's main thread.
+    tokio::task::spawn_blocking(move || {
+        let root_path = PathBuf::from(&root);
+        if !root_path.is_dir() {
+            return Err(format!("Workspace directory does not exist: {root}"));
+        }
+        let root_canon = std::fs::canonicalize(&root_path)
+            .map_err(|e| format!("Cannot resolve workspace directory: {e}"))?;
+        let needle = query.trim().to_lowercase();
+        if needle.is_empty() {
+            return Err("Search query cannot be empty.".to_string());
+        }
+        let max = max_results.unwrap_or(60).clamp(1, MAX_SEARCH_MATCHES);
+        let mut results = Vec::new();
+        walk_search(&root_canon, &root_canon, &needle, &mut results, max);
+        Ok(results)
+    })
+    .await
+    .map_err(|e| format!("Search task failed: {e}"))?
 }
 
 fn keep_tail_ring(buf: &mut Vec<u8>, max_keep: usize) {
@@ -352,7 +407,50 @@ fn path_fragment_escapes_workspace(cwd: &Path, raw: &str) -> bool {
     false
 }
 
-fn validate_workspace_command(cwd: &Path, command: &str) -> Result<(), String> {
+fn command_fragment_is_secret_path(raw: &str) -> bool {
+    let frag = raw.trim();
+    if frag.is_empty() {
+        return false;
+    }
+    if is_secret_file_path(frag) {
+        return true;
+    }
+    if let Some((_, after)) = frag.rsplit_once(':') {
+        if is_secret_file_path(after) {
+            return true;
+        }
+    }
+    let collapsed: String = frag.chars().filter(|c| *c != '*' && *c != '?').collect();
+    !collapsed.is_empty() && is_secret_file_path(&collapsed)
+}
+
+/// Rejects shell commands that reference home-directory environment variables or
+/// secret files (unless the user explicitly consented to this specific secret
+/// command via `allow_secret_access`).
+fn validate_workspace_command(
+    cwd: &Path,
+    command: &str,
+    allow_secret_access: bool,
+) -> Result<(), String> {
+    let lower = command.to_lowercase();
+    for env_ref in [
+        "$home",
+        "${home",
+        "$userprofile",
+        "${userprofile",
+        "%userprofile%",
+        "%home%",
+        "$env:userprofile",
+        "$env:home",
+        "%homedrive%",
+        "%homepath%",
+    ] {
+        if lower.contains(env_ref) {
+            return Err(format!(
+                "Command references home-directory environment variable (`{env_ref}`); commands are restricted to the workspace."
+            ));
+        }
+    }
     for word in split_shell_words(command) {
         for fragment in word.split(|c: char| {
             matches!(
@@ -363,6 +461,11 @@ fn validate_workspace_command(cwd: &Path, command: &str) -> Result<(), String> {
             if path_fragment_escapes_workspace(cwd, fragment) {
                 return Err(format!(
                     "Command references a path outside the workspace: `{fragment}`"
+                ));
+            }
+            if !allow_secret_access && command_fragment_is_secret_path(fragment) {
+                return Err(format!(
+                    "Command references a secret/credential file (`{fragment}`); unconsented shell access to secret files is blocked."
                 ));
             }
         }
@@ -520,6 +623,20 @@ fn build_bwrap_shell_command(cwd: &Path, command: &str, read_only: bool) -> Comm
         args.push(cwd.to_string_lossy().to_string());
         args.push(cwd.to_string_lossy().to_string());
     } else {
+        // Writable mode allows network access: bind resolver, NSS, hosts, user
+        // lookup, and CA trust store so DNS and TLS actually work inside bwrap.
+        for etc in [
+            "/etc/resolv.conf",
+            "/etc/hosts",
+            "/etc/nsswitch.conf",
+            "/etc/gai.conf",
+            "/etc/passwd",
+            "/etc/group",
+            "/etc/ssl",
+            "/etc/pki",
+        ] {
+            push_ro_bind_or_symlink(&mut args, etc);
+        }
         args.push("--bind".into());
         args.push(cwd.to_string_lossy().to_string());
         args.push(cwd.to_string_lossy().to_string());
@@ -540,6 +657,7 @@ fn build_bwrap_shell_command(cwd: &Path, command: &str, read_only: bool) -> Comm
     Command::from(std_cmd)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn run_shell_inner(
     command: String,
     workspace_path: String,
@@ -548,6 +666,7 @@ pub(crate) async fn run_shell_inner(
     cancellers: ShellCancellers,
     restrict_to_workspace: bool,
     #[cfg_attr(not(target_os = "linux"), allow(unused_variables))] sandbox_read_only: bool,
+    allow_secret_access: bool,
 ) -> Result<CommandRunResult, String> {
     if command.trim().is_empty() {
         return Err("Command cannot be empty.".to_string());
@@ -558,7 +677,7 @@ pub(crate) async fn run_shell_inner(
         return Err("Workspace path is not a directory.".to_string());
     }
     if restrict_to_workspace {
-        validate_workspace_command(&cwd, &command)?;
+        validate_workspace_command(&cwd, &command, allow_secret_access)?;
         validate_resolved_command_paths(&cwd, &command)?;
     }
 
@@ -588,6 +707,8 @@ pub(crate) async fn run_shell_inner(
     // unsandboxed defaults honestly in `CommandRunResult`.
     #[cfg(target_os = "linux")]
     let (use_bwrap, sandboxed, sandbox_mode) = {
+        // Keep bubblewrap containment even when the user explicitly consented to a
+        // secret-file command: bwrap still confines reads/writes to the workspace.
         if restrict_to_workspace && bwrap_available() {
             (
                 true,
@@ -745,6 +866,7 @@ pub(crate) async fn run_shell_inner(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn agent_run_command(
     command: String,
     workspace_path: String,
@@ -752,10 +874,12 @@ pub async fn agent_run_command(
     run_id: Option<String>,
     restrict_to_workspace: Option<bool>,
     sandbox_read_only: Option<bool>,
+    allow_secret_access: Option<bool>,
     state: State<'_, ShellRunnerState>,
 ) -> Result<CommandRunResult, String> {
     let timeout = Duration::from_millis(timeout_ms.unwrap_or(120_000).clamp(1_000, 600_000));
     let restrict = restrict_to_workspace.unwrap_or(true);
+    let allow_secrets = allow_secret_access.unwrap_or(false);
     let before_snap = if restrict {
         take_workspace_snapshot(Path::new(&workspace_path)).await
     } else {
@@ -769,6 +893,7 @@ pub async fn agent_run_command(
         state.cancellers.clone(),
         restrict,
         sandbox_read_only.unwrap_or(false),
+        allow_secrets,
     )
     .await?;
     if restrict && !result.cancelled {
@@ -843,6 +968,64 @@ mod tests {
         assert!(is_secret_file_path(".env.production"));
         assert!(!is_secret_file_path("src/env.ts"));
         assert!(!is_secret_file_path("environment.js"));
+        for secret in [
+            "id_rsa",
+            "keys/id_ed25519",
+            "id_ecdsa.bak",
+            "server.pem",
+            "tls.key",
+            "cert.p12",
+            ".npmrc",
+            ".netrc",
+            ".pypirc",
+            ".git-credentials",
+            "credentials.json",
+            ".docker/config.json",
+            ".envrc",
+            "secrets.yaml",
+        ] {
+            assert!(is_secret_file_path(secret), "expected secret: {secret}");
+        }
+        for non_secret in [
+            "id_rsa.pub",
+            "id_ed25519.pub",
+            "src/env.ts",
+            "package.json",
+            "config.json",
+        ] {
+            assert!(
+                !is_secret_file_path(non_secret),
+                "expected non-secret: {non_secret}"
+            );
+        }
+    }
+
+    #[test]
+    fn workspace_command_guard_blocks_secret_files_and_home_env_vars_unless_consented() {
+        let cwd = std::env::temp_dir().join("nexus-ws-secret-guard");
+        for bad in [
+            "cat .env",
+            "type .env.local",
+            "grep KEY .env.production",
+            "cat ~/.ssh/id_rsa",
+            "cat id_rsa",
+            "cat server.pem",
+            "type C:\\keys\\private.key",
+            "git show HEAD:.env",
+            "echo $HOME",
+            "cat $HOME/.bashrc",
+            "type %USERPROFILE%\\secret",
+        ] {
+            assert!(
+                validate_workspace_command(&cwd, bad, false).is_err(),
+                "expected unconsented rejection: {bad}"
+            );
+        }
+        // Explicit per-call user consent permits in-workspace secret path tokens,
+        // but never disables workspace containment or home env var blocks.
+        assert!(validate_workspace_command(&cwd, "cat .env", true).is_ok());
+        assert!(validate_workspace_command(&cwd, "cat ../.env", true).is_err());
+        assert!(validate_workspace_command(&cwd, "cat $HOME/.env", true).is_err());
     }
 
     #[cfg(target_os = "linux")]
@@ -880,7 +1063,8 @@ mod tests {
         let map: ShellCancellers = Arc::new(Mutex::new(HashMap::new()));
         assert!(validate_workspace_command(
             &std::fs::canonicalize(&ws).unwrap(),
-            "python3 -c \"import os;print('HIDDEN_OK' if not os.path.exists(chr(47)+'etc/hostname') else 'LEAKED')\""
+            "python3 -c \"import os;print('HIDDEN_OK' if not os.path.exists(chr(47)+'etc/hostname') else 'LEAKED')\"",
+            false,
         )
         .is_ok());
         let probe = run_shell_inner(
@@ -892,6 +1076,7 @@ mod tests {
             map.clone(),
             true,
             true,
+            false,
         )
         .await
         .unwrap();
@@ -911,6 +1096,7 @@ mod tests {
             map.clone(),
             true,
             true,
+            false,
         )
         .await
         .unwrap();
@@ -930,6 +1116,7 @@ mod tests {
             None,
             map.clone(),
             true,
+            false,
             false,
         )
         .await
@@ -955,7 +1142,7 @@ mod tests {
             format!("cat {inside_str}"),
         ] {
             assert!(
-                validate_workspace_command(&cwd, &ok).is_ok(),
+                validate_workspace_command(&cwd, &ok, false).is_ok(),
                 "expected allowed: {ok}"
             );
         }
@@ -969,7 +1156,7 @@ mod tests {
             "node -e \"console.log(require('fs').readFileSync('/etc/passwd'))\"".to_string(),
         ] {
             assert!(
-                validate_workspace_command(&cwd, &bad).is_err(),
+                validate_workspace_command(&cwd, &bad, false).is_err(),
                 "expected rejected: {bad}"
             );
         }
@@ -1012,6 +1199,7 @@ mod tests {
             map.clone(),
             true,
             false,
+            false,
         )
         .await
         .unwrap();
@@ -1030,6 +1218,7 @@ mod tests {
             map.clone(),
             true,
             false,
+            false,
         )
         .await
         .unwrap();
@@ -1044,6 +1233,7 @@ mod tests {
                 Duration::from_secs(30),
                 Some("cancel-unit-1".to_string()),
                 map_for_task,
+                false,
                 false,
                 false,
             )

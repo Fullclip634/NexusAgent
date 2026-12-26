@@ -5,6 +5,7 @@ import {
   handleClaudeJsonLine,
   type ClaudeStreamState,
 } from './claudeCli';
+import { createChunkErrorGuard } from './streamErrors';
 import type {
   AgentProvider,
   ModelConfig,
@@ -63,16 +64,25 @@ export const codebuddyCliProvider: AgentProvider = {
     const sessionId = modelConfig.sessionId ?? createId('cli-codebuddy');
     const state = createCodebuddyStreamState();
     let lineBuffer = '';
-    let sawError = false;
+    const guard = createChunkErrorGuard(onChunk);
 
     const wrappedOnChunk = (chunk: StreamChunk) => {
-      if (chunk.type === 'error') sawError = true;
       if (chunk.type === 'text' && chunk.delta) state.streamedAnyText = true;
-      onChunk(chunk);
+      guard.emit(chunk);
     };
 
     const processLine = (line: string) =>
       handleCodebuddyStreamLine(line, state, wrappedOnChunk);
+
+    const flushLineBuffer = () => {
+      if (!lineBuffer.trim()) {
+        lineBuffer = '';
+        return;
+      }
+      const trailing = lineBuffer;
+      lineBuffer = '';
+      processLine(trailing);
+    };
 
     const result = await executeCliStream({
       cliKey: 'codebuddy',
@@ -86,6 +96,8 @@ export const codebuddyCliProvider: AgentProvider = {
       cliResumeId: modelConfig.cliSessionId,
       signal: workspaceContext.signal,
       getParsedError: () => state.lastError,
+      hasEmittedError: guard.hasError,
+      flushStdout: flushLineBuffer,
       onStdout: (chunk) => {
         lineBuffer += chunk;
         const lines = lineBuffer.split(/\r?\n/);
@@ -93,27 +105,30 @@ export const codebuddyCliProvider: AgentProvider = {
         for (const l of lines) processLine(l);
       },
       onStderr: (chunk) => {
-        onChunk({ type: 'thinking', delta: chunk });
+        guard.emit({ type: 'thinking', delta: chunk });
       },
       onInfo: (chunk) => {
-        onChunk({ type: 'thinking', delta: chunk });
+        guard.emit({ type: 'thinking', delta: chunk });
       },
       onChunk: wrappedOnChunk,
     });
 
-    if (lineBuffer.trim()) processLine(lineBuffer);
+    flushLineBuffer();
 
     if (
       !state.streamedAnyText &&
-      !sawError &&
+      !guard.hasError() &&
       !result.cancelled &&
       result.exitCode === 0 &&
       !result.timedOut
     ) {
-      onChunk({
+      wrappedOnChunk({
         type: 'text',
         delta: 'Completed with no text output. Check the tool activity / logs or workspace diffs.',
       });
+    }
+    if (result.shouldEmitDone) {
+      wrappedOnChunk({ type: 'done' });
     }
     return result;
   },

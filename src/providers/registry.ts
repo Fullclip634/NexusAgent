@@ -394,6 +394,20 @@ export const MODEL_PRESETS: ModelPreset[] = [
 
   // Direct API
   {
+    id: 'claude-sonnet-4-6',
+    label: 'Claude Sonnet 4.6 (API)',
+    providerId: 'anthropic',
+    supportsThinking: true,
+    contextWindow: '200k',
+  },
+  {
+    id: 'claude-opus-4-6',
+    label: 'Claude Opus 4.6 (API)',
+    providerId: 'anthropic',
+    supportsThinking: true,
+    contextWindow: '200k',
+  },
+  {
     id: 'claude-sonnet-4-5',
     label: 'Claude Sonnet 4.5 (API)',
     providerId: 'anthropic',
@@ -401,11 +415,12 @@ export const MODEL_PRESETS: ModelPreset[] = [
     contextWindow: '200k',
   },
   {
-    id: 'claude-opus-4-1',
-    label: 'Claude Opus 4.1 (API)',
-    providerId: 'anthropic',
+    id: 'gpt-5.4',
+    label: 'GPT-5.4 (Responses API)',
+    providerId: 'openai',
     supportsThinking: true,
-    contextWindow: '200k',
+    contextWindow: '1M',
+    defaultApiStyle: 'responses',
   },
   {
     id: 'gpt-4.1',
@@ -423,8 +438,8 @@ export const MODEL_PRESETS: ModelPreset[] = [
     defaultApiStyle: 'responses',
   },
   {
-    id: 'gemini-2.5-pro',
-    label: 'Gemini 2.5 Pro (API)',
+    id: 'gemini-3-pro-preview',
+    label: 'Gemini 3 Pro (Preview)',
     providerId: 'gemini',
     supportsThinking: true,
     contextWindow: '1M',

@@ -2,7 +2,7 @@ use crate::workspace_diff::{
     collect_modified_files, take_workspace_snapshot, ModifiedFileInfo, MAX_MODIFIED_RESULTS,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
@@ -18,9 +18,85 @@ const CREATE_NO_WINDOW: u32 = 0x08000000;
 /// Threshold above which prompts are piped over stdin to avoid OS arg-length limits.
 const STDIN_PROMPT_THRESHOLD_BYTES: usize = 8_000;
 
+/// Short positional prompt used by Cline when the full prompt is piped over stdin.
+/// Cline's JSON mode rejects an empty positional prompt even with piped stdin, then
+/// concatenates `${prompt}\n\n${pipedStdin}` — so this header satisfies the check
+/// while keeping the full prompt off `cmd.exe` argv.
+const CLINE_STDIN_HEADER: &str =
+    "Follow the complete user task instructions provided below via standard input.";
+
 #[derive(Clone, Default)]
 pub struct CliRunnerState {
     cancellers: Arc<Mutex<HashMap<String, watch::Sender<bool>>>>,
+    active_pids: Arc<std::sync::Mutex<HashSet<u32>>>,
+    mcp_temp_files: Arc<std::sync::Mutex<HashSet<PathBuf>>>,
+}
+
+impl CliRunnerState {
+    /// Cancels active runs and terminates remaining CLI process trees on app exit.
+    pub(crate) async fn shutdown_all(&self) {
+        let senders: Vec<watch::Sender<bool>> = {
+            let mut map = self.cancellers.lock().await;
+            let v: Vec<_> = map.values().cloned().collect();
+            map.clear();
+            v
+        };
+        for tx in senders {
+            let _ = tx.send(true);
+        }
+
+        let pids: Vec<u32> = {
+            let mut set = self.active_pids.lock().unwrap_or_else(|e| e.into_inner());
+            set.drain().collect()
+        };
+        for pid in pids {
+            kill_pid_group_blocking(pid);
+        }
+
+        let files: Vec<PathBuf> = {
+            let mut set = self
+                .mcp_temp_files
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            set.drain().collect()
+        };
+        for f in files {
+            let _ = std::fs::remove_file(f);
+        }
+    }
+}
+
+fn kill_pid_group_blocking(pid: u32) {
+    #[cfg(unix)]
+    {
+        extern "C" {
+            fn kill(pid: i32, sig: i32) -> i32;
+        }
+        if pid == 0 {
+            return;
+        }
+        let pgid = -(pid as i32);
+        // SAFETY: signals sent to the child's dedicated process group (process_group(0)).
+        unsafe {
+            kill(pgid, 15);
+        }
+        std::thread::sleep(Duration::from_millis(150));
+        // SAFETY: final SIGKILL cleanup for any grandchildren still in the group.
+        unsafe {
+            kill(pgid, 9);
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &pid.to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -417,8 +493,52 @@ fn quote_posix_shell(value: &str) -> String {
 }
 
 #[cfg(target_os = "windows")]
-fn quote_windows_cmd(value: &str) -> String {
-    format!("\"{}\"", value.replace('"', "\"\"").replace('%', "%%"))
+fn write_windows_login_script(bin: &str, login_args: &[&str]) -> Result<PathBuf, String> {
+    use std::io::Write;
+    if bin.contains('"') {
+        return Err("CLI binary path cannot contain a double quote.".to_string());
+    }
+    let safe_bin = bin.replace('%', "%%");
+    let args_str = if login_args.is_empty() {
+        String::new()
+    } else {
+        format!(" {}", login_args.join(" "))
+    };
+    let content = format!(
+        "@echo off\r\nchcp 65001 >nul\r\n\"{safe_bin}\"{args_str}\r\necho.\r\necho Press any key to close this window...\r\npause >nul\r\n"
+    );
+    for attempt in 0..8u32 {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let path = std::env::temp_dir().join(format!(
+            "nexus-agent-login-{}-{nanos}-{attempt}.cmd",
+            std::process::id()
+        ));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut f) => {
+                if let Err(e) = f.write_all(content.as_bytes()) {
+                    let _ = std::fs::remove_file(&path);
+                    return Err(format!("Failed to write login script: {e}"));
+                }
+                return Ok(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("Failed to create login script: {e}")),
+        }
+    }
+    Err("Could not allocate a unique login script path.".to_string())
+}
+
+#[cfg(any(unix, test))]
+fn posix_login_wait_script(full_cmd: &str) -> String {
+    // POSIX-sh compatible (dash has no `read -p`; prompt is printed via printf).
+    format!("{full_cmd}; echo; printf 'Press Enter to close...'; read -r _nexus_close")
 }
 
 /// Launches the provider CLI login flow in an external terminal window so the
@@ -429,24 +549,46 @@ pub async fn launch_cli_login(
     custom_path: Option<String>,
 ) -> Result<String, String> {
     let spec = provider_spec(&provider)?;
-    let bin = resolve_provider_binary(&provider, spec.default_bin, custom_path.as_deref())
-        .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_else(|| spec.default_bin.to_string());
+    let bin_path = resolve_provider_binary(&provider, spec.default_bin, custom_path.as_deref())
+        .ok_or_else(|| {
+            let label = custom_path
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(spec.default_bin);
+            format!(
+                "`{label}` was not found as an executable CLI on this system. Install it first or set a valid custom binary path in Settings."
+            )
+        })?;
+    let bin = bin_path.to_string_lossy().to_string();
 
     #[cfg(target_os = "windows")]
     {
-        let login_args = spec.login_args.join(" ");
-        let quoted_bin = quote_windows_cmd(&bin);
-        let full_cmd = if login_args.is_empty() {
-            quoted_bin.clone()
-        } else {
-            format!("{quoted_bin} {login_args}")
-        };
+        use std::os::windows::process::CommandExt;
+        let script_path = write_windows_login_script(&bin, spec.login_args)?;
         let mut cmd = std::process::Command::new("cmd");
-        cmd.args(["/C", "start", "", "cmd", "/K", &full_cmd]);
-        cmd.spawn()
-            .map_err(|e| format!("Failed to open terminal. Run manually: {full_cmd} ({e})"))?;
-        Ok(format!("Opened terminal for `{full_cmd}`"))
+        // `raw_arg` hands cmd.exe the exact command line (no Rust CRT double-quote
+        // mangling). First quoted string after `start` is the window title.
+        cmd.raw_arg(format!(
+            "/C start \"NexusAgent Login\" \"{}\"",
+            script_path.display()
+        ));
+        match cmd.spawn() {
+            Ok(_) => {
+                let cleanup = script_path.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(180));
+                    let _ = std::fs::remove_file(cleanup);
+                });
+                Ok(format!("Opened terminal for `{bin}`"))
+            }
+            Err(e) => {
+                let _ = std::fs::remove_file(&script_path);
+                Err(format!(
+                    "Failed to open terminal. Run `{bin}` manually ({e})"
+                ))
+            }
+        }
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -477,7 +619,7 @@ pub async fn launch_cli_login(
 
         #[cfg(all(unix, not(target_os = "macos")))]
         {
-            let sh_cmd = format!("{full_cmd}; echo; read -r -p 'Press Enter to close...'");
+            let sh_cmd = posix_login_wait_script(&full_cmd);
             let candidates: Vec<(&str, Vec<&str>)> = vec![
                 ("x-terminal-emulator", vec!["-e", "sh", "-c", &sh_cmd]),
                 ("gnome-terminal", vec!["--", "sh", "-c", &sh_cmd]),
@@ -650,9 +792,9 @@ fn stream_json_user_event(prompt: &str) -> String {
 
 fn resolve_use_stdin(provider: &str, requested: bool, prompt_len: usize) -> bool {
     match provider {
-        // Verified on Cline 3.0.77: `cline --json` rejects stdin-only prompts and requires
-        // the prompt as a positional argument (exits 1 before contacting the model).
-        "cline" => false,
+        // Cline `--json` rejects an empty positional prompt, so `requested` selects the
+        // short-header-on-argv + full-prompt-on-stdin variant (see build_default_variants).
+        "cline" => requested || prompt_len > STDIN_PROMPT_THRESHOLD_BYTES,
         // Verified on Copilot 1.0.129: piped stdin without `-p` runs non-interactively with
         // that prompt (avoids `.cmd` argv metacharacters and command-line length limits).
         "copilot" => true,
@@ -848,12 +990,25 @@ fn build_default_variants(
             }
         }
         "cline" => {
-            // Prompt must be a positional argument for Cline `--json` mode.
-            let mut a1 = with_perm(vec!["--json".into()]);
-            a1.push(prompt.to_string());
-            let mut a2 = with_perm(Vec::new());
-            a2.push(prompt.to_string());
-            vec![make_invocation(a1, None), make_invocation(a2, None)]
+            if use_stdin {
+                // Large prompts / Windows `.cmd` wrappers: short header in argv,
+                // full prompt over stdin (Cline concatenates both before running).
+                let mut a1 = with_perm(vec!["--json".into()]);
+                a1.push(CLINE_STDIN_HEADER.into());
+                let mut a2 = with_perm(Vec::new());
+                a2.push(CLINE_STDIN_HEADER.into());
+                vec![
+                    make_invocation(a1, Some(prompt.to_string())),
+                    make_invocation(a2, Some(prompt.to_string())),
+                ]
+            } else {
+                // Prompt must be a positional argument for Cline `--json` mode.
+                let mut a1 = with_perm(vec!["--json".into()]);
+                a1.push(prompt.to_string());
+                let mut a2 = with_perm(Vec::new());
+                a2.push(prompt.to_string());
+                vec![make_invocation(a1, None), make_invocation(a2, None)]
+            }
         }
         _ => Vec::new(),
     }
@@ -893,11 +1048,16 @@ fn build_cli_arg_variants_with_mode(
 
         let stdin_prompt = match provider {
             "cline" => {
-                // Cline requires positional prompt in JSON mode; append when no placeholder.
-                if !has_placeholder {
+                // Cline requires a non-empty positional prompt in JSON mode.
+                if has_placeholder {
+                    None
+                } else if resolve_use_stdin(provider, force_stdin, prompt.len()) {
+                    cleaned.push(CLINE_STDIN_HEADER.to_string());
+                    Some(prompt.to_string())
+                } else {
                     cleaned.push(prompt.to_string());
+                    None
                 }
-                None
             }
             "codex" => {
                 if has_placeholder {
@@ -957,9 +1117,13 @@ fn strip_managed_permission_args(
 ) -> Vec<String> {
     let value_flags: &[&str] = match provider {
         "codex" => &["-s", "--sandbox", "-a", "--ask-for-approval"],
-        "claude" | "codebuddy" | "antigravity" => {
-            &["--permission-mode", "--allowedTools", "--allowed-tools"]
-        }
+        "claude" | "codebuddy" => &["--permission-mode", "--allowedTools", "--allowed-tools"],
+        "antigravity" => &[
+            "--permission-mode",
+            "--allowedTools",
+            "--allowed-tools",
+            "--mode",
+        ],
         "cline" => &["--auto-approve"],
         "copilot" => &[
             "--allow-tool",
@@ -1342,38 +1506,193 @@ fn build_mcp_servers_config_json(servers: &[crate::mcp_client::McpServerSpec]) -
     serde_json::to_string(&root).ok()
 }
 
+/// Removes MCP config and login helper files older than 1 hour left behind by
+/// hard crashes (normal exits remove them via RAII `Drop`).
+pub(crate) fn cleanup_stale_mcp_temp_files() {
+    let Ok(rd) = std::fs::read_dir(std::env::temp_dir()) else {
+        return;
+    };
+    let now = std::time::SystemTime::now();
+    for entry in rd.filter_map(|e| e.ok()) {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !((name.starts_with("nexus-agent-mcp-") && name.ends_with(".json"))
+            || (name.starts_with("nexus-agent-login-") && name.ends_with(".cmd")))
+        {
+            continue;
+        }
+        let stale = entry
+            .metadata()
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| now.duration_since(t).ok())
+            .map(|d| d.as_secs() > 3600)
+            .unwrap_or(false);
+        if stale {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+fn lock_down_temp_file_permissions(path: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+            .map_err(|e| format!("Failed to set 0600 permissions on MCP temp file: {e}"))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let whoami = std::process::Command::new("whoami.exe")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+        let user = whoami
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .filter(|s| !s.is_empty());
+        let Some(user) = user else {
+            return Err(
+                "Could not determine current Windows user for MCP temp file ACL.".to_string(),
+            );
+        };
+        let out = std::process::Command::new("icacls")
+            .arg(path)
+            .args(["/inheritance:r", "/grant:r", &format!("{user}:F")])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+        match out {
+            Ok(o) if o.status.success() => Ok(()),
+            Ok(o) => Err(format!(
+                "Failed to restrict MCP temp file ACL: {}",
+                String::from_utf8_lossy(&o.stderr).trim()
+            )),
+            Err(e) => Err(format!("Failed to run icacls for MCP temp file: {e}")),
+        }
+    }
+}
+
+/// Windows 8.3 short path so `@<path>` never contains spaces inside `.cmd` wrappers.
+fn mcp_config_arg_path(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetShortPathNameW(
+                long_path: *const u16,
+                short_path: *mut u16,
+                buffer_length: u32,
+            ) -> u32;
+        }
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        let wide: Vec<u16> = path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let mut buf = vec![0u16; 1024];
+        // SAFETY: valid wide string input and output buffer of stated size.
+        let len = unsafe { GetShortPathNameW(wide.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) };
+        if len > 0 && (len as usize) < buf.len() {
+            return PathBuf::from(std::ffi::OsString::from_wide(&buf[..len as usize]));
+        }
+        path.to_path_buf()
+    }
+    #[cfg(not(windows))]
+    {
+        path.to_path_buf()
+    }
+}
+
+struct McpTempFileGuard {
+    path: PathBuf,
+    arg_path: PathBuf,
+    tracked: Arc<std::sync::Mutex<HashSet<PathBuf>>>,
+}
+
+impl McpTempFileGuard {
+    fn arg_path(&self) -> &Path {
+        &self.arg_path
+    }
+}
+
+impl Drop for McpTempFileGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+        self.tracked
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.path);
+    }
+}
+
 fn write_mcp_config_file(
     servers: &[crate::mcp_client::McpServerSpec],
     session_id: &str,
-) -> Option<PathBuf> {
-    let content = build_mcp_servers_config_json(servers)?;
+    tracked: &Arc<std::sync::Mutex<HashSet<PathBuf>>>,
+) -> Result<Option<McpTempFileGuard>, String> {
+    let Some(content) = build_mcp_servers_config_json(servers) else {
+        return Ok(None);
+    };
     let safe_session: String = session_id
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .take(32)
         .collect();
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let path = std::env::temp_dir().join(format!("nexus-agent-mcp-{safe_session}-{nanos}.json"));
-    #[cfg(unix)]
-    {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&path)
-            .ok()?;
-        file.write_all(content.as_bytes()).ok()?;
+
+    for attempt in 0..10u32 {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let path = std::env::temp_dir().join(format!(
+            "nexus-agent-mcp-{safe_session}-{nanos}-{attempt}.json"
+        ));
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut file = match opts.open(&path) {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("Failed to create MCP temp config file: {e}")),
+        };
+
+        // Restrict permissions BEFORE writing any secret-bearing JSON, and remove
+        // the file immediately if ACL hardening fails.
+        if let Err(e) = lock_down_temp_file_permissions(&path) {
+            let _ = std::fs::remove_file(&path);
+            return Err(e);
+        }
+        if let Err(e) = std::io::Write::write_all(&mut file, content.as_bytes()) {
+            drop(file);
+            let _ = std::fs::remove_file(&path);
+            return Err(format!("Failed to write MCP temp config file: {e}"));
+        }
+        drop(file);
+
+        let arg_path = mcp_config_arg_path(&path);
+        tracked
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(path.clone());
+        return Ok(Some(McpTempFileGuard {
+            path,
+            arg_path,
+            tracked: tracked.clone(),
+        }));
     }
-    #[cfg(not(unix))]
-    {
-        std::fs::write(&path, content.as_bytes()).ok()?;
-    }
-    Some(path)
+
+    Err("Could not allocate a unique MCP temp config file name.".to_string())
 }
 
 /// Runs a local subscription CLI (`claude`, `codex`, `antigravity`) inside the
@@ -1433,10 +1752,22 @@ pub async fn run_agent_cli(
         .await
         .insert(session_id.clone(), cancel_tx.clone());
 
-    let workspace_dir = workspace_path
+    let workspace_dir = match workspace_path
         .as_deref()
-        .map(PathBuf::from)
-        .filter(|p| p.is_dir());
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(ws) => {
+            let p = PathBuf::from(ws);
+            if !p.is_dir() {
+                return Err(format!(
+                    "Workspace directory does not exist or is not a folder: `{ws}`. Select a valid workspace instead of falling back to the app directory."
+                ));
+            }
+            Some(std::fs::canonicalize(&p).unwrap_or(p))
+        }
+        None => None,
+    };
 
     let before_snapshot = match workspace_dir.as_deref() {
         Some(dir) => take_workspace_snapshot(dir).await,
@@ -1452,12 +1783,16 @@ pub async fn run_agent_cli(
         .map(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"))
         .unwrap_or(false);
 
-    let force_stdin =
-        args_override.is_none() && (is_cmd_wrapper || prompt.len() > STDIN_PROMPT_THRESHOLD_BYTES);
     let use_custom_args = args_override
         .as_ref()
         .map(|a| !a.is_empty())
         .unwrap_or(false);
+    let custom_has_placeholder = args_override
+        .as_ref()
+        .map(|a| a.iter().any(|s| s.contains("{{prompt}}")))
+        .unwrap_or(false);
+    let force_stdin = (!use_custom_args || !custom_has_placeholder)
+        && (is_cmd_wrapper || prompt.len() > STDIN_PROMPT_THRESHOLD_BYTES);
 
     let effective_mode = permission_mode.as_deref().unwrap_or("auto_edit");
 
@@ -1469,22 +1804,50 @@ pub async fn run_agent_cli(
         permission_mode.as_deref(),
     );
 
-    // Claude Code and CodeBuddy natively consume `--mcp-config <file>`; Copilot
-    // consumes `--additional-mcp-config <json>` (verified CLI --help).
-    let mcp_config_file = if provider == "claude" || provider == "codebuddy" {
-        mcp_servers
-            .as_deref()
-            .and_then(|servers| write_mcp_config_file(servers, &session_id))
+    if workspace_dir.is_none() {
+        let _ = app.emit(
+            "cli-stream",
+            CliStreamPayload {
+                session_id: session_id.clone(),
+                provider: provider.clone(),
+                stream: "info".to_string(),
+                chunk: "Workspace note: no workspace folder is selected for this CLI run; running in NexusAgent's process directory without file change tracking.\n".to_string(),
+                exit_code: None,
+                cancelled: false,
+            },
+        );
+    }
+
+    // Claude Code / CodeBuddy consume `--mcp-config <file>`; Copilot consumes
+    // `--additional-mcp-config @<file>` (official CLI reference). Writing MCP
+    // config to a user-only ACL'd temp file keeps secrets off process `argv` (ps),
+    // and the RAII guard removes the file on completion, error, or future drop.
+    let mcp_config_guard = if matches!(provider.as_str(), "claude" | "codebuddy" | "copilot") {
+        match mcp_servers.as_deref() {
+            Some(servers) => {
+                match write_mcp_config_file(servers, &session_id, &state.mcp_temp_files) {
+                    Ok(guard) => guard,
+                    Err(err) => {
+                        remove_owned_canceller(&state.cancellers, &session_id, &cancel_tx).await;
+                        return Err(format!(
+                            "Failed to prepare MCP config for {provider}: {err}"
+                        ));
+                    }
+                }
+            }
+            None => None,
+        }
     } else {
         None
     };
-    let copilot_mcp_json = if provider == "copilot" {
-        mcp_servers
-            .as_deref()
-            .and_then(build_mcp_servers_config_json)
-    } else {
-        None
-    };
+    let mcp_flag_value: Option<(String, String)> = mcp_config_guard.as_ref().map(|guard| {
+        let p = guard.arg_path().to_string_lossy().to_string();
+        if provider == "copilot" {
+            ("--additional-mcp-config".to_string(), format!("@{p}"))
+        } else {
+            ("--mcp-config".to_string(), p)
+        }
+    });
     let enabled_mcp_count = mcp_servers
         .as_ref()
         .map(|list| list.iter().filter(|s| s.enabled).count())
@@ -1528,16 +1891,14 @@ pub async fn run_agent_cli(
             _ => variants[idx].clone(),
         };
         let mut full_args = invocation_owned.args.clone();
-        if let Some(cfg_path) = mcp_config_file.as_ref() {
-            if !full_args.iter().any(|a| a == "--mcp-config") {
-                full_args.push("--mcp-config".to_string());
-                full_args.push(cfg_path.to_string_lossy().to_string());
-            }
-        }
-        if let Some(json_str) = copilot_mcp_json.as_ref() {
-            if !full_args.iter().any(|a| a == "--additional-mcp-config") {
-                full_args.push("--additional-mcp-config".to_string());
-                full_args.push(json_str.clone());
+        if let Some((flag, val)) = mcp_flag_value.as_ref() {
+            let eq_prefix = format!("{flag}=");
+            if !full_args
+                .iter()
+                .any(|a| a == flag || a.starts_with(&eq_prefix))
+            {
+                full_args.push(flag.clone());
+                full_args.push(val.clone());
             }
         }
 
@@ -1545,7 +1906,9 @@ pub async fn run_agent_cli(
         if let Some(dir) = &workspace_dir {
             cmd.current_dir(dir);
         }
-        if provider == "cline" {
+        if provider == "cline" && effective_mode == "full_auto" {
+            // Workspace trust opt-in is scoped to Full auto only; Plan/Ask/Auto-edit
+            // never silently bypass Cline's hook/rules workspace trust gate.
             cmd.env("CLINE_TRUST_WORKSPACE", "1");
         } else if provider == "opencode" {
             let (config_content, permission) = opencode_permission_env(effective_mode);
@@ -1562,18 +1925,25 @@ pub async fn run_agent_cli(
             Stdio::null()
         })
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
 
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(err) => {
                 remove_owned_canceller(&state.cancellers, &session_id, &cancel_tx).await;
-                if let Some(cfg_path) = mcp_config_file.as_ref() {
-                    let _ = std::fs::remove_file(cfg_path);
-                }
                 return Err(format!("Failed to launch {}: {err}", binary.display()));
             }
         };
+
+        let child_pid = child.id();
+        if let Some(pid) = child_pid {
+            state
+                .active_pids
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(pid);
+        }
 
         if let Some(prompt_text) = &invocation_owned.stdin_prompt {
             if let Some(mut stdin) = child.stdin.take() {
@@ -1729,6 +2099,13 @@ pub async fn run_agent_cli(
                 None
             }
         };
+        if let Some(pid) = child_pid {
+            state
+                .active_pids
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&pid);
+        }
 
         let (saw_stdout, stdout_tail) = tokio::time::timeout(Duration::from_secs(10), stdout_task)
             .await
@@ -1741,6 +2118,26 @@ pub async fn run_agent_cli(
             .and_then(|r| r.ok())
             .unwrap_or_default();
         final_exit_code = status.and_then(|s| s.code());
+
+        if provider == "cline" && stderr_text.contains("is not a trusted folder") {
+            let ws_label = workspace_dir
+                .as_ref()
+                .map(|d| d.display().to_string())
+                .unwrap_or_else(|| workspace_path.clone().unwrap_or_default());
+            let _ = app.emit(
+                "cli-stream",
+                CliStreamPayload {
+                    session_id: session_id.clone(),
+                    provider: provider.clone(),
+                    stream: "info".to_string(),
+                    chunk: format!(
+                        "Cline workspace trust needed for `{ws_label}`: Cline refuses untrusted folders in headless runs. Nexus only sets CLINE_TRUST_WORKSPACE=1 in Full auto mode. Run `cline` once in this folder in an interactive terminal and accept trust, or switch Cline to Full auto for this workspace.\n"
+                    ),
+                    exit_code: None,
+                    cancelled: false,
+                },
+            );
+        }
 
         if was_cancelled || timed_out {
             break;
@@ -1813,9 +2210,6 @@ pub async fn run_agent_cli(
     }
 
     remove_owned_canceller(&state.cancellers, &session_id, &cancel_tx).await;
-    if let Some(cfg_path) = mcp_config_file.as_ref() {
-        let _ = std::fs::remove_file(cfg_path);
-    }
 
     if workspace_dir.is_some() && before_snapshot.is_none() && !was_cancelled && !timed_out {
         let _ = app.emit(
@@ -2302,15 +2696,19 @@ mod tests {
         assert!(stdin_payload.contains("\"type\":\"user\""));
 
         let cline = build_cli_arg_variants_with_mode("cline", "hello", None, true, Some("plan"));
-        assert_eq!(cline[0].args, vec!["--json", "--plan", "hello"]);
-        assert_eq!(cline[0].stdin_prompt, None);
+        assert_eq!(cline[0].args, vec!["--json", "--plan", CLINE_STDIN_HEADER]);
+        assert_eq!(cline[0].stdin_prompt.as_deref(), Some("hello"));
+        let cline_default =
+            build_cli_arg_variants_with_mode("cline", "hello", None, false, Some("plan"));
+        assert_eq!(cline_default[0].args, vec!["--json", "--plan", "hello"]);
+        assert_eq!(cline_default[0].stdin_prompt, None);
         let cline_full =
             build_cli_arg_variants_with_mode("cline", "hello", None, true, Some("full_auto"));
         assert_eq!(
             cline_full[0].args,
-            vec!["--json", "--auto-approve", "true", "hello"]
+            vec!["--json", "--auto-approve", "true", CLINE_STDIN_HEADER]
         );
-        assert_eq!(cline_full[0].stdin_prompt, None);
+        assert_eq!(cline_full[0].stdin_prompt.as_deref(), Some("hello"));
     }
 
     #[test]
@@ -2470,5 +2868,86 @@ mod tests {
             "No conversation found",
             "",
         ));
+    }
+
+    #[test]
+    fn antigravity_mode_is_stripped_and_enforced_once_per_mode() {
+        for (mode, expected_mode_flag) in [
+            ("plan", Some("plan")),
+            ("ask", Some("default")),
+            ("auto_edit", Some("accept-edits")),
+            ("full_auto", None),
+        ] {
+            let custom = vec![
+                "--mode".to_string(),
+                "plan".to_string(),
+                "--mode=accept-edits".to_string(),
+            ];
+            let v = build_cli_arg_variants_with_mode(
+                "antigravity",
+                "prompt",
+                Some(&custom),
+                false,
+                Some(mode),
+            );
+            let args = &v[0].args;
+            let mode_count = args.iter().filter(|a| a.as_str() == "--mode").count();
+            match expected_mode_flag {
+                Some(m) => {
+                    assert_eq!(mode_count, 1, "mode={mode} args={args:?}");
+                    assert!(args.windows(2).any(|w| w == ["--mode", m]));
+                }
+                None => {
+                    assert_eq!(mode_count, 0, "full_auto must not pass --mode: {args:?}");
+                    assert!(args.contains(&"--dangerously-skip-permissions".to_string()));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn posix_login_wait_script_is_posix_sh_syntax_clean() {
+        let script = posix_login_wait_script("'/bin/echo' 'hello'");
+        #[cfg(unix)]
+        {
+            let status = std::process::Command::new("sh")
+                .args(["-n", "-c", &script])
+                .status()
+                .expect("sh -n runs");
+            assert!(status.success(), "sh rejected script: {script}");
+        }
+        assert!(!script.contains("read -r -p"));
+    }
+
+    #[test]
+    fn mcp_temp_config_files_are_restricted_and_cleaned_on_drop() {
+        let tracked = Arc::new(std::sync::Mutex::new(HashSet::new()));
+        let servers = vec![crate::mcp_client::McpServerSpec {
+            id: "m1".into(),
+            name: "srv".into(),
+            command: "node".into(),
+            args: vec![],
+            env: Some(HashMap::from([("TOKEN".into(), "SECRET_VALUE".into())])),
+            enabled: true,
+        }];
+        let guard = write_mcp_config_file(&servers, "sess-1", &tracked)
+            .unwrap()
+            .expect("config written");
+        let p = guard.path.clone();
+        assert!(p.exists());
+        assert!(tracked.lock().unwrap().contains(&p));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&p).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "MCP temp config must be 0600");
+        }
+        // File content holds the env secret on disk only (never argv), removed on drop.
+        assert!(std::fs::read_to_string(&p)
+            .unwrap()
+            .contains("SECRET_VALUE"));
+        drop(guard);
+        assert!(!p.exists(), "guard drop removes temp config file");
+        assert!(tracked.lock().unwrap().is_empty());
     }
 }

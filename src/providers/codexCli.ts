@@ -1,5 +1,6 @@
 import { createId } from '../lib/diffUtils';
 import { buildCliPrompt, executeCliStream } from './cliBridge';
+import { createChunkErrorGuard } from './streamErrors';
 import type {
   AgentProvider,
   ModelConfig,
@@ -189,14 +190,25 @@ export const codexCliProvider: AgentProvider = {
     const sessionId = modelConfig.sessionId ?? createId('cli-codex');
     const state = createCodexStreamState();
     let lineBuffer = '';
+    const guard = createChunkErrorGuard(onChunk);
 
     const streamOnChunk = (chunk: StreamChunk) => {
       if (chunk.type === 'error') state.sawError = true;
-      onChunk(chunk);
+      guard.emit(chunk);
     };
 
     const processLine = (line: string) =>
       handleCodexStreamLine(line, state, streamOnChunk);
+
+    const flushLineBuffer = () => {
+      if (!lineBuffer.trim()) {
+        lineBuffer = '';
+        return;
+      }
+      const trailing = lineBuffer;
+      lineBuffer = '';
+      processLine(trailing);
+    };
 
     const result = await executeCliStream({
       cliKey: 'codex',
@@ -209,6 +221,7 @@ export const codexCliProvider: AgentProvider = {
       permissionMode: modelConfig.permissionMode,
       cliResumeId: modelConfig.cliSessionId,
       signal: workspaceContext.signal,
+      flushStdout: flushLineBuffer,
       onStdout: (chunk) => {
         lineBuffer += chunk;
         const lines = lineBuffer.split(/\r?\n/);
@@ -216,29 +229,33 @@ export const codexCliProvider: AgentProvider = {
         for (const l of lines) processLine(l);
       },
       onStderr: (chunk) => {
-        onChunk({ type: 'thinking', delta: chunk });
+        guard.emit({ type: 'thinking', delta: chunk });
       },
       onInfo: (chunk) => {
-        onChunk({ type: 'thinking', delta: chunk });
+        guard.emit({ type: 'thinking', delta: chunk });
       },
       onChunk: streamOnChunk,
       getParsedError: () => state.lastError,
-      hasEmittedError: () => state.sawError,
+      hasEmittedError: guard.hasError,
     });
 
-    if (lineBuffer.trim()) processLine(lineBuffer);
+    flushLineBuffer();
 
     if (
       !state.sawText &&
       !state.sawError &&
+      !guard.hasError() &&
       !result.cancelled &&
       result.exitCode === 0 &&
       !result.timedOut
     ) {
-      onChunk({
+      streamOnChunk({
         type: 'text',
         delta: 'Completed with no text output. Check the tool activity / logs or workspace diffs.',
       });
+    }
+    if (result.shouldEmitDone) {
+      streamOnChunk({ type: 'done' });
     }
     return result;
   },

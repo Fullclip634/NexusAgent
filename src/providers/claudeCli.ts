@@ -1,5 +1,6 @@
 import { createId } from '../lib/diffUtils';
 import { buildCliPrompt, executeCliStream } from './cliBridge';
+import { createChunkErrorGuard } from './streamErrors';
 import type {
   AgentProvider,
   ModelConfig,
@@ -302,12 +303,25 @@ export const claudeCliProvider: AgentProvider = {
     const sessionId = modelConfig.sessionId ?? createId('cli-claude');
     let lineBuffer = '';
     const streamState = createClaudeStreamState();
+    const guard = createChunkErrorGuard(onChunk);
 
     const wrappedOnChunk = (chunk: StreamChunk) => {
       if (chunk.type === 'text' && chunk.delta) {
         streamState.streamedAnyText = true;
       }
-      onChunk(chunk);
+      guard.emit(chunk);
+    };
+
+    const flushLineBuffer = () => {
+      if (!lineBuffer.trim()) {
+        lineBuffer = '';
+        return;
+      }
+      const trailing = lineBuffer;
+      lineBuffer = '';
+      handleClaudeJsonLine(trailing, streamState, wrappedOnChunk, (plain) =>
+        wrappedOnChunk({ type: 'text', delta: plain }),
+      );
     };
 
     const result = await executeCliStream({
@@ -322,6 +336,8 @@ export const claudeCliProvider: AgentProvider = {
       cliResumeId: modelConfig.cliSessionId,
       signal: workspaceContext.signal,
       getParsedError: () => streamState.lastError,
+      hasEmittedError: guard.hasError,
+      flushStdout: flushLineBuffer,
       onStdout: (chunk) => {
         lineBuffer += chunk;
         const lines = lineBuffer.split(/\r?\n/);
@@ -333,29 +349,36 @@ export const claudeCliProvider: AgentProvider = {
         }
       },
       onStderr: (chunk) => {
-        onChunk({ type: 'thinking', delta: chunk });
+        guard.emit({ type: 'thinking', delta: chunk });
       },
       onInfo: (chunk) => {
-        onChunk({ type: 'thinking', delta: chunk });
+        guard.emit({ type: 'thinking', delta: chunk });
       },
       onChunk: wrappedOnChunk,
     });
 
-    if (lineBuffer.trim()) {
-      handleClaudeJsonLine(lineBuffer, streamState, wrappedOnChunk, (plain) =>
-        wrappedOnChunk({ type: 'text', delta: plain }),
-      );
+    flushLineBuffer();
+
+    // Only a genuinely fresh session (expired resume) should clear the stored
+    // session id. Flag fallbacks preserve resume and must not wipe it.
+    if (result.startedNewSession && !streamState.capturedSessionId) {
+      wrappedOnChunk({ type: 'session_id', sessionId: '' });
     }
 
-    if (result.usedFallback && !streamState.capturedSessionId) {
-      onChunk({ type: 'session_id', sessionId: '' });
-    }
-
-    if (!streamState.streamedAnyText && !result.cancelled && result.exitCode === 0 && !result.timedOut) {
-      onChunk({
+    if (
+      !streamState.streamedAnyText &&
+      !guard.hasError() &&
+      !result.cancelled &&
+      result.exitCode === 0 &&
+      !result.timedOut
+    ) {
+      wrappedOnChunk({
         type: 'text',
         delta: 'Completed with no text output. Check the tool activity / logs or workspace diffs.',
       });
+    }
+    if (result.shouldEmitDone) {
+      wrappedOnChunk({ type: 'done' });
     }
     return result;
   },

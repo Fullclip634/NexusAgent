@@ -20,10 +20,13 @@ import {
   summarizeToolApproval,
   type PermissionMode,
 } from './permissions';
+import { commandMayExposeSecrets, isSecretFilePath } from './secretFiles';
 import { computeDiffStats, createId } from './diffUtils';
 import { toErrorMessage } from './errors';
 import type { ModifiedWorkspaceFile } from '../types';
 import type { AgentToolDefinition } from '../providers/types';
+
+export { isSecretFilePath } from './secretFiles';
 
 export type ApprovalChoice = 'allow' | 'always' | 'deny';
 
@@ -60,11 +63,6 @@ export interface AgentToolContext {
   /** Exact tool names advertised to the model in the current run/mode. */
   allowedToolNames?: Set<string>;
   signal?: AbortSignal;
-}
-
-export function isSecretFilePath(relOrName: string): boolean {
-  const base = relOrName.split(/[\\/]/).pop()?.toLowerCase() ?? '';
-  return base === '.env' || base.startsWith('.env.');
 }
 
 export function getBuiltinToolDefinitions(mode: PermissionMode): AgentToolDefinition[] {
@@ -490,10 +488,20 @@ async function executeApplyPatch(
     })
     .join('\n');
 
+  const secretTargets = ops.filter((o) => isSecretFilePath(o.rel));
   const perm = await requestToolPermission('apply_patch', args, ctx.permissionMode, ctx, null, {
-    title: `Apply patch to ${ops.length} file(s)`,
-    detail: `${summaryDetail}\n\n${patchText.slice(0, 1200)}`,
+    title:
+      secretTargets.length > 0
+        ? `Patch modifies secret file(s): ${secretTargets.map((s) => s.rel).join(', ')}`
+        : `Apply patch to ${ops.length} file(s)`,
+    detail:
+      secretTargets.length > 0
+        ? `${summaryDetail}\n\nWARNING: This patch modifies secret/credential file(s). Explicit per-call consent is required; session grants and Full auto do not bypass this.\n\n${patchText.slice(0, 1200)}`
+        : `${summaryDetail}\n\n${patchText.slice(0, 1200)}`,
     filesSummary: summaryDetail.split('\n'),
+    ...(secretTargets.length > 0
+      ? { forcePrompt: true, allowSessionGrant: false }
+      : {}),
   });
   if (!perm.allowed) return { content: perm.reason ?? 'Denied.', isError: true };
 
@@ -608,7 +616,12 @@ export async function executeAgentTool(
           /(^|\/)skills\/[^/]+\/SKILL\.md$/i.test(normRel) &&
           (normRel.startsWith('/') || /^[a-zA-Z]:\//.test(normRel));
         if (isAbsSkillPath) {
-          const skillText = await invoke<string>('read_skill_file_safe', { path: rel });
+          // Rust verifies the canonical path is directly inside a known skill root
+          // (user-global ~/.<agent>/skills or this workspace's skills dirs).
+          const skillText = await invoke<string>('read_skill_file_safe', {
+            path: rel,
+            workspacePath: ctx.workspacePath,
+          });
           const clipped = skillText.slice(0, 60_000);
           return { content: clipped || '(empty skill file)' };
         }
@@ -617,8 +630,8 @@ export async function executeAgentTool(
           const perm = await requestToolPermission('read_file', args, ctx.permissionMode, ctx, null, {
             forcePrompt: true,
             allowSessionGrant: false,
-            title: 'Read secret .env file?',
-            detail: `${rel}\n\nThis file contains environment secrets. Explicit consent is required every time, in every mode including Plan. Session-wide "Always" grants are disabled for secret reads.`,
+            title: `Read secret file ${rel}?`,
+            detail: `${rel}\n\nThis file may contain environment secrets, private keys, or credentials. Explicit consent is required every time, in every mode including Plan. Session-wide "Always" grants are disabled for secret reads.`,
           });
           if (!perm.allowed) return { content: perm.reason ?? 'Denied.', isError: true };
         }
@@ -686,7 +699,17 @@ export async function executeAgentTool(
         if (!rel) return { content: 'path is required.', isError: true };
         resolveWorkspacePath(ctx.workspacePath, rel);
         const prev = await readWorkspaceFileByRelative(ctx.workspacePath, rel);
-        const perm = await requestToolPermission('write_file', args, ctx.permissionMode, ctx);
+        const secretWrite = isSecretFilePath(rel);
+        const perm = await requestToolPermission('write_file', args, ctx.permissionMode, ctx, null, {
+          ...(secretWrite
+            ? {
+                forcePrompt: true,
+                allowSessionGrant: false,
+                title: `Modify secret file ${rel}?`,
+                detail: `${rel}\n\nWriting to secret/credential files always requires explicit per-call consent (bypasses Auto-edit, session grants, and Full auto).`,
+              }
+            : {}),
+        });
         if (!perm.allowed) return { content: perm.reason ?? 'Denied.', isError: true };
         await writeWorkspaceFile(ctx.workspacePath, rel, content);
         return {
@@ -714,7 +737,17 @@ export async function executeAgentTool(
         const prevText = await readWorkspaceFileByRelative(ctx.workspacePath, rel).catch(
           () => null as string | null,
         );
-        const perm = await requestToolPermission('delete_file', args, ctx.permissionMode, ctx);
+        const secretDelete = isSecretFilePath(rel);
+        const perm = await requestToolPermission('delete_file', args, ctx.permissionMode, ctx, null, {
+          ...(secretDelete
+            ? {
+                forcePrompt: true,
+                allowSessionGrant: false,
+                title: `Delete secret file ${rel}?`,
+                detail: `${rel}\n\nDeleting secret/credential files always requires explicit per-call consent (bypasses session grants and Full auto).`,
+              }
+            : {}),
+        });
         if (!perm.allowed) return { content: perm.reason ?? 'Denied.', isError: true };
         await deleteWorkspaceFile(ctx.workspacePath, rel);
         return {
@@ -737,7 +770,17 @@ export async function executeAgentTool(
         if (!ctx.workspacePath) return { content: 'Select a workspace folder first.', isError: true };
         const command = String(args.command ?? '').trim();
         if (!command) return { content: 'command is required.', isError: true };
-        const perm = await requestToolPermission('run_command', args, ctx.permissionMode, ctx);
+        const touchesSecrets = commandMayExposeSecrets(command);
+        const perm = await requestToolPermission('run_command', args, ctx.permissionMode, ctx, null, {
+          ...(touchesSecrets
+            ? {
+                forcePrompt: true,
+                allowSessionGrant: false,
+                title: 'Run command that may access secret files?',
+                detail: `${command}\n\nThis command may read or modify .env files, private keys, or credential files (or search recursively where secrets live). Explicit one-time consent is required — session "Always" grants and Full auto never bypass this. Use search_files for safe workspace text search.`,
+              }
+            : {}),
+        });
         if (!perm.allowed) return { content: perm.reason ?? 'Denied.', isError: true };
         const runId = createId('shell');
         const onAbort = () => {
@@ -763,12 +806,17 @@ export async function executeAgentTool(
             runId,
             restrictToWorkspace: true,
             sandboxReadOnly: isReadOnlyShellCommand(command),
+            // Only set after explicit one-time user approval above; forces sandbox to run
+            // unsandboxed-with-prompt rather than auto-read-only and lets Rust's secret guard pass.
+            allowSecretAccess: touchesSecrets,
           });
         } finally {
           ctx.signal?.removeEventListener('abort', onAbort);
         }
+        const isNetworkIsolatedRo =
+          result.sandboxMode === 'bubblewrap-ro-no-net' || result.sandboxMode === 'read-only';
         const sandboxLine = result.sandboxed
-          ? `[Sandbox: bubblewrap ${result.sandboxMode ?? 'workspace-write'}${result.sandboxMode === 'read-only' ? ', network-isolated' : ''}]`
+          ? `[Sandbox: bubblewrap ${result.sandboxMode ?? 'workspace-write'}${isNetworkIsolatedRo ? ', network-isolated' : ''}]`
           : '[Sandbox note: OS sandbox unavailable on this platform; ran with workspace cwd and canonical path checks, not a full OS sandbox]';
         const parts = [
           `Exit code: ${result.cancelled ? 'CANCELLED' : result.timedOut ? 'TIMED OUT' : result.exitCode ?? 'unknown'}`,

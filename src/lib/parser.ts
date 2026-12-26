@@ -27,7 +27,8 @@ export type ParsedSegment =
     };
 
 function extractAttribute(attrs: string, name: string): string | undefined {
-  const regex = new RegExp(`${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i');
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const regex = new RegExp(`(?:^|\\s)${escaped}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i');
   const match = regex.exec(attrs);
   return match?.[1] ?? match?.[2];
 }

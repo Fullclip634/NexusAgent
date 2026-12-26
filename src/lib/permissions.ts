@@ -1,4 +1,5 @@
 import type { CliToolKey, PermissionMode } from '../types';
+import { commandMayExposeSecrets } from './secretFiles';
 
 export type { PermissionMode };
 
@@ -138,6 +139,8 @@ export function isReadOnlyShellCommand(command: string): boolean {
   if (!clean) return false;
   if (/[;|&<>`$()\r\n\0%!^]/.test(clean)) return false;
   if (hasEscapingPathToken(clean)) return false;
+  // Never auto-approve shell commands that could expose secret files (`.env`, keys, etc.).
+  if (commandMayExposeSecrets(clean)) return false;
   const lower = clean.toLowerCase();
   if (lower === 'git branch') return true;
   if (lower.startsWith('git branch ')) {
@@ -262,10 +265,10 @@ const CLI_PERMISSION_LABELS: Record<CliToolKey, Record<PermissionMode, string>> 
     full_auto: 'Full auto (--auto; edit/bash allowed)',
   },
   antigravity: {
-    plan: 'Plan (--mode plan, unverified binary)',
-    ask: 'Ask (--mode default, unverified)',
-    auto_edit: 'Auto-edit (--mode accept-edits, unverified)',
-    full_auto: 'Full auto (skip permissions, unverified)',
+    plan: 'Plan (--mode plan)',
+    ask: 'Ask (--mode default)',
+    auto_edit: 'Auto-edit (--mode accept-edits)',
+    full_auto: 'Full auto (skip permissions)',
   },
 };
 
@@ -279,7 +282,7 @@ const CLI_PERMISSION_DESCRIPTIONS: Record<CliToolKey, Record<PermissionMode, str
   codebuddy: {
     plan: 'Runs CodeBuddy headless with `--permission-mode plan`; file edits and shell writes are blocked.',
     ask: 'Runs CodeBuddy headless with `--permission-mode default`. Non-interactive permission prompts are auto-denied by CodeBuddy (`permission prompts are not available in non-interactive mode`).',
-    auto_edit: 'Runs CodeBuddy headless with `--permission-mode acceptEdits`. File edits auto-apply; verified on CodeBuddy: Bash commands requiring approval are auto-denied headless.',
+    auto_edit: 'Runs CodeBuddy headless with `--permission-mode acceptEdits`. File edits auto-apply; Bash commands requiring approval are auto-denied in headless mode.',
     full_auto: 'Passes `--dangerously-skip-permissions`. CodeBuddy help states HIGH/CRITICAL risk tools may still prompt — and headless prompts auto-deny/fail.',
   },
   codex: {
@@ -289,16 +292,16 @@ const CLI_PERMISSION_DESCRIPTIONS: Record<CliToolKey, Record<PermissionMode, str
     full_auto: 'Runs `codex exec -s danger-full-access -c approval_policy="never"`. Codex can modify files and run commands outside the workspace without sandbox prompts. Use only in trusted repos.',
   },
   copilot: {
-    plan: 'Passes `--plan --no-ask-user --deny-tool write --deny-tool shell`. Verified flag parsing; Copilot cannot ask in non-interactive mode.',
+    plan: 'Passes `--plan --no-ask-user --deny-tool write --deny-tool shell`. Copilot cannot ask in non-interactive mode.',
     ask: 'Copilot `-p`/stdin headless cannot ask. Passes `--no-ask-user --deny-tool write --deny-tool shell` — write and shell tools are hard-denied (differs from interactive Ask).',
     auto_edit: 'Passes `--no-ask-user --allow-tool write --deny-tool shell`. File writes auto-apply and appear as CLI diff cards; shell commands are hard-denied. Documented `write` rule kind (not `edit`).',
     full_auto: 'Passes `--no-ask-user --allow-all-tools` (no invalid `--yes` flag). Allows Copilot tool calls including shell.',
   },
   cline: {
-    plan: 'Runs `cline --json --plan "<prompt>"` with prompt as positional argument (verified: `cline --json` rejects stdin-only prompts) and `CLINE_TRUST_WORKSPACE=1`. Cline never resumes headless sessions in Nexus.',
-    ask: 'Passes `--auto-approve false`. Headless Cline auto-denies tool calls that require approval (`requires approval in a TTY session`); model continues to a final response.',
-    auto_edit: 'Passes `-y` ("Auto-approve a limited tool set for unsupervised runs", e.g. editor/read_files). Limited to Cline\'s built-in unsupervised set.',
-    full_auto: 'Passes `--auto-approve true` (full yolo — auto-approves all Cline tools including editor/bash).',
+    plan: 'Runs `cline --json --plan` with the prompt piped via stdin (with a positional fallback when a prompt argument is required). Workspace trust is not forced in Plan.',
+    ask: 'Passes `--auto-approve false`. Headless Cline auto-denies tool calls that require approval (`requires approval in a TTY session`); model continues to a final response. Workspace trust is not forced.',
+    auto_edit: 'Passes `-y` ("Auto-approve a limited tool set for unsupervised runs", e.g. editor/read_files). Limited to Cline\'s built-in unsupervised set; workspace trust is not forced.',
+    full_auto: 'Passes `--auto-approve true` (full yolo — auto-approves all Cline tools including editor/bash) and sets `CLINE_TRUST_WORKSPACE=1` for non-interactive trust.',
   },
   opencode: {
     plan: 'Sets `OPENCODE_PERMISSION`/`OPENCODE_CONFIG_CONTENT` `{"edit":"deny","bash":"deny","webfetch":"deny"}`. OpenCode removes write/bash tools; invalid tool calls are surfaced as errors.',
@@ -307,10 +310,10 @@ const CLI_PERMISSION_DESCRIPTIONS: Record<CliToolKey, Record<PermissionMode, str
     full_auto: 'Passes `--auto` and sets `edit: "allow", bash: "allow"`. OpenCode runs shell commands without prompting.',
   },
   antigravity: {
-    plan: 'Passes `--mode plan` to Antigravity (`agy`). Antigravity flags are unverified in CI (no public binary available); verify in your local `agy --help`.',
-    ask: 'Passes `--mode default`. Antigravity flags are unverified; headless prompt behavior depends on your installed `agy` version.',
-    auto_edit: 'Passes `--mode accept-edits`. Antigravity flags are unverified; file edits auto-apply and are tracked via workspace snapshots.',
-    full_auto: 'Passes `--dangerously-skip-permissions`. Antigravity flags are unverified; use with caution.',
+    plan: 'Passes `--mode plan` to Antigravity (`agy`), overriding any custom `--mode` argument. Check your installed `agy --help` if flags differ across versions.',
+    ask: 'Passes `--mode default`, overriding any custom `--mode` argument. Headless prompt behavior depends on your installed `agy` version.',
+    auto_edit: 'Passes `--mode accept-edits`, overriding any custom `--mode` argument. File edits auto-apply and are tracked via workspace snapshots.',
+    full_auto: 'Passes `--dangerously-skip-permissions` and removes custom `--mode` flags so Full auto is not blocked by `--mode plan`. Use with caution.',
   },
 };
 
@@ -323,18 +326,20 @@ export function getPermissionModeDescription(mode: PermissionMode, cliToolKey?: 
   if (cliToolKey) return CLI_PERMISSION_DESCRIPTIONS[cliToolKey][mode];
   switch (mode) {
     case 'plan':
-      return 'Read-only exploration: only advertised read tools run. Reading `.env` secret files requires explicit per-file consent even in Plan mode; shell and write tools are blocked.';
+      return 'Read-only exploration: only advertised read tools run. Reading secret files (`.env`, keys, `.npmrc`, etc.) requires explicit per-file consent even in Plan mode; shell and write tools are blocked.';
     case 'ask':
-      return 'Read tools run automatically; file writes, deletions, shell commands, and non-read-only MCP tools prompt for approval. Use "Always" to grant per-scope session approval.';
+      return 'Read tools run automatically; file writes, deletions, shell commands, and non-read-only MCP tools prompt for approval. Secret file operations and shell commands that may touch secrets always prompt without session grants.';
     case 'auto_edit':
-      return 'File edits apply immediately to disk (shown as reviewable diff cards with Revert); shell commands and non-read-only MCP tools still prompt for approval. `.env` reads always prompt.';
+      return 'Non-secret file edits apply immediately to disk (shown as reviewable diff cards with Revert); shell commands and non-read-only MCP tools still prompt. Secret file reads/writes and recursive shell searches always prompt.';
     case 'full_auto':
-      return 'Write and shell tools run without prompts (except `.env` secret reads, which always require explicit consent). Not an OS containment boundary outside sandboxed Linux commands.';
+      return 'Non-secret write and shell tools run without prompts. Secret file reads, writes, and deletions (and shell commands that may touch secrets) still always require explicit consent. Not an OS containment boundary outside sandboxed Linux commands.';
   }
 }
 
 export function getShortPermissionModeLabel(mode: PermissionMode, cliToolKey?: CliToolKey): string {
-  if (cliToolKey) return CLI_PERMISSION_LABELS[cliToolKey][mode];
+  // Compact labels fit narrow composer selects; full CLI-specific text belongs in
+  // the select tooltip / settings cards, not truncated inside a 140px <option>.
+  void cliToolKey;
   switch (mode) {
     case 'plan':
       return 'Plan';

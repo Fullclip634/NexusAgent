@@ -276,8 +276,15 @@ async fn spawn_session(
     #[cfg(unix)]
     cmd.process_group(0);
 
-    if let Some(ws) = workspace.filter(|p| PathBuf::from(p).is_dir()) {
-        cmd.current_dir(ws);
+    if let Some(ws) = workspace.map(str::trim).filter(|p| !p.is_empty()) {
+        let ws_path = PathBuf::from(ws);
+        if !ws_path.is_dir() {
+            return Err(format!(
+                "MCP `{}` workspace directory does not exist: `{ws}`. Refusing to silently fall back to process cwd.",
+                spec.name
+            ));
+        }
+        cmd.current_dir(&ws_path);
     }
     if let Some(env) = &spec.env {
         for (k, v) in env {
@@ -346,14 +353,26 @@ async fn spawn_session(
                         };
                         if let Some(method) = val.get("method").and_then(Value::as_str) {
                             if let Some(req_id) = val.get("id").cloned() {
-                                let reply = json!({
-                                    "jsonrpc": "2.0",
-                                    "id": req_id,
-                                    "error": {
-                                        "code": -32601,
-                                        "message": format!("NexusAgent MCP client does not implement `{method}`")
-                                    }
-                                });
+                                // MCP spec: servers may send `ping` requests and expect an
+                                // empty result object. Other unimplemented server->client
+                                // requests (sampling/roots) get -32601 since we do not
+                                // advertise those client capabilities.
+                                let reply = if method == "ping" {
+                                    json!({
+                                        "jsonrpc": "2.0",
+                                        "id": req_id,
+                                        "result": {}
+                                    })
+                                } else {
+                                    json!({
+                                        "jsonrpc": "2.0",
+                                        "id": req_id,
+                                        "error": {
+                                            "code": -32601,
+                                            "message": format!("NexusAgent MCP client does not implement `{method}`")
+                                        }
+                                    })
+                                };
                                 let mut text = serde_json::to_string(&reply).unwrap_or_default();
                                 text.push('\n');
                                 let mut w = writer_reader.lock().await;
@@ -407,24 +426,78 @@ async fn spawn_session(
         last_stderr,
     });
 
-    let init_result = session
-        .request(
-            "initialize",
-            json!({
-                "protocolVersion": "2024-11-05",
-                "capabilities": {},
-                "clientInfo": {
-                    "name": "nexus-agent",
-                    "version": env!("CARGO_PKG_VERSION")
+    // MCP lifecycle version negotiation: offer our newest supported version
+    // first, fall back to 2024-11-05, and prioritize versions advertised in a
+    // server's unsupported-version error. The server's returned
+    // `result.protocolVersion` (or our accepted request version) governs the session.
+    let mut queue: Vec<String> = MCP_PROTOCOL_VERSION_CANDIDATES
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let mut tried: Vec<String> = Vec::new();
+    let mut last_err: Option<String> = None;
+    let mut initialized = false;
+    while !queue.is_empty() {
+        let ver = queue.remove(0);
+        if tried.contains(&ver) {
+            continue;
+        }
+        tried.push(ver.clone());
+        let res = session
+            .request(
+                "initialize",
+                json!({
+                    "protocolVersion": ver,
+                    "capabilities": {},
+                    "clientInfo": {
+                        "name": "nexus-agent",
+                        "version": env!("CARGO_PKG_VERSION")
+                    }
+                }),
+                INIT_TIMEOUT_MS,
+            )
+            .await;
+        match res {
+            Ok(value) => {
+                let agreed = value
+                    .get("protocolVersion")
+                    .and_then(Value::as_str)
+                    .unwrap_or(&ver);
+                // Sanity-check the returned version looks like a date version string.
+                if is_plausible_protocol_version(agreed) {
+                    initialized = true;
+                    break;
                 }
-            }),
-            INIT_TIMEOUT_MS,
-        )
-        .await;
+                last_err = Some(format!(
+                    "Server returned invalid protocolVersion `{agreed}`"
+                ));
+            }
+            Err(err) => {
+                let supported = extract_supported_versions_from_error(&err);
+                let mut next_queue = Vec::new();
+                for v in supported {
+                    if !next_queue.contains(&v) {
+                        next_queue.push(v);
+                    }
+                }
+                for q in &queue {
+                    if !next_queue.contains(q) {
+                        next_queue.push(q.clone());
+                    }
+                }
+                queue = next_queue;
+                last_err = Some(err);
+            }
+        }
+    }
 
-    if let Err(err) = init_result {
+    if !initialized {
         session.shutdown().await;
-        return Err(format!("MCP `{}` initialize failed: {err}", spec.name));
+        return Err(format!(
+            "MCP `{}` initialize failed: {}",
+            spec.name,
+            last_err.unwrap_or_else(|| "no mutually supported protocol version".to_string())
+        ));
     }
 
     if let Err(err) = session.notify("notifications/initialized", json!({})).await {
@@ -645,9 +718,53 @@ pub async fn mcp_disconnect_all(state: State<'_, McpClientState>) -> Result<(), 
     Ok(())
 }
 
+const MCP_PROTOCOL_VERSION_CANDIDATES: [&str; 2] = ["2025-06-18", "2024-11-05"];
+
+fn is_plausible_protocol_version(v: &str) -> bool {
+    is_plausible_protocol_version_bytes(v.as_bytes())
+}
+
+fn is_plausible_protocol_version_bytes(b: &[u8]) -> bool {
+    b.len() == 10
+        && b[0..4].iter().all(|c| c.is_ascii_digit())
+        && b[4] == b'-'
+        && b[5..7].iter().all(|c| c.is_ascii_digit())
+        && b[7] == b'-'
+        && b[8..10].iter().all(|c| c.is_ascii_digit())
+}
+
+/// Extracts `YYYY-MM-DD` version tokens from a server's error text so supported
+/// versions can be tried ahead of our defaults.
+fn extract_supported_versions_from_error(err: &str) -> Vec<String> {
+    let b = err.as_bytes();
+    let mut out = Vec::new();
+    for i in 0..b.len().saturating_sub(9) {
+        if is_plausible_protocol_version_bytes(&b[i..i + 10]) {
+            if let Ok(s) = std::str::from_utf8(&b[i..i + 10]) {
+                if !out.iter().any(|x| x == s) {
+                    out.push(s.to_string());
+                }
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn protocol_version_candidates_and_error_extraction() {
+        assert_eq!(MCP_PROTOCOL_VERSION_CANDIDATES[0], "2025-06-18");
+        assert!(is_plausible_protocol_version("2024-11-05"));
+        assert!(!is_plausible_protocol_version("1.0.0"));
+        assert!(!is_plausible_protocol_version("2024-13-45x"));
+        let versions = extract_supported_versions_from_error(
+            "Unsupported protocol version. Supported versions: 2025-06-18, 2024-11-05 (and 2024-11-05 again)",
+        );
+        assert_eq!(versions, vec!["2025-06-18", "2024-11-05"]);
+    }
 
     fn sample_spec() -> McpServerSpec {
         McpServerSpec {

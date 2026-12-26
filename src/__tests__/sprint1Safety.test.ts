@@ -16,7 +16,6 @@ vi.mock('@tauri-apps/api/core', () => ({
 
 vi.mock('@tauri-apps/plugin-shell', () => ({ open: vi.fn() }));
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }));
-vi.mock('@tauri-apps/plugin-http', () => ({ fetch: vi.fn() }));
 
 let files: Map<string, string>;
 let failWritePath: string | null = null;

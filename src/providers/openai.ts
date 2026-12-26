@@ -25,8 +25,10 @@ function normalizeBaseUrl(baseUrl: string, defaultUrl: string): string {
   return (baseUrl.trim() || defaultUrl).replace(/\/+$/, '');
 }
 
-function isOpenAiReasoningModel(model: string): boolean {
-  return /^(o1|o3|o4|o5|gpt-5)/i.test(model.trim());
+export function isOpenAiReasoningModel(model: string): boolean {
+  // Strip vendor/namespace prefixes such as `openai/o3` or `openrouter/openai/gpt-5`.
+  const bare = model.trim().toLowerCase().replace(/^.*\//, '');
+  return /^(o1|o3|o4|o5|gpt-5)/.test(bare);
 }
 
 async function listCompatibleModels(
@@ -77,10 +79,16 @@ async function streamChatCompletions(
   }
 
   const reasoningModel = isOpenAiReasoningModel(modelConfig.model);
+  // DeepSeek thinking-mode tool calls require `reasoning_content` to be echoed
+  // back on assistant tool-call turns; other OpenAI-compatible APIs reject the
+  // extra message field, so only enable it for DeepSeek endpoints/models.
+  const includeReasoningContent =
+    /deepseek/i.test(modelConfig.model) || /deepseek/i.test(baseUrl);
   const formattedMessages = formatOpenAiChatMessages(
     messages,
     modelConfig.systemPrompt,
     supportsVision,
+    { includeReasoningContent },
   );
 
   const body: Record<string, unknown> = {

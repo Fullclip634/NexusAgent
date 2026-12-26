@@ -49,6 +49,7 @@ export function formatOpenAiChatMessages(
   messages: ProviderMessage[],
   systemPrompt: string,
   supportsVision = false,
+  options?: { includeReasoningContent?: boolean },
 ) {
   const out: Record<string, unknown>[] = [];
   if (systemPrompt) out.push({ role: 'system', content: systemPrompt });
@@ -82,11 +83,24 @@ export function formatOpenAiChatMessages(
       out.push({
         role: 'assistant',
         content: m.content || null,
+        // DeepSeek thinking mode requires the assistant's `reasoning_content`
+        // to be passed back alongside tool_calls or the next request 400s.
+        ...(options?.includeReasoningContent && m.thinking
+          ? { reasoning_content: m.thinking }
+          : {}),
         tool_calls: m.toolCalls.map((tc) => ({
           id: tc.id,
           type: 'function',
           function: { name: tc.name, arguments: JSON.stringify(tc.arguments ?? {}) },
         })),
+      });
+      continue;
+    }
+    if (m.role === 'assistant' && options?.includeReasoningContent && m.thinking) {
+      out.push({
+        role: 'assistant',
+        content: m.content,
+        reasoning_content: m.thinking,
       });
       continue;
     }
@@ -356,65 +370,229 @@ export function createAnthropicToolAccumulator() {
   };
 }
 
+function resolveLocalSchemaRef(
+  ref: string,
+  root: Record<string, unknown>,
+): unknown {
+  if (!ref.startsWith('#/')) return undefined;
+  const parts = ref
+    .slice(2)
+    .split('/')
+    .map((part) => part.replace(/~1/g, '/').replace(/~0/g, '~'));
+  let cursor: unknown = root;
+  for (const part of parts) {
+    if (!cursor || typeof cursor !== 'object') return undefined;
+    cursor = (cursor as Record<string, unknown>)[part];
+  }
+  return cursor;
+}
+
+/**
+ * Converts JSON Schema (as used by built-in tools and MCP `inputSchema`) into
+ * the OpenAPI subset accepted by Gemini `functionDeclarations[].parameters`:
+ * drops unsupported keywords (`$schema`, `$defs`, `additionalProperties`, ...),
+ * resolves local `$ref`s, uppercases `type`, and breaks recursive cycles.
+ */
+export function sanitizeGeminiSchema(
+  schema: unknown,
+  root?: Record<string, unknown>,
+  seenRefs: Set<string> = new Set(),
+  depth = 0,
+): Record<string, unknown> {
+  const rootSchema =
+    root ??
+    (schema && typeof schema === 'object' && !Array.isArray(schema)
+      ? (schema as Record<string, unknown>)
+      : {});
+  if (depth > 10) return { type: 'OBJECT' };
+  if (!schema || typeof schema !== 'object' || Array.isArray(schema)) {
+    return { type: 'STRING' };
+  }
+  const input = schema as Record<string, unknown>;
+
+  if (typeof input.$ref === 'string') {
+    const ref = input.$ref;
+    if (seenRefs.has(ref)) return { type: 'OBJECT' };
+    const resolved = resolveLocalSchemaRef(ref, rootSchema);
+    if (resolved && typeof resolved === 'object' && !Array.isArray(resolved)) {
+      const nextSeen = new Set(seenRefs);
+      nextSeen.add(ref);
+      const out = sanitizeGeminiSchema(resolved, rootSchema, nextSeen, depth + 1);
+      if (typeof input.description === 'string' && !out.description) {
+        out.description = input.description;
+      }
+      return out;
+    }
+    return { type: 'OBJECT' };
+  }
+
+  const out: Record<string, unknown> = {};
+  let type = typeof input.type === 'string' ? input.type.toLowerCase() : '';
+  if (Array.isArray(input.type)) {
+    const first = input.type.find(
+      (t): t is string => typeof t === 'string' && t.toLowerCase() !== 'null',
+    );
+    type = first ? first.toLowerCase() : 'string';
+    if (input.type.some((t) => t === 'null')) out.nullable = true;
+  }
+  if (!type) {
+    type =
+      input.properties && typeof input.properties === 'object'
+        ? 'object'
+        : input.items
+          ? 'array'
+          : input.enum
+            ? 'string'
+            : '';
+  }
+
+  if (typeof input.description === 'string') out.description = input.description;
+  if (typeof input.title === 'string') out.title = input.title;
+  if (typeof input.nullable === 'boolean') out.nullable = input.nullable;
+  if (typeof input.format === 'string') out.format = input.format;
+  if (Array.isArray(input.enum)) {
+    out.enum = input.enum
+      .filter(
+        (v) =>
+          typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean',
+      )
+      .map((v) => String(v));
+  }
+  if (Array.isArray(input.required)) {
+    out.required = input.required.filter((v): v is string => typeof v === 'string');
+  }
+  for (const key of [
+    'minimum',
+    'maximum',
+    'minLength',
+    'maxLength',
+    'minItems',
+    'maxItems',
+    'pattern',
+  ] as const) {
+    if (typeof input[key] === 'string' || typeof input[key] === 'number') {
+      out[key] = input[key];
+    }
+  }
+  if (
+    input.default !== undefined &&
+    (typeof input.default === 'string' ||
+      typeof input.default === 'number' ||
+      typeof input.default === 'boolean')
+  ) {
+    out.default = input.default;
+  }
+  if (input.items && typeof input.items === 'object' && !Array.isArray(input.items)) {
+    out.items = sanitizeGeminiSchema(input.items, rootSchema, seenRefs, depth + 1);
+  }
+  if (
+    input.properties &&
+    typeof input.properties === 'object' &&
+    !Array.isArray(input.properties)
+  ) {
+    const properties: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(
+      input.properties as Record<string, unknown>,
+    )) {
+      properties[key] = sanitizeGeminiSchema(value, rootSchema, seenRefs, depth + 1);
+    }
+    out.properties = properties;
+  }
+  const anyOf = Array.isArray(input.anyOf)
+    ? input.anyOf
+    : Array.isArray(input.oneOf)
+      ? input.oneOf
+      : undefined;
+  if (anyOf) {
+    out.anyOf = anyOf.map((item) =>
+      sanitizeGeminiSchema(item, rootSchema, seenRefs, depth + 1),
+    );
+  }
+  if (type) {
+    out.type = type.toUpperCase();
+  } else if (!out.anyOf) {
+    out.type = out.properties ? 'OBJECT' : 'STRING';
+  }
+  return out;
+}
+
 export function toGeminiToolDefs(tools: AgentToolDefinition[]) {
   if (tools.length === 0) return undefined;
   return [
     {
-      functionDeclarations: tools.map((t) => ({
-        name: t.name,
-        description: t.description,
-        parameters: t.parameters,
-      })),
+      functionDeclarations: tools.map((t) => {
+        const raw =
+          t.parameters && typeof t.parameters === 'object' && !Array.isArray(t.parameters)
+            ? (t.parameters as Record<string, unknown>)
+            : { type: 'object', properties: {} };
+        const parameters = sanitizeGeminiSchema(raw, raw);
+        if (parameters.type !== 'OBJECT') {
+          return {
+            name: t.name,
+            description: t.description,
+            parameters: { type: 'OBJECT', properties: {} },
+          };
+        }
+        if (!parameters.properties) parameters.properties = {};
+        return { name: t.name, description: t.description, parameters };
+      }),
     },
   ];
 }
 
 export function formatGeminiContents(messages: ProviderMessage[]) {
-  return messages
-    .filter((m) => m.role === 'user' || m.role === 'assistant')
-    .map((m) => {
-      const parts: Record<string, unknown>[] = [];
-      if (m.toolResults?.length) {
-        for (const r of m.toolResults) {
-          parts.push({
-            functionResponse: {
-              name: r.name,
-              response: r.isError ? { error: r.content } : { output: r.content },
-            },
-          });
-          if (r.images?.length) {
-            for (const img of r.images) {
-              parts.push({
-                inlineData: { mimeType: img.mimeType, data: img.data },
-              });
-            }
+  const out: Array<{ role: string; parts: Record<string, unknown>[] }> = [];
+  for (const m of messages) {
+    if (m.role !== 'user' && m.role !== 'assistant') continue;
+    const parts: Record<string, unknown>[] = [];
+    if (m.toolResults?.length) {
+      for (const r of m.toolResults) {
+        parts.push({
+          functionResponse: {
+            name: r.name,
+            response: r.isError ? { error: r.content } : { output: r.content },
+          },
+        });
+        if (r.images?.length) {
+          for (const img of r.images) {
+            parts.push({
+              inlineData: { mimeType: img.mimeType, data: img.data },
+            });
           }
         }
       }
-      if (m.content) {
-        const textPart: Record<string, unknown> = { text: m.content };
-        const thoughtSig = m.thinkingBlocks?.find((b) => b.signature)?.signature;
-        if (m.role === 'assistant' && thoughtSig && !m.toolCalls?.some((tc) => tc.thoughtSignature)) {
-          textPart.thoughtSignature = thoughtSig;
-        }
-        parts.push(textPart);
+    }
+    if (m.content) {
+      const textPart: Record<string, unknown> = { text: m.content };
+      const thoughtSig = m.thinkingBlocks?.find((b) => b.signature)?.signature;
+      if (m.role === 'assistant' && thoughtSig && !m.toolCalls?.some((tc) => tc.thoughtSignature)) {
+        textPart.thoughtSignature = thoughtSig;
       }
-      for (const img of m.attachedImages ?? []) {
-        parts.push({ inlineData: { mimeType: img.mimeType, data: img.data } });
+      parts.push(textPart);
+    }
+    for (const img of m.attachedImages ?? []) {
+      parts.push({ inlineData: { mimeType: img.mimeType, data: img.data } });
+    }
+    if (m.toolCalls?.length) {
+      for (const tc of m.toolCalls) {
+        parts.push({
+          functionCall: { name: tc.name, args: tc.arguments ?? {} },
+          ...(tc.thoughtSignature ? { thoughtSignature: tc.thoughtSignature } : {}),
+        });
       }
-      if (m.toolCalls?.length) {
-        for (const tc of m.toolCalls) {
-          parts.push({
-            functionCall: { name: tc.name, args: tc.arguments ?? {} },
-            ...(tc.thoughtSignature ? { thoughtSignature: tc.thoughtSignature } : {}),
-          });
-        }
-      }
-      return {
-        role: m.role === 'assistant' ? 'model' : 'user',
-        parts: parts.length ? parts : [{ text: '' }],
-      };
-    });
+    }
+    const role = m.role === 'assistant' ? 'model' : 'user';
+    const entryParts = parts.length ? parts : [{ text: '' }];
+    const prev = out[out.length - 1];
+    if (prev && prev.role === role) {
+      // Gemini requires alternating user/model turns; merge adjacent same-role
+      // messages (e.g. tool results followed by the next user prompt).
+      prev.parts.push(...entryParts);
+    } else {
+      out.push({ role, parts: entryParts });
+    }
+  }
+  return out;
 }
 
 export function extractGeminiFunctionCalls(

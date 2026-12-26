@@ -1,6 +1,7 @@
 mod agent_tools;
 mod artifact_preview;
 mod cli_runner;
+mod http_fetch;
 mod keyring_store;
 mod mcp_client;
 mod skills;
@@ -13,6 +14,7 @@ use cli_runner::{
     cancel_agent_cli, detect_cli_tools, launch_cli_login, preview_cli_invocations, run_agent_cli,
     CliRunnerState,
 };
+use http_fetch::{api_http_fetch, cancel_api_http_fetch, set_allowed_api_origins, ApiHttpState};
 use keyring_store::{delete_api_key, get_api_key, get_keychain_status, set_api_key};
 use mcp_client::{
     mcp_call_tool, mcp_disconnect, mcp_disconnect_all, mcp_list_tools, mcp_test_server,
@@ -138,23 +140,71 @@ fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 /// Opens an external http(s) URL in the OS default browser without deprecated shell APIs.
-fn open_external_url(url: &str) {
+fn open_external_url(url: &str) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        let _ = std::process::Command::new("open").arg(url).spawn();
+        std::process::Command::new("open")
+            .arg(url)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("Failed to open external browser: {e}"))
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+        std::process::Command::new("xdg-open")
+            .arg(url)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("Failed to open external browser (xdg-open): {e}"))
     }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let _ = std::process::Command::new("rundll32")
+        std::process::Command::new("rundll32")
             .args(["url.dll,FileProtocolHandler", url])
             .creation_flags(0x08000000)
-            .spawn();
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("Failed to open external browser: {e}"))
     }
+}
+
+#[tauri::command]
+async fn open_external_url_safe(url: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        if url.len() > 2048 || url.chars().any(|c| c.is_control()) {
+            return Err("Invalid or oversized URL.".to_string());
+        }
+        let parsed = url::Url::parse(&url).map_err(|_| "Invalid URL.".to_string())?;
+        match parsed.scheme() {
+            "mailto" => {
+                if parsed.path().is_empty() {
+                    return Err("mailto: URL must include an address.".to_string());
+                }
+            }
+            "http" | "https" => {
+                if parsed.host_str().map(str::is_empty).unwrap_or(true) {
+                    return Err("URL must include a host.".to_string());
+                }
+                if !parsed.username().is_empty() || parsed.password().is_some() {
+                    return Err("URLs with embedded credentials are not allowed.".to_string());
+                }
+            }
+            other => return Err(format!("Unsupported link protocol: {other}")),
+        }
+        open_external_url(parsed.as_str())
+    })
+    .await
+    .map_err(|e| format!("Open URL task failed: {e}"))?
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -272,7 +322,7 @@ async fn scan_workspace(
     if !root_path.is_dir() {
         return Err(format!("Workspace path is not a directory: {root}"));
     }
-    let depth_limit = max_depth.unwrap_or(8).min(32);
+    let depth_limit = max_depth.unwrap_or(12).min(32);
     tokio::task::spawn_blocking(move || {
         let mut budget: usize = 25_000;
         scan_dir(&root_path, &root_path, 0, depth_limit, &mut budget)
@@ -515,23 +565,265 @@ fn delete_workspace_file_safe(workspace_path: String, relative_path: String) -> 
     std::fs::remove_file(&target).map_err(|e| format!("Failed to delete `{relative_path}`: {e}"))
 }
 
+/// Computes the canonical set of allowed `skills` parent directories for
+/// user-global skills and (when given) this workspace's skills directories.
+fn allowed_skill_roots(workspace_path: Option<&str>) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Some(ws) = workspace_path.map(str::trim).filter(|s| !s.is_empty()) {
+        for rel in skills::WORKSPACE_SKILL_DIRS {
+            if let Ok(c) = std::fs::canonicalize(PathBuf::from(ws).join(rel)) {
+                roots.push(c);
+            }
+        }
+    }
+    if let Ok(home) = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")) {
+        for rel in skills::WORKSPACE_SKILL_DIRS {
+            if let Ok(c) = std::fs::canonicalize(PathBuf::from(&home).join(rel)) {
+                roots.push(c);
+            }
+        }
+    }
+    roots
+}
+
 #[tauri::command]
-fn read_skill_file_safe(path: String) -> Result<String, String> {
-    let canonical = std::fs::canonicalize(&path)
-        .map_err(|e| format!("Cannot resolve skill path `{path}`: {e}"))?;
-    let is_skill_md = canonical
-        .file_name()
-        .map(|n| n.to_string_lossy().eq_ignore_ascii_case("SKILL.md"))
-        .unwrap_or(false);
-    let normalized = canonical.to_string_lossy().replace('\\', "/");
-    if !is_skill_md || !normalized.contains("/skills/") {
-        return Err("Refusing to read non-skill file outside SKILL.md directories.".to_string());
+async fn read_skill_file_safe(
+    path: String,
+    workspace_path: Option<String>,
+) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        let canonical = std::fs::canonicalize(&path)
+            .map_err(|e| format!("Cannot resolve skill path `{path}`: {e}"))?;
+        let is_skill_md = canonical
+            .file_name()
+            .map(|n| n.to_string_lossy().eq_ignore_ascii_case("SKILL.md"))
+            .unwrap_or(false);
+        if !is_skill_md {
+            return Err("Refusing to read a file that is not named SKILL.md.".to_string());
+        }
+        // Must be exactly `<allowed skills root>/<single skill dir>/SKILL.md`
+        // after canonicalization (blocks arbitrary `**/skills/**/SKILL.md` on disk).
+        let skill_dir = canonical
+            .parent()
+            .ok_or_else(|| "Invalid skill file path.".to_string())?;
+        let skills_root = skill_dir
+            .parent()
+            .ok_or_else(|| "Invalid skill file path.".to_string())?;
+        if skill_dir.file_name().is_none() {
+            return Err("Invalid skill directory.".to_string());
+        }
+        let roots = allowed_skill_roots(workspace_path.as_deref());
+        if !roots.iter().any(|r| r == skills_root) {
+            return Err(
+                "Refusing to read SKILL.md outside known workspace or user-global skill directories."
+                    .to_string(),
+            );
+        }
+        let meta = std::fs::metadata(&canonical).map_err(|e| format!("Cannot stat skill file: {e}"))?;
+        if !meta.is_file() || meta.len() > 256_000 {
+            return Err("Skill file is missing or exceeds size limit.".to_string());
+        }
+        std::fs::read_to_string(&canonical).map_err(|e| format!("Failed to read skill file: {e}"))
+    })
+    .await
+    .map_err(|e| format!("Skill read task failed: {e}"))?
+}
+
+fn resolve_contained_parent_target(
+    workspace_path: &str,
+    relative_path: &str,
+    allow_root: bool,
+) -> Result<(PathBuf, PathBuf), String> {
+    let normalized = relative_path.trim().replace('\\', "/");
+    let root = std::fs::canonicalize(workspace_path)
+        .map_err(|e| format!("Invalid workspace path `{workspace_path}`: {e}"))?;
+    if allow_root && (normalized.is_empty() || normalized == ".") {
+        return Ok((root.clone(), root));
     }
-    let meta = std::fs::metadata(&canonical).map_err(|e| format!("Cannot stat skill file: {e}"))?;
-    if !meta.is_file() || meta.len() > 256_000 {
-        return Err("Skill file is missing or exceeds size limit.".to_string());
+    if normalized.is_empty() || normalized == "." || normalized.starts_with('/') {
+        return Err(format!(
+            "Invalid workspace-relative path: `{relative_path}`"
+        ));
     }
-    std::fs::read_to_string(&canonical).map_err(|e| format!("Failed to read skill file: {e}"))
+    let first_seg = normalized.split('/').next().unwrap_or("");
+    let rel = Path::new(&normalized);
+    if first_seg.contains(':')
+        || rel.components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::ParentDir
+                    | std::path::Component::Prefix(_)
+                    | std::path::Component::RootDir
+            )
+        })
+    {
+        return Err(format!(
+            "Invalid relative path (outside workspace rejected): {relative_path}"
+        ));
+    }
+    let target = root.join(rel);
+    let parent = target
+        .parent()
+        .ok_or_else(|| format!("Missing parent directory for `{relative_path}`"))?;
+    let canonical_parent = std::fs::canonicalize(parent)
+        .map_err(|e| format!("Parent directory does not exist for `{relative_path}`: {e}"))?;
+    if !canonical_parent.starts_with(&root) {
+        return Err(format!(
+            "Refusing to access path outside workspace: {relative_path}"
+        ));
+    }
+    Ok((root, target))
+}
+
+#[tauri::command]
+async fn create_workspace_entry(
+    workspace_path: String,
+    relative_path: String,
+    is_dir: bool,
+) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        let (_, target) = resolve_contained_parent_target(&workspace_path, &relative_path, false)?;
+        if target.exists() {
+            return Err(format!("`{relative_path}` already exists."));
+        }
+        let parent = target
+            .parent()
+            .ok_or_else(|| "Invalid parent directory.".to_string())?;
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create parent folder for `{relative_path}`: {e}"))?;
+        // Re-verify canonical containment after parent creation (guards against races).
+        let canon_parent = std::fs::canonicalize(parent)
+            .map_err(|e| format!("Cannot resolve parent for `{relative_path}`: {e}"))?;
+        let canon_root = std::fs::canonicalize(&workspace_path)
+            .map_err(|e| format!("Cannot resolve workspace: {e}"))?;
+        if !canon_parent.starts_with(&canon_root) {
+            return Err(format!("Path escapes workspace: `{relative_path}`"));
+        }
+        if is_dir {
+            std::fs::create_dir(&target)
+                .map_err(|e| format!("Failed to create folder `{relative_path}`: {e}"))?;
+        } else {
+            std::fs::File::create(&target)
+                .map_err(|e| format!("Failed to create file `{relative_path}`: {e}"))?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Create entry task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn rename_workspace_entry(
+    workspace_path: String,
+    old_relative_path: String,
+    new_relative_path: String,
+) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        let (root, old_target) =
+            resolve_contained_parent_target(&workspace_path, &old_relative_path, false)?;
+        if !old_target.exists() {
+            return Err(format!("`{old_relative_path}` does not exist."));
+        }
+        let (_, new_target) =
+            resolve_contained_parent_target(&workspace_path, &new_relative_path, false)?;
+        if new_target == root || new_target == old_target {
+            if new_target == old_target {
+                return Ok(());
+            }
+            return Err("Refusing to overwrite workspace root.".to_string());
+        }
+        if new_target.starts_with(&old_target) {
+            return Err("Cannot move a folder inside itself.".to_string());
+        }
+        if new_target.exists() {
+            return Err(format!("Destination `{new_relative_path}` already exists."));
+        }
+        if let Some(p) = new_target.parent() {
+            std::fs::create_dir_all(p)
+                .map_err(|e| format!("Failed to create destination folder: {e}"))?;
+            let canon_parent = std::fs::canonicalize(p)
+                .map_err(|e| format!("Cannot resolve destination folder: {e}"))?;
+            if !canon_parent.starts_with(&root) {
+                return Err("Destination escapes workspace.".to_string());
+            }
+        }
+        std::fs::rename(&old_target, &new_target).map_err(|e| {
+            format!("Failed to rename `{old_relative_path}` to `{new_relative_path}`: {e}")
+        })
+    })
+    .await
+    .map_err(|e| format!("Rename task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn delete_workspace_entry_safe(
+    workspace_path: String,
+    relative_path: String,
+) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        let (_, target) = resolve_contained_parent_target(&workspace_path, &relative_path, false)?;
+        let meta = std::fs::symlink_metadata(&target)
+            .map_err(|e| format!("Cannot access `{relative_path}`: {e}"))?;
+        if meta.file_type().is_symlink() || meta.is_file() {
+            std::fs::remove_file(&target)
+                .map_err(|e| format!("Failed to delete `{relative_path}`: {e}"))?;
+        } else if meta.is_dir() {
+            // Rust std remove_dir_all does not traverse symlinks inside the tree.
+            std::fs::remove_dir_all(&target)
+                .map_err(|e| format!("Failed to delete folder `{relative_path}`: {e}"))?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Delete task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn reveal_workspace_path_in_os(
+    workspace_path: String,
+    relative_path: String,
+) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        let (_, target) = resolve_contained_parent_target(&workspace_path, &relative_path, true)?;
+        if !target.exists() {
+            return Err(format!("`{relative_path}` does not exist."));
+        }
+        #[cfg(target_os = "macos")]
+        {
+            std::process::Command::new("open")
+                .arg("-R")
+                .arg(&target)
+                .spawn()
+                .map_err(|e| format!("Failed to open Finder: {e}"))?;
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            std::process::Command::new("explorer")
+                .arg(format!("/select,{}", target.to_string_lossy()))
+                .creation_flags(0x08000000)
+                .spawn()
+                .map_err(|e| format!("Failed to open Explorer: {e}"))?;
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            let dir = if target.is_dir() {
+                target.clone()
+            } else {
+                target
+                    .parent()
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| target.clone())
+            };
+            std::process::Command::new("xdg-open")
+                .arg(&dir)
+                .spawn()
+                .map_err(|e| format!("Failed to open file manager (xdg-open): {e}"))?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Reveal task failed: {e}"))?
 }
 
 #[tauri::command]
@@ -581,11 +873,11 @@ pub fn run() {
         .manage(CliRunnerState::default())
         .manage(McpClientState::default())
         .manage(ShellRunnerState::default())
+        .manage(ApiHttpState::default())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_http::init())
-        .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_store::Builder::default().build())
         .setup(|app| {
+            cli_runner::cleanup_stale_mcp_temp_files();
             tauri::WebviewWindowBuilder::new(
                 app,
                 "main",
@@ -617,7 +909,7 @@ pub fn run() {
                     return true;
                 }
                 if scheme == "http" || scheme == "https" {
-                    open_external_url(url.as_str());
+                    let _ = open_external_url(url.as_str());
                 }
                 false
             })
@@ -635,6 +927,11 @@ pub fn run() {
             delete_workspace_file_safe,
             read_skill_file_safe,
             revert_workspace_file,
+            create_workspace_entry,
+            rename_workspace_entry,
+            delete_workspace_entry_safe,
+            reveal_workspace_path_in_os,
+            open_external_url_safe,
             detect_cli_tools,
             launch_cli_login,
             preview_cli_invocations,
@@ -653,17 +950,22 @@ pub fn run() {
             agent_run_command,
             cancel_agent_shell,
             list_workspace_skills,
+            api_http_fetch,
+            cancel_api_http_fetch,
+            set_allowed_api_origins,
         ])
         .build(tauri::generate_context!())
         .expect("error while building NexusAgent");
 
     app.run(|app_handle, event| {
         if matches!(event, tauri::RunEvent::Exit) {
-            let state = app_handle.state::<McpClientState>().inner().clone();
+            let mcp_state = app_handle.state::<McpClientState>().inner().clone();
+            let cli_state = app_handle.state::<CliRunnerState>().inner().clone();
             tauri::async_runtime::block_on(async move {
-                let _ =
-                    tokio::time::timeout(std::time::Duration::from_secs(2), state.shutdown_all())
-                        .await;
+                let _ = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                    tokio::join!(mcp_state.shutdown_all(), cli_state.shutdown_all());
+                })
+                .await;
             });
         }
     });
@@ -706,6 +1008,71 @@ mod tests {
             .unwrap();
         let names: Vec<&str> = nodes.iter().map(|n| n.name.as_str()).collect();
         assert_eq!(names, vec!["src", "README.md"]);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn read_skill_file_safe_restricts_to_known_skill_roots() {
+        let root = make_temp_dir("skills");
+        let ws = root.join("ws");
+        std::fs::create_dir_all(ws.join(".claude/skills/my-skill")).unwrap();
+        std::fs::create_dir_all(ws.join(".nexus/skills/nexus-skill")).unwrap();
+        std::fs::create_dir_all(ws.join("random/skills/evil")).unwrap();
+        std::fs::create_dir_all(ws.join("nested/skills/deep/bad")).unwrap();
+        std::fs::write(ws.join(".claude/skills/my-skill/SKILL.md"), "good skill").unwrap();
+        std::fs::write(ws.join(".nexus/skills/nexus-skill/SKILL.md"), "nexus skill").unwrap();
+        std::fs::write(ws.join("random/skills/evil/SKILL.md"), "evil skill").unwrap();
+
+        let ws_str = ws.to_string_lossy().to_string();
+        let good = read_skill_file_safe(
+            ws.join(".claude/skills/my-skill/SKILL.md")
+                .to_string_lossy()
+                .to_string(),
+            Some(ws_str.clone()),
+        )
+        .await;
+        assert_eq!(good.unwrap(), "good skill");
+
+        let nexus = read_skill_file_safe(
+            ws.join(".nexus/skills/nexus-skill/SKILL.md")
+                .to_string_lossy()
+                .to_string(),
+            Some(ws_str.clone()),
+        )
+        .await;
+        assert_eq!(nexus.unwrap(), "nexus skill");
+
+        // Arbitrary `/skills/` directory not under a known skill root is rejected.
+        let evil = read_skill_file_safe(
+            ws.join("random/skills/evil/SKILL.md")
+                .to_string_lossy()
+                .to_string(),
+            Some(ws_str.clone()),
+        )
+        .await;
+        assert!(evil.is_err());
+
+        // Nested non-immediate child of a known skills dir is rejected.
+        let nested = read_skill_file_safe(
+            ws.join("nested/skills/deep/bad/SKILL.md")
+                .to_string_lossy()
+                .to_string(),
+            Some(ws_str.clone()),
+        )
+        .await;
+        assert!(nested.is_err());
+
+        // Non-SKILL.md file inside a valid skill folder is rejected.
+        std::fs::write(ws.join(".claude/skills/my-skill/helper.md"), "helper").unwrap();
+        let helper = read_skill_file_safe(
+            ws.join(".claude/skills/my-skill/helper.md")
+                .to_string_lossy()
+                .to_string(),
+            Some(ws_str),
+        )
+        .await;
+        assert!(helper.is_err());
 
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -837,244 +1204,5 @@ mod tests {
             .any(|e| e.file_name().to_string_lossy().contains("nexus-atomic")));
 
         let _ = std::fs::remove_dir_all(&root);
-    }
-
-    fn parse_plugin_url_pattern(
-        s: &str,
-    ) -> Result<urlpattern::UrlPattern, urlpattern::quirks::Error> {
-        // Mirrors tauri-plugin-http-2.10.0 `src/scope.rs` `parse_url_pattern` exactly.
-        let mut init =
-            urlpattern::UrlPatternInit::parse_constructor_string::<regex::Regex>(s, None)?;
-        if init.search.as_ref().map(|p| p.is_empty()).unwrap_or(true) {
-            init.search.replace("*".to_string());
-        }
-        if init.hash.as_ref().map(|p| p.is_empty()).unwrap_or(true) {
-            init.hash.replace("*".to_string());
-        }
-        if init
-            .pathname
-            .as_ref()
-            .map(|p| p.is_empty() || p == "/")
-            .unwrap_or(true)
-        {
-            init.pathname.replace("*".to_string());
-        }
-        urlpattern::UrlPattern::parse(init, Default::default())
-    }
-
-    #[test]
-    fn http_capability_patterns_parse_and_match_expected_hosts() {
-        let raw = include_str!("../capabilities/default.json");
-        let value: serde_json::Value = serde_json::from_str(raw).unwrap();
-        let permissions = value["permissions"].as_array().unwrap();
-        let http_entry = permissions
-            .iter()
-            .find(|p| p.get("identifier").and_then(|v| v.as_str()) == Some("http:default"))
-            .expect("http:default capability present");
-        let allow = http_entry["allow"].as_array().unwrap();
-        let mut patterns = Vec::new();
-        for item in allow {
-            let url_str = item["url"].as_str().unwrap();
-            let pat = parse_plugin_url_pattern(url_str)
-                .unwrap_or_else(|e| panic!("Invalid URL pattern `{url_str}`: {e:?}"));
-            patterns.push(pat);
-        }
-        use urlpattern::UrlPatternMatchInput;
-        let allowed = |u: &str| {
-            let url = url::Url::parse(u).unwrap();
-            patterns.iter().any(|p| {
-                p.test(UrlPatternMatchInput::Url(url.clone()))
-                    .unwrap_or(false)
-            })
-        };
-        assert!(allowed("https://api.anthropic.com/v1/messages"));
-        assert!(allowed("https://api.openai.com/v1/chat/completions"));
-        assert!(allowed("http://localhost:11434/api/tags"));
-        assert!(allowed("http://127.0.0.1:8080/v1/chat/completions"));
-        assert!(!allowed("http://evil.example.com/v1/chat/completions"));
-        // Root cause of P0-1: urlpattern 0.6 rejects bracketed IPv6 literals; none may appear in capability scopes.
-        assert!(parse_plugin_url_pattern("http://[::1]:*").is_err());
-        assert!(parse_plugin_url_pattern("http://[::1]/*").is_err());
-        assert!(!raw.contains("[::1]"));
-    }
-
-    /// Executes the real `tauri-plugin-http` IPC commands through a mock Tauri app
-    /// built with the real `tauri.conf.json` + `capabilities/default.json` ACL, against
-    /// a real loopback HTTP server. Catches capability scope deserialization failures
-    /// (P0-1) and verifies allowed loopback traffic works end-to-end.
-    #[test]
-    fn plugin_http_scope_deserializes_and_fetches_loopback_over_ipc() {
-        use std::io::{Read, Write};
-        use std::net::TcpListener;
-        use tauri::ipc::{CallbackFn, InvokeBody, InvokeResponseBody};
-        use tauri::test::{get_ipc_response, mock_builder, INVOKE_KEY};
-        use tauri::webview::InvokeRequest;
-
-        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
-        let port = listener.local_addr().unwrap().port();
-        let server = std::thread::spawn(move || {
-            listener
-                .set_nonblocking(true)
-                .expect("set listener nonblocking");
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
-            let mut served = 0u32;
-            while served < 1 && std::time::Instant::now() < deadline {
-                match listener.accept() {
-                    Ok((mut stream, _)) => {
-                        let mut buf = [0u8; 2048];
-                        let _ = stream.read(&mut buf);
-                        let body = b"nexus-http-scope-ok";
-                        let head = format!(
-                            "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                            body.len()
-                        );
-                        let _ = stream.write_all(head.as_bytes());
-                        let _ = stream.write_all(body);
-                        let _ = stream.flush();
-                        served += 1;
-                    }
-                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                        std::thread::sleep(std::time::Duration::from_millis(20));
-                    }
-                    Err(_) => break,
-                }
-            }
-            assert_eq!(
-                served, 1,
-                "loopback server must receive exactly one request"
-            );
-        });
-
-        let app = mock_builder()
-            .plugin(tauri_plugin_dialog::init())
-            .plugin(tauri_plugin_http::init())
-            .plugin(tauri_plugin_shell::init())
-            .plugin(tauri_plugin_store::Builder::default().build())
-            .build(tauri::generate_context!())
-            .expect("mock app builds with real capabilities");
-
-        let webview = tauri::WebviewWindowBuilder::new(
-            &app,
-            "main",
-            tauri::WebviewUrl::App("index.html".into()),
-        )
-        .build()
-        .expect("create main webview on mock app");
-
-        // The local app origin is platform specific: `tauri://localhost` on Linux/macOS
-        // and `http://tauri.localhost` on Windows. Derive it from the real webview so the
-        // ACL check sees a local origin on every platform.
-        let webview_origin = webview.url().expect("main webview url");
-
-        let url = format!("http://127.0.0.1:{port}/v1/models");
-        let client_config = serde_json::json!({
-            "method": "GET",
-            "url": url,
-            "headers": [],
-            "connectTimeout": 5000
-        })
-        .to_string();
-        let mut headers = tauri::http::HeaderMap::new();
-        headers.insert(
-            "client-config",
-            tauri::http::HeaderValue::from_str(&client_config).unwrap(),
-        );
-
-        let fetch_res = get_ipc_response(
-            &webview,
-            InvokeRequest {
-                cmd: "plugin:http|fetch".to_string(),
-                callback: CallbackFn(0),
-                error: CallbackFn(1),
-                url: webview_origin.clone(),
-                body: InvokeBody::Raw(Vec::new()),
-                headers,
-                invoke_key: INVOKE_KEY.to_string(),
-            },
-        )
-        .unwrap_or_else(|e| panic!("plugin:http|fetch rejected by scope: {e}"));
-        let InvokeResponseBody::Json(rid_json) = fetch_res else {
-            panic!("expected JSON rid from fetch, got non-json");
-        };
-        let rid: u32 = serde_json::from_str(&rid_json).expect("rid is u32");
-
-        let send_body = serde_json::json!({ "rid": rid }).to_string();
-        let send_res = get_ipc_response(
-            &webview,
-            InvokeRequest {
-                cmd: "plugin:http|fetch_send".to_string(),
-                callback: CallbackFn(0),
-                error: CallbackFn(1),
-                url: webview_origin.clone(),
-                body: InvokeBody::Json(serde_json::from_str(&send_body).unwrap()),
-                headers: tauri::http::HeaderMap::new(),
-                invoke_key: INVOKE_KEY.to_string(),
-            },
-        )
-        .unwrap_or_else(|e| panic!("plugin:http|fetch_send failed: {e}"));
-        let InvokeResponseBody::Json(meta_json) = send_res else {
-            panic!("expected JSON metadata from fetch_send");
-        };
-        let meta: serde_json::Value = serde_json::from_str(&meta_json).unwrap();
-        assert_eq!(
-            meta["status"],
-            serde_json::json!(200),
-            "status meta: {meta}"
-        );
-
-        let read_res = get_ipc_response(
-            &webview,
-            InvokeRequest {
-                cmd: "plugin:http|fetch_read_body".to_string(),
-                callback: CallbackFn(0),
-                error: CallbackFn(1),
-                url: webview_origin.clone(),
-                body: InvokeBody::Json(serde_json::json!({ "rid": rid })),
-                headers: tauri::http::HeaderMap::new(),
-                invoke_key: INVOKE_KEY.to_string(),
-            },
-        )
-        .unwrap_or_else(|e| panic!("plugin:http|fetch_read_body failed: {e}"));
-        let InvokeResponseBody::Raw(bytes) = read_res else {
-            panic!("expected raw bytes from fetch_read_body");
-        };
-        let body_bytes: &[u8] = if bytes.last() == Some(&0) {
-            &bytes[..bytes.len() - 1]
-        } else {
-            &bytes[..]
-        };
-        assert_eq!(body_bytes, b"nexus-http-scope-ok");
-
-        // Non-allowed plain-HTTP public host must still be blocked by the capability scope.
-        let bad_config = serde_json::json!({
-            "method": "GET",
-            "url": "http://evil.example.com/v1/models",
-            "headers": [],
-            "connectTimeout": 1000
-        })
-        .to_string();
-        let mut bad_headers = tauri::http::HeaderMap::new();
-        bad_headers.insert(
-            "client-config",
-            tauri::http::HeaderValue::from_str(&bad_config).unwrap(),
-        );
-        let bad_res = get_ipc_response(
-            &webview,
-            InvokeRequest {
-                cmd: "plugin:http|fetch".to_string(),
-                callback: CallbackFn(0),
-                error: CallbackFn(1),
-                url: webview_origin.clone(),
-                body: InvokeBody::Raw(Vec::new()),
-                headers: bad_headers,
-                invoke_key: INVOKE_KEY.to_string(),
-            },
-        );
-        assert!(
-            bad_res.is_err(),
-            "disallowed plain-HTTP host should be denied"
-        );
-
-        let _ = server.join();
     }
 }

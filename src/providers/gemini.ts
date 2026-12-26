@@ -51,6 +51,7 @@ export const geminiProvider: AgentProvider = {
     const url = `${baseUrl}/models/${encodeURIComponent(modelPath)}:streamGenerateContent?alt=sse`;
 
     const contents = formatGeminiContents(messages);
+    const geminiTools = toGeminiToolDefs(modelConfig.tools ?? []);
 
     const response = await apiFetchWithRetry(
       url,
@@ -73,9 +74,7 @@ export const geminiProvider: AgentProvider = {
               ? { thinkingConfig: { includeThoughts: true } }
               : {}),
           },
-          ...(toGeminiToolDefs(modelConfig.tools ?? [])
-            ? { tools: toGeminiToolDefs(modelConfig.tools ?? []) }
-            : {}),
+          ...(geminiTools ? { tools: geminiTools } : {}),
         }),
       },
       {

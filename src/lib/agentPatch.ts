@@ -84,7 +84,7 @@ function unquoteGitPath(raw: string): string {
   }
 }
 
-function cleanDiffPath(raw: string): string {
+function cleanDiffPath(raw: string, stripDiffPrefix = false): string {
   const trimmedRaw = raw.trim();
   let unquoted = unquoteGitPath(trimmedRaw);
   if (!trimmedRaw.startsWith('"')) {
@@ -93,7 +93,9 @@ function cleanDiffPath(raw: string): string {
     unquoted = unquoted.trim();
   }
   if (unquoted === '/dev/null') return '/dev/null';
-  const noPrefix = unquoted.replace(/^[ab]\//, '');
+  // Only git ---/+++ header paths carry `a/` or `b/` prefixes. Codex envelope
+  // paths like `*** Add File: a/foo.ts` are literal workspace paths.
+  const noPrefix = stripDiffPrefix ? unquoted.replace(/^[ab]\//, '') : unquoted;
   return noPrefix.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
 }
 
@@ -233,12 +235,12 @@ export function parsePatchInput(input: string): FilePatch[] {
       flushHunk();
       const newPathRaw = rawLine.slice(4).trim();
       if (newPathRaw === '/dev/null') {
-        const deletePath = pendingOldHeader ? cleanDiffPath(pendingOldHeader) : '';
+        const deletePath = pendingOldHeader ? cleanDiffPath(pendingOldHeader, true) : '';
         current = { path: deletePath, isNew: false, hunks: [], operation: 'delete' };
         pendingOldHeader = null;
         continue;
       }
-      const path = cleanDiffPath(newPathRaw);
+      const path = cleanDiffPath(newPathRaw, true);
       if (current && current.path !== path && current.operation !== 'delete') flushFile();
       if (!current) {
         const isNew = pendingOldHeader === '/dev/null';
@@ -274,11 +276,34 @@ export function parsePatchInput(input: string): FilePatch[] {
 
     if (rawLine.startsWith('diff --git')) {
       flushFile();
+      // Pre-populate a candidate path so metadata-only rename sections (which have
+      // no `---`/`+++` or `@@` lines) still resolve a target path on `rename to`.
+      const rest = rawLine.slice('diff --git'.length).trim();
+      const m = /^("(?:\\.|[^"])*"|\S+)\s+("(?:\\.|[^"])*"|\S+)$/.exec(rest);
+      if (m) {
+        current = {
+          path: cleanDiffPath(m[2], true),
+          isNew: false,
+          hunks: [],
+          operation: 'update',
+        };
+      }
+      continue;
+    }
+    if (rawLine.startsWith('rename from')) {
+      flushHunk();
+      const fromPath = cleanDiffPath(rawLine.slice('rename from'.length));
+      if (!current) {
+        current = { path: fromPath, isNew: false, hunks: [], operation: 'update' };
+      } else {
+        current.path = fromPath;
+      }
       continue;
     }
     if (rawLine.startsWith('rename to ') && current) {
       flushHunk();
       current.operation = 'move';
+      // `rename from`/`rename to` git extended headers omit `a/`/`b/` prefixes.
       current.movePath = cleanDiffPath(rawLine.slice('rename to '.length));
       continue;
     }
@@ -286,7 +311,6 @@ export function parsePatchInput(input: string): FilePatch[] {
       rawLine.startsWith('index ') ||
       rawLine.startsWith('new file mode') ||
       rawLine.startsWith('deleted file mode') ||
-      rawLine.startsWith('rename from ') ||
       rawLine.startsWith('similarity index') ||
       rawLine.startsWith('Binary files ')
     ) {

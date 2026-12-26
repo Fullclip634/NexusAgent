@@ -80,7 +80,7 @@ export function CenterPane() {
     >
       <div ref={scrollContainerRef} className="min-h-0 flex-1 overflow-y-auto px-5 py-6">
         {messages.length === 0 ? (
-          <div className="mx-auto flex h-full max-w-2xl flex-col items-center justify-center py-8 text-center">
+          <div className="mx-auto flex h-full max-w-2xl @container flex-col items-center justify-center py-8 text-center">
             <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--bg-elevated)] ring-1 ring-[var(--border-strong)]">
               <img src="/nexus-icon.svg" alt="NexusAgent" className="h-8 w-8 rounded" />
             </div>
@@ -88,11 +88,13 @@ export function CenterPane() {
               Start a new conversation
             </h1>
             <p className="mt-2 max-w-md text-[13.5px] leading-relaxed text-[var(--text-secondary)]">
-              Open a project folder and type your own request — or pick a model
-              (Claude, Codex, or Antigravity CLI subscriptions, or API / Ollama).
+              Open a project folder and type your own request — or pick a model:
+              Claude, Codex, Antigravity, OpenCode, GitHub Copilot, CodeBuddy, or
+              Cline CLIs, plus DeepSeek and any OpenAI-compatible API or Ollama
+              endpoint.
             </p>
 
-            <div className="mt-7 grid w-full gap-2.5 sm:grid-cols-3 text-left">
+            <div className="mt-7 grid w-full gap-2.5 @md:grid-cols-3 text-left">
               {STARTER_PROMPTS.map((item) => {
                 const Icon = item.icon;
                 return (

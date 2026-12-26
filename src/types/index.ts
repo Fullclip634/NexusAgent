@@ -209,7 +209,13 @@ export interface ChatMessage {
   tokenUsage?: TokenUsageInfo;
   fileEditStatuses?: Record<
     string,
-    { status: FileEditStatus; errorMessage?: string; originalContent?: string }
+    {
+      status: FileEditStatus;
+      errorMessage?: string;
+      originalContent?: string;
+      /** True when accepting this edit created a brand-new file (reject must delete it). */
+      wasNew?: boolean;
+    }
   >;
   detectedFiles?: ModifiedWorkspaceFile[];
   modifiedFilesTruncated?: boolean;

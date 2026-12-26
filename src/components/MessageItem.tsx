@@ -15,7 +15,7 @@ import { parseAssistantContent } from '../lib/parser';
 import { openExternalUrlSafe } from '../lib/tauriBridge';
 import { getPresetLabel, getProvider } from '../providers';
 import { useAppStore } from '../store/useAppStore';
-import type { ChatMessage } from '../types';
+import type { ChatMessage, TokenUsageInfo } from '../types';
 import { CodeBlock } from './CodeBlock';
 import { InlineDiffCard } from './InlineDiffCard';
 import { ThinkingBlock } from './ThinkingBlock';
@@ -96,6 +96,27 @@ interface MessageItemProps {
   message: ChatMessage;
 }
 
+function hasTokenUsage(usage: TokenUsageInfo): boolean {
+  return Boolean(
+    usage.inputTokens || usage.outputTokens || usage.totalTokens || usage.cachedTokens,
+  );
+}
+
+function formatTokenCount(count: number | undefined): string {
+  if (count === undefined || count === null || Number.isNaN(count)) return '—';
+  return count.toLocaleString();
+}
+
+function tokenUsageTitle(usage: TokenUsageInfo): string {
+  const parts = [
+    `Input: ${formatTokenCount(usage.inputTokens)} tokens`,
+    `Output: ${formatTokenCount(usage.outputTokens)} tokens`,
+  ];
+  if (usage.cachedTokens) parts.push(`Cached: ${formatTokenCount(usage.cachedTokens)} tokens`);
+  if (usage.totalTokens) parts.push(`Total: ${formatTokenCount(usage.totalTokens)} tokens`);
+  return parts.join('\n');
+}
+
 export const MessageItem = memo(function MessageItem({ message }: MessageItemProps) {
   const openArtifact = useAppStore((s) => s.openArtifact);
   const acceptAllFileEdits = useAppStore((s) => s.acceptAllFileEdits);
@@ -127,6 +148,18 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
       <div className="flex justify-end animate-fade-in">
         <div className="max-w-[82%] rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-user-bubble)] px-4 py-2.5 text-[14px] leading-relaxed text-[var(--text-primary)]">
           <MarkdownView content={message.content} />
+          {message.attachedImages && message.attachedImages.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {message.attachedImages.map((img, idx) => (
+                <img
+                  key={`${message.id}-img-${idx}`}
+                  src={`data:${img.mimeType};base64,${img.data}`}
+                  alt={`Attachment ${idx + 1}`}
+                  className="max-h-40 max-w-[180px] rounded-lg border border-[var(--border-subtle)] object-cover"
+                />
+              ))}
+            </div>
+          )}
           {message.attachments && message.attachments.length > 0 && (
             <div className="mt-2 flex flex-wrap gap-1.5 border-t border-[var(--border-subtle)] pt-2">
               {message.attachments.map((file) => (
@@ -342,6 +375,29 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
           <div className="mt-2 flex items-start gap-2 rounded-lg border border-[var(--danger)]/30 bg-[var(--danger-soft)] px-3.5 py-2.5 text-[12.5px] text-[var(--danger)]">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
             <span className="leading-snug">{message.error}</span>
+          </div>
+        )}
+
+        {!message.isStreaming && message.tokenUsage && hasTokenUsage(message.tokenUsage) && (
+          <div
+            className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[var(--text-muted)]"
+            title={tokenUsageTitle(message.tokenUsage)}
+          >
+            <span className="inline-flex items-center gap-1 rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono">
+              {formatTokenCount(message.tokenUsage.inputTokens)} in
+              <span className="text-[var(--text-muted)]/60">·</span>
+              {formatTokenCount(message.tokenUsage.outputTokens)} out
+            </span>
+            {message.tokenUsage.cachedTokens ? (
+              <span className="font-mono">
+                {formatTokenCount(message.tokenUsage.cachedTokens)} cached
+              </span>
+            ) : null}
+            {message.tokenUsage.totalTokens ? (
+              <span className="font-mono">
+                {formatTokenCount(message.tokenUsage.totalTokens)} total
+              </span>
+            ) : null}
           </div>
         )}
       </div>

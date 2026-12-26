@@ -1,7 +1,7 @@
 {
   "name": "nexus-agent",
   "private": true,
-  "version": "0.3.1",
+  "version": "0.3.2",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -16,8 +16,6 @@
     "@monaco-editor/react": "^4.7.0",
     "@tauri-apps/api": "^2.4.0",
     "@tauri-apps/plugin-dialog": "^2.2.0",
-    "@tauri-apps/plugin-http": "^2.4.0",
-    "@tauri-apps/plugin-shell": "^2.6.0",
     "@tauri-apps/plugin-store": "^2.2.0",
     "highlight.js": "^11.11.1",
     "lucide-react": "^0.487.0",

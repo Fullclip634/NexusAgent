@@ -1,7 +1,5 @@
-import { invoke } from '@tauri-apps/api/core';
+import { Channel, invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
-import { open as shellOpen } from '@tauri-apps/plugin-shell';
-import { fetch as tauriFetch } from '@tauri-apps/plugin-http';
 import type { WorkspaceNode } from '../types';
 import { toErrorMessage } from './errors';
 
@@ -108,6 +106,159 @@ function withIdleTimeout(
   });
 }
 
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(b64: string): Uint8Array {
+  const binary = atob(b64);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) out[i] = binary.charCodeAt(i);
+  return out;
+}
+
+type ScopedHttpMessage =
+  | { type: 'head'; status: number; statusText: string; headers: Array<[string, string]> }
+  | { type: 'data'; data: string }
+  | { type: 'end' }
+  | { type: 'error'; message: string };
+
+/**
+ * Performs an API HTTP request through NexusAgent's origin-scoped Rust HTTP
+ * client (no `tauri-plugin-http` wildcard scope, no browser CORS or Origin
+ * headers, redirects and link-local metadata endpoints blocked by Rust).
+ */
+async function scopedTauriFetch(input: string, init?: RequestInit): Promise<Response> {
+  const signal = init?.signal;
+  const requestId = `http-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  const transportController = new AbortController();
+  const cancelRust = () => {
+    void invoke('cancel_api_http_fetch', { requestId }).catch(() => undefined);
+  };
+  transportController.signal.addEventListener('abort', cancelRust, { once: true });
+  if (signal) {
+    if (signal.aborted) transportController.abort();
+    else signal.addEventListener('abort', () => transportController.abort(), { once: true });
+  }
+
+  const headers: Array<[string, string]> = [];
+  new Headers(init?.headers).forEach((value, key) => headers.push([key, value]));
+
+  let bodyBase64: string | undefined;
+  if (init?.body !== undefined && init.body !== null) {
+    const buf = await new Response(init.body as BodyInit).arrayBuffer();
+    bodyBase64 = bytesToBase64(new Uint8Array(buf));
+  }
+  let controller: ReadableStreamDefaultController<Uint8Array> | null = null;
+  let finished = false;
+  let headSettled = false;
+  let resolveHead!: (res: Response) => void;
+  let rejectHead!: (err: unknown) => void;
+  const headPromise = new Promise<Response>((res, rej) => {
+    resolveHead = res;
+    rejectHead = rej;
+  });
+  // Prevent unhandled rejection warnings if caller aborts before reading.
+  void headPromise.catch(() => undefined);
+
+  const cleanupSignal = () => {
+    signal?.removeEventListener('abort', onExternalAbort);
+  };
+  const fail = (err: unknown) => {
+    if (finished) return;
+    finished = true;
+    const e = err instanceof Error ? err : new Error(toErrorMessage(err, 'HTTP request failed'));
+    if (!headSettled) {
+      headSettled = true;
+      rejectHead(e);
+    }
+    try {
+      controller?.error(e);
+    } catch {
+      // Stream may already be cancelled by the reader.
+    }
+    cleanupSignal();
+  };
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    try {
+      controller?.close();
+    } catch {
+      // Already closed or errored.
+    }
+    cleanupSignal();
+  };
+  const onExternalAbort = () => {
+    transportController.abort();
+    cancelRust();
+    fail(new DOMException('The operation was aborted.', 'AbortError'));
+  };
+  signal?.addEventListener('abort', onExternalAbort, { once: true });
+  if (signal?.aborted) {
+    onExternalAbort();
+  }
+
+  const stream = new ReadableStream<Uint8Array>({
+    start(c) {
+      controller = c;
+    },
+    cancel() {
+      finished = true;
+      transportController.abort();
+      cancelRust();
+      cleanupSignal();
+    },
+  });
+
+  const channel = new Channel<unknown>();
+  channel.onmessage = (raw) => {
+    if (finished) return;
+    try {
+      const msg: ScopedHttpMessage =
+        typeof raw === 'string' ? (JSON.parse(raw) as ScopedHttpMessage) : (raw as ScopedHttpMessage);
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.type === 'head') {
+        if (headSettled) return;
+        headSettled = true;
+        resolveHead(
+          new Response(stream, {
+            status: msg.status,
+            statusText: msg.statusText,
+            headers: new Headers(msg.headers),
+          }),
+        );
+      } else if (msg.type === 'data') {
+        controller?.enqueue(base64ToBytes(msg.data));
+      } else if (msg.type === 'end') {
+        finish();
+      } else if (msg.type === 'error') {
+        fail(new Error(msg.message || 'HTTP stream failed'));
+      }
+    } catch (err) {
+      fail(err);
+    }
+  };
+
+  void invoke('api_http_fetch', {
+    requestId,
+    url: input,
+    method: init?.method ?? 'GET',
+    headers,
+    bodyBase64: bodyBase64 ?? null,
+    connectTimeoutMs: CONNECT_TIMEOUT_MS,
+    onEvent: channel,
+  }).catch((err) => fail(err));
+
+  const response = await headPromise;
+  return withIdleTimeout(response, STREAM_IDLE_TIMEOUT_MS, transportController, signal);
+}
+
 export async function apiFetch(
   input: string,
   init?: RequestInit,
@@ -119,14 +270,7 @@ export async function apiFetch(
     else signal.addEventListener('abort', () => transportController.abort(), { once: true });
   }
   if (isTauriRuntime()) {
-    // `connectTimeout` bounds TCP/TLS connect only; wrap the body stream with an
-    // idle timeout so a stalled SSE stream cannot hang forever after headers arrive.
-    const response = await tauriFetch(input, {
-      ...init,
-      signal: transportController.signal,
-      connectTimeout: CONNECT_TIMEOUT_MS,
-    });
-    return withIdleTimeout(response, STREAM_IDLE_TIMEOUT_MS, transportController, signal);
+    return scopedTauriFetch(input, init);
   }
   const response = await window.fetch(input, { ...init, signal: transportController.signal });
   return withIdleTimeout(response, STREAM_IDLE_TIMEOUT_MS, transportController, signal);
@@ -314,11 +458,109 @@ export async function openExternalUrlSafe(rawUrl: string): Promise<void> {
   if (!['http:', 'https:', 'mailto:'].includes(parsed.protocol)) {
     throw new Error(`Unsupported link protocol: ${parsed.protocol}`);
   }
+  if (parsed.username || parsed.password) {
+    throw new Error('URLs with embedded credentials are not allowed.');
+  }
   if (isTauriRuntime()) {
-    await shellOpen(parsed.toString());
+    await invoke('open_external_url_safe', { url: parsed.toString() });
   } else {
     window.open(parsed.toString(), '_blank', 'noopener,noreferrer');
   }
+}
+
+let lastSyncedOriginKey: string | null = null;
+
+/**
+ * Registers user-configured provider base URLs with the Rust scoped HTTP
+ * proxy. Built-in provider hosts and loopback servers are always allowed;
+ * custom HTTPS/LAN endpoints must be explicitly listed here.
+ */
+export async function syncAllowedApiOrigins(
+  baseUrls: Iterable<string>,
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  const origins = new Set<string>();
+  for (const raw of baseUrls) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        origins.add(parsed.origin);
+      }
+    } catch {
+      // Ignore malformed/in-progress base URLs; they cannot be fetched anyway.
+    }
+  }
+  const list = [...origins].sort();
+  const key = list.join('\n');
+  if (key === lastSyncedOriginKey) return;
+  try {
+    await invoke('set_allowed_api_origins', { origins: list });
+    lastSyncedOriginKey = key;
+  } catch (err) {
+    console.warn('Failed to sync allowed API origins', err);
+  }
+}
+
+export async function createWorkspaceEntry(
+  workspaceRoot: string,
+  relativePath: string,
+  isDir: boolean,
+): Promise<void> {
+  if (!isTauriRuntime()) {
+    throw new Error('File creation requires the Tauri desktop runtime.');
+  }
+  resolveWorkspacePath(workspaceRoot, relativePath);
+  await invoke('create_workspace_entry', {
+    workspacePath: workspaceRoot,
+    relativePath,
+    isDir,
+  });
+}
+
+export async function renameWorkspaceEntry(
+  workspaceRoot: string,
+  oldRelativePath: string,
+  newRelativePath: string,
+): Promise<void> {
+  if (!isTauriRuntime()) {
+    throw new Error('Renaming entries requires the Tauri desktop runtime.');
+  }
+  resolveWorkspacePath(workspaceRoot, oldRelativePath);
+  resolveWorkspacePath(workspaceRoot, newRelativePath);
+  await invoke('rename_workspace_entry', {
+    workspacePath: workspaceRoot,
+    oldRelativePath,
+    newRelativePath,
+  });
+}
+
+export async function deleteWorkspaceEntry(
+  workspaceRoot: string,
+  relativePath: string,
+): Promise<void> {
+  if (!isTauriRuntime()) {
+    throw new Error('Deleting entries requires the Tauri desktop runtime.');
+  }
+  resolveWorkspacePath(workspaceRoot, relativePath);
+  await invoke('delete_workspace_entry_safe', {
+    workspacePath: workspaceRoot,
+    relativePath,
+  });
+}
+
+export async function revealWorkspacePathInOs(
+  workspaceRoot: string,
+  relativePath: string,
+): Promise<void> {
+  if (!isTauriRuntime()) {
+    throw new Error('Reveal in file manager requires the Tauri desktop runtime.');
+  }
+  await invoke('reveal_workspace_path_in_os', {
+    workspacePath: workspaceRoot,
+    relativePath,
+  });
 }
 
 export function flattenTreePaths(nodes: WorkspaceNode[], limit = 160): string[] {

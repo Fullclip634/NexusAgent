@@ -1,5 +1,6 @@
 import { createId } from '../lib/diffUtils';
 import { buildCliPrompt, executeCliStream } from './cliBridge';
+import { createChunkErrorGuard, extractErrorText } from './streamErrors';
 import type {
   AgentProvider,
   ModelConfig,
@@ -35,35 +36,6 @@ function emitFatalOnce(
   state.sawError = true;
   state.lastError = message;
   onChunk({ type: 'error', error: message });
-}
-
-/**
- * Extracts a human-readable message from Cline error payloads, which may be a
- * string, a JSON-encoded string, or an object like `{ message, code }`.
- */
-function extractErrorText(value: unknown, depth = 0): string {
-  if (value === null || value === undefined || depth > 4) return '';
-  if (typeof value === 'string') {
-    const trimmed = value.trim();
-    if (trimmed.startsWith('{') || trimmed.startsWith('"')) {
-      try {
-        const parsed: unknown = JSON.parse(trimmed);
-        const inner = extractErrorText(parsed, depth + 1);
-        if (inner) return inner;
-      } catch {
-        // Not JSON — use the raw string.
-      }
-    }
-    return value;
-  }
-  if (typeof value === 'object') {
-    const rec = value as Record<string, unknown>;
-    for (const key of ['message', 'error', 'detail', 'reason']) {
-      const inner = extractErrorText(rec[key], depth + 1);
-      if (inner) return inner;
-    }
-  }
-  return '';
 }
 
 /** Formats tool output values (string, object with result/error/output, or array blocks). */
@@ -383,11 +355,29 @@ export const clineCliProvider: AgentProvider = {
     const state = createClineStreamState();
     let lineBuffer = '';
     let stderrBuffer = '';
+    const guard = createChunkErrorGuard(onChunk);
 
     const processStdout = (line: string) =>
-      handleClineStreamLine(line, state, onChunk, 'stdout');
+      handleClineStreamLine(line, state, guard.emit, 'stdout');
     const processStderr = (line: string) =>
-      handleClineStreamLine(line, state, onChunk, 'stderr');
+      handleClineStreamLine(line, state, guard.emit, 'stderr');
+
+    const flushLineBuffers = () => {
+      if (lineBuffer.trim()) {
+        const trailing = lineBuffer;
+        lineBuffer = '';
+        processStdout(trailing);
+      } else {
+        lineBuffer = '';
+      }
+      if (stderrBuffer.trim()) {
+        const trailingErr = stderrBuffer;
+        stderrBuffer = '';
+        processStderr(trailingErr);
+      } else {
+        stderrBuffer = '';
+      }
+    };
 
     const result = await executeCliStream({
       cliKey: 'cline',
@@ -400,6 +390,8 @@ export const clineCliProvider: AgentProvider = {
       mcpServers: modelConfig.mcpServers,
       signal: workspaceContext.signal,
       getParsedError: () => state.lastError,
+      hasEmittedError: guard.hasError,
+      flushStdout: flushLineBuffers,
       onStdout: (chunk) => {
         lineBuffer += chunk;
         const lines = lineBuffer.split(/\r?\n/);
@@ -413,25 +405,28 @@ export const clineCliProvider: AgentProvider = {
         for (const l of lines) processStderr(l);
       },
       onInfo: (chunk) => {
-        onChunk({ type: 'thinking', delta: chunk });
+        guard.emit({ type: 'thinking', delta: chunk });
       },
-      onChunk,
+      onChunk: guard.emit,
     });
 
-    if (lineBuffer.trim()) processStdout(lineBuffer);
-    if (stderrBuffer.trim()) processStderr(stderrBuffer);
+    flushLineBuffers();
 
     if (
       !state.sawText &&
       !state.sawError &&
+      !guard.hasError() &&
       !result.cancelled &&
       result.exitCode === 0 &&
       !result.timedOut
     ) {
-      onChunk({
+      guard.emit({
         type: 'text',
         delta: 'Completed with no text output. Check the tool activity / logs or workspace diffs.',
       });
+    }
+    if (result.shouldEmitDone) {
+      guard.emit({ type: 'done' });
     }
     return result;
   },

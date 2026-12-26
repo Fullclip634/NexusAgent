@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import ReactMarkdown from 'react-markdown';
+import rehypeHighlight from 'rehype-highlight';
 import remarkGfm from 'remark-gfm';
 import { Check, Code2, Copy, Eye, Sparkles } from 'lucide-react';
-import { isTauriRuntime } from '../lib/tauriBridge';
+import { isTauriRuntime, openExternalUrlSafe } from '../lib/tauriBridge';
 import { useAppStore } from '../store/useAppStore';
 
 export function ArtifactPreview() {
@@ -136,7 +137,35 @@ export function ArtifactPreview() {
           </pre>
         ) : artifact.type === 'markdown' ? (
           <div className="nexus-prose p-5">
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>
+            <ReactMarkdown
+              remarkPlugins={[remarkGfm]}
+              rehypePlugins={[rehypeHighlight]}
+              components={{
+                a({ href, children }) {
+                  const targetUrl = href ?? '';
+                  const isExternal =
+                    /^https?:\/\//i.test(targetUrl) || targetUrl.startsWith('mailto:');
+                  if (!isExternal) {
+                    return <span className="text-[var(--accent-text)]">{children}</span>;
+                  }
+                  return (
+                    <a
+                      href={targetUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        void openExternalUrlSafe(targetUrl).catch(() => undefined);
+                      }}
+                      className="text-[var(--accent-text)] underline underline-offset-2"
+                    >
+                      {children}
+                    </a>
+                  );
+                },
+              }}
+            >
               {artifact.content}
             </ReactMarkdown>
           </div>

@@ -1,7 +1,7 @@
 use serde::Serialize;
 #[cfg(all(unix, not(target_os = "macos")))]
 use std::path::PathBuf;
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 use std::process::{Command, Stdio};
 
 const SERVICE_NAME: &str = "com.nexusagent.desktop";
@@ -248,17 +248,333 @@ mod win_cred {
 }
 
 // ---------------------------------------------------------------------------
-// macOS: built-in `/usr/bin/security` CLI
+// macOS: direct Security.framework / CoreFoundation FFI
+//
+// Secrets are passed as CFData in memory — never on process argv (`security -w`
+// exposes secrets via `ps`). Only `errSecItemNotFound` maps to `Ok(None)` /
+// `Ok(())`; locked keychain, permission denied, and other OSStatus errors are
+// propagated to the caller so failed reads cannot wipe stored secrets.
 // ---------------------------------------------------------------------------
 #[cfg(target_os = "macos")]
-fn run_security(args: &[&str]) -> Result<std::process::Output, String> {
-    Command::new("/usr/bin/security")
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|e| format!("Failed to run macOS security tool: {e}"))
+mod mac_keychain {
+    use std::ffi::{c_char, c_void, CString};
+    use std::ptr::{addr_of, null, null_mut};
+
+    type CFIndex = isize;
+    type OSStatus = i32;
+    type CFTypeRef = *const c_void;
+    type CFStringRef = *const c_void;
+    type CFDataRef = *const c_void;
+    type CFDictionaryRef = *const c_void;
+
+    const ERR_SEC_SUCCESS: OSStatus = 0;
+    const ERR_SEC_DUPLICATE_ITEM: OSStatus = -25299;
+    const ERR_SEC_ITEM_NOT_FOUND: OSStatus = -25300;
+    const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
+
+    #[repr(C)]
+    struct CFDictionaryKeyCallBacks {
+        version: CFIndex,
+        retain: *const c_void,
+        release: *const c_void,
+        copy_description: *const c_void,
+        equal: *const c_void,
+        hash: *const c_void,
+    }
+
+    #[repr(C)]
+    struct CFDictionaryValueCallBacks {
+        version: CFIndex,
+        retain: *const c_void,
+        release: *const c_void,
+        copy_description: *const c_void,
+        equal: *const c_void,
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        static kCFTypeDictionaryKeyCallBacks: CFDictionaryKeyCallBacks;
+        static kCFTypeDictionaryValueCallBacks: CFDictionaryValueCallBacks;
+        static kCFBooleanTrue: CFTypeRef;
+
+        fn CFStringCreateWithCString(
+            alloc: *const c_void,
+            cstr: *const c_char,
+            encoding: u32,
+        ) -> CFStringRef;
+        fn CFStringGetCString(
+            string: CFStringRef,
+            buffer: *mut c_char,
+            buffer_size: CFIndex,
+            encoding: u32,
+        ) -> u8;
+        fn CFDataCreate(alloc: *const c_void, bytes: *const u8, length: CFIndex) -> CFDataRef;
+        fn CFDataGetBytePtr(data: CFDataRef) -> *const u8;
+        fn CFDataGetLength(data: CFDataRef) -> CFIndex;
+        fn CFDictionaryCreate(
+            allocator: *const c_void,
+            keys: *const CFTypeRef,
+            values: *const CFTypeRef,
+            num_values: CFIndex,
+            key_callbacks: *const CFDictionaryKeyCallBacks,
+            value_callbacks: *const CFDictionaryValueCallBacks,
+        ) -> CFDictionaryRef;
+        fn CFRelease(cf: CFTypeRef);
+    }
+
+    #[link(name = "Security", kind = "framework")]
+    extern "C" {
+        static kSecClass: CFStringRef;
+        static kSecClassGenericPassword: CFTypeRef;
+        static kSecAttrService: CFStringRef;
+        static kSecAttrAccount: CFStringRef;
+        static kSecValueData: CFTypeRef;
+        static kSecReturnData: CFTypeRef;
+        static kSecMatchLimit: CFStringRef;
+        static kSecMatchLimitOne: CFTypeRef;
+
+        fn SecItemCopyMatching(query: CFDictionaryRef, result: *mut CFTypeRef) -> OSStatus;
+        fn SecItemAdd(attributes: CFDictionaryRef, result: *mut CFTypeRef) -> OSStatus;
+        fn SecItemUpdate(query: CFDictionaryRef, attributes_to_update: CFDictionaryRef)
+            -> OSStatus;
+        fn SecItemDelete(query: CFDictionaryRef) -> OSStatus;
+        fn SecCopyErrorMessageString(status: OSStatus, reserved: *mut c_void) -> CFStringRef;
+    }
+
+    struct OwnedCf(CFTypeRef);
+
+    impl Drop for OwnedCf {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: pointer was returned by a Core Foundation Create/Copy function.
+                unsafe { CFRelease(self.0) };
+            }
+        }
+    }
+
+    fn cf_string(value: &str) -> Result<OwnedCf, String> {
+        let c =
+            CString::new(value).map_err(|_| "Keychain string contains NUL byte.".to_string())?;
+        // SAFETY: valid NUL-terminated C string; default allocator on null.
+        let ptr =
+            unsafe { CFStringCreateWithCString(null(), c.as_ptr(), K_CF_STRING_ENCODING_UTF8) };
+        if ptr.is_null() {
+            Err("Failed to allocate CFString for keychain item.".to_string())
+        } else {
+            Ok(OwnedCf(ptr))
+        }
+    }
+
+    fn cf_data(value: &[u8]) -> Result<OwnedCf, String> {
+        // SAFETY: bytes pointer is valid for value.len() during the call; CFData copies.
+        let ptr = unsafe { CFDataCreate(null(), value.as_ptr(), value.len() as CFIndex) };
+        if ptr.is_null() {
+            Err("Failed to allocate CFData for keychain item.".to_string())
+        } else {
+            Ok(OwnedCf(ptr))
+        }
+    }
+
+    fn cf_dict(pairs: &[(CFTypeRef, CFTypeRef)]) -> Result<OwnedCf, String> {
+        let keys: Vec<CFTypeRef> = pairs.iter().map(|p| p.0).collect();
+        let vals: Vec<CFTypeRef> = pairs.iter().map(|p| p.1).collect();
+        // SAFETY: arrays live for the call; standard CFType callbacks retain entries.
+        let ptr = unsafe {
+            CFDictionaryCreate(
+                null(),
+                keys.as_ptr(),
+                vals.as_ptr(),
+                pairs.len() as CFIndex,
+                addr_of!(kCFTypeDictionaryKeyCallBacks),
+                addr_of!(kCFTypeDictionaryValueCallBacks),
+            )
+        };
+        if ptr.is_null() {
+            Err("Failed to allocate CFDictionary for keychain query.".to_string())
+        } else {
+            Ok(OwnedCf(ptr))
+        }
+    }
+
+    fn status_message(status: OSStatus) -> String {
+        // SAFETY: SecCopyErrorMessageString returns a +1 retained CFStringRef (or null).
+        let msg_ref = unsafe { SecCopyErrorMessageString(status, null_mut()) };
+        if msg_ref.is_null() {
+            return format!("OSStatus {status}");
+        }
+        let owned = OwnedCf(msg_ref);
+        let mut buf = [0u8; 256];
+        // SAFETY: owned.0 is a live CFStringRef and buf has buf.len() bytes capacity.
+        let ok = unsafe {
+            CFStringGetCString(
+                owned.0 as CFStringRef,
+                buf.as_mut_ptr() as *mut c_char,
+                buf.len() as CFIndex,
+                K_CF_STRING_ENCODING_UTF8,
+            )
+        };
+        if ok != 0 {
+            let end = buf.iter().position(|b| *b == 0).unwrap_or(buf.len());
+            if let Ok(s) = std::str::from_utf8(&buf[..end]) {
+                if !s.is_empty() {
+                    return format!("{s} (OSStatus {status})");
+                }
+            }
+        }
+        format!("OSStatus {status}")
+    }
+
+    struct BaseItems {
+        _service: OwnedCf,
+        _account: OwnedCf,
+        service_ptr: CFTypeRef,
+        account_ptr: CFTypeRef,
+    }
+
+    fn base_items(service_target: &str, account: &str) -> Result<BaseItems, String> {
+        let service = cf_string(service_target)?;
+        let account_cf = cf_string(account)?;
+        let service_ptr = service.0;
+        let account_ptr = account_cf.0;
+        Ok(BaseItems {
+            _service: service,
+            _account: account_cf,
+            service_ptr,
+            account_ptr,
+        })
+    }
+
+    fn class_pair() -> (CFTypeRef, CFTypeRef) {
+        // SAFETY: reading immutable framework global CFTypeRef constants.
+        unsafe { (kSecClass as CFTypeRef, kSecClassGenericPassword) }
+    }
+
+    pub fn set(service_target: &str, account: &str, secret: &str) -> Result<(), String> {
+        let base = base_items(service_target, account)?;
+        let data = cf_data(secret.as_bytes())?;
+        let (cls_key, cls_val) = class_pair();
+        // SAFETY: framework global CFTypeRef constants are valid non-null pointers.
+        let (svc_key, acct_key, val_key) =
+            unsafe { (kSecAttrService, kSecAttrAccount, kSecValueData) };
+
+        let query = cf_dict(&[
+            (cls_key, cls_val),
+            (svc_key, base.service_ptr),
+            (acct_key, base.account_ptr),
+        ])?;
+        let attrs = cf_dict(&[(val_key, data.0)])?;
+        // SAFETY: query and attributes are valid CFDictionaryRefs that outlive the call.
+        let update_status = unsafe { SecItemUpdate(query.0, attrs.0) };
+        if update_status == ERR_SEC_SUCCESS {
+            return Ok(());
+        }
+        if update_status != ERR_SEC_ITEM_NOT_FOUND {
+            return Err(format!(
+                "macOS Keychain update failed: {}",
+                status_message(update_status)
+            ));
+        }
+
+        let add_dict = cf_dict(&[
+            (cls_key, cls_val),
+            (svc_key, base.service_ptr),
+            (acct_key, base.account_ptr),
+            (val_key, data.0),
+        ])?;
+        // SAFETY: add_dict is a valid CFDictionaryRef; result pointer is not needed.
+        let add_status = unsafe { SecItemAdd(add_dict.0, null_mut()) };
+        if add_status == ERR_SEC_SUCCESS {
+            return Ok(());
+        }
+        if add_status == ERR_SEC_DUPLICATE_ITEM {
+            // Concurrent writer inserted the item between Update and Add — retry update once.
+            let retry = unsafe { SecItemUpdate(query.0, attrs.0) };
+            if retry == ERR_SEC_SUCCESS {
+                return Ok(());
+            }
+            return Err(format!(
+                "macOS Keychain write failed: {}",
+                status_message(retry)
+            ));
+        }
+        Err(format!(
+            "macOS Keychain add failed: {}",
+            status_message(add_status)
+        ))
+    }
+
+    pub fn get(service_target: &str, account: &str) -> Result<Option<String>, String> {
+        let base = base_items(service_target, account)?;
+        let (cls_key, cls_val) = class_pair();
+        // SAFETY: reading immutable framework global CFTypeRef constants.
+        let (svc_key, acct_key, ret_key, lim_key, lim_one, bool_true) = unsafe {
+            (
+                kSecAttrService,
+                kSecAttrAccount,
+                kSecReturnData,
+                kSecMatchLimit,
+                kSecMatchLimitOne,
+                kCFBooleanTrue,
+            )
+        };
+        let query = cf_dict(&[
+            (cls_key, cls_val),
+            (svc_key, base.service_ptr),
+            (acct_key, base.account_ptr),
+            (ret_key, bool_true),
+            (lim_key, lim_one),
+        ])?;
+        let mut result: CFTypeRef = null();
+        // SAFETY: query is a valid CFDictionaryRef; result receives a +1 CFDataRef on success.
+        let status = unsafe { SecItemCopyMatching(query.0, &mut result) };
+        if status == ERR_SEC_ITEM_NOT_FOUND {
+            return Ok(None);
+        }
+        if status != ERR_SEC_SUCCESS {
+            return Err(format!(
+                "macOS Keychain read failed: {}",
+                status_message(status)
+            ));
+        }
+        if result.is_null() {
+            return Ok(None);
+        }
+        let data = OwnedCf(result);
+        // SAFETY: on success with kSecReturnData and generic password class, result is CFDataRef.
+        let (ptr, len) = unsafe {
+            (
+                CFDataGetBytePtr(data.0 as CFDataRef),
+                CFDataGetLength(data.0 as CFDataRef),
+            )
+        };
+        if ptr.is_null() || len <= 0 {
+            return Ok(Some(String::new()));
+        }
+        // SAFETY: ptr points to len valid bytes owned by `data` which outlives the slice.
+        let slice = unsafe { std::slice::from_raw_parts(ptr, len as usize) };
+        Ok(Some(String::from_utf8_lossy(slice).into_owned()))
+    }
+
+    pub fn delete(service_target: &str, account: &str) -> Result<(), String> {
+        let base = base_items(service_target, account)?;
+        let (cls_key, cls_val) = class_pair();
+        // SAFETY: framework global CFTypeRef constants are valid non-null pointers.
+        let (svc_key, acct_key) = unsafe { (kSecAttrService, kSecAttrAccount) };
+        let query = cf_dict(&[
+            (cls_key, cls_val),
+            (svc_key, base.service_ptr),
+            (acct_key, base.account_ptr),
+        ])?;
+        // SAFETY: query is a valid CFDictionaryRef.
+        let status = unsafe { SecItemDelete(query.0) };
+        if status == ERR_SEC_SUCCESS || status == ERR_SEC_ITEM_NOT_FOUND {
+            return Ok(());
+        }
+        Err(format!(
+            "macOS Keychain delete failed: {}",
+            status_message(status)
+        ))
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -282,48 +598,19 @@ fn platform_delete(account: &str) -> Result<(), String> {
 #[cfg(target_os = "macos")]
 fn platform_set(account: &str, secret: &str) -> Result<(), String> {
     let target = target_name(account)?;
-    let out = run_security(&[
-        "add-generic-password",
-        "-U",
-        "-s",
-        &target,
-        "-a",
-        &account,
-        "-w",
-        &secret,
-    ])?;
-    if !out.status.success() {
-        return Err(format!(
-            "macOS Keychain write failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
-    }
-    Ok(())
+    mac_keychain::set(&target, account, secret)
 }
 
 #[cfg(target_os = "macos")]
 fn platform_get(account: &str) -> Result<Option<String>, String> {
     let target = target_name(account)?;
-    let out = run_security(&["find-generic-password", "-s", &target, "-a", &account, "-w"])?;
-    if !out.status.success() {
-        return Ok(None);
-    }
-    let raw = String::from_utf8_lossy(&out.stdout).to_string();
-    Ok(Some(raw.trim_end_matches(['\r', '\n']).to_string()))
+    mac_keychain::get(&target, account)
 }
 
 #[cfg(target_os = "macos")]
 fn platform_delete(account: &str) -> Result<(), String> {
     let target = target_name(account)?;
-    let out = run_security(&["delete-generic-password", "-s", &target, "-a", &account])?;
-    if !out.status.success() {
-        // Exit code 44 is errSecItemNotFound — treat missing items as already deleted.
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        if out.status.code() != Some(44) && !stderr.contains("could not be found") {
-            return Err(format!("macOS Keychain delete failed: {}", stderr.trim()));
-        }
-    }
-    Ok(())
+    mac_keychain::delete(&target, account)
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
