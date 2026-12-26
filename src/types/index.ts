@@ -128,11 +128,21 @@ export type ProviderSettingsMap = {
   [providerId: string]: ProviderSettings | undefined;
 };
 
+export type McpTransport = 'stdio' | 'http' | 'sse';
+
 export interface McpServerConfig {
   id: string;
   name: string;
+  /** `stdio` runs a local process (default); `http` is Streamable HTTP; `sse` is legacy HTTP+SSE. */
+  transport?: McpTransport;
   command: string;
   args: string[];
+  /** Endpoint URL for remote transports (`http` / `sse`). */
+  url?: string;
+  /** HTTP headers for remote transports; values live in the OS keychain. */
+  headers?: Record<string, string>;
+  /** Names of header values stored in the OS keychain. */
+  headerKeys?: string[];
   env?: Record<string, string>;
   /** Names of env vars whose secret values live in the OS keychain. */
   envKeys?: string[];

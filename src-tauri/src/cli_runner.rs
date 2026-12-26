@@ -682,7 +682,11 @@ fn codex_permission_args(mode: &str) -> Vec<String> {
 fn agy_permission_args(mode: &str) -> Vec<String> {
     match mode {
         "plan" => vec!["--mode".into(), "plan".into()],
-        "ask" => vec!["--mode".into(), "default".into()],
+        // `agy` only accepts `accept-edits`, `auto`, and `plan` for --mode (verified
+        // on agy 1.6.4). Omitting the flag keeps the standard "request review"
+        // behavior; in headless print mode approval requests are denied instead of
+        // prompting, which matches the Ask/No-approvals contract.
+        "ask" => Vec::new(),
         "full_auto" => vec!["--dangerously-skip-permissions".into()],
         _ => vec!["--mode".into(), "accept-edits".into()],
     }
@@ -698,14 +702,67 @@ fn opencode_permission_args(mode: &str) -> Vec<String> {
 
 /// Returns (OPENCODE_CONFIG_CONTENT, OPENCODE_PERMISSION) values enforcing the
 /// selected permission mode even though OpenCode has no plan/ask CLI flag.
-fn opencode_permission_env(mode: &str) -> (String, String) {
+/// Enabled MCP servers are merged into `OPENCODE_CONFIG_CONTENT` (`mcp` map,
+/// verified against OpenCode's config schema: `type: "local"` with `command`
+/// array, or `type: "remote"` with `url` and `headers`).
+fn opencode_config_env(
+    mode: &str,
+    mcp_servers: Option<&[crate::mcp_client::McpServerSpec]>,
+) -> (String, String) {
     let permission = match mode {
         "plan" => serde_json::json!({"edit": "deny", "bash": "deny", "webfetch": "deny"}),
         "ask" => serde_json::json!({"edit": "ask", "bash": "ask"}),
         "auto_edit" => serde_json::json!({"edit": "allow", "bash": "ask"}),
         _ => serde_json::json!({"edit": "allow", "bash": "allow"}),
     };
-    let config = serde_json::json!({ "permission": permission });
+    let mut config = serde_json::json!({ "permission": permission });
+    if let Some(servers) = mcp_servers {
+        let mut mcp = serde_json::Map::new();
+        for s in servers.iter().filter(|s| s.enabled) {
+            let key = mcp_config_key(&s.name);
+            if key.is_empty() {
+                continue;
+            }
+            let entry = match s.transport.as_deref().unwrap_or("stdio") {
+                "http" | "sse" => {
+                    let Some(url) = s.url.as_deref().map(str::trim).filter(|u| !u.is_empty())
+                    else {
+                        continue;
+                    };
+                    let mut entry = serde_json::json!({
+                        "type": "remote",
+                        "url": url,
+                        "enabled": true,
+                    });
+                    if let Some(headers) = &s.headers {
+                        if !headers.is_empty() {
+                            entry["headers"] = serde_json::json!(headers);
+                        }
+                    }
+                    entry
+                }
+                _ => {
+                    let mut command = vec![s.command.clone()];
+                    command.extend(s.args.iter().cloned());
+                    let mut entry = serde_json::json!({
+                        "type": "local",
+                        "command": command,
+                        "enabled": true,
+                    });
+                    if let Some(env) = &s.env {
+                        if !env.is_empty() {
+                            entry["environment"] = serde_json::json!(env);
+                        }
+                    }
+                    entry
+                }
+            };
+            mcp.insert(key, entry);
+        }
+        if !mcp.is_empty() {
+            config["mcp"] = serde_json::Value::Object(mcp);
+        }
+    }
     (config.to_string(), permission.to_string())
 }
 
@@ -892,10 +949,14 @@ fn build_default_variants(
                     "--output-format".into(),
                     "stream-json".into(),
                 ]);
-                let a2 = with_perm(vec!["--output-format".into(), "stream-json".into()]);
+                // Fallback for older builds without stream-json stdin: pass the
+                // prompt through `-p` instead of sending NDJSON as plain text.
+                let mut a2 = with_perm(vec!["--output-format".into(), "stream-json".into()]);
+                a2.push("-p".into());
+                a2.push(prompt.to_string());
                 vec![
-                    make_invocation(a1, Some(payload.clone())),
-                    make_invocation(a2, Some(payload)),
+                    make_invocation(a1, Some(payload)),
+                    make_invocation(a2, None),
                 ]
             } else {
                 let a1 = with_perm(vec!["--output-format".into(), "stream-json".into()]);
@@ -1471,32 +1532,54 @@ fn should_retry_without_resume(
         && (looks_like_stale_session_error(stderr) || looks_like_stale_session_error(stdout_text))
 }
 
+fn mcp_config_key(name: &str) -> String {
+    name.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
 fn build_mcp_servers_config_json(servers: &[crate::mcp_client::McpServerSpec]) -> Option<String> {
     let mut map = serde_json::Map::new();
     for s in servers.iter().filter(|s| s.enabled) {
-        let key: String = s
-            .name
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .collect();
+        let key = mcp_config_key(&s.name);
         if key.is_empty() {
             continue;
         }
-        let mut entry = serde_json::json!({
-            "command": s.command,
-            "args": s.args,
-        });
-        if let Some(env) = &s.env {
-            if !env.is_empty() {
-                entry["env"] = serde_json::json!(env);
+        let entry = match s.transport.as_deref().unwrap_or("stdio") {
+            "http" | "sse" => {
+                let Some(url) = s.url.as_deref().map(str::trim).filter(|u| !u.is_empty()) else {
+                    continue;
+                };
+                let mut entry = serde_json::json!({
+                    "type": s.transport.as_deref().unwrap_or("stdio"),
+                    "url": url,
+                });
+                if let Some(headers) = &s.headers {
+                    if !headers.is_empty() {
+                        entry["headers"] = serde_json::json!(headers);
+                    }
+                }
+                entry
             }
-        }
+            _ => {
+                let mut entry = serde_json::json!({
+                    "command": s.command,
+                    "args": s.args,
+                });
+                if let Some(env) = &s.env {
+                    if !env.is_empty() {
+                        entry["env"] = serde_json::json!(env);
+                    }
+                }
+                entry
+            }
+        };
         map.insert(key, entry);
     }
     if map.is_empty() {
@@ -1504,6 +1587,87 @@ fn build_mcp_servers_config_json(servers: &[crate::mcp_client::McpServerSpec]) -
     }
     let root = serde_json::json!({ "mcpServers": map });
     serde_json::to_string(&root).ok()
+}
+
+fn toml_string(value: &str) -> String {
+    serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_string())
+}
+
+fn toml_inline_table(map: &HashMap<String, String>) -> String {
+    let mut entries: Vec<(&String, &String)> =
+        map.iter().filter(|(k, _)| !k.trim().is_empty()).collect();
+    entries.sort_by(|a, b| a.0.cmp(b.0));
+    let body = entries
+        .into_iter()
+        .map(|(k, v)| {
+            let key = if !k.is_empty()
+                && k.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+            {
+                k.clone()
+            } else {
+                toml_string(k)
+            };
+            format!("{key}={}", toml_string(v))
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("{{{body}}}")
+}
+
+/// Builds Codex `-c key=value` overrides for enabled MCP servers. Verified
+/// against codex-cli 0.180.0: `mcp_servers.<id>.command/args/env` and
+/// `.url/.http_headers` are parsed as TOML and accepted after `codex exec ... -`.
+/// Legacy SSE servers are skipped because Codex only configures streamable HTTP.
+fn codex_mcp_config_args(servers: &[crate::mcp_client::McpServerSpec]) -> Vec<String> {
+    let mut out = Vec::new();
+    for s in servers.iter().filter(|s| s.enabled) {
+        let key = mcp_config_key(&s.name);
+        if key.is_empty() {
+            continue;
+        }
+        match s.transport.as_deref().unwrap_or("stdio") {
+            "http" => {
+                let Some(url) = s.url.as_deref().map(str::trim).filter(|u| !u.is_empty()) else {
+                    continue;
+                };
+                out.push("-c".into());
+                out.push(format!("mcp_servers.{key}.url={}", toml_string(url)));
+                if let Some(headers) = &s.headers {
+                    if !headers.is_empty() {
+                        out.push("-c".into());
+                        out.push(format!(
+                            "mcp_servers.{key}.http_headers={}",
+                            toml_inline_table(headers)
+                        ));
+                    }
+                }
+            }
+            "sse" => continue,
+            _ => {
+                out.push("-c".into());
+                out.push(format!(
+                    "mcp_servers.{key}.command={}",
+                    toml_string(&s.command)
+                ));
+                let args = s
+                    .args
+                    .iter()
+                    .map(|a| toml_string(a))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                out.push("-c".into());
+                out.push(format!("mcp_servers.{key}.args=[{args}]"));
+                if let Some(env) = &s.env {
+                    if !env.is_empty() {
+                        out.push("-c".into());
+                        out.push(format!("mcp_servers.{key}.env={}", toml_inline_table(env)));
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Removes MCP config and login helper files older than 1 hour left behind by
@@ -1822,6 +1986,9 @@ pub async fn run_agent_cli(
     // `--additional-mcp-config @<file>` (official CLI reference). Writing MCP
     // config to a user-only ACL'd temp file keeps secrets off process `argv` (ps),
     // and the RAII guard removes the file on completion, error, or future drop.
+    // Codex receives `-c mcp_servers.*` overrides and OpenCode gets the `mcp` map
+    // via OPENCODE_CONFIG_CONTENT (see below); Antigravity and Cline use their own
+    // MCP configuration.
     let mcp_config_guard = if matches!(provider.as_str(), "claude" | "codebuddy" | "copilot") {
         match mcp_servers.as_deref() {
             Some(servers) => {
@@ -1848,11 +2015,24 @@ pub async fn run_agent_cli(
             ("--mcp-config".to_string(), p)
         }
     });
+    let codex_mcp_args: Vec<String> = if provider == "codex" {
+        mcp_servers
+            .as_deref()
+            .map(codex_mcp_config_args)
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     let enabled_mcp_count = mcp_servers
         .as_ref()
         .map(|list| list.iter().filter(|s| s.enabled).count())
         .unwrap_or(0);
-    if enabled_mcp_count > 0 && !matches!(provider.as_str(), "claude" | "codebuddy" | "copilot") {
+    if enabled_mcp_count > 0 && matches!(provider.as_str(), "antigravity" | "cline") {
+        let own_cmd = if provider == "antigravity" {
+            "`agy mcp add`"
+        } else {
+            "`cline mcp`"
+        };
         let _ = app.emit(
             "cli-stream",
             CliStreamPayload {
@@ -1860,7 +2040,7 @@ pub async fn run_agent_cli(
                 provider: provider.clone(),
                 stream: "info".to_string(),
                 chunk: format!(
-                    "MCP note: {provider} CLI manages its own MCP server configuration. Nexus MCP servers are bridged to Claude Code, CodeBuddy, and Copilot CLIs; configure MCP in {provider}'s own settings to use them in this run.\n"
+                    "MCP note: {provider} CLI keeps its own MCP configuration (use {own_cmd}). Nexus MCP servers are bridged automatically to Claude Code, CodeBuddy, Copilot, Codex, and OpenCode.\n"
                 ),
                 exit_code: None,
                 cancelled: false,
@@ -1901,6 +2081,18 @@ pub async fn run_agent_cli(
                 full_args.push(val.clone());
             }
         }
+        if !codex_mcp_args.is_empty() {
+            for pair in codex_mcp_args.chunks(2) {
+                if pair.len() == 2
+                    && !full_args
+                        .windows(2)
+                        .any(|w| w[0] == pair[0] && w[1] == pair[1])
+                {
+                    full_args.push(pair[0].clone());
+                    full_args.push(pair[1].clone());
+                }
+            }
+        }
 
         let mut cmd = configure_command(&binary, &full_args);
         if let Some(dir) = &workspace_dir {
@@ -1911,7 +2103,8 @@ pub async fn run_agent_cli(
             // never silently bypass Cline's hook/rules workspace trust gate.
             cmd.env("CLINE_TRUST_WORKSPACE", "1");
         } else if provider == "opencode" {
-            let (config_content, permission) = opencode_permission_env(effective_mode);
+            let (config_content, permission) =
+                opencode_config_env(effective_mode, mcp_servers.as_deref());
             cmd.env("OPENCODE_CONFIG_CONTENT", config_content);
             cmd.env("OPENCODE_PERMISSION", permission);
         }
@@ -2563,6 +2756,11 @@ mod tests {
                     if provider == "opencode" {
                         continue; // OpenCode permissions are enforced via env config (plus --auto for full_auto)
                     }
+                    if provider == "antigravity" && mode == "ask" {
+                        // agy 1.6.4 has no "default" --mode value; Ask omits --mode and
+                        // relies on the CLI's standard headless review behavior.
+                        continue;
+                    }
                     assert!(
                         variant
                             .args
@@ -2584,14 +2782,18 @@ mod tests {
                 }
             }
         }
-        assert!(opencode_permission_env("plan").0.contains("\"deny\""));
+        assert!(opencode_config_env("plan", None).0.contains("\"deny\""));
         assert!(
-            opencode_permission_env("auto_edit")
+            opencode_config_env("auto_edit", None)
                 .0
                 .contains("\"accept\"")
-                || opencode_permission_env("auto_edit").0.contains("\"allow\"")
+                || opencode_config_env("auto_edit", None)
+                    .0
+                    .contains("\"allow\"")
         );
-        assert!(opencode_permission_env("full_auto").0.contains("\"allow\""));
+        assert!(opencode_config_env("full_auto", None)
+            .0
+            .contains("\"allow\""));
         let claude_plan = build_cli_arg_variants_with_mode("claude", "x", None, true, Some("plan"));
         assert_eq!(claude_plan.len(), 3);
         for variant in &claude_plan {
@@ -2872,9 +3074,11 @@ mod tests {
 
     #[test]
     fn antigravity_mode_is_stripped_and_enforced_once_per_mode() {
+        // Verified against agy 1.6.4: --mode accepts only accept-edits, auto, plan.
+        // Ask omits --mode (standard "request review" behavior in headless mode).
         for (mode, expected_mode_flag) in [
             ("plan", Some("plan")),
-            ("ask", Some("default")),
+            ("ask", None),
             ("auto_edit", Some("accept-edits")),
             ("full_auto", None),
         ] {
@@ -2896,13 +3100,176 @@ mod tests {
                 Some(m) => {
                     assert_eq!(mode_count, 1, "mode={mode} args={args:?}");
                     assert!(args.windows(2).any(|w| w == ["--mode", m]));
+                    assert!(!args.contains(&"--dangerously-skip-permissions".to_string()));
                 }
                 None => {
-                    assert_eq!(mode_count, 0, "full_auto must not pass --mode: {args:?}");
-                    assert!(args.contains(&"--dangerously-skip-permissions".to_string()));
+                    assert_eq!(mode_count, 0, "mode={mode} must not pass --mode: {args:?}");
+                    assert_eq!(
+                        args.contains(&"--dangerously-skip-permissions".to_string()),
+                        mode == "full_auto",
+                        "unexpected skip-permissions for {mode}: {args:?}"
+                    );
                 }
             }
         }
+    }
+
+    #[test]
+    fn antigravity_stdin_fallback_uses_print_flag_not_ndjson_text() {
+        let variants =
+            build_cli_arg_variants_with_mode("antigravity", "hello agy", None, true, Some("ask"));
+        assert!(
+            variants.len() >= 2,
+            "expected primary + fallback: {variants:?}"
+        );
+        assert!(variants[0].stdin_prompt.is_some());
+        let fallback = &variants[1];
+        assert!(fallback.stdin_prompt.is_none());
+        assert!(fallback.args.windows(2).any(|w| w == ["-p", "hello agy"]));
+        assert!(!fallback.args.iter().any(|a| a == "--input-format"));
+    }
+
+    #[test]
+    fn mcp_config_json_supports_stdio_http_and_sse() {
+        let servers = vec![
+            crate::mcp_client::McpServerSpec {
+                id: "a".into(),
+                name: "local fs".into(),
+                transport: None,
+                command: "npx".into(),
+                args: vec![
+                    "-y".into(),
+                    "@modelcontextprotocol/server-filesystem".into(),
+                ],
+                env: Some(HashMap::from([("ROOT".into(), "/work".into())])),
+                url: None,
+                headers: None,
+                enabled: true,
+            },
+            crate::mcp_client::McpServerSpec {
+                id: "b".into(),
+                name: "remote http".into(),
+                transport: Some("http".into()),
+                command: String::new(),
+                args: vec![],
+                env: None,
+                url: Some("https://mcp.example.com/mcp".into()),
+                headers: Some(HashMap::from([(
+                    "Authorization".into(),
+                    "Bearer secret".into(),
+                )])),
+                enabled: true,
+            },
+            crate::mcp_client::McpServerSpec {
+                id: "c".into(),
+                name: "legacy sse".into(),
+                transport: Some("sse".into()),
+                command: String::new(),
+                args: vec![],
+                env: None,
+                url: Some("https://sse.example.com/sse".into()),
+                headers: None,
+                enabled: true,
+            },
+        ];
+        let json: serde_json::Value =
+            serde_json::from_str(&build_mcp_servers_config_json(&servers).unwrap()).unwrap();
+        let map = json["mcpServers"].as_object().unwrap();
+        assert_eq!(map["local_fs"]["command"], "npx");
+        assert_eq!(map["local_fs"]["env"]["ROOT"], "/work");
+        assert_eq!(map["remote_http"]["type"], "http");
+        assert_eq!(map["remote_http"]["url"], "https://mcp.example.com/mcp");
+        assert_eq!(
+            map["remote_http"]["headers"]["Authorization"],
+            "Bearer secret"
+        );
+        assert_eq!(map["legacy_sse"]["type"], "sse");
+        assert_eq!(map["legacy_sse"]["url"], "https://sse.example.com/sse");
+    }
+
+    #[test]
+    fn codex_mcp_args_emit_toml_overrides_and_skip_sse() {
+        let servers = vec![
+            crate::mcp_client::McpServerSpec {
+                id: "a".into(),
+                name: "fs".into(),
+                transport: None,
+                command: "npx".into(),
+                args: vec!["-y".into(), "server".into()],
+                env: Some(HashMap::from([("TOKEN".into(), "s3cret".into())])),
+                url: None,
+                headers: None,
+                enabled: true,
+            },
+            crate::mcp_client::McpServerSpec {
+                id: "b".into(),
+                name: "web".into(),
+                transport: Some("http".into()),
+                command: String::new(),
+                args: vec![],
+                env: None,
+                url: Some("http://127.0.0.1:9000/mcp".into()),
+                headers: Some(HashMap::from([("X-Key".into(), "abc".into())])),
+                enabled: true,
+            },
+            crate::mcp_client::McpServerSpec {
+                id: "c".into(),
+                name: "old".into(),
+                transport: Some("sse".into()),
+                command: String::new(),
+                args: vec![],
+                env: None,
+                url: Some("http://127.0.0.1:9001/sse".into()),
+                headers: None,
+                enabled: true,
+            },
+        ];
+        let args = codex_mcp_config_args(&servers);
+        let joined = args.join(" ");
+        assert!(joined.contains("mcp_servers.fs.command=\"npx\""));
+        assert!(joined.contains("mcp_servers.fs.args=[\"-y\", \"server\"]"));
+        assert!(joined.contains("mcp_servers.fs.env={TOKEN=\"s3cret\"}"));
+        assert!(joined.contains("mcp_servers.web.url=\"http://127.0.0.1:9000/mcp\""));
+        assert!(joined.contains("mcp_servers.web.http_headers={X-Key=\"abc\"}"));
+        assert!(!joined.contains("mcp_servers.old"));
+        assert_eq!(args.iter().filter(|a| *a == "-c").count(), 5);
+    }
+
+    #[test]
+    fn opencode_config_merges_mcp_servers() {
+        let servers = vec![
+            crate::mcp_client::McpServerSpec {
+                id: "a".into(),
+                name: "fs".into(),
+                transport: None,
+                command: "npx".into(),
+                args: vec!["-y".into(), "server".into()],
+                env: Some(HashMap::from([("TOKEN".into(), "s3cret".into())])),
+                url: None,
+                headers: None,
+                enabled: true,
+            },
+            crate::mcp_client::McpServerSpec {
+                id: "b".into(),
+                name: "web".into(),
+                transport: Some("http".into()),
+                command: String::new(),
+                args: vec![],
+                env: None,
+                url: Some("http://127.0.0.1:9000/mcp".into()),
+                headers: Some(HashMap::from([("X-Key".into(), "abc".into())])),
+                enabled: true,
+            },
+        ];
+        let (content, _) = opencode_config_env("plan", Some(&servers));
+        let json: serde_json::Value = serde_json::from_str(&content).unwrap();
+        assert_eq!(json["permission"]["edit"], "deny");
+        assert_eq!(json["mcp"]["fs"]["type"], "local");
+        assert_eq!(json["mcp"]["fs"]["command"][0], "npx");
+        assert_eq!(json["mcp"]["fs"]["environment"]["TOKEN"], "s3cret");
+        assert_eq!(json["mcp"]["web"]["type"], "remote");
+        assert_eq!(json["mcp"]["web"]["url"], "http://127.0.0.1:9000/mcp");
+        assert_eq!(json["mcp"]["web"]["headers"]["X-Key"], "abc");
     }
 
     #[test]
@@ -2925,9 +3292,12 @@ mod tests {
         let servers = vec![crate::mcp_client::McpServerSpec {
             id: "m1".into(),
             name: "srv".into(),
+            transport: None,
             command: "node".into(),
             args: vec![],
             env: Some(HashMap::from([("TOKEN".into(), "SECRET_VALUE".into())])),
+            url: None,
+            headers: None,
             enabled: true,
         }];
         let guard = write_mcp_config_file(&servers, "sess-1", &tracked)

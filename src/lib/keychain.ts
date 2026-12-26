@@ -34,13 +34,17 @@ export function sanitizeSettingsForPersistence(
       gemini: { ...settings.providers.gemini, apiKey: '' },
     },
     mcpServers: settings.mcpServers.map((server) => {
-      const { env, ...rest } = server;
-      const keys = Array.from(
+      const { env, headers, ...rest } = server;
+      const envKeys = Array.from(
         new Set([...(server.envKeys ?? []), ...Object.keys(env ?? {})]),
+      ).filter((k) => k.trim().length > 0);
+      const headerKeys = Array.from(
+        new Set([...(server.headerKeys ?? []), ...Object.keys(headers ?? {})]),
       ).filter((k) => k.trim().length > 0);
       return {
         ...rest,
-        ...(keys.length > 0 ? { envKeys: keys } : {}),
+        ...(envKeys.length > 0 ? { envKeys } : {}),
+        ...(headerKeys.length > 0 ? { headerKeys } : {}),
       };
     }),
   };
@@ -52,6 +56,10 @@ function cleanAccountPart(value: string): string {
 
 export function mcpEnvAccount(serverId: string, envKey: string): string {
   return `mcp:${cleanAccountPart(serverId)}:${cleanAccountPart(envKey)}`;
+}
+
+export function mcpHeaderAccount(serverId: string, headerName: string): string {
+  return `mcp:${cleanAccountPart(serverId)}:header:${cleanAccountPart(headerName)}`;
 }
 
 /**
@@ -205,6 +213,71 @@ export async function loadMcpServerEnvSecrets(
     if (value !== null && value !== '') env[key] = value;
   }
   return env;
+}
+
+/** Persists MCP HTTP header values into the OS keychain and returns cleaned metadata. */
+export async function persistMcpServerHeaderSecrets(
+  server: McpServerConfig,
+  oldHeaders?: Record<string, string>,
+  options?: { preserveEmptyKeys?: Iterable<string> },
+): Promise<{ headers?: Record<string, string>; headerKeys?: string[] }> {
+  const preserveEmpty = new Set(options?.preserveEmptyKeys ?? []);
+  const nextHeaders = server.headers ?? {};
+  const oldKeys = new Set([
+    ...(server.headerKeys ?? []),
+    ...Object.keys(oldHeaders ?? {}),
+  ]);
+  for (const oldKey of oldKeys) {
+    if (!(oldKey in nextHeaders) && !preserveEmpty.has(oldKey)) {
+      await persistSecretAccount(mcpHeaderAccount(server.id, oldKey), '').catch(
+        () => undefined,
+      );
+    }
+  }
+  const liveHeaders: Record<string, string> = {};
+  const headerKeys: string[] = [];
+  for (const k of oldKeys) {
+    if (preserveEmpty.has(k) && !(k in nextHeaders)) headerKeys.push(k);
+  }
+  for (const [k, v] of Object.entries(nextHeaders)) {
+    if (!k.trim()) continue;
+    if (!headerKeys.includes(k)) headerKeys.push(k);
+    if (v) {
+      await persistSecretAccount(mcpHeaderAccount(server.id, k), v);
+      liveHeaders[k] = v;
+    } else if (!preserveEmpty.has(k)) {
+      await persistSecretAccount(mcpHeaderAccount(server.id, k), '');
+    }
+  }
+  return {
+    ...(Object.keys(liveHeaders).length > 0 ? { headers: liveHeaders } : {}),
+    ...(headerKeys.length > 0 ? { headerKeys } : {}),
+  };
+}
+
+/** Deletes all keychain header secrets belonging to an MCP server. */
+export async function deleteMcpServerHeaderSecrets(server: McpServerConfig): Promise<void> {
+  const keys = new Set([
+    ...(server.headerKeys ?? []),
+    ...Object.keys(server.headers ?? {}),
+  ]);
+  for (const key of keys) {
+    if (!key.trim()) continue;
+    await persistSecretAccount(mcpHeaderAccount(server.id, key), '');
+  }
+}
+
+/** Loads MCP HTTP header values from the OS keychain into memory for a run. */
+export async function loadMcpServerHeaderSecrets(
+  server: McpServerConfig,
+): Promise<Record<string, string>> {
+  const headers: Record<string, string> = { ...(server.headers ?? {}) };
+  for (const key of server.headerKeys ?? []) {
+    if (headers[key] !== undefined && headers[key] !== '') continue;
+    const value = await loadSecretAccount(mcpHeaderAccount(server.id, key));
+    if (value !== null && value !== '') headers[key] = value;
+  }
+  return headers;
 }
 
 export async function getKeychainBackend(): Promise<{

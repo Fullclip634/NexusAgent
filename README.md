@@ -1,8 +1,8 @@
 # NexusAgent
 
-A desktop app for working with AI coding assistants. It runs on Windows, macOS, and Linux (Tauri v2) and connects either to local CLI subscriptions you already have — Claude Code, Codex, GitHub Copilot, OpenCode, CodeBuddy, Cline, and experimental Antigravity — or to direct API providers and local OpenAI-compatible servers.
+A desktop app for working with AI coding assistants. It runs on Windows, macOS, and Linux (Tauri v2) and connects either to local CLI subscriptions you already have — Claude Code, Codex, GitHub Copilot, OpenCode, CodeBuddy, Cline, and Google Antigravity — or to direct API providers and local OpenAI-compatible servers.
 
-Version: 0.4.0 · License: MIT ([LICENSE](LICENSE))
+Version: 0.4.1 · License: MIT ([LICENSE](LICENSE))
 
 ## What it does
 
@@ -12,7 +12,7 @@ Version: 0.4.0 · License: MIT ([LICENSE](LICENSE))
 - Work in a project folder you choose. The assistant can read, search, edit, and run commands through built-in tools, and edits appear as reviewable diffs you can apply, undo, or edit by hand.
 - Choose how much the assistant may do without asking: Plan (read-only), Ask before edits (Direct API) or No approvals (CLIs), Auto-edit (Direct API asks for shell; CLIs deny or sandbox shell per CLI), or Full auto (asks only for sensitive actions). Settings → General shows a plain summary for each mode, with per-CLI flags under Details.
 - Open a Preview panel on the right for live HTML/Markdown artifacts and a code/diff viewer for workspace files and proposed edits.
-- Add local MCP servers to give Direct API chats and the Claude Code, CodeBuddy, and GitHub Copilot CLIs extra tools.
+- Add MCP servers — local stdio processes or remote Streamable HTTP / legacy SSE endpoints — to give Direct API chats and the Claude Code, CodeBuddy, GitHub Copilot, Codex, and OpenCode CLIs extra tools.
 - Store API keys in the OS keychain (Windows Credential Manager, macOS Keychain, Linux libsecret) rather than the app's JSON state or localStorage.
 - Update in-app from Settings → Check for updates: NexusAgent checks the latest release, downloads the signed installer, verifies its signature, installs it, and restarts.
 
@@ -39,8 +39,9 @@ Requires Node.js 22+, Rust stable, and the Tauri v2 system dependencies for your
 ## Limits
 
 - Local CLIs run headless, so their "No approvals" mode cannot show approval prompts: unapproved tool calls are denied by the CLI and reported in chat. Direct API chats use "Ask before edits" instead, which can prompt.
-- Antigravity (`agy`) is experimental; its flags have not been verified against a public binary.
-- MCP support is stdio-only (no HTTP or SSE servers), and local CLIs other than Claude Code, CodeBuddy, and GitHub Copilot keep their own MCP configuration.
+- Antigravity CLI integration is verified against `agy` 1.6.4: stream-json stdin/stdout, `--mode accept-edits|auto|plan`, `--dangerously-skip-permissions`, and `--conversation` resume. Older builds fall back to `-p` prompt delivery.
+- MCP supports local stdio servers and remote Streamable HTTP or legacy SSE endpoints. NexusAgent passes its servers to Claude Code, CodeBuddy, GitHub Copilot, Codex, and OpenCode; Antigravity (`agy mcp add`) and Cline (`cline mcp`) keep their own MCP configuration.
+- Legacy SSE MCP servers are not bridged to Codex because Codex configures streamable HTTP only.
 - Secret-file protection is best-effort. NexusAgent asks before most secret access (`.env`, keys, `.npmrc`, and shell commands that reference them), but this is not a guarantee for every route and not a sandbox.
 - `run_command` uses a bubblewrap sandbox only on Linux when `bwrap` is installed; elsewhere it runs in the workspace folder with path checks and is not an OS sandbox.
 - The Linux keyring needs `secret-tool` and an unlocked Secret Service keyring. Without it, saving keys fails with an error instead of writing plaintext.

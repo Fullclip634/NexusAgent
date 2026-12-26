@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  mcpEnvAccount,
+  mcpHeaderAccount,
   resolveInitialApiKey,
   sanitizeSettingsForPersistence,
 } from '../lib/keychain';
@@ -86,5 +88,40 @@ describe('OS keychain settings helpers', () => {
       apiKey: '',
       needsMigration: false,
     });
+  });
+
+  it('strips MCP env and header values while keeping their key names', () => {
+    const input = makeSettings();
+    input.mcpServers = [
+      {
+        id: 'mcp-1',
+        name: 'remote',
+        transport: 'http',
+        command: '',
+        args: [],
+        url: 'https://mcp.example.com/mcp',
+        headers: { Authorization: 'Bearer secret', 'X-Key': 'abc' },
+        headerKeys: ['Authorization'],
+        env: { TOKEN: 'env-secret' },
+        enabled: true,
+      },
+    ];
+    const sanitized = sanitizeSettingsForPersistence(input);
+    const server = sanitized.mcpServers[0];
+    expect(server.headers).toBeUndefined();
+    expect(server.env).toBeUndefined();
+    expect(server.headerKeys?.slice().sort()).toEqual(['Authorization', 'X-Key']);
+    expect(server.envKeys).toEqual(['TOKEN']);
+    expect(server.url).toBe('https://mcp.example.com/mcp');
+    expect(server.transport).toBe('http');
+    // In-memory input keeps values for the active session.
+    expect(input.mcpServers[0].headers?.Authorization).toBe('Bearer secret');
+  });
+
+  it('keeps MCP header and env keychain accounts distinct', () => {
+    expect(mcpHeaderAccount('mcp-1', 'Authorization')).not.toBe(
+      mcpEnvAccount('mcp-1', 'Authorization'),
+    );
+    expect(mcpHeaderAccount('mcp-1', 'Authorization')).toContain(':header:');
   });
 });

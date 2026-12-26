@@ -267,9 +267,9 @@ const CLI_PERMISSION_LABELS: Record<CliToolKey, Record<PermissionMode, string>> 
   },
   antigravity: {
     plan: 'Plan (--mode plan)',
-    ask: 'No approvals (--mode default; headless behavior version-dependent)',
-    auto_edit: 'Auto-edit (--mode accept-edits; shell behavior version-dependent)',
-    full_auto: 'Full auto (skip permissions)',
+    ask: 'No approvals (standard mode; headless requests denied)',
+    auto_edit: 'Auto-edit (--mode accept-edits)',
+    full_auto: 'Full auto (--dangerously-skip-permissions)',
   },
 };
 
@@ -311,9 +311,9 @@ const CLI_PERMISSION_DESCRIPTIONS: Record<CliToolKey, Record<PermissionMode, str
     full_auto: 'Passes `--auto` and sets `edit: "allow", bash: "allow"`. OpenCode runs shell commands without prompting.',
   },
   antigravity: {
-    plan: 'Passes `--mode plan` to Antigravity (`agy`), overriding any custom `--mode` argument. Check your installed `agy --help` if flags differ across versions.',
-    ask: 'Passes `--mode default`, overriding any custom `--mode` argument. Headless prompt behavior depends on your installed `agy` version.',
-    auto_edit: 'Passes `--mode accept-edits`, overriding any custom `--mode` argument. File edits auto-apply and are tracked via workspace snapshots; headless shell behavior depends on the installed `agy` version.',
+    plan: 'Passes `--mode plan` to Antigravity (`agy`), overriding any custom `--mode` argument. Verified on agy 1.6.4, which accepts only `accept-edits`, `auto`, and `plan` for `--mode`; edits and shell commands are blocked in plan mode.',
+    ask: 'Omits `--mode` so `agy` keeps its standard "request review" behavior, overriding any custom `--mode` argument. Headless `agy` cannot display approval prompts, so actions that need approval are denied instead of prompting.',
+    auto_edit: 'Passes `--mode accept-edits`, overriding any custom `--mode` argument. File edits auto-apply and are tracked via workspace snapshots; commands that need approval are denied in headless runs.',
     full_auto: 'Passes `--dangerously-skip-permissions` and removes custom `--mode` flags so Full auto is not blocked by `--mode plan`. Use with caution.',
   },
 };
@@ -357,8 +357,8 @@ const CLI_PERMISSION_SUMMARIES: Record<CliToolKey, Record<PermissionMode, string
   },
   antigravity: {
     plan: 'Antigravity runs in plan mode; edits and shell commands are blocked.',
-    ask: 'No approvals: Antigravity runs with default permissions; headless behavior depends on your installed version.',
-    auto_edit: 'Antigravity edits files automatically; changes appear as diff cards, and shell behavior depends on your installed version.',
+    ask: 'No approvals: Antigravity runs headless in standard mode, so actions that need approval are denied.',
+    auto_edit: 'Antigravity edits files automatically; commands that need approval are denied.',
     full_auto: 'Antigravity runs without permission prompts.',
   },
 };

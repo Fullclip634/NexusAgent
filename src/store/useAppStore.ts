@@ -40,6 +40,7 @@ import type {
 import {
   getKeychainBackend,
   loadMcpServerEnvSecrets,
+  loadMcpServerHeaderSecrets,
   loadStoredApiKey,
   persistApiKey,
   resolveInitialApiKey,
@@ -667,9 +668,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     mergedSettings.mcpServers = await Promise.all(
       mergedSettings.mcpServers.map(async (server) => {
         const env = await loadMcpServerEnvSecrets(server);
+        const headers = await loadMcpServerHeaderSecrets(server);
         return {
           ...server,
           ...(Object.keys(env).length > 0 ? { env } : {}),
+          ...(Object.keys(headers).length > 0 ? { headers } : {}),
         };
       }),
     );

@@ -27,10 +27,13 @@ import { useDialogA11y } from '../hooks/useDialogA11y';
 import { disconnectMcpServer, testMcpServer } from '../lib/mcpBridge';
 import {
   deleteMcpServerEnvSecrets,
+  deleteMcpServerHeaderSecrets,
   loadSecretAccountStrict,
   mcpEnvAccount,
+  mcpHeaderAccount,
   persistApiKey,
   persistMcpServerEnvSecrets,
+  persistMcpServerHeaderSecrets,
 } from '../lib/keychain';
 import { checkForAppUpdate, type AppUpdateHandle, type UpdateInstallEvent } from '../lib/appUpdater';
 import { checkLatestRelease } from '../lib/updateCheck';
@@ -61,6 +64,8 @@ import { ProviderBadge, ProviderIcon } from './ProviderIcon';
 import type {
   ApiProviderId,
   CliToolKey,
+  McpServerConfig,
+  McpTransport,
   OpenAIApiStyle,
 } from '../types';
 
@@ -80,8 +85,8 @@ const CLI_META: Record<
   },
   antigravity: {
     title: 'Google Antigravity CLI (agy)',
-    defaultCmd: 'agy --input-format stream-json --output-format stream-json --mode <mode> (prompt via stdin NDJSON; experimental integration)',
-    argsHint: '--input-format stream-json --output-format stream-json (omit {{prompt}} for stdin; experimental — check `agy --help` for supported flags)',
+    defaultCmd: 'agy --input-format stream-json --output-format stream-json --mode <accept-edits|auto|plan> (prompt via stdin NDJSON)',
+    argsHint: '--input-format stream-json --output-format stream-json (omit {{prompt}} for stdin; verified against agy 1.6.4)',
   },
   opencode: {
     title: 'OpenCode CLI',
@@ -233,11 +238,15 @@ export function SettingsModal() {
   const [newConnKey, setNewConnKey] = useState('');
 
   const [mcpName, setMcpName] = useState('');
+  const [mcpTransport, setMcpTransport] = useState<McpTransport>('stdio');
   const [mcpCommand, setMcpCommand] = useState('');
   const [mcpArgs, setMcpArgs] = useState('');
   const [mcpEnvText, setMcpEnvText] = useState('');
+  const [mcpUrl, setMcpUrl] = useState('');
+  const [mcpHeadersText, setMcpHeadersText] = useState('');
   const [editingMcpId, setEditingMcpId] = useState<string | null>(null);
   const [mcpUnloadedKeys, setMcpUnloadedKeys] = useState<string[]>([]);
+  const [mcpUnloadedHeaderKeys, setMcpUnloadedHeaderKeys] = useState<string[]>([]);
   const [testingMcpId, setTestingMcpId] = useState<string | null>(null);
   const [mcpResults, setMcpResults] = useState<
     Record<string, { toolNames: string[]; error?: string }>
@@ -339,32 +348,91 @@ export function SettingsModal() {
     return env;
   };
 
+  const parseHeadersText = (raw: string): Record<string, string> => {
+    const headers: Record<string, string> = {};
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const colon = trimmed.indexOf(':');
+      if (colon <= 0) continue;
+      const key = trimmed.slice(0, colon).trim();
+      const value = trimmed.slice(colon + 1).trim();
+      if (key) headers[key] = value;
+    }
+    return headers;
+  };
+
+  const resetMcpForm = () => {
+    setEditingMcpId(null);
+    setMcpUnloadedKeys([]);
+    setMcpUnloadedHeaderKeys([]);
+    setMcpName('');
+    setMcpTransport('stdio');
+    setMcpCommand('');
+    setMcpArgs('');
+    setMcpEnvText('');
+    setMcpUrl('');
+    setMcpHeadersText('');
+  };
+
   const handleAddMcpServer = async () => {
     const name = mcpName.trim();
+    const isRemote = mcpTransport === 'http' || mcpTransport === 'sse';
     const command = mcpCommand.trim();
-    if (!name || !command) {
-      pushToast('error', 'MCP server name and command are both required.');
+    const url = mcpUrl.trim();
+    if (!name || (isRemote ? !url : !command)) {
+      pushToast(
+        'error',
+        isRemote
+          ? 'MCP server name and URL are both required.'
+          : 'MCP server name and command are both required.',
+      );
       return;
     }
     const existing = editingMcpId
       ? settings.mcpServers.find((s) => s.id === editingMcpId)
       : undefined;
-    const draft = {
+    const draft: McpServerConfig = {
       id: existing?.id ?? createId('mcp'),
       name,
-      command,
-      args: splitCustomArgs(mcpArgs) ?? [],
-      env: parseEnvText(mcpEnvText),
-      envKeys: existing?.envKeys,
+      transport: mcpTransport,
+      command: isRemote ? '' : command,
+      args: isRemote ? [] : (splitCustomArgs(mcpArgs) ?? []),
+      ...(isRemote ? { url, headers: parseHeadersText(mcpHeadersText) } : {}),
+      ...(!isRemote ? { env: parseEnvText(mcpEnvText) } : {}),
       enabled: existing?.enabled ?? true,
     };
     try {
-      const persistedMeta = await persistMcpServerEnvSecrets(draft, existing?.env, {
-        // Keys whose stored secret could not be read while editing are preserved
-        // when their line is left empty instead of being silently deleted.
-        preserveEmptyKeys: existing ? mcpUnloadedKeys : undefined,
-      });
-      const mergedServer = { ...draft, ...persistedMeta };
+      const persistedEnv = await persistMcpServerEnvSecrets(
+        {
+          ...draft,
+          env: isRemote ? undefined : draft.env,
+          envKeys: existing?.envKeys,
+        },
+        existing?.env,
+        {
+          // Keys whose stored secret could not be read while editing are preserved
+          // when their line is left empty instead of being silently deleted.
+          preserveEmptyKeys: isRemote ? undefined : existing ? mcpUnloadedKeys : undefined,
+        },
+      );
+      const persistedHeaders = await persistMcpServerHeaderSecrets(
+        {
+          ...draft,
+          headers: isRemote ? draft.headers : undefined,
+          headerKeys: existing?.headerKeys,
+        },
+        existing?.headers,
+        {
+          preserveEmptyKeys:
+            isRemote && existing ? mcpUnloadedHeaderKeys : undefined,
+        },
+      );
+      const mergedServer: McpServerConfig = {
+        ...draft,
+        ...persistedEnv,
+        ...persistedHeaders,
+      };
       void disconnectMcpServer(draft.id);
       if (existing) {
         updateSettings({
@@ -375,12 +443,7 @@ export function SettingsModal() {
       } else {
         updateSettings({ mcpServers: [...settings.mcpServers, mergedServer] });
       }
-      setEditingMcpId(null);
-      setMcpUnloadedKeys([]);
-      setMcpName('');
-      setMcpCommand('');
-      setMcpArgs('');
-      setMcpEnvText('');
+      resetMcpForm();
       pushToast(
         existing ? 'success' : 'info',
         existing
@@ -397,8 +460,14 @@ export function SettingsModal() {
     if (!server) return;
     setEditingMcpId(server.id);
     setMcpName(server.name);
+    setMcpTransport(
+      server.transport === 'http' || server.transport === 'sse'
+        ? server.transport
+        : 'stdio',
+    );
     setMcpCommand(server.command);
     setMcpArgs(server.args.join(' '));
+    setMcpUrl(server.url ?? '');
     const env: Record<string, string> = { ...(server.env ?? {}) };
     const unloaded: string[] = [];
     for (const key of server.envKeys ?? []) {
@@ -415,10 +484,28 @@ export function SettingsModal() {
     const keys = [...new Set([...Object.keys(env), ...unloaded])];
     setMcpUnloadedKeys(unloaded);
     setMcpEnvText(keys.map((k) => `${k}=${env[k] ?? ''}`).join('\n'));
-    if (unloaded.length > 0) {
+
+    const headers: Record<string, string> = { ...(server.headers ?? {}) };
+    const unloadedHeaders: string[] = [];
+    for (const key of server.headerKeys ?? []) {
+      if (headers[key] !== undefined && headers[key] !== '') continue;
+      try {
+        const value = await loadSecretAccountStrict(mcpHeaderAccount(server.id, key));
+        if (value !== null) headers[key] = value;
+        else unloadedHeaders.push(key);
+      } catch {
+        unloadedHeaders.push(key);
+      }
+    }
+    const headerKeys = [...new Set([...Object.keys(headers), ...unloadedHeaders])];
+    setMcpUnloadedHeaderKeys(unloadedHeaders);
+    setMcpHeadersText(headerKeys.map((k) => `${k}: ${headers[k] ?? ''}`).join('\n'));
+
+    const unloadedCount = unloaded.length + unloadedHeaders.length;
+    if (unloadedCount > 0) {
       pushToast(
         'info',
-        `Could not read ${unloaded.length} stored secret(s) from the OS keychain; leaving those lines empty preserves them.`,
+        `Could not read ${unloadedCount} stored secret(s) from the OS keychain; leaving those lines empty preserves them.`,
       );
     }
   };
@@ -983,16 +1070,19 @@ export function SettingsModal() {
                   </h3>
                   <p className="mt-0.5 text-[12px] leading-relaxed text-[var(--text-muted)]">
                     MCP servers give the assistant extra tools, such as file access or API
-                    lookups, from a local process you configure. Direct API chats and the
-                    Claude Code, CodeBuddy, and GitHub Copilot CLIs can use these tools;
-                    other local CLIs keep their own MCP settings.
+                    lookups. Use a local process (stdio) or a remote endpoint (Streamable HTTP
+                    or legacy SSE). Direct API chats and the Claude Code, CodeBuddy, GitHub
+                    Copilot, Codex, and OpenCode CLIs receive these servers automatically;
+                    Antigravity (`agy mcp add`) and Cline (`cline mcp`) keep their own MCP
+                    settings.
                   </p>
                 </div>
 
                 {settings.mcpServers.length === 0 && (
                   <div className="rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-canvas)] px-4 py-5 text-center text-[12px] text-[var(--text-muted)]">
-                    No MCP servers configured yet. Example: name <code>filesystem</code>,
+                    No MCP servers configured yet. Local example: name <code>filesystem</code>,
                     command <code>npx</code>, args <code>-y @modelcontextprotocol/server-filesystem .</code>
+                    — or choose a remote transport and enter its endpoint URL.
                   </div>
                 )}
 
@@ -1061,6 +1151,7 @@ export function SettingsModal() {
                             onClick={() => {
                               void disconnectMcpServer(server.id);
                               void deleteMcpServerEnvSecrets(server).catch(() => undefined);
+                              void deleteMcpServerHeaderSecrets(server).catch(() => undefined);
                               updateSettings({
                                 mcpServers: settings.mcpServers.filter(
                                   (s) => s.id !== server.id,
@@ -1074,7 +1165,9 @@ export function SettingsModal() {
                         </div>
                       </div>
                       <div className="font-mono text-[11px] text-[var(--text-secondary)]">
-                        {server.command} {server.args.join(' ')}
+                        {server.transport === 'http' || server.transport === 'sse'
+                          ? `${server.transport.toUpperCase()} ${server.url ?? ''}`
+                          : `${server.command} ${server.args.join(' ')}`}
                       </div>
                       {result && (
                         <div className="rounded-lg bg-[var(--bg-elevated)] p-2.5 text-[11.5px]">
@@ -1117,33 +1210,74 @@ export function SettingsModal() {
                       placeholder="Server name (e.g. filesystem)"
                       className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                     />
-                    <input
-                      type="text"
-                      value={mcpCommand}
-                      onChange={(e) => setMcpCommand(e.target.value)}
-                      placeholder="Command (e.g. npx, node, uvx, python)"
-                      className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
-                    />
+                    <select
+                      value={mcpTransport}
+                      onChange={(e) => setMcpTransport(e.target.value as McpTransport)}
+                      aria-label="MCP transport"
+                      className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                    >
+                      <option value="stdio">Local process (stdio)</option>
+                      <option value="http">Remote · Streamable HTTP</option>
+                      <option value="sse">Remote · SSE (legacy)</option>
+                    </select>
                   </div>
-                  <input
-                    type="text"
-                    value={mcpArgs}
-                    onChange={(e) => setMcpArgs(e.target.value)}
-                    placeholder="Arguments (e.g. -y @modelcontextprotocol/server-memory)"
-                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
-                  />
-                  <textarea
-                    value={mcpEnvText}
-                    onChange={(e) => setMcpEnvText(e.target.value)}
-                    rows={2}
-                    placeholder="Environment secrets (KEY=VALUE per line, stored in OS keychain)"
-                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
-                  />
-                  {editingMcpId && mcpUnloadedKeys.length > 0 && (
-                    <div className="text-[11px] text-[var(--text-secondary)]">
-                      Stored secrets that could not be read ({mcpUnloadedKeys.join(', ')}) are kept
-                      unchanged if left empty.
-                    </div>
+                  {mcpTransport === 'stdio' ? (
+                    <>
+                      <input
+                        type="text"
+                        value={mcpCommand}
+                        onChange={(e) => setMcpCommand(e.target.value)}
+                        placeholder="Command (e.g. npx, node, uvx, python)"
+                        className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                      />
+                      <input
+                        type="text"
+                        value={mcpArgs}
+                        onChange={(e) => setMcpArgs(e.target.value)}
+                        placeholder="Arguments (e.g. -y @modelcontextprotocol/server-memory)"
+                        className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                      />
+                      <textarea
+                        value={mcpEnvText}
+                        onChange={(e) => setMcpEnvText(e.target.value)}
+                        rows={2}
+                        placeholder="Environment secrets (KEY=VALUE per line, stored in OS keychain)"
+                        className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                      />
+                      {editingMcpId && mcpUnloadedKeys.length > 0 && (
+                        <div className="text-[11px] text-[var(--text-secondary)]">
+                          Stored secrets that could not be read ({mcpUnloadedKeys.join(', ')}) are
+                          kept unchanged if left empty.
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <input
+                        type="text"
+                        value={mcpUrl}
+                        onChange={(e) => setMcpUrl(e.target.value)}
+                        placeholder={
+                          mcpTransport === 'http'
+                            ? 'Server URL (e.g. https://example.com/mcp)'
+                            : 'SSE URL (e.g. https://example.com/sse)'
+                        }
+                        className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                      />
+                      <textarea
+                        value={mcpHeadersText}
+                        onChange={(e) => setMcpHeadersText(e.target.value)}
+                        rows={2}
+                        placeholder="HTTP headers (Authorization: Bearer … per line, stored in OS keychain)"
+                        className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                      />
+                      {editingMcpId && mcpUnloadedHeaderKeys.length > 0 && (
+                        <div className="text-[11px] text-[var(--text-secondary)]">
+                          Stored headers that could not be read (
+                          {mcpUnloadedHeaderKeys.join(', ')}) are kept unchanged if left empty.
+                        </div>
+                      )}
+                    </>
                   )}
                   <div className="flex items-center gap-2">
                     <button
@@ -1157,14 +1291,7 @@ export function SettingsModal() {
                     {editingMcpId && (
                       <button
                         type="button"
-                        onClick={() => {
-                          setEditingMcpId(null);
-                          setMcpUnloadedKeys([]);
-                          setMcpName('');
-                          setMcpCommand('');
-                          setMcpArgs('');
-                          setMcpEnvText('');
-                        }}
+                        onClick={resetMcpForm}
                         className="rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-[12px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                       >
                         Cancel
@@ -1176,7 +1303,7 @@ export function SettingsModal() {
                 {!isTauriRuntime() && (
                   <div className="flex items-center gap-2 text-[11.5px] text-[var(--text-muted)]">
                     <Zap className="h-3.5 w-3.5" />
-                    MCP processes start inside the Tauri desktop runtime.
+                    MCP connections run inside the Tauri desktop runtime.
                   </div>
                 )}
               </div>
