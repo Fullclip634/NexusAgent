@@ -1384,17 +1384,17 @@ export function SettingsModal() {
                       onClick={() =>
                         updateSettings({ cliApprovalBridge: settings.cliApprovalBridge === false })
                       }
-                      className={`relative h-6 w-11 shrink-0 rounded-full border transition-colors ${
+                      className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
                         settings.cliApprovalBridge !== false
-                          ? 'border-[var(--accent)] bg-[var(--accent)]'
-                          : 'border-[var(--border-strong)] bg-[var(--bg-elevated)]'
+                          ? 'bg-[var(--accent)] shadow-[inset_0_0_0_1px_var(--accent)]'
+                          : 'bg-[var(--bg-elevated)] shadow-[inset_0_0_0_1px_var(--border-strong)]'
                       }`}
                     >
                       <span
-                        className={`absolute top-0.5 h-4.5 w-4.5 rounded-full bg-white transition-transform ${
+                        className={`absolute left-0.5 top-1/2 h-4.5 w-4.5 -translate-y-1/2 rounded-full bg-white transition-transform ${
                           settings.cliApprovalBridge !== false
-                            ? 'translate-x-[22px]'
-                            : 'translate-x-0.5'
+                            ? 'translate-x-[calc(100%+0.25rem)]'
+                            : 'translate-x-0'
                         }`}
                       />
                     </button>
