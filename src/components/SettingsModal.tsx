@@ -36,8 +36,8 @@ import { checkForAppUpdate, type AppUpdateHandle, type UpdateInstallEvent } from
 import { checkLatestRelease } from '../lib/updateCheck';
 import {
   getPermissionModeDescription,
+  getPermissionModeLabel,
   getPermissionModeSummary,
-  getShortPermissionModeLabel,
   PERMISSION_MODE_LABELS,
 } from '../lib/permissions';
 import {
@@ -893,7 +893,7 @@ export function SettingsModal() {
                           disabled={!isTauriRuntime() || !status?.installed}
                           title={
                             !isTauriRuntime()
-                              ? 'External terminal login requires the Tauri desktop app'
+                              ? 'Signing in opens an external terminal and requires the Tauri desktop app'
                               : !status?.installed
                                 ? 'CLI not detected — install it or set the binary path first'
                                 : `Run ${status?.loginCommand ?? 'login'} in a terminal`
@@ -902,7 +902,7 @@ export function SettingsModal() {
                           className="inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--text-primary)] hover:border-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           <LogIn className="h-3 w-3 text-[var(--accent)]" />
-                          Login / Authenticate
+                          Sign in
                         </button>
                       </div>
 
@@ -1181,7 +1181,7 @@ export function SettingsModal() {
                     Default Permission Mode (built-in tools, MCP bridge &amp; local CLIs)
                   </div>
                   <p className="mb-2 text-[11px] text-[var(--text-muted)]">
-                    Local CLI wrappers also receive this permission mode and map it to each provider’s native flags (Plan, Ask, Auto-edit, Full auto); custom args keep those flags enforced.
+                    Local CLI wrappers also receive this permission mode and map it to each provider’s native flags. For CLIs, Ask becomes No approvals (headless prompts are denied) and Auto-edit shell handling is CLI-specific; custom args keep those flags enforced.
                   </p>
                   <div className="grid grid-cols-2 gap-2">
                     {(Object.keys(PERMISSION_MODE_LABELS) as import('../types').PermissionMode[]).map(
@@ -1204,7 +1204,7 @@ export function SettingsModal() {
                               className="w-full text-left"
                             >
                               <div className="text-[12px] font-semibold text-[var(--text-primary)]">
-                                {getShortPermissionModeLabel(mode, toolKey)}
+                                {getPermissionModeLabel(mode, toolKey)}
                               </div>
                               <div className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
                                 {getPermissionModeSummary(mode, toolKey)}
@@ -1304,12 +1304,12 @@ export function SettingsModal() {
                       }`}
                     >
                       <div className="text-[12.5px] font-semibold text-[var(--text-primary)]">
-                        Agentic Coding Mode
+                        Agent Mode
                       </div>
                       <div className="mt-0.5 text-[11.5px] text-[var(--text-secondary)]">
                         The model reads files, edits the workspace, and runs
-                        commands with your approval. Every edit shows up as a
-                        reviewable diff and previews update live.
+                        commands according to your permission mode. Every edit
+                        shows up as a reviewable diff and previews update live.
                       </div>
                     </button>
                     <button

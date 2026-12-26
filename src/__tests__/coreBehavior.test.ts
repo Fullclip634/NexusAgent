@@ -68,6 +68,7 @@ import {
 } from '../lib/agentTools';
 import {
   describeGrantScope,
+  describeToolAction,
   getPermissionModeDescription,
   getPermissionModeLabel,
   getPermissionModeSummary,
@@ -301,6 +302,39 @@ describe('permissions and native tool enforcement', () => {
       expect(getPermissionModeSummary(mode)).toBeTruthy();
       expect(getPermissionModeSummary(mode)).not.toContain('`');
     }
+  });
+
+  it('labels CLI ask mode as No approvals and explains what is blocked per CLI', () => {
+    const keys: CliToolKey[] = [
+      'claude',
+      'codebuddy',
+      'codex',
+      'copilot',
+      'cline',
+      'opencode',
+      'antigravity',
+    ];
+    expect(getShortPermissionModeLabel('ask')).toBe('Ask');
+    for (const key of keys) {
+      expect(getShortPermissionModeLabel('ask', key)).toBe('No approvals');
+      expect(getPermissionModeLabel('ask', key)).toContain('No approvals');
+      const summary = getPermissionModeSummary('ask', key);
+      expect(summary.startsWith('No approvals:')).toBe(true);
+      expect(summary).toMatch(/denied|rejected|blocked|depends/);
+    }
+    expect(getPermissionModeLabel('auto_edit', 'copilot')).toContain('shell denied');
+    expect(getPermissionModeLabel('auto_edit', 'claude')).toContain('shell');
+    expect(getPermissionModeLabel('auto_edit', 'codex')).toContain('sandbox');
+    expect(PERMISSION_MODE_LABELS.full_auto).toBe('Full auto (asks only for sensitive actions)');
+    expect(getPermissionModeSummary('full_auto')).toContain('secret');
+  });
+
+  it('describes approval actions in plain language', () => {
+    expect(describeToolAction('run_command')).toBe('Run a command');
+    expect(describeToolAction('write_file')).toBe('Write a file');
+    expect(describeToolAction('apply_patch')).toBe('Apply a patch');
+    expect(describeToolAction('mcp__srv__tool')).toBe('Run an MCP tool');
+    expect(describeToolAction('unknown_tool')).toBe('Call a tool');
   });
 
   it('rejects unadvertised tools in Plan mode before asking for approval', async () => {

@@ -358,10 +358,10 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
               disabled={message.turnRolledBack}
               onClick={() => void rollbackTurn(message.id)}
               className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:border-[var(--danger)]/40 hover:text-[var(--danger)] disabled:opacity-60"
-              title="Restore pre-turn contents of files modified in this turn"
+              title="Undo all file changes made during this reply"
             >
               <RotateCcw className="h-2.5 w-2.5" />
-              {message.turnRolledBack ? 'Turn rolled back' : 'Rollback this turn'}
+              {message.turnRolledBack ? 'Changes undone' : 'Undo all changes from this reply'}
             </button>
           </div>
         )}

@@ -95,11 +95,11 @@ export function CodeDiffInspector() {
             <>
               {inspector.editStatus === 'accepted' ? (
                 <span className="text-[11px] font-medium text-[var(--success)]">
-                  {isCliDiff ? 'Kept' : 'Accepted'}
+                  {isCliDiff ? 'Kept' : 'Applied'}
                 </span>
               ) : inspector.editStatus === 'rejected' ? (
                 <span className="text-[11px] font-medium text-[var(--danger)]">
-                  {isCliDiff ? 'Reverted' : 'Rejected'}
+                  {isCliDiff ? 'Undone' : 'Rejected'}
                 </span>
               ) : null}
               <button
@@ -124,8 +124,8 @@ export function CodeDiffInspector() {
               </button>
               <button
                 type="button"
-                aria-label="Reject proposed edit"
-                title="Reject proposed edit"
+                aria-label={isCliDiff ? 'Undo file' : 'Reject proposed edit'}
+                title={isCliDiff ? 'Undo file' : 'Reject proposed edit'}
                 disabled={
                   inspector.editStatus !== undefined &&
                   inspector.editStatus !== 'pending'

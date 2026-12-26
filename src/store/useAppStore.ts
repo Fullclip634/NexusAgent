@@ -2523,7 +2523,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!message || message.turnRolledBack) return;
     const workspacePath = ownerThread?.workspacePath ?? get().workspacePath;
     if (!workspacePath) {
-      get().pushToast('error', 'Workspace folder is required to roll back files.');
+      get().pushToast('error', 'Workspace folder is required to undo file changes.');
       return;
     }
     const alreadyRolled = new Set(message.rolledBackPaths ?? []);
@@ -2531,7 +2531,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       (f) => !alreadyRolled.has(f.relativePath),
     );
     if (targets.length === 0) {
-      get().pushToast('info', 'All files from this turn are already rolled back.');
+      get().pushToast('info', 'All changes from this reply are already undone.');
       return;
     }
 
@@ -2652,8 +2652,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     get().pushToast(
       reverted > 0 && allComplete ? 'success' : reverted > 0 ? 'info' : 'error',
       allComplete
-        ? `Rolled back ${allTargets.length} file(s) from this turn.`
-        : `Rolled back ${reverted} file(s); skipped files with external edits since this turn (rollback stays available to retry).`,
+        ? `Undid changes to ${allTargets.length} file(s) from this reply.`
+        : `Undid changes to ${reverted} file(s); skipped files with external edits since this reply (you can retry the undo).`,
     );
   },
 
@@ -2947,10 +2947,10 @@ export const useAppStore = create<AppState>((set, get) => ({
           'info',
           cliFile.isNew && !alreadyClean
             ? `Removed new file ${cliFile.relativePath}`
-            : `Reverted ${cliFile.relativePath} on disk`,
+            : `Undid changes to ${cliFile.relativePath} on disk`,
         );
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Failed to revert file.';
+        const msg = err instanceof Error ? err.message : 'Failed to undo file changes.';
         setStatus('error', msg);
         get().pushToast('error', msg);
       }
@@ -2989,7 +2989,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         await get().refreshWorkspaceTree();
         get().pushToast(
           'info',
-          wasNew ? `Removed new file ${acceptedEdit.path}` : `Reverted accepted edit to ${acceptedEdit.path}`,
+          wasNew ? `Removed new file ${acceptedEdit.path}` : `Undid changes to ${acceptedEdit.path}`,
         );
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Failed to revert file.';

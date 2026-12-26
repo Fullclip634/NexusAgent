@@ -591,7 +591,7 @@ export async function executeCliStream(params: {
       const probe = `${specific}\n${stderrTail}`;
       const looksAuth =
         /not logged in|unauthorized|authentication failed|login required|invalid api key|401\b/i.test(probe);
-      const hint = looksAuth ? ' Open Local CLIs and click Login.' : '';
+      const hint = looksAuth ? ' Open Local CLIs and click Sign in.' : '';
       const errorText = specific
         ? `\`${params.cliKey}\` failed (exit ${result.exitCode}): ${specific}${hint}`
         : `\`${params.cliKey}\` exited with code ${result.exitCode}.${hint}`;

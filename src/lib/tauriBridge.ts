@@ -427,7 +427,7 @@ export async function revertWorkspaceFile(
   originalBase64?: string,
 ): Promise<void> {
   if (!isTauriRuntime()) {
-    throw new Error('Reverting files on disk requires the Tauri desktop runtime.');
+    throw new Error('Undoing file changes requires the Tauri desktop runtime.');
   }
   await invoke('revert_workspace_file', {
     workspacePath: workspaceRoot,

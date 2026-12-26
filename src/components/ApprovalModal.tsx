@@ -2,6 +2,7 @@ import { useCallback, useRef } from 'react';
 import { ShieldAlert, X } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import { useDialogA11y } from '../hooks/useDialogA11y';
+import { describeToolAction } from '../lib/permissions';
 
 export function ApprovalModal() {
   const pending = useAppStore((s) => s.pendingApproval);
@@ -29,8 +30,8 @@ export function ApprovalModal() {
               <h3 className="text-[14.5px] font-semibold text-[var(--text-primary)]">
                 {pending.title}
               </h3>
-              <p className="font-mono text-[11px] text-[var(--text-muted)]">
-                tool: {pending.toolName}
+              <p className="text-[11px] text-[var(--text-muted)]">
+                Action: {describeToolAction(pending.toolName)}
               </p>
             </div>
           </div>

@@ -90,7 +90,7 @@ export function InlineDiffCard({
               )}
               {status === 'rejected' && (
                 <span className="ml-1 inline-flex items-center gap-1 rounded bg-[var(--danger-soft)] px-1.5 py-0.5 font-sans text-[10.5px] font-medium text-[var(--danger)]">
-                  <X className="h-2.5 w-2.5" /> {alreadyOnDisk ? 'Reverted' : 'Rejected'}
+                  <X className="h-2.5 w-2.5" /> {alreadyOnDisk ? 'Undone' : 'Rejected'}
                 </span>
               )}
               {status === 'error' && (
@@ -144,7 +144,7 @@ export function InlineDiffCard({
               className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--danger)]/40 hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] disabled:opacity-50"
             >
               <X className="h-3.5 w-3.5" />
-              {alreadyOnDisk ? 'Revert' : 'Reject'}
+              {alreadyOnDisk ? 'Undo file' : 'Reject'}
             </button>
           )}
         </div>

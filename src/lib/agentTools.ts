@@ -563,9 +563,9 @@ async function executeApplyPatch(
       isDeleted: op.kind === 'delete',
     }));
     return {
-      content: `Patch write failed: ${toErrorMessage(writeErr)}. Rolled back ${applied.length - rollbackFailures.length} of ${applied.length} written file(s).${
+      content: `Patch write failed: ${toErrorMessage(writeErr)}. Undid ${applied.length - rollbackFailures.length} of ${applied.length} written file(s).${
         rollbackFailures.length > 0
-          ? ` WARNING: ${rollbackFailures.map((f) => f.rel).join(', ')} could not be rolled back and are still modified.`
+          ? ` WARNING: ${rollbackFailures.map((f) => f.rel).join(', ')} could not be undone and are still modified.`
           : ' Workspace files are back to their pre-patch state.'
       }`,
       isError: true,

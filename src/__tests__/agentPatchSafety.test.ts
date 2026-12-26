@@ -108,7 +108,7 @@ describe('transactional apply_patch execution', () => {
 
     const res = await executeAgentTool('apply_patch', { patch }, baseCtx);
     expect(res.isError).toBe(true);
-    expect(res.content).toContain('Rolled back 1 of 1');
+    expect(res.content).toContain('Undid 1 of 1');
     expect(files.get('a.ts')).toBe('old-a\n');
     expect(files.get('b.ts')).toBe('old-b\n');
     expect(res.modifiedFiles ?? []).toHaveLength(0);

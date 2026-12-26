@@ -83,9 +83,9 @@ export function TitleBar() {
           type="button"
           onClick={() => setSettingsOpen(true)}
           className="hidden sm:inline-flex h-7 items-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-          title="Configure prompt mode and API providers"
+          title="Open Settings to change the prompt mode"
         >
-          {settings.promptMode === 'agentic' ? 'Agentic Mode' : 'Chat Mode'}
+          {settings.promptMode === 'agentic' ? 'Mode: Agent' : 'Mode: Chat'}
         </button>
 
         <button

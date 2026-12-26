@@ -469,7 +469,7 @@ export function ComposerBar() {
           {/* Bottom controls bar */}
           <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 pb-2.5 pt-1">
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-              {/* Context Attachment Button */}
+              {/* Attach files button */}
               <div className="relative" ref={attachMenuRef}>
                 <button
                   id="attach-context-btn"
@@ -482,7 +482,7 @@ export function ComposerBar() {
                   title="Attach workspace files to prompt"
                 >
                   <Paperclip className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Context</span>
+                  <span className="hidden sm:inline">Attach files</span>
                 </button>
 
                 {attachMenuOpen && (
@@ -684,7 +684,7 @@ export function ComposerBar() {
                               <span className="ml-2 flex shrink-0 items-center gap-1.5 text-[10.5px] text-[var(--text-muted)]">
                                 <span>
                                   {status?.installed
-                                    ? 'Ready'
+                                    ? 'Installed'
                                     : isDetectingClis
                                       ? 'Checking…'
                                       : 'Not Found'}
