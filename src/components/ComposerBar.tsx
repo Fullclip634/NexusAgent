@@ -10,6 +10,7 @@ import {
   ArrowUp,
   Check,
   ChevronDown,
+  ChevronRight,
   Clock,
   FileCode2,
   Film,
@@ -19,6 +20,7 @@ import {
   Loader2,
   Paperclip,
   RefreshCw,
+  Search,
   Shield,
   Square,
   Terminal,
@@ -35,6 +37,12 @@ import {
   describeContextUsage,
   estimateTextTokens,
 } from '../lib/slashCommands';
+import {
+  filterModelOptions,
+  isFreeModel,
+  isGroupCollapsed,
+  sortApiProviderIds,
+} from '../lib/modelPicker';
 import type { LocalFileInput, PermissionMode } from '../types';
 import {
   API_PROVIDER_ORDER,
@@ -93,6 +101,11 @@ function flattenFiles(nodes: WorkspaceNode[]): WorkspaceNode[] {
 export function ComposerBar() {
   const [draft, setDraft] = useState('');
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const [modelQuery, setModelQuery] = useState('');
+  const [freeOnly, setFreeOnly] = useState(false);
+  const [showUninstalledClis, setShowUninstalledClis] = useState(false);
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [showAllModels, setShowAllModels] = useState<Record<string, boolean>>({});
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [attachSearch, setAttachSearch] = useState('');
   const [customModelInput, setCustomModelInput] = useState('');
@@ -279,8 +292,24 @@ export function ComposerBar() {
   // Move focus into an opened popover so keyboard users can arrow through it.
   useEffect(() => {
     if (!modelMenuOpen) return;
+    const search = modelMenuRef.current?.querySelector<HTMLInputElement>(
+      'input[data-model-search]',
+    );
+    if (search) {
+      search.focus();
+      return;
+    }
     const menu = modelMenuRef.current?.querySelector<HTMLElement>('#model-switcher-menu');
     menu?.focus();
+  }, [modelMenuOpen]);
+  // Reset the picker's filters each time it closes so it always opens clean.
+  useEffect(() => {
+    if (modelMenuOpen) return;
+    setModelQuery('');
+    setFreeOnly(false);
+    setShowUninstalledClis(false);
+    setCollapsedGroups({});
+    setShowAllModels({});
   }, [modelMenuOpen]);
   useEffect(() => {
     if (!attachMenuOpen) return;
@@ -477,6 +506,36 @@ export function ComposerBar() {
     const legacy: ApiProviderId[] = settings.providers.custom ? ['custom'] : [];
     return [...API_PROVIDER_ORDER, ...dynamicIds, ...legacy];
   }, [settings.providers]);
+  const orderedApiProviderIds = useMemo(
+    () => sortApiProviderIds(apiProviderIds, settings.providers),
+    [apiProviderIds, settings.providers],
+  );
+  const modelSearchActive = modelQuery.trim().length > 0 || freeOnly;
+  const uninstalledCliCount = CLI_PROVIDER_ORDER.filter((providerId) => {
+    const toolKey = getCliToolKey(providerId);
+    const status = cliStatuses.find((s) => s.provider === toolKey);
+    return !status?.installed;
+  }).length;
+  const pickerHasMatches = useMemo(() => {
+    const cliMatch = CLI_PROVIDER_ORDER.some((providerId) => {
+      const toolKey = getCliToolKey(providerId);
+      const status = cliStatuses.find((s) => s.provider === toolKey);
+      if (!status?.installed && !modelSearchActive) return false;
+      return (
+        filterModelOptions(
+          getCliModelOptions(providerId, settings, cliStatuses),
+          modelQuery,
+          freeOnly,
+        ).length > 0
+      );
+    });
+    if (cliMatch) return true;
+    return apiProviderIds.some(
+      (providerId) =>
+        filterModelOptions(getApiModelOptions(providerId, settings), modelQuery, freeOnly)
+          .length > 0,
+    );
+  }, [cliStatuses, settings, apiProviderIds, modelQuery, freeOnly, modelSearchActive]);
 
   const effortOptions = getEffortOptions(
     currentProviderId,
@@ -508,18 +567,17 @@ export function ComposerBar() {
       }
     }
     for (const a of attachedFiles) tokens += estimateTextTokens(a.content);
-    // Local CLIs report the real context size of their latest request; prefer it
-    // over the local estimate while the thread is idle so the meter reflects
-    // the CLI's own system prompt and tool output.
+    // Providers and CLIs report the real prompt size of their latest request;
+    // prefer it over the local text estimate so the meter reflects system
+    // prompts, tool output and cached context too.
     const last = msgs[msgs.length - 1];
     const reported =
-      currentIsCli && last?.role === 'assistant' ? (last.tokenUsage?.contextTokens ?? 0) : 0;
+      last?.role === 'assistant' ? (last.tokenUsage?.contextTokens ?? 0) : 0;
     const used = reported > 0 ? Math.max(tokens, reported) : tokens;
-    return describeContextUsage(used, contextWindowResolution.value);
+    return describeContextUsage(used, contextWindowResolution.value, reported > 0);
   }, [
     activeThread?.messages,
     attachedFiles,
-    currentIsCli,
     contextWindowResolution.value,
   ]);
 
@@ -1018,7 +1076,54 @@ export function ComposerBar() {
                     onKeyDown={(e) => handleMenuArrowNav(e, '[role="option"]')}
                     className="absolute bottom-10 left-0 z-40 w-[340px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in focus:outline-none"
                   >
+                    <div className="border-b border-[var(--border-subtle)] p-2">
+                      <div className="flex items-center gap-1.5 rounded-lg bg-[var(--bg-input)] px-2 ring-1 ring-[var(--border-subtle)] focus-within:ring-[var(--accent)]">
+                        <Search className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                        <input
+                          data-model-search
+                          type="text"
+                          value={modelQuery}
+                          onChange={(e) => setModelQuery(e.target.value)}
+                          placeholder="Search models…"
+                          aria-label="Search models"
+                          className="h-8 min-w-0 flex-1 bg-transparent text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
+                        />
+                        {modelQuery && (
+                          <button
+                            type="button"
+                            onClick={() => setModelQuery('')}
+                            aria-label="Clear search"
+                            className="flex h-5 w-5 items-center justify-center rounded text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        )}
+                      </div>
+                      <div className="mt-1.5 flex items-center justify-between px-0.5">
+                        <span className="text-[10.5px] text-[var(--text-muted)]">
+                          {freeOnly ? 'Showing free models only' : 'Filter by price'}
+                        </span>
+                        <button
+                          type="button"
+                          aria-pressed={freeOnly}
+                          onClick={() => setFreeOnly((v) => !v)}
+                          className={`rounded-md border px-2 py-0.5 text-[10.5px] font-medium transition-colors ${
+                            freeOnly
+                              ? 'border-[var(--success)]/50 bg-[var(--success-soft)] text-[var(--success)]'
+                              : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          Free only
+                        </button>
+                      </div>
+                    </div>
                     <div className="max-h-96 overflow-y-auto p-1.5">
+                      {modelSearchActive && !pickerHasMatches && (
+                        <p className="px-2.5 py-3 text-[11.5px] leading-snug text-[var(--text-muted)]">
+                          No models match {modelQuery.trim() ? `“${modelQuery.trim()}”` : 'this filter'}.
+                          {freeOnly ? ' Try turning off “Free only”.' : ''}
+                        </p>
+                      )}
                       {/* Subscription CLIs */}
                       <div className="mb-1.5">
                         <div className="flex items-center gap-1.5 px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
@@ -1036,11 +1141,28 @@ export function ComposerBar() {
                             isDetectingClis,
                           );
                           const selected = currentProviderId === providerId;
-                          const models = getCliModelOptions(
+                          const allModels = getCliModelOptions(
                             providerId,
                             settings,
                             cliStatuses,
                           );
+                          const models = filterModelOptions(
+                            allModels,
+                            modelQuery,
+                            freeOnly,
+                          );
+                          const installed = Boolean(status?.installed);
+                          // Installed CLIs and the active selection stay visible;
+                          // the rest fold behind "Show not installed" unless searching.
+                          if (
+                            !installed &&
+                            !selected &&
+                            !showUninstalledClis &&
+                            !modelSearchActive
+                          ) {
+                            return null;
+                          }
+                          if (modelSearchActive && models.length === 0) return null;
                           return (
                             <div key={providerId} className="mb-0.5">
                               <button
@@ -1076,7 +1198,10 @@ export function ComposerBar() {
                               </button>
                               {selected && (
                                 <div className="mb-1 ml-8 mr-1 mt-0.5 space-y-0.5 border-l border-[var(--border-subtle)] pl-2">
-                                  {models.map((option) => {
+                                  {(showAllModels[providerId]
+                                    ? models
+                                    : models.slice(0, 40)
+                                  ).map((option) => {
                                     const modelSelected = currentModel === option.id;
                                     return (
                                       <button
@@ -1106,6 +1231,20 @@ export function ComposerBar() {
                                       </button>
                                     );
                                   })}
+                                  {models.length > 40 && !showAllModels[providerId] && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setShowAllModels((s) => ({
+                                          ...s,
+                                          [providerId]: true,
+                                        }))
+                                      }
+                                      className="px-2 py-1 text-[10.5px] font-medium text-[var(--accent-text)] hover:underline"
+                                    >
+                                      Show all {models.length} models
+                                    </button>
+                                  )}
                                   {connection.key === 'sign_in' && (
                                     <p className="px-2 py-1 text-[10.5px] leading-snug text-amber-500">
                                       Installed but not signed in — open Settings → Local CLIs to sign in.
@@ -1126,6 +1265,24 @@ export function ComposerBar() {
                             </div>
                           );
                         })}
+                        {uninstalledCliCount > 0 && !modelSearchActive && (
+                          <button
+                            type="button"
+                            onClick={() => setShowUninstalledClis((v) => !v)}
+                            aria-expanded={showUninstalledClis}
+                            className="mt-1 flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1 text-[10.5px] font-medium text-[var(--text-muted)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]"
+                          >
+                            <ChevronRight
+                              className={`h-3 w-3 transition-transform ${
+                                showUninstalledClis ? 'rotate-90' : ''
+                              }`}
+                            />
+                            <span>
+                              {showUninstalledClis ? 'Hide' : 'Show'} not installed (
+                              {uninstalledCliCount})
+                            </span>
+                          </button>
+                        )}
                       </div>
 
                       <div className="my-1.5 border-t border-[var(--border-subtle)]" />
@@ -1136,10 +1293,15 @@ export function ComposerBar() {
                           <KeyRound className="h-3 w-3 text-[var(--accent)]" />
                           <span>Direct API &amp; custom endpoints</span>
                         </div>
-                        {apiProviderIds.map((providerId) => {
+                        {orderedApiProviderIds.map((providerId) => {
                           const cfg = settings.providers[providerId];
                           if (!cfg) return null;
-                          const models = getApiModelOptions(providerId, settings);
+                          const allModels = getApiModelOptions(providerId, settings);
+                          const models = filterModelOptions(
+                            allModels,
+                            modelQuery,
+                            freeOnly,
+                          );
                           const isConnection =
                             providerId === 'custom' ||
                             providerId.startsWith(OPENAI_COMPATIBLE_PREFIX);
@@ -1151,18 +1313,45 @@ export function ComposerBar() {
                             ? getConnectionLabel(providerId, settings.providers)
                             : getProvider(providerId).displayName;
                           const groupPresetKey = getConnectionPreset(providerId, cfg)?.key;
+                          const groupKey = `api:${providerId}`;
+                          const isActiveGroup = currentProviderId === providerId;
+                          const collapsed =
+                            !modelSearchActive &&
+                            isGroupCollapsed(collapsedGroups, groupKey, isActiveGroup);
+                          if (modelSearchActive && models.length === 0) return null;
+                          const visibleModels = showAllModels[groupKey]
+                            ? models
+                            : models.slice(0, 40);
                           return (
                             <div key={providerId} className="mb-1 last:mb-0">
                               <div className="flex items-center justify-between px-2.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
-                                <span className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setCollapsedGroups((s) => ({
+                                      ...s,
+                                      [groupKey]: !collapsed,
+                                    }))
+                                  }
+                                  aria-expanded={!collapsed}
+                                  className="flex min-w-0 items-center gap-1.5 rounded px-0.5 py-0.5 text-left hover:text-[var(--text-primary)]"
+                                >
+                                  <ChevronRight
+                                    className={`h-3 w-3 shrink-0 transition-transform ${
+                                      collapsed ? '' : 'rotate-90'
+                                    }`}
+                                  />
                                   <ProviderIcon
                                     providerId={providerId}
                                     preset={groupPresetKey}
                                     model={cfg.customModel}
                                     size={14}
                                   />
-                                  <span>{groupLabel}</span>
-                                </span>
+                                  <span className="truncate">{groupLabel}</span>
+                                  <span className="shrink-0 text-[10px] text-[var(--text-muted)]">
+                                    {models.length}
+                                  </span>
+                                </button>
                                 <span className="flex items-center gap-1.5">
                                   {!configured && <span>API key missing</span>}
                                   <button
@@ -1176,57 +1365,84 @@ export function ComposerBar() {
                                   </button>
                                 </span>
                               </div>
-                              {models.length === 0 && (
+                              {!collapsed && models.length === 0 && (
                                 <p className="px-2.5 py-1 text-[10.5px] text-[var(--text-muted)]">
                                   No models yet — refresh or add one below.
                                 </p>
                               )}
-                              {models.map((option) => {
-                                const selected =
-                                  currentProviderId === providerId &&
-                                  modelForLabel === option.id;
-                                return (
-                                  <button
-                                    key={`${providerId}-${option.id}`}
-                                    type="button"
-                                    role="option"
-                                    aria-selected={selected}
-                                    onClick={() => {
-                                      setThreadModel(
-                                        providerId,
-                                        option.id,
-                                        option.defaultApiStyle ?? cfg.openAiApiStyle,
-                                      );
-                                      setModelMenuOpen(false);
-                                    }}
-                                    className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[12.5px] transition-colors ${
-                                      selected
-                                        ? 'bg-[var(--accent-soft)] text-[var(--text-primary)]'
-                                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]'
-                                    }`}
-                                  >
-                                    <span className="flex min-w-0 items-center gap-2">
-                                      <ProviderIcon
-                                        providerId={providerId}
-                                        preset={groupPresetKey}
-                                        model={option.id}
-                                        size={14}
-                                      />
-                                      <span className="truncate font-medium">
-                                        {option.label}
+                              {!collapsed &&
+                                visibleModels.map((option) => {
+                                  const selected =
+                                    currentProviderId === providerId &&
+                                    modelForLabel === option.id;
+                                  return (
+                                    <button
+                                      key={`${providerId}-${option.id}`}
+                                      type="button"
+                                      role="option"
+                                      aria-selected={selected}
+                                      onClick={() => {
+                                        setThreadModel(
+                                          providerId,
+                                          option.id,
+                                          option.defaultApiStyle ?? cfg.openAiApiStyle,
+                                        );
+                                        setModelMenuOpen(false);
+                                      }}
+                                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[12.5px] transition-colors ${
+                                        selected
+                                          ? 'bg-[var(--accent-soft)] text-[var(--text-primary)]'
+                                          : 'text-[var(--text-secondary)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]'
+                                      }`}
+                                    >
+                                      <span className="flex min-w-0 items-center gap-2">
+                                        <ProviderIcon
+                                          providerId={providerId}
+                                          preset={groupPresetKey}
+                                          model={option.id}
+                                          size={14}
+                                        />
+                                        <span className="truncate font-medium">
+                                          {option.label}
+                                        </span>
                                       </span>
-                                    </span>
-                                    <span className="ml-2 flex shrink-0 items-center gap-1.5 text-[10.5px] text-[var(--text-muted)]">
-                                      {option.effortLevels?.length ? (
-                                        <span>{option.effortLevels.length} efforts</span>
-                                      ) : null}
-                                      {selected && (
-                                        <Check className="h-3.5 w-3.5 text-[var(--accent)]" />
-                                      )}
-                                    </span>
+                                      <span className="ml-2 flex shrink-0 items-center gap-1.5 text-[10.5px] text-[var(--text-muted)]">
+                                        {isFreeModel(option) ? (
+                                          <span className="rounded border border-[var(--success)]/40 bg-[var(--success-soft)] px-1 py-px text-[9.5px] font-semibold uppercase text-[var(--success)]">
+                                            Free
+                                          </span>
+                                        ) : null}
+                                        {option.contextWindow ? (
+                                          <span title="Context window from the provider catalog">
+                                            {option.contextWindow}
+                                          </span>
+                                        ) : null}
+                                        {option.effortLevels?.length ? (
+                                          <span>{option.effortLevels.length} efforts</span>
+                                        ) : null}
+                                        {selected && (
+                                          <Check className="h-3.5 w-3.5 text-[var(--accent)]" />
+                                        )}
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                              {!collapsed &&
+                                models.length > 40 &&
+                                !showAllModels[groupKey] && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setShowAllModels((s) => ({
+                                        ...s,
+                                        [groupKey]: true,
+                                      }))
+                                    }
+                                    className="px-2.5 py-1 text-[10.5px] font-medium text-[var(--accent-text)] hover:underline"
+                                  >
+                                    Show all {models.length} models
                                   </button>
-                                );
-                              })}
+                                )}
                             </div>
                           );
                         })}

@@ -1,9 +1,10 @@
 import { apiFetch } from '../lib/tauriBridge';
-import type { ProviderId } from '../types';
+import type { ModelCatalogEntry, ProviderId } from '../types';
 import { extractHttpError, readSseStream } from './sse';
 import { apiFetchWithRetry } from './retry';
 import type {
   AgentProvider,
+  ModelCatalogResult,
   ModelConfig,
   ProviderMessage,
   StreamChunk,
@@ -31,10 +32,61 @@ export function isOpenAiReasoningModel(model: string): boolean {
   return /^(o\d|gpt-(?:[5-9]|\d{2,})|codex)/.test(bare);
 }
 
-async function listCompatibleModels(
+export interface CompatibleModelPayload {
+  data?: Array<{
+    id?: string;
+    context_length?: number;
+    context_window?: number;
+    pricing?: { prompt?: unknown; completion?: unknown };
+  }>;
+}
+
+function parsePrice(value: unknown): number {
+  if (typeof value === 'number') return value;
+  if (typeof value === 'string' && value.trim() !== '') return Number(value);
+  return Number.NaN;
+}
+
+/**
+ * Extracts model ids plus the metadata OpenAI-compatible catalogs advertise:
+ * `context_length` (OpenRouter), `context_window` (Groq), and per-token
+ * pricing (OpenRouter), from which zero-cost models are derived.
+ */
+export function parseCompatibleModelCatalog(
+  json: CompatibleModelPayload,
+): ModelCatalogResult {
+  const ids: string[] = [];
+  const entries: Record<string, ModelCatalogEntry> = {};
+  for (const model of json.data ?? []) {
+    const id = typeof model.id === 'string' ? model.id.trim() : '';
+    if (!id) continue;
+    ids.push(id);
+    const entry: ModelCatalogEntry = {};
+    const contextLength =
+      typeof model.context_length === 'number'
+        ? model.context_length
+        : typeof model.context_window === 'number'
+          ? model.context_window
+          : undefined;
+    if (contextLength && Number.isFinite(contextLength) && contextLength > 0) {
+      entry.contextLength = Math.round(contextLength);
+    }
+    const prompt = parsePrice(model.pricing?.prompt);
+    const completion = parsePrice(model.pricing?.completion);
+    if (Number.isFinite(prompt) && Number.isFinite(completion)) {
+      entry.free = prompt === 0 && completion === 0;
+    } else if (id.endsWith(':free')) {
+      entry.free = true;
+    }
+    if (Object.keys(entry).length > 0) entries[id] = entry;
+  }
+  return { ids, entries };
+}
+
+async function fetchCompatibleModelCatalog(
   baseUrl: string,
   apiKey: string,
-): Promise<string[]> {
+): Promise<ModelCatalogResult> {
   const cleanBase = normalizeBaseUrl(baseUrl, 'https://api.openai.com/v1');
   const headers: Record<string, string> = {};
   if (apiKey.trim()) {
@@ -44,10 +96,15 @@ async function listCompatibleModels(
   if (!res.ok) {
     throw new Error(await extractHttpError(res));
   }
-  const json = (await res.json()) as { data?: Array<{ id?: string }> };
-  return (json.data ?? [])
-    .map((m) => m.id)
-    .filter((id): id is string => Boolean(id));
+  const json = (await res.json()) as CompatibleModelPayload;
+  return parseCompatibleModelCatalog(json);
+}
+
+async function listCompatibleModels(
+  baseUrl: string,
+  apiKey: string,
+): Promise<string[]> {
+  return (await fetchCompatibleModelCatalog(baseUrl, apiKey)).ids;
 }
 
 export interface OpenAICompatibleOptions {
@@ -542,6 +599,7 @@ export function createOpenAICompatibleProvider(
     },
 
     listModels: listCompatibleModels,
+    listModelCatalog: fetchCompatibleModelCatalog,
   };
 }
 

@@ -189,6 +189,13 @@ export interface ModelPreset {
   isCli?: boolean;
 }
 
+export interface ModelCatalogEntry {
+  /** Context window advertised by the provider's model catalog. */
+  contextLength?: number;
+  /** True when the provider lists the model at zero prompt and completion price. */
+  free?: boolean;
+}
+
 export interface ProviderSettings {
   apiKey: string;
   baseUrl: string;
@@ -200,6 +207,8 @@ export interface ProviderSettings {
   preset?: string;
   /** Models discovered from the provider's `/models` endpoint (cached, never secrets). */
   models?: string[];
+  /** Metadata discovered with the model list (context length, free pricing). */
+  modelCatalog?: Record<string, ModelCatalogEntry>;
   modelsFetchedAt?: number;
   /** User-added model IDs kept even if the provider does not list them. */
   customModels?: string[];

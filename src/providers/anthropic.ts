@@ -242,11 +242,18 @@ export const anthropicProvider: AgentProvider = {
           ).message?.usage;
           if (msgUsage) {
             const cached = msgUsage.cache_read_input_tokens;
+            const contextTokens =
+              msgUsage.input_tokens !== undefined
+                ? (msgUsage.input_tokens ?? 0) +
+                  (msgUsage.cache_read_input_tokens ?? 0) +
+                  (msgUsage.cache_creation_input_tokens ?? 0)
+                : undefined;
             onChunk({
               type: 'usage',
               usage: {
                 ...(msgUsage.input_tokens !== undefined ? { inputTokens: msgUsage.input_tokens } : {}),
                 ...(cached !== undefined ? { cachedTokens: cached } : {}),
+                ...(contextTokens !== undefined ? { contextTokens } : {}),
               },
             });
           }

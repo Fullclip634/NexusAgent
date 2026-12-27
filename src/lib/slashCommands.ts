@@ -97,14 +97,21 @@ export interface ContextUsage {
   label: string;
 }
 
-export function describeContextUsage(tokens: number, contextWindow?: string): ContextUsage {
+export function describeContextUsage(
+  tokens: number,
+  contextWindow?: string,
+  reported = false,
+): ContextUsage {
+  // Reported prompt tokens are a lower bound on the context in use; local
+  // estimates are approximate. Mark them differently so the meter is honest.
+  const prefix = reported ? '≥' : '≈';
   const windowSize = parseContextWindowSize(contextWindow);
   if (windowSize === null) {
     return {
       tokens,
       windowSize: null,
       pct: null,
-      label: `≈${formatTokenCount(tokens)} tokens`,
+      label: `${prefix}${formatTokenCount(tokens)} tokens`,
     };
   }
   const pct = Math.min(100, Math.round((tokens / windowSize) * 100));
@@ -112,7 +119,7 @@ export function describeContextUsage(tokens: number, contextWindow?: string): Co
     tokens,
     windowSize,
     pct,
-    label: `≈${formatTokenCount(tokens)} / ${formatTokenCount(windowSize)} tokens (${pct}%)`,
+    label: `${prefix}${formatTokenCount(tokens)} / ${formatTokenCount(windowSize)} tokens (${pct}%)`,
   };
 }
 

@@ -348,6 +348,10 @@ export interface ModelOption {
   defaultEffort?: string | null;
   contextWindow?: string;
   defaultApiStyle?: OpenAIApiStyle;
+  /** Context window reported by the provider's model catalog. */
+  contextLength?: number;
+  /** True when the provider lists the model at zero price. */
+  free?: boolean;
 }
 
 const API_EFFORT_DEFAULTS: Record<string, string[]> = {
@@ -386,11 +390,21 @@ export function getApiModelOptions(
   push(cfg.customModel);
   for (const id of cfg.customModels ?? []) push(id);
   for (const id of cfg.models ?? []) push(id);
-  return ids.map((id) => ({
-    id,
-    label: id,
-    defaultApiStyle: cfg.openAiApiStyle,
-  }));
+  return ids.map((id) => {
+    const entry = cfg.modelCatalog?.[id];
+    const option: ModelOption = {
+      id,
+      label: id,
+      defaultApiStyle: cfg.openAiApiStyle,
+    };
+    if (entry?.contextLength && entry.contextLength > 0) {
+      option.contextLength = entry.contextLength;
+      option.contextWindow = formatContextWindowSize(entry.contextLength);
+    }
+    if (entry?.free !== undefined) option.free = entry.free;
+    else if (id.endsWith(':free')) option.free = true;
+    return option;
+  });
 }
 
 /**
@@ -461,6 +475,20 @@ export function getEffortOptions(
     return API_EFFORT_DEFAULTS['openai-compatible'];
   }
   return [];
+}
+
+/** Formats a catalog token count as a compact window size ("200k", "1M"). */
+export function formatContextWindowSize(tokens: number): string {
+  if (!Number.isFinite(tokens) || tokens <= 0) return '';
+  if (tokens >= 1_000_000) {
+    const millions = tokens / 1_000_000;
+    return `${Number.isInteger(millions) ? millions : Number(millions.toFixed(2))}M`;
+  }
+  if (tokens >= 1_000) {
+    const thousands = tokens / 1_000;
+    return `${Number.isInteger(thousands) ? thousands : Math.round(thousands)}k`;
+  }
+  return String(Math.round(tokens));
 }
 
 function apiFamilyContextWindow(model: string): string | undefined {
@@ -542,8 +570,13 @@ export function resolveContextWindow(
     if (fallback) return { value: fallback, source: 'family' };
     return { source: 'none' };
   }
-  const configured = settings.providers[providerId as ApiProviderId]?.contextWindow?.trim();
+  const cfg = settings.providers[providerId as ApiProviderId];
+  const configured = cfg?.contextWindow?.trim();
   if (configured) return { value: configured, source: 'settings' };
+  const catalogLength = cfg?.modelCatalog?.[model.trim()]?.contextLength;
+  if (catalogLength && catalogLength > 0) {
+    return { value: formatContextWindowSize(catalogLength), source: 'catalog' };
+  }
   const family = apiFamilyContextWindow(model);
   if (family) return { value: family, source: 'family' };
   return { source: 'none' };

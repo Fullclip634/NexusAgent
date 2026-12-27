@@ -234,6 +234,16 @@ function resolveCliFlag(
   return null;
 }
 
+/**
+ * API providers report the prompt token count of the latest request, which is
+ * the real size of the context window in use. CLIs report contextTokens
+ * directly; for the rest we treat inputTokens as that figure.
+ */
+function withReportedContext(usage: TokenUsageInfo): TokenUsageInfo {
+  if (usage.contextTokens !== undefined || usage.inputTokens === undefined) return usage;
+  return { ...usage, contextTokens: usage.inputTokens };
+}
+
 function mergeTokenUsage(
   prev: TokenUsageInfo | undefined,
   next: TokenUsageInfo,
@@ -1453,9 +1463,10 @@ export const useAppStore = create<AppState>((set, get) => {
               flushBuffered();
               updateAssistant((m) => ({ ...m, error: chunk.error }));
             } else if (chunk.type === 'usage' && chunk.usage) {
+              const usage = withReportedContext(chunk.usage);
               updateAssistant((m) => ({
                 ...m,
-                tokenUsage: mergeTokenUsage(m.tokenUsage, chunk.usage!),
+                tokenUsage: mergeTokenUsage(m.tokenUsage, usage),
               }));
             } else if (chunk.type === 'context_window' && chunk.contextWindow) {
               const thread = get().threads.find((t) => t.id === threadId);
@@ -1678,7 +1689,7 @@ export const useAppStore = create<AppState>((set, get) => {
                   roundErrorMessage = chunk.error;
                   updateAssistant((m) => ({ ...m, error: chunk.error }));
                 } else if (chunk.type === 'usage' && chunk.usage) {
-                  roundUsage = mergeTokenUsage(roundUsage, chunk.usage);
+                  roundUsage = mergeTokenUsage(roundUsage, withReportedContext(chunk.usage));
                 } else if (chunk.type === 'activity' && chunk.activity) {
                   applyActivity(chunk.activity);
                 } else if (chunk.type === 'done') {
@@ -3242,13 +3253,20 @@ export const useAppStore = create<AppState>((set, get) => {
     const cfg = state.settings.providers[providerId];
     if (!cfg) return [];
     const adapter = getProvider(providerId);
-    if (!adapter.listModels) return [];
+    if (!adapter.listModels && !adapter.listModelCatalog) return [];
     try {
-      const ids = await adapter.listModels(cfg.baseUrl, cfg.apiKey);
-      const clean = [...new Set(ids.map((id) => id.trim()).filter(Boolean))].slice(
+      const catalog = adapter.listModelCatalog
+        ? await adapter.listModelCatalog(cfg.baseUrl, cfg.apiKey)
+        : { ids: (await adapter.listModels?.(cfg.baseUrl, cfg.apiKey)) ?? [], entries: {} };
+      const clean = [...new Set(catalog.ids.map((id) => id.trim()).filter(Boolean))].slice(
         0,
         500,
       );
+      const allowed = new Set(clean);
+      const entries: NonNullable<ProviderSettings['modelCatalog']> = {};
+      for (const [id, entry] of Object.entries(catalog.entries)) {
+        if (allowed.has(id)) entries[id] = entry;
+      }
       const latest = get();
       const latestCfg = latest.settings.providers[providerId];
       if (!latestCfg) return clean;
@@ -3259,6 +3277,7 @@ export const useAppStore = create<AppState>((set, get) => {
           [providerId]: {
             ...latestCfg,
             models: clean,
+            modelCatalog: entries,
             modelsFetchedAt: Date.now(),
           },
         },
