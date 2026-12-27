@@ -103,6 +103,7 @@ import type {
   CliProviderSettings,
   CliStatus,
   CliUsageSnapshot,
+  ConnectionCheck,
   LocalFileInput,
   CliToolKey,
   DrawerTab,
@@ -504,6 +505,8 @@ interface AppState {
   /** Last known account rate-limit snapshots per CLI tool. */
   cliUsage: Partial<Record<CliToolKey, CliUsageSnapshot>>;
   cliUsageLoading: Partial<Record<CliToolKey, boolean>>;
+  /** Result of the last live connection check / model fetch per API provider. */
+  connectionChecks: Record<string, ConnectionCheck>;
 
   isSidebarOpen: boolean;
   isDrawerOpen: boolean;
@@ -594,6 +597,12 @@ interface AppState {
   ) => void;
   setThreadEffort: (effort: string | undefined) => void;
   refreshProviderModels: (providerId: ApiProviderId, silent?: boolean) => Promise<string[]>;
+  /** Fetches models without toasting; returns the error so callers can show it inline. */
+  probeProviderModels: (
+    providerId: ApiProviderId,
+  ) => Promise<{ ok: boolean; ids: string[]; error?: string }>;
+  /** Runs an authenticated, token-free request and records latency/model count. */
+  testConnection: (providerId: ApiProviderId) => Promise<ConnectionCheck>;
 
   sendMessage: (text: string) => Promise<void>;
   /** Removes a failed reply and re-runs the user message that produced it. */
@@ -2062,6 +2071,7 @@ export const useAppStore = create<AppState>((set, get) => {
   })),
   isDetectingClis: false,
   cliContextWindows: {},
+  connectionChecks: {},
   cliUsage: {},
   cliUsageLoading: {},
 
@@ -3248,12 +3258,18 @@ export const useAppStore = create<AppState>((set, get) => {
     persistThreads(nextThreads, activeThreadId);
   },
 
-  refreshProviderModels: async (providerId, silent = false) => {
+  probeProviderModels: async (providerId) => {
     const state = get();
     const cfg = state.settings.providers[providerId];
-    if (!cfg) return [];
+    if (!cfg) return { ok: false, ids: [], error: 'This connection is not configured.' };
     const adapter = getProvider(providerId);
-    if (!adapter.listModels && !adapter.listModelCatalog) return [];
+    if (!adapter.listModels && !adapter.listModelCatalog) {
+      return { ok: false, ids: [], error: 'This provider does not support model listing.' };
+    }
+    const startedAt = Date.now();
+    const recordCheck = (check: ConnectionCheck) => {
+      set({ connectionChecks: { ...get().connectionChecks, [providerId]: check } });
+    };
     try {
       const catalog = adapter.listModelCatalog
         ? await adapter.listModelCatalog(cfg.baseUrl, cfg.apiKey)
@@ -3269,34 +3285,67 @@ export const useAppStore = create<AppState>((set, get) => {
       }
       const latest = get();
       const latestCfg = latest.settings.providers[providerId];
-      if (!latestCfg) return clean;
-      const nextSettings: AppSettings = {
-        ...latest.settings,
-        providers: {
-          ...latest.settings.providers,
-          [providerId]: {
-            ...latestCfg,
-            models: clean,
-            modelCatalog: entries,
-            modelsFetchedAt: Date.now(),
+      if (latestCfg) {
+        const nextSettings: AppSettings = {
+          ...latest.settings,
+          providers: {
+            ...latest.settings.providers,
+            [providerId]: {
+              ...latestCfg,
+              models: clean,
+              modelCatalog: entries,
+              modelsFetchedAt: Date.now(),
+            },
           },
-        },
-      };
-      set({ settings: nextSettings });
-      persistSettings(nextSettings);
+        };
+        set({ settings: nextSettings });
+        persistSettings(nextSettings);
+      }
+      recordCheck({
+        state: 'ok',
+        checkedAt: Date.now(),
+        latencyMs: Date.now() - startedAt,
+        modelCount: clean.length,
+      });
+      return { ok: true, ids: clean };
+    } catch (err) {
+      const detail = toErrorMessage(err, 'Could not reach the provider.');
+      recordCheck({
+        state: 'error',
+        checkedAt: Date.now(),
+        latencyMs: Date.now() - startedAt,
+        detail,
+      });
+      return { ok: false, ids: [], error: detail };
+    }
+  },
+
+  refreshProviderModels: async (providerId, silent = false) => {
+    const result = await get().probeProviderModels(providerId);
+    if (result.ok) {
       if (!silent) {
         get().pushToast(
           'success',
-          `Found ${clean.length} model${clean.length === 1 ? '' : 's'} from the provider.`,
+          `Found ${result.ids.length} model${result.ids.length === 1 ? '' : 's'} from the provider.`,
         );
       }
-      return clean;
-    } catch (err) {
-      if (!silent) {
-        get().pushToast('error', `Could not fetch models: ${toErrorMessage(err)}`);
-      }
-      return [];
+    } else if (!silent) {
+      get().pushToast('error', `Could not fetch models: ${result.error}`);
     }
+    return result.ids;
+  },
+
+  testConnection: async (providerId) => {
+    // Model listing is an authenticated call that spends no tokens, so it
+    // proves the key and base URL work before the user sends a message.
+    await get().probeProviderModels(providerId);
+    return (
+      get().connectionChecks[providerId] ?? {
+        state: 'error',
+        checkedAt: Date.now(),
+        detail: 'Connection test did not run.',
+      }
+    );
   },
 
   sendMessage: async (text) => {

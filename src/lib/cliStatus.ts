@@ -15,6 +15,41 @@ export const CLI_TOOL_LABELS: Record<CliToolKey, string> = {
   cline: 'Cline CLI',
 };
 
+/**
+ * Official install command and documentation link per CLI. Shown when a CLI is
+ * not installed so the user is never left with just "Not installed".
+ */
+export const CLI_INSTALL_INFO: Record<CliToolKey, { command: string; url: string }> = {
+  claude: {
+    command: 'npm install -g @anthropic-ai/claude-code',
+    url: 'https://docs.anthropic.com/en/docs/claude-code/setup',
+  },
+  codex: {
+    command: 'npm install -g @openai/codex',
+    url: 'https://github.com/openai/codex',
+  },
+  antigravity: {
+    command: 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
+    url: 'https://antigravity.google/',
+  },
+  opencode: {
+    command: 'npm install -g opencode-ai',
+    url: 'https://opencode.ai/docs',
+  },
+  copilot: {
+    command: 'npm install -g @github/copilot',
+    url: 'https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli',
+  },
+  codebuddy: {
+    command: 'npm install -g @tencent-ai/codebuddy-code',
+    url: 'https://www.codebuddy.ai/',
+  },
+  cline: {
+    command: 'npm install -g cline',
+    url: 'https://docs.cline.bot/',
+  },
+};
+
 export type CliConnectionKey =
   | 'checking'
   | 'not_installed'

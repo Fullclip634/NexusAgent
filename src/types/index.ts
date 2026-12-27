@@ -196,6 +196,15 @@ export interface ModelCatalogEntry {
   free?: boolean;
 }
 
+/** Result of the last live check against an API provider (session only). */
+export interface ConnectionCheck {
+  state: 'ok' | 'error';
+  checkedAt: number;
+  latencyMs?: number;
+  modelCount?: number;
+  detail?: string;
+}
+
 export interface ProviderSettings {
   apiKey: string;
   baseUrl: string;

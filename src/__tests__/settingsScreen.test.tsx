@@ -69,7 +69,11 @@ describe('settings screen smoke test', () => {
     expect(html).toContain('Extra launch options (optional)');
     expect(html).toContain('Detected automatically');
     expect(html).toContain('Technical details');
-    expect(html).toContain('API connections');
+    expect(html).toContain('Local AI apps');
+    expect(html).toContain('AI providers');
+    expect(html).toContain('How to install');
+    expect(html).toContain('npm install -g @anthropic-ai/claude-code');
+    expect(html).toContain('Advanced');
     expect(html).not.toContain('Local Subscription CLI Wrappers');
     expect(html).not.toContain('Custom Args Override');
     expect(html).not.toContain('Custom Binary Path');
