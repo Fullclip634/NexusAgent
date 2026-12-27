@@ -33,12 +33,20 @@ function iconForKind(kind: ActivityKind) {
   }
 }
 
-function formatDuration(startedAt: number, finishedAt?: number): string {
-  if (!finishedAt || finishedAt < startedAt) return '';
-  const ms = finishedAt - startedAt;
+function formatMs(ms: number): string {
   if (ms < 1000) return `${ms}ms`;
   if (ms < 60_000) return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)}s`;
   return `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`;
+}
+
+function formatDuration(item: ActivityItem): string {
+  if (!item.finishedAt || item.finishedAt < item.startedAt) return '';
+  const total = item.finishedAt - item.startedAt;
+  const wait = Math.min(total, item.approvalWaitMs ?? 0);
+  const work = Math.max(0, total - wait);
+  // Approval waits are reported separately so a slow human answer is never
+  // mistaken for a slow command.
+  return wait >= 1000 ? `${formatMs(work)} (+${formatMs(wait)} approval)` : formatMs(work);
 }
 
 interface ActivityTimelineProps {
@@ -53,6 +61,7 @@ interface ActivityTimelineProps {
  */
 export function ActivityTimeline({ activities, isStreaming }: ActivityTimelineProps) {
   const [expanded, setExpanded] = useState(true);
+  const [openIds, setOpenIds] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
     if (!isStreaming) setExpanded(false);
@@ -109,8 +118,24 @@ export function ActivityTimeline({ activities, isStreaming }: ActivityTimelinePr
           )}
           {visible.map((item) => {
             const Icon = iconForKind(item.kind);
+            const isOpen = openIds.has(item.id);
+            const toggleOpen = () => {
+              if (!item.detail) return;
+              setOpenIds((prev) => {
+                const next = new Set(prev);
+                if (next.has(item.id)) next.delete(item.id);
+                else next.add(item.id);
+                return next;
+              });
+            };
             return (
-              <div key={item.id} className="flex items-start gap-2 px-3 py-1">
+              <button
+                key={item.id}
+                type="button"
+                onClick={toggleOpen}
+                aria-expanded={item.detail ? isOpen : undefined}
+                className="flex w-full items-start gap-2 px-3 py-1 text-left"
+              >
                 {item.status === 'running' ? (
                   <Loader2 className="mt-0.5 h-3 w-3 shrink-0 animate-spin text-[var(--accent)]" />
                 ) : item.status === 'error' ? (
@@ -126,20 +151,29 @@ export function ActivityTimeline({ activities, isStreaming }: ActivityTimelinePr
                     </span>
                     {item.finishedAt && (
                       <span className="shrink-0 font-mono text-[10px] text-[var(--text-muted)]">
-                        {formatDuration(item.startedAt, item.finishedAt)}
+                        {formatDuration(item)}
                       </span>
                     )}
                   </div>
                   {item.detail && (
                     <div
-                      className="truncate font-mono text-[10.5px] text-[var(--text-muted)]"
-                      title={item.detail}
+                      className={
+                        isOpen
+                          ? 'mt-1 whitespace-pre-wrap break-words font-mono text-[10.5px] text-[var(--text-secondary)]'
+                          : 'truncate font-mono text-[10.5px] text-[var(--text-muted)]'
+                      }
+                      title={isOpen ? undefined : item.detail}
                     >
                       {item.detail}
                     </div>
                   )}
+                  {item.status === 'error' && item.detail && !isOpen && (
+                    <div className="mt-0.5 text-[10.5px] text-[var(--danger)]">
+                      Failed — click to see the reason
+                    </div>
+                  )}
                 </div>
-              </div>
+              </button>
             );
           })}
         </div>

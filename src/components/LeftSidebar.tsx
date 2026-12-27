@@ -180,7 +180,14 @@ export function LeftSidebar() {
                       <button
                         type="button"
                         onClick={() => void selectThread(thread.id)}
-                        title="Open this thread (running threads keep working in the background)"
+                        onDoubleClick={() => beginRename(thread.id, thread.title)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'F2') {
+                            e.preventDefault();
+                            beginRename(thread.id, thread.title);
+                          }
+                        }}
+                        title="Open this thread (double-click or F2 to rename)"
                         className="min-w-0 flex-1 text-left"
                       >
                         <div className="truncate text-[13px] font-medium leading-tight">

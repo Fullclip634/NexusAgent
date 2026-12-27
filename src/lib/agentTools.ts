@@ -57,6 +57,7 @@ export interface ToolExecutionOutput {
 
 export type McpToolLookupResult = {
   serverId: string;
+  serverName?: string;
   toolName: string;
   readOnlyHint?: boolean;
 };
@@ -211,8 +212,13 @@ export function buildMcpToolRegistry(serversTools: McpToolInfo[], maxTools = 200
     map.set(
       name,
       t.readOnlyHint !== undefined
-        ? { serverId: t.serverId, toolName: t.name, readOnlyHint: t.readOnlyHint }
-        : { serverId: t.serverId, toolName: t.name },
+        ? {
+            serverId: t.serverId,
+            serverName: t.serverName,
+            toolName: t.name,
+            readOnlyHint: t.readOnlyHint,
+          }
+        : { serverId: t.serverId, serverName: t.serverName, toolName: t.name },
     );
     tools.push({
       name,
@@ -261,7 +267,12 @@ async function requestToolPermission(
   args: Record<string, unknown>,
   mode: PermissionMode,
   ctx: AgentToolContext,
-  mcpInfo?: { serverId: string; toolName?: string; readOnlyHint?: boolean } | null,
+  mcpInfo?: {
+    serverId: string;
+    serverName?: string;
+    toolName?: string;
+    readOnlyHint?: boolean;
+  } | null,
   options?: PermissionOptions,
 ): Promise<{ allowed: boolean; reason?: string }> {
   const isMcp = Boolean(mcpInfo) || toolName.startsWith('mcp__');
@@ -289,14 +300,21 @@ async function requestToolPermission(
     if (decision === 'auto') return { allowed: true };
   }
 
-  const summary = summarizeToolApproval(toolName, args);
+  const summary = summarizeToolApproval(toolName, args, mcpInfo?.serverName);
   const choice = await ctx.requestApproval({
     toolName,
     title: options?.title ?? summary.title,
     detail: options?.detail ?? summary.detail,
     filesSummary: options?.filesSummary,
     grantScopeLabel: allowSessionGrant
-      ? options?.grantScopeLabel ?? describeGrantScope(toolName, risk, mcpInfo?.serverId, mcpInfo?.toolName)
+      ? options?.grantScopeLabel ??
+        describeGrantScope(
+          toolName,
+          risk,
+          mcpInfo?.serverId,
+          mcpInfo?.toolName,
+          mcpInfo?.serverName,
+        )
       : undefined,
     allowSessionGrant,
   });

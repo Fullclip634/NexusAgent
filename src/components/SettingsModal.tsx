@@ -48,7 +48,12 @@ import {
   getPermissionModeSummary,
   PERMISSION_MODE_LABELS,
 } from '../lib/permissions';
-import { cliStatusToneClass, CLI_INSTALL_INFO, getCliConnectionState } from '../lib/cliStatus';
+import {
+  cliStatusToneClass,
+  CLI_INSTALL_INFO,
+  CLI_TOOL_LABELS,
+  getCliConnectionState,
+} from '../lib/cliStatus';
 import {
   API_CONNECTION_PRESETS,
   API_PROVIDER_ORDER,
@@ -1639,10 +1644,10 @@ export function SettingsModal() {
                               className="w-full text-left"
                             >
                               <div className="text-[12px] font-semibold text-[var(--text-primary)]">
-                                {getPermissionModeLabel(mode, toolKey, claudeBridge)}
+                                {getPermissionModeLabel(mode)}
                               </div>
                               <div className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
-                                {getPermissionModeSummary(mode, toolKey, claudeBridge)}
+                                {getPermissionModeSummary(mode)}
                               </div>
                             </button>
                             <details className="mt-1.5 text-[10.5px] leading-relaxed text-[var(--text-muted)]">
@@ -1650,10 +1655,18 @@ export function SettingsModal() {
                                 Details
                               </summary>
                               <div className="mt-1">
-                                {renderInlineCode(
-                                  getPermissionModeDescription(mode, toolKey, claudeBridge),
-                                )}
+                                {renderInlineCode(getPermissionModeDescription(mode))}
                               </div>
+                              {toolKey ? (
+                                <div className="mt-1.5">
+                                  <span className="font-medium text-[var(--text-secondary)]">
+                                    In {CLI_TOOL_LABELS[toolKey]}:
+                                  </span>{' '}
+                                  {renderInlineCode(
+                                    getPermissionModeDescription(mode, toolKey, claudeBridge),
+                                  )}
+                                </div>
+                              ) : null}
                             </details>
                           </div>
                         );

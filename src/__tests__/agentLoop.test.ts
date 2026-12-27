@@ -73,7 +73,7 @@ describe('tool definitions and MCP registry', () => {
     expect(reg.tools).toHaveLength(1);
     const name = reg.tools[0].name;
     expect(name.startsWith('mcp__')).toBe(true);
-    expect(reg.lookup(name)).toEqual({ serverId: 's1', toolName: 'do-thing' });
+    expect(reg.lookup(name)).toEqual({ serverId: 's1', serverName: 'S1', toolName: 'do-thing' });
     expect(reg.lookup('missing')).toBeNull();
   });
 

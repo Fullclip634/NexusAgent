@@ -9,11 +9,13 @@ import {
 import { getCliConnectionState } from '../lib/cliStatus';
 import {
   getConnectionLabel,
+  getConnectionPreset,
   getProvider,
   isCliProvider,
   isOpenAiCompatibleProviderId,
 } from '../providers';
 import { useAppStore } from '../store/useAppStore';
+import type { ApiProviderId } from '../types';
 import { ProviderIcon } from './ProviderIcon';
 
 export function TitleBar() {
@@ -25,6 +27,7 @@ export function TitleBar() {
   const setTerminalOpen = useAppStore((s) => s.setTerminalOpen);
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
   const settings = useAppStore((s) => s.settings);
+  const updateSettings = useAppStore((s) => s.updateSettings);
   const toggleTheme = useAppStore((s) => s.toggleTheme);
   const activeThread = useAppStore((s) =>
     s.threads.find((t) => t.id === s.activeThreadId),
@@ -112,6 +115,14 @@ export function TitleBar() {
           >
             <ProviderIcon
               providerId={activeThread.providerId}
+              preset={
+                isCliProvider(activeThread.providerId)
+                  ? undefined
+                  : getConnectionPreset(
+                      activeThread.providerId as ApiProviderId,
+                      settings.providers[activeThread.providerId],
+                    )?.key
+              }
               model={activeThread.model}
               size={14}
             />
@@ -134,11 +145,24 @@ export function TitleBar() {
         <button
           id="mode-indicator-btn"
           type="button"
-          onClick={() => setSettingsOpen(true)}
+          onClick={() =>
+            updateSettings({
+              promptMode: settings.promptMode === 'agentic' ? 'chat' : 'agentic',
+            })
+          }
+          aria-label={
+            settings.promptMode === 'agentic'
+              ? 'Prompt mode: Agent. Click to switch to Chat.'
+              : 'Prompt mode: Chat. Click to switch to Agent.'
+          }
           className="hidden sm:inline-flex h-7 items-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-          title="Open Settings to change the prompt mode"
+          title={
+            settings.promptMode === 'agentic'
+              ? 'Agent: reads files, edits the workspace and runs commands (allowed by Permissions). Click to switch to Chat.'
+              : 'Chat: answers without touching files or running commands. Click to switch to Agent.'
+          }
         >
-          {settings.promptMode === 'agentic' ? 'Mode: Agent' : 'Mode: Chat'}
+          {settings.promptMode === 'agentic' ? 'Prompt: Agent' : 'Prompt: Chat'}
         </button>
 
         <button

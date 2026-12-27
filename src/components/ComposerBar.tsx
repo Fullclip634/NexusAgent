@@ -110,6 +110,7 @@ export function ComposerBar() {
   const [attachSearch, setAttachSearch] = useState('');
   const [customModelInput, setCustomModelInput] = useState('');
   const [slashIndex, setSlashIndex] = useState(0);
+  const [mentionIndex, setMentionIndex] = useState(0);
   const [usagePanelOpen, setUsagePanelOpen] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -245,6 +246,7 @@ export function ComposerBar() {
   const updateDraft = useCallback((value: string) => {
     setDraft(value);
     setSlashIndex(0);
+    setMentionIndex(0);
   }, []);
 
   const handleSubmit = () => {
@@ -255,6 +257,30 @@ export function ComposerBar() {
   };
 
   const handleKeyDown = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    if (mentionSuggestions.length > 0) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setMentionIndex((i) => (i + 1) % mentionSuggestions.length);
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setMentionIndex((i) => (i - 1 + mentionSuggestions.length) % mentionSuggestions.length);
+        return;
+      }
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault();
+        const chosen =
+          mentionSuggestions[Math.min(mentionIndex, mentionSuggestions.length - 1)];
+        if (chosen) applyMention(chosen);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        updateDraft(draft.slice(0, mentionMatch?.start ?? draft.length));
+        return;
+      }
+    }
     if (slashSuggestions.length > 0) {
       if (e.key === 'ArrowDown') {
         e.preventDefault();
@@ -649,6 +675,54 @@ export function ComposerBar() {
     return all.filter((c) => c.name.startsWith(query)).slice(0, 6);
   }, [draft]);
 
+  const mentionMatch = useMemo(() => {
+    // An @mention being typed at the end of the draft (quoted or plain).
+    const match = /(?:^|\s)@(?:"([^"]*)"?|([^\s@]*))$/.exec(draft);
+    if (!match) return null;
+    return {
+      query: (match[1] ?? match[2] ?? '').toLowerCase(),
+      start: match.index + match[0].indexOf('@'),
+    };
+  }, [draft]);
+
+  const mentionSuggestions = useMemo(() => {
+    if (!mentionMatch) return [];
+    const q = mentionMatch.query;
+    return allFiles
+      .filter((file) => !q || file.relativePath.toLowerCase().includes(q))
+      .slice(0, 8);
+  }, [mentionMatch, allFiles]);
+
+  const unresolvedMentions = useMemo(() => {
+    if (!draft.includes('@') || allFiles.length === 0) return [];
+    const tokens = [...draft.matchAll(/(?:^|\s)@(?:"([^"]+)"|([^\s@]+))/g)].map((m) =>
+      (m[1] ?? m[2] ?? '').replace(/[.,;:!?]+$/, ''),
+    );
+    return [
+      ...new Set(
+        tokens.filter(
+          (t) =>
+            t &&
+            !allFiles.some(
+              (f) =>
+                f.relativePath === t ||
+                f.relativePath.split('/').pop()?.toLowerCase() === t.toLowerCase(),
+            ),
+        ),
+      ),
+    ];
+  }, [draft, allFiles]);
+
+  const applyMention = (node: WorkspaceNode) => {
+    if (!mentionMatch) return;
+    const token = /\s/.test(node.relativePath)
+      ? `@"${node.relativePath}"`
+      : `@${node.relativePath}`;
+    updateDraft(`${draft.slice(0, mentionMatch.start)}${token} `);
+    void attachFileFromTree(node);
+    textareaRef.current?.focus();
+  };
+
   return (
     <div
       className={`shrink-0 ${
@@ -755,6 +829,44 @@ export function ComposerBar() {
                   <span className="text-[11px] text-[var(--text-muted)]">{cmd.hint}</span>
                 </button>
               ))}
+            </div>
+          )}
+
+          {mentionSuggestions.length > 0 && (
+            <div
+              role="listbox"
+              aria-label="Workspace files"
+              tabIndex={-1}
+              className="mx-2 mt-2 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] shadow-sm"
+            >
+              {mentionSuggestions.map((file, index) => (
+                <button
+                  key={file.relativePath}
+                  type="button"
+                  role="option"
+                  aria-selected={index === mentionIndex}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    applyMention(file);
+                  }}
+                  onMouseEnter={() => setMentionIndex(index)}
+                  className={`flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-[12px] ${
+                    index === mentionIndex ? 'bg-[var(--bg-canvas)]' : ''
+                  }`}
+                >
+                  <span className="truncate font-mono text-[11.5px] text-[var(--text-primary)]">
+                    {file.relativePath}
+                  </span>
+                  <span className="shrink-0 text-[10.5px] text-[var(--text-muted)]">
+                    Attach
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+          {mentionMatch && mentionSuggestions.length === 0 && (
+            <div className="mx-2 mt-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-[11.5px] text-[var(--text-muted)]">
+              No workspace files match “{mentionMatch.query}”.
             </div>
           )}
 
@@ -1017,8 +1129,11 @@ export function ComposerBar() {
                 )}
               >
                 <Shield className="h-3 w-3 shrink-0 text-[var(--accent)]" />
+                <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                  Permissions
+                </span>
                 <select
-                  aria-label="Agent permission mode"
+                  aria-label="Permissions"
                   value={settings.permissionMode}
                   onChange={(e) =>
                     updateSettings({ permissionMode: e.target.value as PermissionMode })
@@ -1602,7 +1717,17 @@ export function ComposerBar() {
             )}
           </div>
           <div className="flex items-center gap-2">
-            <span className="hidden sm:inline">@file to attach · / for commands</span>
+            <span className="hidden truncate sm:inline">
+              @ to attach a file · / for commands
+            </span>
+            {!mentionMatch && unresolvedMentions.length > 0 && (
+              <span
+                className="truncate font-medium text-amber-500"
+                title={`Not found in this workspace: ${unresolvedMentions.map((m) => `@${m}`).join(', ')}`}
+              >
+                Not found: {unresolvedMentions.map((m) => `@${m}`).join(', ')}
+              </span>
+            )}
             {redoStack.length > 0 && (
               <button
                 type="button"

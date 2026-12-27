@@ -435,9 +435,23 @@ function applyThemeClass(theme: ThemeMode) {
   document.documentElement.classList.toggle('light', theme === 'light');
 }
 
-function deriveThreadTitle(prompt: string): string {
-  const clean = prompt.replace(/\s+/g, ' ').trim();
+const SLASH_THREAD_TITLES: Record<string, string> = {
+  plan: 'Plan mode',
+  help: 'Commands & help',
+  review: 'Code review',
+  explain: 'Code explanation',
+  test: 'Tests',
+  fix: 'Fix issue',
+};
+
+export function deriveThreadTitle(prompt: string): string {
+  let clean = prompt.replace(/\s+/g, ' ').trim();
   if (!clean) return 'New Thread';
+  // Title slash-command threads by what the user asked for, not by the command.
+  const slash = parseSlashCommand(clean);
+  if (slash?.kind === 'builtin') {
+    clean = slash.args || SLASH_THREAD_TITLES[slash.name] || `/${slash.name}`;
+  }
   return clean.length > 42 ? `${clean.slice(0, 42)}…` : clean;
 }
 
@@ -722,7 +736,7 @@ export const useAppStore = create<AppState>((set, get) => {
     set({ pendingApproval: head ? head.request : null });
   };
 
-  const appendLocalMessage = (threadId: string, content: string) => {
+  const appendLocalMessage = (threadId: string, content: string, title?: string) => {
     const state = get();
     const thread = state.threads.find((t) => t.id === threadId);
     if (!thread) return;
@@ -737,7 +751,12 @@ export const useAppStore = create<AppState>((set, get) => {
     };
     const next = state.threads.map((t) =>
       t.id === threadId
-        ? { ...t, messages: [...t.messages, msg], updatedAt: Date.now() }
+        ? {
+            ...t,
+            title: title && t.title === 'New Thread' ? title : t.title,
+            messages: [...t.messages, msg],
+            updatedAt: Date.now(),
+          }
         : t,
     );
     set({ threads: next });
@@ -939,6 +958,7 @@ export const useAppStore = create<AppState>((set, get) => {
         appendLocalMessage(
           threadId,
           'Switched permission mode to **Plan (read-only)** for built-in and MCP tools. Send a prompt (or use `/plan <task>`) to explore safely before editing.',
+          'Plan mode',
         );
         return;
       }
@@ -958,6 +978,7 @@ export const useAppStore = create<AppState>((set, get) => {
           '- `/skill-name [args]` — run an installed skill (`.agents/skills`, `.codex/skills`, `.claude/skills`, `.nexus/skills`, `.gemini/skills`)',
           '- `@filename` or `@"path with spaces"` — attach matching workspace files inline',
         ].join('\n'),
+        'Commands & help',
       );
       return;
     }
@@ -1262,10 +1283,33 @@ export const useAppStore = create<AppState>((set, get) => {
         }
         const threadTitle = get().threads.find((t) => t.id === threadId)?.title;
         const enriched = threadTitle ? { ...req, threadLabel: threadTitle } : req;
+        const approvalStartedAt = Date.now();
         const entry: PendingApprovalEntry = {
           request: enriched,
           threadId,
           resolve: (choice) => {
+            // Attribute the time spent waiting on this prompt to the running
+            // step so its duration reflects work, not the user's thinking time.
+            const waited = Date.now() - approvalStartedAt;
+            if (waited > 0) {
+              updateAssistant((m) => {
+                const activities = m.activities ?? [];
+                let idx = -1;
+                for (let i = activities.length - 1; i >= 0; i -= 1) {
+                  if (activities[i].status === 'running') {
+                    idx = i;
+                    break;
+                  }
+                }
+                if (idx < 0) return m;
+                const next = [...activities];
+                next[idx] = {
+                  ...next[idx],
+                  approvalWaitMs: (next[idx].approvalWaitMs ?? 0) + waited,
+                };
+                return { ...m, activities: next };
+              });
+            }
             resolve(choice);
             set((state) => {
               const prev = state.runStates[threadId];

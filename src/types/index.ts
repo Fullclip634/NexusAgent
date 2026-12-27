@@ -334,6 +334,8 @@ export interface ActivityItem {
   status: ActivityStatus;
   startedAt: number;
   finishedAt?: number;
+  /** Milliseconds spent waiting on an approval prompt during this step. */
+  approvalWaitMs?: number;
 }
 
 export interface ThreadRunState {

@@ -62,10 +62,15 @@ describe('native MCP registry and tool bridge', () => {
     expect(new Set(names).size).toBe(2);
     expect(reg.lookup(names[0])).toEqual({
       serverId: 'mcp-1',
+      serverName: 'Memory',
       toolName: 'create-entities',
       readOnlyHint: true,
     });
-    expect(reg.lookup(names[1])).toEqual({ serverId: 'mcp-1', toolName: 'create_entities' });
+    expect(reg.lookup(names[1])).toEqual({
+      serverId: 'mcp-1',
+      serverName: 'Memory',
+      toolName: 'create_entities',
+    });
     expect(reg.lookup('missing')).toBeNull();
   });
 

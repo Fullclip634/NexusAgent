@@ -208,13 +208,15 @@ export function describeGrantScope(
   risk: ToolRisk,
   mcpServerId?: string,
   mcpToolName?: string,
+  mcpServerName?: string,
 ): string {
   if (mcpServerId || toolName.startsWith('mcp__')) {
-    if (mcpServerId && mcpToolName) {
-      return `MCP tool "${mcpToolName}" on server "${mcpServerId}" (this session)`;
+    const serverLabel = mcpServerName?.trim() || mcpServerId;
+    if (serverLabel && mcpToolName) {
+      return `MCP tool "${mcpToolName}" on server "${serverLabel}" (this session)`;
     }
-    return mcpServerId
-      ? `MCP tools from server "${mcpServerId}" (this session)`
+    return serverLabel
+      ? `MCP tools from server "${serverLabel}" (this session)`
       : 'tools from this MCP server (this session)';
   }
   if (toolName === 'run_command') return 'all shell commands in this workspace (this session)';
@@ -519,6 +521,7 @@ export function describeToolAction(toolName: string): string {
 export function summarizeToolApproval(
   toolName: string,
   args: Record<string, unknown>,
+  mcpServerName?: string,
 ): { title: string; detail: string } {
   if (toolName === 'run_command') {
     return {
@@ -547,8 +550,9 @@ export function summarizeToolApproval(
   if (toolName.startsWith('mcp__')) {
     const parts = toolName.split('__');
     const label = parts.slice(2).join('__') || parts[1] || toolName;
+    const server = mcpServerName?.trim();
     return {
-      title: `Run MCP tool ${label}`,
+      title: server ? `Run MCP tool ${label} on ${server}` : `Run MCP tool ${label}`,
       detail: JSON.stringify(args, null, 2).slice(0, 1500),
     };
   }
