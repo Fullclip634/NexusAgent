@@ -1,7 +1,8 @@
 import { Suspense, lazy } from 'react';
-import { Code2, Eye, GitBranch, X } from 'lucide-react';
+import { Code2, Eye, GitBranch, ListChecks, X } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import { ArtifactPreview } from './ArtifactPreview';
+import { BackgroundTasksPanel } from './BackgroundTasksPanel';
 import { GitPanel } from './GitPanel';
 
 const CodeDiffInspector = lazy(() =>
@@ -15,6 +16,10 @@ export function RightDrawer() {
   const hasArtifact = useAppStore((s) => Boolean(s.activeArtifact));
   const hasInspector = useAppStore((s) => Boolean(s.inspector));
   const workspacePath = useAppStore((s) => s.workspacePath);
+  const runningTasks = useAppStore(
+    (s) => s.backgroundTasks.filter((task) => task.status === 'running').length,
+  );
+  const hasTasks = useAppStore((s) => s.backgroundTasks.length > 0);
 
   return (
     <aside
@@ -37,7 +42,7 @@ export function RightDrawer() {
           }`}
         >
           <Eye className="h-3.5 w-3.5" />
-          Artifact / Preview
+          Preview
           {hasArtifact && (
             <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
           )}
@@ -57,7 +62,7 @@ export function RightDrawer() {
           }`}
         >
           <Code2 className="h-3.5 w-3.5" />
-          Code / Diff
+          Code
           {hasInspector && (
             <span className="h-1.5 w-1.5 rounded-full bg-[var(--success)]" />
           )}
@@ -82,6 +87,30 @@ export function RightDrawer() {
             <span className="h-1.5 w-1.5 rounded-full bg-[var(--text-muted)]" aria-hidden="true" />
           )}
         </button>
+
+        <button
+          id="drawer-tab-tasks"
+          type="button"
+          role="tab"
+          aria-selected={drawerTab === 'tasks'}
+          aria-controls="right-drawer-body"
+          onClick={() => setDrawerTab('tasks')}
+          className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[12px] font-medium transition-colors ${
+            drawerTab === 'tasks'
+              ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
+              : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
+          }`}
+        >
+          <ListChecks className="h-3.5 w-3.5" />
+          Tasks
+          {runningTasks > 0 ? (
+            <span className="rounded-full bg-[var(--accent)] px-1.5 text-[9.5px] font-semibold text-white">
+              {runningTasks}
+            </span>
+          ) : hasTasks ? (
+            <span className="h-1.5 w-1.5 rounded-full bg-[var(--text-muted)]" aria-hidden="true" />
+          ) : null}
+        </button>
         </div>
 
         <button
@@ -100,6 +129,8 @@ export function RightDrawer() {
           <ArtifactPreview />
         ) : drawerTab === 'git' ? (
           <GitPanel />
+        ) : drawerTab === 'tasks' ? (
+          <BackgroundTasksPanel />
         ) : (
           <Suspense
             fallback={

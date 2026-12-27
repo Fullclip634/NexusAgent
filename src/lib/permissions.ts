@@ -171,6 +171,8 @@ export function getToolRisk(
     case 'list_files':
     case 'search_files':
     case 'update_tasks':
+    case 'task_output':
+    case 'task_stop':
       return 'read';
     case 'write_file':
     case 'apply_patch':

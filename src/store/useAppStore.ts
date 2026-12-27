@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core';
 import { create } from 'zustand';
 import { createStarterThread } from '../lib/starter';
 import { createId, detectLanguageFromPath } from '../lib/diffUtils';
@@ -108,6 +109,7 @@ import type {
   AppSettings,
   ArtifactItem,
   AttachedFile,
+  BackgroundTask,
   ChatMessage,
   CliProviderSettings,
   CliStatus,
@@ -572,6 +574,8 @@ interface AppState {
   toasts: ToastItem[];
   /** In-memory stack of undone file edits that can be redone (most recent last). */
   redoStack: RedoEntry[];
+  /** Background shell tasks started by the agent (runtime only). */
+  backgroundTasks: BackgroundTask[];
 
   hydrate: () => Promise<void>;
   setTheme: (theme: ThemeMode) => void;
@@ -666,6 +670,26 @@ interface AppState {
   /** Removes a failed reply and re-runs the user message that produced it. */
   retryMessage: (messageId: string) => Promise<void>;
   stopStreaming: (threadId?: string) => void;
+  registerBackgroundTask: (task: {
+    id: string;
+    threadId: string;
+    command: string;
+    runId: string;
+  }) => void;
+  finishBackgroundTask: (
+    taskId: string,
+    result: {
+      exitCode: number | null;
+      stdout: string;
+      stderr: string;
+      timedOut: boolean;
+      cancelled?: boolean;
+      durationMs?: number;
+    },
+  ) => void;
+  failBackgroundTask: (taskId: string, error: string) => void;
+  stopBackgroundTask: (taskId: string) => Promise<void>;
+  clearFinishedBackgroundTasks: () => void;
   removeQueuedMessage: (threadId: string, queueId: string) => void;
   resolveApproval: (choice: ApprovalChoice) => void;
   /** Queues a local CLI permission prompt coming from the desktop runtime. */
@@ -1749,6 +1773,28 @@ export const useAppStore = create<AppState>((set, get) => {
           lookupMcpTool: mcpRegistry.lookup,
           allowedToolNames: new Set(toolDefs.map((t) => t.name)),
           signal: controller.signal,
+          threadId,
+          registerBackgroundTask: (task: {
+            id: string;
+            threadId: string;
+            command: string;
+            runId: string;
+          }) => get().registerBackgroundTask(task),
+          finishBackgroundTask: (
+            taskId: string,
+            result: {
+              exitCode: number | null;
+              stdout: string;
+              stderr: string;
+              timedOut: boolean;
+              cancelled?: boolean;
+              durationMs?: number;
+            },
+          ) => get().finishBackgroundTask(taskId, result),
+          failBackgroundTask: (taskId: string, error: string) =>
+            get().failBackgroundTask(taskId, error),
+          getBackgroundTask: (taskId: string) =>
+            get().backgroundTasks.find((task) => task.id === taskId),
         };
 
         const maxToolRounds = Math.min(
@@ -2266,6 +2312,7 @@ export const useAppStore = create<AppState>((set, get) => {
   isSettingsOpen: false,
   isCheckpointsOpen: false,
   paletteMode: null,
+  backgroundTasks: [],
   runningThreadIds: [],
   runStates: {},
   threadQueues: {},
@@ -3478,6 +3525,92 @@ export const useAppStore = create<AppState>((set, get) => {
         ? 'Desktop notifications muted for this thread.'
         : 'Desktop notifications on for this thread.',
     );
+  },
+
+  registerBackgroundTask: (task) => {
+    const entry: BackgroundTask = {
+      ...task,
+      status: 'running',
+      startedAt: Date.now(),
+    };
+    set((state) => ({
+      backgroundTasks: [...state.backgroundTasks.slice(-19), entry],
+    }));
+  },
+
+  finishBackgroundTask: (taskId, result) => {
+    const command = get().backgroundTasks.find((task) => task.id === taskId)?.command ?? '';
+    const status: BackgroundTask['status'] = result.cancelled
+      ? 'cancelled'
+      : result.timedOut || (result.exitCode !== null && result.exitCode !== 0)
+        ? 'error'
+        : 'done';
+    const combined = [result.stdout.trim(), result.stderr.trim()]
+      .filter(Boolean)
+      .join('\n');
+    const output = combined.length > 12_000 ? combined.slice(-12_000) : combined;
+    set((state) => ({
+      backgroundTasks: state.backgroundTasks.map((task) =>
+        task.id === taskId
+          ? {
+              ...task,
+              status,
+              exitCode: result.exitCode,
+              output,
+              finishedAt: Date.now(),
+            }
+          : task,
+      ),
+    }));
+    const label = command.slice(0, 60);
+    if (status === 'done') {
+      get().pushToast('success', `Background task finished: ${label}`);
+    } else if (status === 'error') {
+      get().pushToast(
+        'error',
+        `Background task failed: ${label}${
+          result.exitCode !== null ? ` (exit ${result.exitCode})` : ''
+        }`,
+      );
+    }
+  },
+
+  failBackgroundTask: (taskId, error) => {
+    set((state) => ({
+      backgroundTasks: state.backgroundTasks.map((task) =>
+        task.id === taskId
+          ? { ...task, status: 'error', error, finishedAt: Date.now() }
+          : task,
+      ),
+    }));
+    get().pushToast('error', `Background task failed: ${error}`);
+  },
+
+  stopBackgroundTask: async (taskId) => {
+    const task = get().backgroundTasks.find((t) => t.id === taskId);
+    if (!task || task.status !== 'running') return;
+    try {
+      const cancelled = await invoke<boolean>('cancel_agent_shell', { runId: task.runId });
+      if (cancelled) {
+        set((state) => ({
+          backgroundTasks: state.backgroundTasks.map((t) =>
+            t.id === taskId && t.status === 'running'
+              ? { ...t, status: 'cancelled', finishedAt: Date.now() }
+              : t,
+          ),
+        }));
+      } else {
+        get().pushToast('info', 'That background task already finished.');
+      }
+    } catch (err) {
+      get().pushToast('error', toErrorMessage(err, 'Could not stop the background task.'));
+    }
+  },
+
+  clearFinishedBackgroundTasks: () => {
+    set((state) => ({
+      backgroundTasks: state.backgroundTasks.filter((task) => task.status === 'running'),
+    }));
   },
 
   deleteThread: async (threadId) => {

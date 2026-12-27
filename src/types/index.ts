@@ -41,7 +41,7 @@ export type PromptMode = 'agentic' | 'chat';
 
 export type PermissionMode = 'plan' | 'ask' | 'auto_edit' | 'full_auto';
 
-export type DrawerTab = 'preview' | 'inspector' | 'git';
+export type DrawerTab = 'preview' | 'inspector' | 'git' | 'tasks';
 
 export type FileEditStatus = 'pending' | 'accepted' | 'rejected' | 'error';
 
@@ -377,6 +377,22 @@ export interface ActivityItem {
   finishedAt?: number;
   /** Milliseconds spent waiting on an approval prompt during this step. */
   approvalWaitMs?: number;
+}
+
+/** A shell command started in the background by the agent (not tied to one turn). */
+export interface BackgroundTask {
+  id: string;
+  threadId: string;
+  command: string;
+  status: 'running' | 'done' | 'error' | 'cancelled';
+  startedAt: number;
+  finishedAt?: number;
+  exitCode?: number | null;
+  /** Combined stdout/stderr tail captured when the command finished. */
+  output?: string;
+  error?: string;
+  /** Rust shell run id used to cancel the command. */
+  runId: string;
 }
 
 export interface ThreadRunState {

@@ -5,6 +5,7 @@ import {
   FileText,
   GitBranch,
   History,
+  ListChecks,
   MessageSquare,
   Moon,
   PanelLeft,
@@ -174,6 +175,13 @@ export function CommandPalette() {
           hint: 'Restore any reply that changed files',
           icon: <History className="h-3.5 w-3.5" />,
           run: () => useAppStore.getState().setCheckpointsOpen(true),
+        },
+        {
+          id: 'cmd-tasks',
+          label: 'Background tasks',
+          hint: 'Watch or stop long-running commands',
+          icon: <ListChecks className="h-3.5 w-3.5" />,
+          run: () => setDrawerTab('tasks'),
         },
         {
           id: 'cmd-settings',

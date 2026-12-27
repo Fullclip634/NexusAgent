@@ -1,5 +1,7 @@
 import {
   History,
+  ListChecks,
+  Loader2,
   Moon,
   PanelLeft,
   PanelRight,
@@ -28,6 +30,9 @@ export function TitleBar() {
   const setTerminalOpen = useAppStore((s) => s.setTerminalOpen);
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
   const setCheckpointsOpen = useAppStore((s) => s.setCheckpointsOpen);
+  const setDrawerTab = useAppStore((s) => s.setDrawerTab);
+  const backgroundTasks = useAppStore((s) => s.backgroundTasks);
+  const runningTaskCount = backgroundTasks.filter((task) => task.status === 'running').length;
   const settings = useAppStore((s) => s.settings);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const toggleTheme = useAppStore((s) => s.toggleTheme);
@@ -166,6 +171,34 @@ export function TitleBar() {
         >
           {settings.promptMode === 'agentic' ? 'Prompt: Agent' : 'Prompt: Chat'}
         </button>
+
+        {backgroundTasks.length > 0 && (
+          <button
+            id="background-tasks-btn"
+            type="button"
+            onClick={() => setDrawerTab('tasks')}
+            className="inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+            title={
+              runningTaskCount > 0
+                ? `${runningTaskCount} background task${runningTaskCount === 1 ? '' : 's'} running`
+                : `${backgroundTasks.length} background task${backgroundTasks.length === 1 ? '' : 's'}`
+            }
+            aria-label={
+              runningTaskCount > 0
+                ? `${runningTaskCount} background task${runningTaskCount === 1 ? '' : 's'} running — open tasks`
+                : 'Open background tasks'
+            }
+          >
+            {runningTaskCount > 0 ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" aria-hidden="true" />
+            ) : (
+              <ListChecks className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            <span className="font-mono text-[10.5px]">
+              {runningTaskCount > 0 ? runningTaskCount : backgroundTasks.length}
+            </span>
+          </button>
+        )}
 
         <button
           id="checkpoints-btn"
