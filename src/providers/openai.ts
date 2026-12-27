@@ -28,7 +28,7 @@ function normalizeBaseUrl(baseUrl: string, defaultUrl: string): string {
 export function isOpenAiReasoningModel(model: string): boolean {
   // Strip vendor/namespace prefixes such as `openai/o3` or `openrouter/openai/gpt-5`.
   const bare = model.trim().toLowerCase().replace(/^.*\//, '');
-  return /^(o1|o3|o4|o5|gpt-5)/.test(bare);
+  return /^(o\d|gpt-(?:[5-9]|\d{2,})|codex)/.test(bare);
 }
 
 async function listCompatibleModels(
@@ -78,7 +78,10 @@ async function streamChatCompletions(
     headers.authorization = `Bearer ${modelConfig.apiKey.trim()}`;
   }
 
-  const reasoningModel = isOpenAiReasoningModel(modelConfig.model);
+  const reasoningModel =
+    modelConfig.reasoningMode === 'on' ||
+    (modelConfig.reasoningMode !== 'off' &&
+      isOpenAiReasoningModel(modelConfig.model));
   // DeepSeek thinking-mode tool calls require `reasoning_content` to be echoed
   // back on assistant tool-call turns; other OpenAI-compatible APIs reject the
   // extra message field, so only enable it for DeepSeek endpoints/models.
@@ -98,10 +101,12 @@ async function streamChatCompletions(
   };
   if (reasoningModel) {
     body.max_completion_tokens = modelConfig.maxTokens || 16_384;
-    if (modelConfig.reasoningEffort) body.reasoning_effort = modelConfig.reasoningEffort;
   } else {
     body.temperature = modelConfig.temperature;
     body.max_tokens = modelConfig.maxTokens || 16_384;
+  }
+  if (modelConfig.reasoningEffort?.trim()) {
+    body.reasoning_effort = modelConfig.reasoningEffort.trim();
   }
   if (includeUsageStream) body.stream_options = { include_usage: true };
   if (modelConfig.tools?.length) {
@@ -273,9 +278,13 @@ async function streamResponsesApi(
     body.store = false;
     body.include = ['reasoning.encrypted_content'];
   }
-  if (modelConfig.reasoningEffort) {
-    body.reasoning = { effort: modelConfig.reasoningEffort, summary: 'auto' };
-  } else if (isOpenAiReasoningModel(modelConfig.model)) {
+  const reasoningEnabled =
+    modelConfig.reasoningMode === 'on' ||
+    (modelConfig.reasoningMode !== 'off' &&
+      isOpenAiReasoningModel(modelConfig.model));
+  if (reasoningEnabled && modelConfig.reasoningEffort?.trim()) {
+    body.reasoning = { effort: modelConfig.reasoningEffort.trim(), summary: 'auto' };
+  } else if (reasoningEnabled) {
     body.reasoning = { summary: 'auto' };
   }
   if (modelConfig.tools?.length) {

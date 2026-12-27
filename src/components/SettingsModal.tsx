@@ -43,9 +43,11 @@ import {
   getPermissionModeSummary,
   PERMISSION_MODE_LABELS,
 } from '../lib/permissions';
+import { cliStatusToneClass, getCliConnectionState } from '../lib/cliStatus';
 import {
   API_CONNECTION_PRESETS,
   API_PROVIDER_ORDER,
+  CLI_PROVIDER_ORDER,
   CLI_TOOL_KEYS,
   createConnectionSettings,
   DEFAULT_DEEPSEEK_CONNECTION_ID,
@@ -53,10 +55,12 @@ import {
   getCliToolKey,
   getConnectionLabel,
   getConnectionPreset,
+  getEffortOptions,
   getProvider,
   isConnectionConfigured,
   isOpenAiCompatibleProviderId,
   OPENAI_COMPATIBLE_PREFIX,
+  parseCustomList,
   splitCustomArgs,
 } from '../providers';
 import { useAppStore } from '../store/useAppStore';
@@ -84,7 +88,7 @@ const CLI_META: Record<
     argsHint: 'exec --json - (omit {{prompt}} for stdin; -s sandbox is managed from permission mode)',
   },
   antigravity: {
-    title: 'Google Antigravity CLI (agy)',
+    title: 'Antigravity CLI',
     defaultCmd: 'agy --input-format stream-json --output-format stream-json --mode <accept-edits|auto|plan> (prompt via stdin NDJSON)',
     argsHint: '--input-format stream-json --output-format stream-json (omit {{prompt}} for stdin; verified against agy 1.6.4)',
   },
@@ -195,6 +199,7 @@ export function SettingsModal() {
   const requestConfirm = useAppStore((s) => s.requestConfirm);
   const updateCliSettings = useAppStore((s) => s.updateCliSettings);
   const setThreadModel = useAppStore((s) => s.setThreadModel);
+  const refreshProviderModels = useAppStore((s) => s.refreshProviderModels);
   const detectClis = useAppStore((s) => s.detectClis);
   const launchLogin = useAppStore((s) => s.launchLogin);
   const pushToast = useAppStore((s) => s.pushToast);
@@ -208,6 +213,8 @@ export function SettingsModal() {
   const [updateState, setUpdateState] = useState<UpdateUiState>({ kind: 'idle' });
   const appUpdateRef = useRef<AppUpdateHandle | null>(null);
   const [discoveredModels, setDiscoveredModels] = useState<string[]>([]);
+  const [customModelsText, setCustomModelsText] = useState('');
+  const [effortLevelsText, setEffortLevelsText] = useState('');
   const [cliPreviews, setCliPreviews] = useState<Partial<Record<CliToolKey, CliPreview>>>({});
   const [runtimeInfo, setRuntimeInfo] = useState<{
     os: string;
@@ -256,6 +263,13 @@ export function SettingsModal() {
   useEffect(() => {
     setDiscoveredModels([]);
   }, [selectedTab]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const cfg = settings.providers[selectedTab as ApiProviderId];
+    setCustomModelsText((cfg?.customModels ?? []).join(', '));
+    setEffortLevelsText((cfg?.effortLevels ?? []).join(', '));
+  }, [isOpen, selectedTab, settings.providers]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -333,6 +347,24 @@ export function SettingsModal() {
     ...dynamicConnectionIds,
     ...legacyCustomIds,
   ];
+  const activeDiscoveredModels = activeProviderId
+    ? [
+        ...new Set([
+          ...discoveredModels,
+          ...(settings.providers[activeProviderId]?.models ?? []),
+        ]),
+      ]
+    : [];
+  const globalEffortOptions = (() => {
+    const levels = new Set<string>();
+    for (const providerId of [...CLI_PROVIDER_ORDER, ...apiTabIds]) {
+      for (const level of getEffortOptions(providerId, '', settings, cliStatuses)) {
+        levels.add(level);
+      }
+    }
+    if (settings.reasoningEffort) levels.add(settings.reasoningEffort);
+    return [...levels];
+  })();
 
   const parseEnvText = (raw: string): Record<string, string> => {
     const env: Record<string, string> = {};
@@ -635,8 +667,6 @@ export function SettingsModal() {
   };
 
   const handleFetchModels = async (providerId: ApiProviderId) => {
-    const adapter = getProvider(providerId);
-    if (!adapter.listModels) return;
     const cfg = settings.providers[providerId];
     if (!cfg) {
       pushToast('error', 'Configure this connection before fetching models.');
@@ -650,14 +680,8 @@ export function SettingsModal() {
     }
     setLoadingModels(true);
     try {
-      const ids = await adapter.listModels(baseUrl, cfg.apiKey);
-      setDiscoveredModels(ids);
-      pushToast('success', `Found ${ids.length} model(s) from endpoint.`);
-    } catch (err) {
-      pushToast(
-        'error',
-        err instanceof Error ? err.message : 'Failed to list models.',
-      );
+      const ids = await refreshProviderModels(providerId);
+      if (ids.length > 0) setDiscoveredModels(ids);
     } finally {
       setLoadingModels(false);
     }
@@ -955,6 +979,7 @@ export function SettingsModal() {
                   const status = cliStatuses.find((s) => s.provider === key);
                   const cfg = settings.cliProviders[key];
                   const meta = CLI_META[key];
+                  const connection = getCliConnectionState(status, isDetectingClis);
 
                   return (
                     <div
@@ -967,12 +992,11 @@ export function SettingsModal() {
                           <span className="text-[13px] font-semibold text-[var(--text-primary)]">
                             {meta.title}
                           </span>
-                          <span className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--text-secondary)]">
-                            {status?.installed
-                              ? 'Installed'
-                              : isDetectingClis
-                                ? 'Checking…'
-                                : 'Not Found'}
+                          <span
+                            className={`rounded border px-1.5 py-0.5 text-[10.5px] font-semibold ${cliStatusToneClass(connection.tone)}`}
+                            title={connection.detail}
+                          >
+                            {connection.label}
                           </span>
                           {status?.version && (
                             <span className="font-mono text-[10.5px] text-[var(--text-muted)]">
@@ -981,22 +1005,24 @@ export function SettingsModal() {
                           )}
                         </div>
 
-                        <button
-                          type="button"
-                          disabled={!isTauriRuntime() || !status?.installed}
-                          title={
-                            !isTauriRuntime()
-                              ? 'Signing in opens an external terminal and requires the Tauri desktop app'
-                              : !status?.installed
-                                ? 'CLI not detected — install it or set the binary path first'
-                                : `Run ${status?.loginCommand ?? 'login'} in a terminal`
-                          }
-                          onClick={() => void launchLogin(key)}
-                          className="inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--text-primary)] hover:border-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"
-                        >
-                          <LogIn className="h-3 w-3 text-[var(--accent)]" />
-                          Sign in
-                        </button>
+                        {connection.canSignIn ? (
+                          <button
+                            type="button"
+                            disabled={!isTauriRuntime() || !status?.installed}
+                            title={
+                              !isTauriRuntime()
+                                ? 'Signing in opens an external terminal and requires the Tauri desktop app'
+                                : !status?.installed
+                                  ? 'CLI not detected — install it or set the binary path first'
+                                  : `Run ${status?.loginCommand ?? 'login'} in a terminal`
+                            }
+                            onClick={() => void launchLogin(key)}
+                            className="inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--text-primary)] hover:border-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            <LogIn className="h-3 w-3 text-[var(--accent)]" />
+                            Sign in
+                          </button>
+                        ) : null}
                       </div>
 
                       <div className="grid gap-2 sm:grid-cols-2">
@@ -1042,6 +1068,131 @@ export function SettingsModal() {
                           />
                         </div>
                       </div>
+
+                      {connection.key !== 'connected' && (
+                        <p className="text-[11px] leading-snug text-[var(--text-muted)]">
+                          {connection.detail}
+                        </p>
+                      )}
+
+                      <details className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/50 px-2.5 py-2 text-[11px] text-[var(--text-muted)]">
+                        <summary className="cursor-pointer select-none font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
+                          Model &amp; runtime overrides (optional)
+                        </summary>
+                        <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                          <div>
+                            <div className="mb-1 block text-[10.5px] font-medium text-[var(--text-secondary)]">
+                              Custom models (comma separated)
+                            </div>
+                            <input
+                              type="text"
+                              value={cfg.customModels ?? ''}
+                              onChange={(e) =>
+                                updateCliSettings(key, { customModels: e.target.value })
+                              }
+                              placeholder="Added to the model picker"
+                              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
+                            />
+                          </div>
+                          <div>
+                            <div className="mb-1 block text-[10.5px] font-medium text-[var(--text-secondary)]">
+                              Effort levels override
+                            </div>
+                            <input
+                              type="text"
+                              value={cfg.effortValues ?? ''}
+                              onChange={(e) =>
+                                updateCliSettings(key, { effortValues: e.target.value })
+                              }
+                              placeholder={
+                                status?.capabilities?.effortValues?.length
+                                  ? `Detected: ${status.capabilities.effortValues.join(', ')}`
+                                  : 'Auto-detected from the CLI'
+                              }
+                              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
+                            />
+                          </div>
+                          <div>
+                            <div className="mb-1 block text-[10.5px] font-medium text-[var(--text-secondary)]">
+                              Run timeout (minutes, 0 = no limit)
+                            </div>
+                            <input
+                              type="number"
+                              min={0}
+                              value={cfg.timeoutMinutes ?? 0}
+                              onChange={(e) =>
+                                updateCliSettings(key, {
+                                  timeoutMinutes: Math.max(0, Number(e.target.value) || 0),
+                                })
+                              }
+                              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                            />
+                          </div>
+                          <div>
+                            <div className="mb-1 block text-[10.5px] font-medium text-[var(--text-secondary)]">
+                              Model flag override
+                            </div>
+                            <input
+                              type="text"
+                              value={cfg.modelFlag ?? ''}
+                              onChange={(e) =>
+                                updateCliSettings(key, { modelFlag: e.target.value })
+                              }
+                              placeholder={
+                                status?.capabilities?.modelFlag
+                                  ? `Detected: ${status.capabilities.modelFlag} (type "none" to disable)`
+                                  : 'Auto-detected from --help'
+                              }
+                              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
+                            />
+                          </div>
+                          <div>
+                            <div className="mb-1 block text-[10.5px] font-medium text-[var(--text-secondary)]">
+                              Effort flag override
+                            </div>
+                            <input
+                              type="text"
+                              value={cfg.effortFlag ?? ''}
+                              onChange={(e) =>
+                                updateCliSettings(key, { effortFlag: e.target.value })
+                              }
+                              placeholder={
+                                status?.capabilities?.effortFlag
+                                  ? `Detected: ${status.capabilities.effortFlag} (type "none" to disable)`
+                                  : 'Auto-detected from --help'
+                              }
+                              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
+                            />
+                          </div>
+                          <div>
+                            <div className="mb-1 block text-[10.5px] font-medium text-[var(--text-secondary)]">
+                              Context window hint
+                            </div>
+                            <input
+                              type="text"
+                              value={cfg.contextWindow ?? ''}
+                              onChange={(e) =>
+                                updateCliSettings(key, { contextWindow: e.target.value })
+                              }
+                              placeholder="e.g. 200k (optional)"
+                              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
+                            />
+                          </div>
+                        </div>
+                        <p className="mt-2 text-[10px] leading-relaxed text-[var(--text-muted)]">
+                          Detected from this CLI: model flag{' '}
+                          <code className="font-mono">
+                            {status?.capabilities?.modelFlag ?? 'none'}
+                          </code>{' '}
+                          · effort flag{' '}
+                          <code className="font-mono">
+                            {status?.capabilities?.effortFlag ?? 'none'}
+                          </code>{' '}
+                          · {status?.models?.length ?? 0} model
+                          {(status?.models?.length ?? 0) === 1 ? '' : 's'} discovered
+                          {status?.modelsError ? ` · ${status.modelsError}` : ''}
+                        </p>
+                      </details>
 
                       <details className="text-[10.5px] text-[var(--text-muted)]">
                         <summary className="cursor-pointer select-none hover:text-[var(--text-secondary)]">
@@ -1554,7 +1705,7 @@ export function SettingsModal() {
                 <div className="grid grid-cols-2 gap-4">
                   <div>
                     <div className="mb-1.5 block text-[12.5px] font-medium text-[var(--text-primary)]">
-                      Reasoning Effort (OpenAI reasoning models)
+                      Default Reasoning Effort (threads can override per model)
                     </div>
                     <select
                       value={settings.reasoningEffort ?? ''}
@@ -1565,10 +1716,12 @@ export function SettingsModal() {
                       }
                       className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                     >
-                      <option value="">Default</option>
-                      <option value="low">Low</option>
-                      <option value="medium">Medium</option>
-                      <option value="high">High</option>
+                      <option value="">Default (provider decides)</option>
+                      {globalEffortOptions.map((level) => (
+                        <option key={level} value={level}>
+                          {level}
+                        </option>
+                      ))}
                     </select>
                   </div>
                   <div>
@@ -1943,6 +2096,29 @@ export function SettingsModal() {
                 )}
 
                 <div>
+                  <div className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
+                    Thinking / reasoning parameters
+                  </div>
+                  <select
+                    value={activeProviderCfg.reasoningMode ?? 'auto'}
+                    onChange={(e) =>
+                      updateProviderSettings(activeProviderId, {
+                        reasoningMode: e.target.value as 'auto' | 'on' | 'off',
+                      })
+                    }
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                  >
+                    <option value="auto">Auto — detect from the model name</option>
+                    <option value="on">On — force reasoning/thinking parameters</option>
+                    <option value="off">Off — plain completion parameters</option>
+                  </select>
+                  <p className="mt-1 text-[10.5px] leading-relaxed text-[var(--text-muted)]">
+                    Use this when a newly released model is not recognized automatically —
+                    no code update needed.
+                  </p>
+                </div>
+
+                <div>
                   <div className="mb-1.5 flex items-center justify-between">
                     <div className="text-[12px] font-medium text-[var(--text-primary)]">
                       Default Model
@@ -1976,9 +2152,9 @@ export function SettingsModal() {
                     placeholder="Model ID (applied to active thread when it uses this provider)"
                     className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
                   />
-                  {discoveredModels.length > 0 && (
-                    <div className="mt-2 flex max-h-28 flex-wrap gap-1.5 overflow-y-auto">
-                      {discoveredModels.slice(0, 30).map((modelId) => (
+                  {activeDiscoveredModels.length > 0 && (
+                    <div className="mt-2 flex max-h-36 flex-wrap gap-1.5 overflow-y-auto">
+                      {activeDiscoveredModels.slice(0, 80).map((modelId) => (
                         <button
                           key={modelId}
                           type="button"
@@ -1995,6 +2171,67 @@ export function SettingsModal() {
                       ))}
                     </div>
                   )}
+                  <p className="mt-1.5 text-[10.5px] text-[var(--text-muted)]">
+                    {activeDiscoveredModels.length} model
+                    {activeDiscoveredModels.length === 1 ? '' : 's'} available · last
+                    refreshed{' '}
+                    {activeProviderCfg.modelsFetchedAt
+                      ? new Date(activeProviderCfg.modelsFetchedAt).toLocaleString()
+                      : 'never'}
+                  </p>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div>
+                    <div className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
+                      Custom models (comma separated)
+                    </div>
+                    <input
+                      type="text"
+                      value={customModelsText}
+                      onChange={(e) => setCustomModelsText(e.target.value)}
+                      onBlur={() =>
+                        updateProviderSettings(activeProviderId, {
+                          customModels: parseCustomList(customModelsText),
+                        })
+                      }
+                      placeholder="Extra model IDs kept even if the endpoint does not list them"
+                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
+                    />
+                  </div>
+                  <div>
+                    <div className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
+                      Effort levels override (comma separated)
+                    </div>
+                    <input
+                      type="text"
+                      value={effortLevelsText}
+                      onChange={(e) => setEffortLevelsText(e.target.value)}
+                      onBlur={() =>
+                        updateProviderSettings(activeProviderId, {
+                          effortLevels: parseCustomList(effortLevelsText),
+                        })
+                      }
+                      placeholder="Empty = provider defaults"
+                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
+                    />
+                  </div>
+                  <div>
+                    <div className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
+                      Context window (optional)
+                    </div>
+                    <input
+                      type="text"
+                      value={activeProviderCfg.contextWindow ?? ''}
+                      onChange={(e) =>
+                        updateProviderSettings(activeProviderId, {
+                          contextWindow: e.target.value,
+                        })
+                      }
+                      placeholder="e.g. 200k, 1M, 128000"
+                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
+                    />
+                  </div>
                 </div>
               </div>
             ) : null}

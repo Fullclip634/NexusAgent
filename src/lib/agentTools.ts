@@ -41,6 +41,8 @@ export interface ApprovalRequest {
   grantScopeLabel?: string;
   /** When false, the approval dialog hides the session-wide "Always" grant option. */
   allowSessionGrant?: boolean;
+  /** Title of the thread that triggered this prompt (shown when several runs are active). */
+  threadLabel?: string;
 }
 
 export interface ToolExecutionOutput {

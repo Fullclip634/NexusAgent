@@ -13,7 +13,7 @@ use agent_tools::{agent_run_command, agent_search_files, cancel_agent_shell, She
 use artifact_preview::{publish_artifact_preview, ArtifactStore};
 use base64::Engine;
 use cli_runner::{
-    cancel_agent_cli, detect_cli_tools, launch_cli_login, preview_cli_invocations,
+    cancel_agent_cli, detect_cli_tools, fetch_cli_usage, launch_cli_login, preview_cli_invocations,
     resolve_cli_approval, run_agent_cli, CliRunnerState,
 };
 use http_fetch::{api_http_fetch, cancel_api_http_fetch, set_allowed_api_origins, ApiHttpState};
@@ -545,6 +545,171 @@ fn read_workspace_file_bytes_base64(
     ))
 }
 
+#[derive(Serialize)]
+struct ExternalFileInfo {
+    name: String,
+    path: String,
+    size: u64,
+    mime_type: Option<String>,
+    /// "text" (inlined), "image" (base64 for vision input), or "binary" (path reference only).
+    kind: String,
+    text: Option<String>,
+    base64: Option<String>,
+}
+
+fn mime_from_extension(ext: &str) -> Option<&'static str> {
+    match ext {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "webp" => Some("image/webp"),
+        "gif" => Some("image/gif"),
+        "mp4" | "m4v" => Some("video/mp4"),
+        "webm" => Some("video/webm"),
+        "mov" => Some("video/quicktime"),
+        "mkv" => Some("video/x-matroska"),
+        "avi" => Some("video/x-msvideo"),
+        "mp3" => Some("audio/mpeg"),
+        "wav" => Some("audio/wav"),
+        "ogg" | "oga" => Some("audio/ogg"),
+        "m4a" => Some("audio/mp4"),
+        "flac" => Some("audio/flac"),
+        "pdf" => Some("application/pdf"),
+        "zip" => Some("application/zip"),
+        "json" => Some("application/json"),
+        "md" => Some("text/markdown"),
+        "txt" | "log" => Some("text/plain"),
+        "csv" => Some("text/csv"),
+        "html" | "htm" => Some("text/html"),
+        "css" => Some("text/css"),
+        "js" | "mjs" | "cjs" | "jsx" => Some("text/javascript"),
+        "ts" | "tsx" => Some("text/typescript"),
+        "py" => Some("text/x-python"),
+        "rs" => Some("text/x-rust"),
+        "go" => Some("text/x-go"),
+        "java" => Some("text/x-java"),
+        "c" | "h" | "cpp" | "hpp" => Some("text/x-c"),
+        "sh" | "bash" | "zsh" => Some("text/x-shellscript"),
+        "yml" | "yaml" | "toml" | "ini" => Some("text/plain"),
+        _ => None,
+    }
+}
+
+/// Reads a user-picked file from anywhere on disk so it can be attached to a
+/// prompt. Text and small images are returned inline; everything else (video,
+/// audio, archives, large binaries) only returns metadata so the caller can
+/// pass the absolute path to a local CLI agent instead of loading it in memory.
+#[tauri::command]
+fn read_external_file(path: String, max_bytes: Option<u64>) -> Result<ExternalFileInfo, String> {
+    let p = PathBuf::from(&path);
+    let meta = std::fs::metadata(&p).map_err(|e| format!("Cannot read `{path}`: {e}"))?;
+    if !meta.is_file() {
+        return Err(format!("Not a file: {path}"));
+    }
+    let size = meta.len();
+    let name = p
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("file")
+        .to_string();
+    let ext = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let mime = mime_from_extension(&ext).map(str::to_string);
+    let limit = max_bytes.unwrap_or(2_000_000).min(20_000_000);
+    let is_image = matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif");
+    if is_image {
+        if size > 6_000_000 {
+            return Err(format!(
+                "Image `{name}` is too large ({:.1} MB; max 6 MB).",
+                size as f64 / 1_048_576.0
+            ));
+        }
+        let bytes = std::fs::read(&p).map_err(|e| format!("Failed to read `{name}`: {e}"))?;
+        return Ok(ExternalFileInfo {
+            name,
+            path,
+            size,
+            mime_type: mime,
+            kind: "image".to_string(),
+            text: None,
+            base64: Some(base64::engine::general_purpose::STANDARD.encode(bytes)),
+        });
+    }
+    if size <= limit {
+        if let Ok(bytes) = std::fs::read(&p) {
+            if let Ok(text) = decode_text_bytes(&bytes) {
+                return Ok(ExternalFileInfo {
+                    name,
+                    path,
+                    size,
+                    mime_type: mime,
+                    kind: "text".to_string(),
+                    text: Some(text),
+                    base64: None,
+                });
+            }
+        }
+    }
+    Ok(ExternalFileInfo {
+        name,
+        path,
+        size,
+        mime_type: mime,
+        kind: "binary".to_string(),
+        text: None,
+        base64: None,
+    })
+}
+
+/// Writes an attached image to a per-user temp folder and returns its absolute
+/// path so local CLI agents can open it with their own file tools.
+#[tauri::command]
+fn save_temp_attachment(name: String, base64_data: String) -> Result<String, String> {
+    let dir = std::env::temp_dir().join("nexusagent-attachments");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create attachment folder: {e}"))?;
+    // Opportunistic cleanup: drop files older than a day so the folder does not grow forever.
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        let cutoff =
+            std::time::SystemTime::now().checked_sub(std::time::Duration::from_secs(24 * 60 * 60));
+        for entry in entries.flatten() {
+            if let (Some(cutoff), Ok(meta)) = (cutoff, entry.metadata()) {
+                if meta.is_file() {
+                    if let Ok(modified) = meta.modified() {
+                        if modified < cutoff {
+                            let _ = std::fs::remove_file(entry.path());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let safe_name: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let safe_name = if safe_name.trim_matches('.').is_empty() {
+        "attachment".to_string()
+    } else {
+        safe_name.chars().take(80).collect()
+    };
+    let unique = TMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let file_name = format!("{unique}-{safe_name}");
+    let target = dir.join(file_name);
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(base64_data.as_bytes())
+        .map_err(|e| format!("Invalid image data: {e}"))?;
+    std::fs::write(&target, bytes).map_err(|e| format!("Cannot save attachment: {e}"))?;
+    Ok(target.to_string_lossy().to_string())
+}
+
 #[tauri::command]
 fn write_workspace_file_safe(
     workspace_path: String,
@@ -962,6 +1127,8 @@ pub fn run() {
             publish_artifact_preview,
             read_workspace_file_safe,
             read_workspace_file_bytes_base64,
+            read_external_file,
+            save_temp_attachment,
             write_workspace_file_safe,
             delete_workspace_file_safe,
             read_skill_file_safe,
@@ -972,6 +1139,7 @@ pub fn run() {
             reveal_workspace_path_in_os,
             open_external_url_safe,
             detect_cli_tools,
+            fetch_cli_usage,
             launch_cli_login,
             preview_cli_invocations,
             run_agent_cli,
@@ -1029,6 +1197,54 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("nexus_agent_lib_{label}_{nanos}"));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn read_external_file_inlines_text_and_images_and_flags_binaries() {
+        let dir = make_temp_dir("external");
+        let text_path = dir.join("notes.md");
+        std::fs::write(&text_path, "hello attachment").unwrap();
+        let info = read_external_file(text_path.to_string_lossy().to_string(), None).unwrap();
+        assert_eq!(info.kind, "text");
+        assert_eq!(info.text.as_deref(), Some("hello attachment"));
+        assert_eq!(info.mime_type.as_deref(), Some("text/markdown"));
+
+        let png_path = dir.join("pixel.png");
+        std::fs::write(&png_path, [0x89u8, b'P', b'N', b'G', 1, 2, 3]).unwrap();
+        let info = read_external_file(png_path.to_string_lossy().to_string(), None).unwrap();
+        assert_eq!(info.kind, "image");
+        assert!(info.base64.is_some());
+        assert_eq!(info.mime_type.as_deref(), Some("image/png"));
+
+        let video_path = dir.join("clip.mp4");
+        std::fs::write(&video_path, [0u8, 0, 0, 1, 2, 3]).unwrap();
+        let info = read_external_file(video_path.to_string_lossy().to_string(), None).unwrap();
+        assert_eq!(info.kind, "binary");
+        assert!(info.text.is_none());
+        assert!(info.base64.is_none());
+        assert_eq!(info.mime_type.as_deref(), Some("video/mp4"));
+
+        let missing = read_external_file(dir.join("nope.txt").to_string_lossy().to_string(), None);
+        assert!(missing.is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_temp_attachment_writes_unique_sanitized_files() {
+        let first = save_temp_attachment("my photo.png".into(), "AAAA".into()).unwrap();
+        let second = save_temp_attachment("my photo.png".into(), "AAAA".into()).unwrap();
+        assert_ne!(first, second);
+        let path = PathBuf::from(&first);
+        assert!(path.exists());
+        assert_eq!(std::fs::read(&path).unwrap(), vec![0, 0, 0]);
+        assert!(path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .ends_with("my_photo.png"));
+        let _ = std::fs::remove_file(&first);
+        let _ = std::fs::remove_file(&second);
+        assert!(save_temp_attachment("x.png".into(), "not base64!!".into()).is_err());
     }
 
     #[test]

@@ -32,6 +32,9 @@ export type ProviderId = CliProviderId | ApiProviderId;
 
 export type OpenAIApiStyle = 'chat_completions' | 'responses';
 
+/** How a provider should send reasoning/thinking parameters for a model. */
+export type ReasoningMode = 'auto' | 'on' | 'off';
+
 export type PromptMode = 'agentic' | 'chat';
 
 export type PermissionMode = 'plan' | 'ask' | 'auto_edit' | 'full_auto';
@@ -47,6 +50,62 @@ export interface TokenUsageInfo {
   outputTokens?: number;
   totalTokens?: number;
   cachedTokens?: number;
+  /**
+   * Tokens the CLI reported for the latest request's full context window
+   * (input + cache read/write). Used to show real context usage for CLIs.
+   */
+  contextTokens?: number;
+}
+
+/** One account rate-limit / quota window reported by a local CLI. */
+export interface RateLimitWindowInfo {
+  id: string;
+  label: string;
+  /** Percentage of the allowance used (can exceed 100). */
+  usedPercent: number;
+  /** Rolling window length in minutes when the CLI reports it. */
+  windowMinutes?: number;
+  /** Unix epoch seconds when the window resets. */
+  resetsAt?: number;
+  /** Human-readable reset time when the CLI only provides text. */
+  resetsAtText?: string;
+  /** Remaining percentage (Antigravity quota buckets). */
+  remainingPercent?: number;
+}
+
+/** Last known account limits for a CLI, either live from a run or fetched on demand. */
+export interface CliUsageSnapshot {
+  provider: CliToolKey;
+  windows: RateLimitWindowInfo[];
+  plan?: string | null;
+  /** Text summary returned by the CLI (Claude `/usage`). */
+  summaryText?: string | null;
+  error?: string | null;
+  source: 'live' | 'cli';
+  fetchedAt: number;
+}
+
+export type CliAuthState = 'signed_in' | 'signed_out' | 'unknown' | 'error';
+
+/** Where the context window shown in the composer came from. */
+export type ContextWindowSource = 'settings' | 'runtime' | 'catalog' | 'family' | 'none';
+
+export interface CliCapabilities {
+  modelFlag: string | null;
+  effortFlag: string | null;
+  effortValues: string[];
+  supportsStreamJson: boolean;
+  supportsModelListing: boolean;
+  rawHelpAvailable: boolean;
+}
+
+export interface CliModelInfo {
+  id: string;
+  label?: string | null;
+  effortLevels?: string[];
+  defaultEffort?: string | null;
+  /** Context window reported by the CLI's own model catalog (e.g. "272000"). */
+  contextWindow?: string | null;
 }
 
 export interface CliStatus {
@@ -57,11 +116,32 @@ export interface CliStatus {
   version: string | null;
   loginCommand: string;
   authHint: string;
+  /** Sign-in state probed from the CLI itself (falls back to "unknown"). */
+  auth?: CliAuthState;
+  authDetail?: string | null;
+  authMethod?: string | null;
+  loginExpiresAt?: string | null;
+  /** Models discovered from the installed CLI version, never a stale fixed list. */
+  models?: CliModelInfo[];
+  modelsError?: string | null;
+  capabilities?: CliCapabilities;
+  checkedAt?: number;
 }
 
 export interface CliProviderSettings {
   binaryPath: string;
   customArgs: string;
+  /** Extra model IDs (comma or newline separated) shown in the model picker. */
+  customModels?: string;
+  /** Optional effort-level override (comma separated); auto-detected when empty. */
+  effortValues?: string;
+  /** Run timeout in minutes; 0/undefined waits until the CLI exits. */
+  timeoutMinutes?: number;
+  /** Optional flag overrides for future CLI releases (auto-detected when empty). */
+  modelFlag?: string;
+  effortFlag?: string;
+  /** Optional context-window hint for the context meter (e.g. "200k"). */
+  contextWindow?: string;
 }
 
 export interface ModifiedWorkspaceFile {
@@ -118,6 +198,17 @@ export interface ProviderSettings {
   name?: string;
   /** Preset key used to prefill this connection (e.g. `deepseek`). */
   preset?: string;
+  /** Models discovered from the provider's `/models` endpoint (cached, never secrets). */
+  models?: string[];
+  modelsFetchedAt?: number;
+  /** User-added model IDs kept even if the provider does not list them. */
+  customModels?: string[];
+  /** Optional reasoning-effort options override; provider defaults apply when empty. */
+  effortLevels?: string[];
+  /** Auto-detect from the model name, or force modern reasoning params on/off. */
+  reasoningMode?: ReasoningMode;
+  /** Optional context-window override (e.g. "200k", "1M", "128000"). */
+  contextWindow?: string;
 }
 
 export type ProviderSettingsMap = {
@@ -154,7 +245,7 @@ export interface AppSettings {
   promptMode: PromptMode;
   temperature: number;
   maxTokens: number;
-  /** Optional reasoning effort for OpenAI reasoning models (`low` | `medium` | `high`). */
+  /** Fallback reasoning effort when a thread has no per-model override. */
   reasoningEffort?: string;
   /** Maximum native tool-call rounds per turn (default 20, clamped 1..60). */
   maxToolRounds?: number;
@@ -182,6 +273,59 @@ export interface AttachedFile {
   content: string;
   size: number;
   mimeType?: string;
+  /** Where the file came from: the open workspace or the user's computer. */
+  source?: 'workspace' | 'upload';
+  /** True when only the absolute path is passed (video, audio, archives) instead of its content. */
+  referenceOnly?: boolean;
+}
+
+/** A file picked from disk, already read by the desktop shell or the browser. */
+export interface LocalFileInput {
+  name: string;
+  path: string;
+  size: number;
+  mimeType?: string | null;
+  kind: 'text' | 'image' | 'binary';
+  text?: string | null;
+  base64?: string | null;
+}
+
+export interface PendingImageAttachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  data: string;
+}
+
+export interface QueuedMessage {
+  id: string;
+  text: string;
+  attachments: AttachedFile[];
+  images: PendingImageAttachment[];
+  createdAt: number;
+}
+
+export type ActivityKind = 'tool' | 'command' | 'file' | 'mcp' | 'search' | 'task' | 'status';
+export type ActivityStatus = 'running' | 'done' | 'error';
+
+export interface ActivityItem {
+  id: string;
+  kind: ActivityKind;
+  label: string;
+  detail?: string;
+  status: ActivityStatus;
+  startedAt: number;
+  finishedAt?: number;
+}
+
+export interface ThreadRunState {
+  threadId: string;
+  status: 'running' | 'waiting_approval' | 'stopping';
+  providerId: ProviderId;
+  model?: string;
+  startedAt: number;
+  lastActivityAt: number;
+  activity?: ActivityItem;
 }
 
 export interface FileEditProposal {
@@ -244,6 +388,10 @@ export interface ChatMessage {
   rolledBackPaths?: string[];
   attachedImages?: Array<{ data: string; mimeType: string }>;
   contextMessages?: ToolTranscriptMessage[];
+  /** Live tool/command activity timeline for this assistant turn. */
+  activities?: ActivityItem[];
+  /** True when the user stopped this reply before it finished. */
+  stopped?: boolean;
 }
 
 export interface Thread {
@@ -251,6 +399,8 @@ export interface Thread {
   title: string;
   providerId: ProviderId;
   model: string;
+  /** Per-thread reasoning effort override (provider/model dependent). */
+  effort?: string;
   openAiApiStyle?: OpenAIApiStyle;
   messages: ChatMessage[];
   workspacePath: string | null;

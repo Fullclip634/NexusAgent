@@ -28,13 +28,16 @@ describe('main screen smoke tests', () => {
     });
   });
 
-  it('renders the empty-thread welcome with labeled providers and the sans heading', () => {
+  it('renders the empty-thread welcome with the setup checklist and the sans heading', () => {
     const html = renderToStaticMarkup(<CenterPane />);
     expect(html).toContain('Start a new thread');
-    expect(html).toContain('aria-label="Supported providers and CLIs"');
-    expect(html).toContain('Claude Code');
-    expect(html).toContain('OpenAI Codex');
-    expect(html).toContain('DeepSeek API');
+    expect(html).toContain('aria-label="Getting started"');
+    expect(html).toContain('Open a project folder');
+    expect(html).toContain('Connect a model');
+    expect(html).toContain('Then send your first message');
+    // The decorative provider badge cloud was removed: the checklist and the
+    // composer switcher are the only places that list providers.
+    expect(html).not.toContain('aria-label="Supported providers and CLIs"');
     expect(html).not.toContain('font-serif');
     // The terminal panel stays mounted (hidden) so shells survive toggling.
     expect(html).toContain('id="terminal-panel"');

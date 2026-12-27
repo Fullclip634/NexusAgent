@@ -5,11 +5,12 @@ import { toErrorMessage } from '../lib/errors';
 import type {
   CliStatus,
   CliToolKey,
+  CliUsageSnapshot,
   McpServerConfig,
   ModifiedWorkspaceFile,
   PermissionMode,
 } from '../types';
-import type { ProviderMessage, StreamChunk, WorkspaceContext } from './types';
+import type { ModelConfig, ProviderMessage, StreamChunk, WorkspaceContext } from './types';
 
 export interface CliStreamPayload {
   sessionId: string;
@@ -276,6 +277,18 @@ export async function detectCliTools(
         version: null,
         loginCommand: meta.loginCommand,
         authHint: 'Local CLI detection runs in the NexusAgent desktop app.',
+        auth: 'unknown' as const,
+        authDetail: 'Detection runs in the desktop app',
+        models: [],
+        capabilities: {
+          modelFlag: null,
+          effortFlag: null,
+          effortValues: [],
+          supportsStreamJson: false,
+          supportsModelListing: false,
+          rawHelpAvailable: false,
+        },
+        checkedAt: Date.now(),
       };
     });
   }
@@ -293,6 +306,33 @@ export async function launchCliLogin(
     );
   }
   return invoke<string>('launch_cli_login', {
+    provider,
+    customPath: customPath?.trim() || null,
+  });
+}
+
+/**
+ * Reads account usage / rate-limit windows for a local CLI.
+ * Codex uses the app-server JSON-RPC `account/rateLimits/read` method,
+ * Antigravity runs `agy usage --json`, and Claude runs its local `/usage`
+ * summary command. Failures are returned in the snapshot's `error` field.
+ */
+export async function fetchCliUsage(
+  provider: CliToolKey,
+  customPath?: string,
+): Promise<CliUsageSnapshot> {
+  if (!isTauriRuntime()) {
+    return {
+      provider,
+      windows: [],
+      plan: null,
+      summaryText: null,
+      error: 'CLI usage checks run in the NexusAgent desktop app.',
+      source: 'cli',
+      fetchedAt: Date.now(),
+    };
+  }
+  return invoke<CliUsageSnapshot>('fetch_cli_usage', {
     provider,
     customPath: customPath?.trim() || null,
   });
@@ -437,6 +477,26 @@ export function splitCustomArgs(raw?: string): string[] | undefined {
   return tokens.length > 0 ? tokens : undefined;
 }
 
+/** Maps a ModelConfig onto the CLI runner's dynamic model/effort/timeout fields. */
+export function cliModelRunOptions(modelConfig: ModelConfig): {
+  model?: string;
+  effort?: string;
+  modelFlag: string | null;
+  effortFlag: string | null;
+  timeoutMs?: number;
+} {
+  return {
+    model: modelConfig.model?.trim() || undefined,
+    effort: modelConfig.reasoningEffort?.trim() || undefined,
+    modelFlag: modelConfig.cliModelFlag ?? null,
+    effortFlag: modelConfig.cliEffortFlag ?? null,
+    timeoutMs:
+      modelConfig.cliTimeoutMs && modelConfig.cliTimeoutMs > 0
+        ? modelConfig.cliTimeoutMs
+        : undefined,
+  };
+}
+
 export async function executeCliStream(params: {
   cliKey: CliToolKey;
   prompt: string;
@@ -450,6 +510,10 @@ export async function executeCliStream(params: {
   cliResumeId?: string;
   claudeSessionId?: string;
   timeoutMs?: number;
+  model?: string;
+  effort?: string;
+  modelFlag?: string | null;
+  effortFlag?: string | null;
   signal?: AbortSignal;
   onStdout: (chunk: string) => void;
   onStderr: (chunk: string) => void;
@@ -517,8 +581,27 @@ export async function executeCliStream(params: {
   };
   const resumeId = (params.cliResumeId ?? params.claudeSessionId)?.trim() || null;
 
+  let runSettled = false;
   const onAbort = () => {
-    void cancelAgentCli(params.sessionId);
+    let attempts = 0;
+    const cancel = () => {
+      if (runSettled) return;
+      attempts += 1;
+      void cancelAgentCli(params.sessionId)
+        .then((cancelled) => {
+          // Stop can be pressed before the Rust runner has registered its
+          // cancellation slot; retry briefly so the CLI is still killed.
+          if (!cancelled && !runSettled && attempts < 20) {
+            globalThis.setTimeout(cancel, 100);
+          }
+        })
+        .catch(() => {
+          if (!runSettled && attempts < 20) {
+            globalThis.setTimeout(cancel, 100);
+          }
+        });
+    };
+    cancel();
   };
 
   if (params.signal) {
@@ -563,6 +646,10 @@ export async function executeCliStream(params: {
       approvalBridge: params.approvalBridge ?? null,
       cliResumeId: resumeId,
       timeoutMs: params.timeoutMs ?? null,
+      model: params.model?.trim() || null,
+      effort: params.effort?.trim() || null,
+      modelFlag: params.modelFlag ?? null,
+      effortFlag: params.effortFlag ?? null,
     });
 
     // All stdout events have been delivered by the time `run_agent_cli`
@@ -582,7 +669,14 @@ export async function executeCliStream(params: {
     const stderrReason = cleanStderrTail(stderrTail);
 
     if (!result.cancelled && result.timedOut) {
-      const msg = `\`${params.cliKey}\` timed out and was stopped.`;
+      const ms = params.timeoutMs ?? 0;
+      const duration =
+        ms >= 60_000
+          ? `${Number.isInteger(ms / 60_000) ? ms / 60_000 : (ms / 60_000).toFixed(1)} min`
+          : ms > 0
+            ? `${Math.round(ms / 1000)} s`
+            : '';
+      const msg = `\`${params.cliKey}\` timed out${duration ? ` after ${duration}` : ''} and was stopped. Increase or disable the run timeout in Settings → Local CLIs.`;
       if (!emittedErrors.includes(msg)) emitChunk({ type: 'error', error: msg });
       return { ...result, shouldEmitDone: false };
     }
@@ -612,6 +706,7 @@ export async function executeCliStream(params: {
     flushBufferedOutput();
     throw new Error(toErrorMessage(err));
   } finally {
+    runSettled = true;
     if (params.signal) {
       params.signal.removeEventListener('abort', onAbort);
     }

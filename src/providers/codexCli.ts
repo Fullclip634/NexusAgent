@@ -1,7 +1,9 @@
 import { createId } from '../lib/diffUtils';
-import { buildCliPrompt, executeCliStream } from './cliBridge';
+import { buildCliPrompt, cliModelRunOptions, executeCliStream } from './cliBridge';
 import { createChunkErrorGuard } from './streamErrors';
+import { rateLimitLabel, rateLimitLabelFromMinutes } from '../lib/cliUsage';
 import { countCompletedTasks, tasksFromCodexTodoList } from '../lib/tasks';
+import type { RateLimitWindowInfo } from '../types';
 import type {
   AgentProvider,
   ModelConfig,
@@ -24,6 +26,54 @@ export function createCodexStreamState(): CodexStreamState {
 
 const TRANSIENT_ERROR_RE =
   /reconnecting|retrying|retry\s+\d+\/\d+|temporarily unavailable|connection reset|stream disconnected|socket hang up|network error.*retry/i;
+
+function asNumber(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return undefined;
+}
+
+/** Normalizes Codex rate-limit snapshots (app-server and exec JSON shapes). */
+export function parseCodexRateLimits(raw: unknown): RateLimitWindowInfo[] {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return [];
+  const root = raw as Record<string, any>;
+  const snapshot =
+    (root.rateLimits && typeof root.rateLimits === 'object' ? root.rateLimits : null) ??
+    (root.rate_limits && typeof root.rate_limits === 'object' ? root.rate_limits : null) ??
+    root;
+  const out: RateLimitWindowInfo[] = [];
+  const prefix =
+    typeof snapshot.limitName === 'string'
+      ? snapshot.limitName
+      : typeof snapshot.limit_name === 'string'
+        ? snapshot.limit_name
+        : '';
+  const push = (id: string, entry: unknown) => {
+    if (!entry || typeof entry !== 'object') return;
+    const rec = entry as Record<string, any>;
+    const used = asNumber(rec.usedPercent ?? rec.used_percent);
+    if (used === undefined) return;
+    if (out.some((item) => item.id === id)) return;
+    const minutes = asNumber(
+      rec.windowDurationMins ?? rec.window_minutes ?? rec.windowDurationMinutes,
+    );
+    const resetsAt = asNumber(rec.resetsAt ?? rec.resets_at);
+    const base = rateLimitLabelFromMinutes(minutes) ?? rateLimitLabel(id);
+    out.push({
+      id,
+      label: prefix ? `${prefix} · ${base}` : base,
+      usedPercent: Math.round(used * 10) / 10,
+      windowMinutes: minutes,
+      resetsAt,
+    });
+  };
+  push('primary', snapshot.primary ?? snapshot.primary_limit);
+  push('secondary', snapshot.secondary ?? snapshot.secondary_limit);
+  return out;
+}
 
 function extractMessage(value: unknown, fallback: string): string {
   if (typeof value === 'string' && value.trim()) return value.trim();
@@ -61,6 +111,22 @@ export function handleCodexStreamLine(
 
   const type = String(obj.type ?? '');
 
+  const rateLimits = parseCodexRateLimits(obj.rate_limits ?? obj.rateLimits ?? obj);
+  if (rateLimits.length > 0 && (obj.rate_limits || obj.rateLimits || obj.primary || obj.secondary)) {
+    onChunk({ type: 'rate_limit', rateLimits });
+  }
+
+  const directContext = asNumber(
+    obj.context_window ?? obj.contextWindow ?? obj.context_window_size ?? obj.contextWindowSize,
+  );
+  if (directContext && directContext > 0) {
+    onChunk({
+      type: 'context_window',
+      contextWindow: String(Math.round(directContext)),
+      contextWindowModel: typeof obj.model === 'string' ? obj.model : undefined,
+    });
+  }
+
   if (type === 'thread.started' && typeof obj.thread_id === 'string' && obj.thread_id) {
     if (!state.threadId) {
       state.threadId = obj.thread_id;
@@ -94,14 +160,83 @@ export function handleCodexStreamLine(
       onChunk({ type: 'error', error: msg });
     } else if (itemType === 'reasoning' && type === 'item.completed' && typeof item.text === 'string' && item.text) {
       onChunk({ type: 'thinking', delta: `${item.text}\n` });
+    } else if (type === 'item.started') {
+      const id = typeof item.id === 'string' ? item.id : undefined;
+      if (itemType === 'command_execution') {
+        onChunk({
+          type: 'activity',
+          activity: {
+            id,
+            kind: 'command',
+            label: 'Running command',
+            detail: String(item.command ?? '').slice(0, 180),
+            status: 'running',
+          },
+        });
+      } else if (itemType === 'file_change') {
+        onChunk({
+          type: 'activity',
+          activity: { id, kind: 'file', label: 'Editing files', status: 'running' },
+        });
+      } else if (itemType === 'mcp_tool_call') {
+        onChunk({
+          type: 'activity',
+          activity: {
+            id,
+            kind: 'mcp',
+            label: `${item.server ?? 'MCP'}/${item.tool ?? item.name ?? 'tool'}`,
+            status: 'running',
+          },
+        });
+      } else if (itemType === 'web_search') {
+        onChunk({
+          type: 'activity',
+          activity: {
+            id,
+            kind: 'search',
+            label: 'Web search',
+            detail: String(item.query ?? '').slice(0, 140),
+            status: 'running',
+          },
+        });
+      } else if (itemType === 'collab_tool_call') {
+        onChunk({
+          type: 'activity',
+          activity: {
+            id,
+            kind: 'tool',
+            label: String(item.tool ?? item.name ?? 'Subagent tool').slice(0, 80),
+            status: 'running',
+          },
+        });
+      }
     } else if (itemType === 'command_execution' && type === 'item.completed') {
       const cmd = String(item.command ?? '').slice(0, 200);
       const out = String(item.aggregated_output ?? item.output ?? '').slice(0, 1200);
+      onChunk({
+        type: 'activity',
+        activity: {
+          id: typeof item.id === 'string' ? item.id : undefined,
+          kind: 'command',
+          label: 'Command',
+          detail: cmd,
+          status: item.exit_code !== undefined && item.exit_code !== 0 ? 'error' : 'done',
+        },
+      });
       onChunk({
         type: 'thinking',
         delta: `[Command] ${cmd}${item.exit_code !== undefined ? ` (exit ${item.exit_code})` : ''}${out ? `\n${out}` : ''}\n`,
       });
     } else if (itemType === 'file_change' && type === 'item.completed') {
+      onChunk({
+        type: 'activity',
+        activity: {
+          id: typeof item.id === 'string' ? item.id : undefined,
+          kind: 'file',
+          label: 'Files updated',
+          status: 'done',
+        },
+      });
       onChunk({
         type: 'thinking',
         delta: `[File changes] ${JSON.stringify(item.changes ?? item.files ?? '').slice(0, 300)}\n`,
@@ -109,12 +244,32 @@ export function handleCodexStreamLine(
     } else if (itemType === 'mcp_tool_call' && type === 'item.completed') {
       const errPart = item.error ? ` (error: ${extractMessage(item.error, '').slice(0, 200)})` : '';
       onChunk({
+        type: 'activity',
+        activity: {
+          id: typeof item.id === 'string' ? item.id : undefined,
+          kind: 'mcp',
+          label: `${item.server ?? ''}/${item.tool ?? item.name ?? ''}`,
+          detail: item.error ? extractMessage(item.error, '').slice(0, 140) : undefined,
+          status: item.error ? 'error' : 'done',
+        },
+      });
+      onChunk({
         type: 'thinking',
         delta: `[MCP] ${item.server ?? ''}/${item.tool ?? item.name ?? ''}${errPart}\n`,
       });
     } else if (itemType === 'web_search') {
       const action = item.action && typeof item.action === 'object' ? item.action : undefined;
       const query = String(action?.query ?? item.query ?? '').slice(0, 200);
+      onChunk({
+        type: 'activity',
+        activity: {
+          id: typeof item.id === 'string' ? item.id : undefined,
+          kind: 'search',
+          label: 'Web search',
+          detail: query || undefined,
+          status: type === 'item.completed' ? 'done' : 'running',
+        },
+      });
       onChunk({
         type: 'thinking',
         delta: `[Web search]${query ? ` ${query}` : ''}\n`,
@@ -145,6 +300,7 @@ export function handleCodexStreamLine(
         inputTokens: u.input_tokens,
         outputTokens: u.output_tokens,
         cachedTokens: u.cached_input_tokens,
+        contextTokens: u.input_tokens,
         totalTokens:
           (u.input_tokens ?? 0) + (u.output_tokens ?? 0) || undefined,
       },
@@ -230,6 +386,7 @@ export const codexCliProvider: AgentProvider = {
       mcpServers: modelConfig.mcpServers,
       permissionMode: modelConfig.permissionMode,
       cliResumeId: modelConfig.cliSessionId,
+      ...cliModelRunOptions(modelConfig),
       signal: workspaceContext.signal,
       flushStdout: flushLineBuffer,
       onStdout: (chunk) => {

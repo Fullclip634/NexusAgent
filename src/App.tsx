@@ -61,6 +61,22 @@ export function App() {
     };
   }, []);
 
+  // Returning from an external sign-in terminal or browser should refresh CLI
+  // connection state, so a completed login never keeps showing "Sign in needed".
+  useEffect(() => {
+    let lastCheck = 0;
+    const onFocus = () => {
+      const now = Date.now();
+      if (now - lastCheck < 10_000) return;
+      const state = useAppStore.getState();
+      if (!state.cliStatuses.some((s) => s.installed && s.auth !== 'signed_in')) return;
+      lastCheck = now;
+      void state.detectClis();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, []);
+
   // Panels start open for desktop widths; when the window is narrow they would
   // cover the conversation as overlays, so start them closed.
   useEffect(() => {

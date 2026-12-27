@@ -5,6 +5,7 @@ export const ONBOARDING_DISMISSED_KEY = 'nexusagent:onboarding-dismissed:v1';
 export interface OnboardingStatus {
   workspaceReady: boolean;
   installedClis: number;
+  connectedClis: number;
   totalClis: number;
   apiKeysConfigured: number;
   modelReady: boolean;
@@ -20,19 +21,28 @@ export interface OnboardingStatus {
  */
 export function getOnboardingStatus(input: {
   workspacePath: string | null;
-  cliStatuses: Array<Pick<CliStatus, 'installed'>>;
+  cliStatuses: Array<Pick<CliStatus, 'installed' | 'auth'>>;
   providers: ProviderSettingsMap;
 }): OnboardingStatus {
   const workspaceReady = Boolean(input.workspacePath?.trim());
   const installedClis = input.cliStatuses.filter((status) => status.installed).length;
+  // An installed CLI only counts as ready when the probe did not report it as
+  // signed out / broken; "unknown" stays optimistic for older probe results.
+  const connectedClis = input.cliStatuses.filter(
+    (status) =>
+      status.installed &&
+      status.auth !== 'signed_out' &&
+      status.auth !== 'error',
+  ).length;
   const apiKeysConfigured = Object.values(input.providers).filter((config) =>
     Boolean(config?.apiKey?.trim()),
   ).length;
-  const modelReady = installedClis > 0 || apiKeysConfigured > 0;
+  const modelReady = connectedClis > 0 || apiKeysConfigured > 0;
   const readyCount = Number(workspaceReady) + Number(modelReady);
   return {
     workspaceReady,
     installedClis,
+    connectedClis,
     totalClis: input.cliStatuses.length,
     apiKeysConfigured,
     modelReady,

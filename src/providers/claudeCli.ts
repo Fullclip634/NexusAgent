@@ -1,7 +1,9 @@
 import { createId } from '../lib/diffUtils';
-import { buildCliPrompt, executeCliStream } from './cliBridge';
+import { buildCliPrompt, cliModelRunOptions, executeCliStream } from './cliBridge';
 import { createChunkErrorGuard } from './streamErrors';
+import { rateLimitLabel } from '../lib/cliUsage';
 import { countCompletedTasks, tasksFromClaudeTodoWrite } from '../lib/tasks';
+import type { RateLimitWindowInfo } from '../types';
 import type {
   AgentProvider,
   ModelConfig,
@@ -34,6 +36,73 @@ interface UsageShape {
   input_tokens?: number;
   output_tokens?: number;
   cache_read_input_tokens?: number;
+  cache_creation_input_tokens?: number;
+}
+
+function asNumber(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return undefined;
+}
+
+/** Normalizes Claude Code's `rate_limit_info` (camelCase or snake_case). */
+export function parseClaudeRateLimits(info: Record<string, any>): RateLimitWindowInfo[] {
+  const out: RateLimitWindowInfo[] = [];
+  const push = (rawId: unknown, rawUtilization: unknown, rawResetsAt: unknown) => {
+    const utilization = asNumber(rawUtilization);
+    if (utilization === undefined) return;
+    const id = typeof rawId === 'string' && rawId.trim() ? rawId.trim() : 'primary';
+    if (out.some((item) => item.id === id)) return;
+    // Claude reports utilization as a 0-1 fraction (values above 1 mean over cap).
+    const usedPercent =
+      utilization <= 2
+        ? Math.round(utilization * 1000) / 10
+        : Math.round(utilization * 10) / 10;
+    const resetsAt = asNumber(rawResetsAt);
+    out.push({
+      id,
+      label: rateLimitLabel(id),
+      usedPercent,
+      resetsAt,
+    });
+  };
+
+  const windows = info.unifiedWindows ?? info.unified_windows;
+  if (Array.isArray(windows)) {
+    for (const entry of windows) {
+      if (!entry || typeof entry !== 'object') continue;
+      const rec = entry as Record<string, any>;
+      const id =
+        rec.window ?? rec.type ?? rec.id ?? rec.name ?? rec.rate_limit_type ?? rec.rateLimitType;
+      push(
+        id,
+        rec.utilization ?? rec.used_percentage ?? rec.usedPercent ?? rec.used_percent,
+        rec.resetsAt ?? rec.resets_at ?? rec.reset_at ?? rec.resetAt,
+      );
+    }
+  } else if (windows && typeof windows === 'object') {
+    for (const [key, entry] of Object.entries(windows as Record<string, any>)) {
+      if (!entry || typeof entry !== 'object') continue;
+      const rec = entry as Record<string, any>;
+      push(
+        rec.window ?? rec.type ?? key,
+        rec.utilization ?? rec.used_percentage ?? rec.usedPercent ?? rec.used_percent,
+        rec.resetsAt ?? rec.resets_at ?? rec.reset_at ?? rec.resetAt,
+      );
+    }
+  }
+
+  const type = info.rateLimitType ?? info.rate_limit_type;
+  push(
+    type,
+    info.utilization ?? info.used_percentage ?? info.usedPercent ?? info.used_percent,
+    info.resetsAt ?? info.resets_at ?? info.reset_at ?? info.resetAt,
+  );
+
+  return out;
 }
 
 export function handleClaudeJsonLine(
@@ -109,18 +178,51 @@ export function handleClaudeJsonLine(
     if (
       u.input_tokens !== undefined ||
       u.output_tokens !== undefined ||
-      u.cache_read_input_tokens !== undefined
+      u.cache_read_input_tokens !== undefined ||
+      u.cache_creation_input_tokens !== undefined
     ) {
+      const cacheRead = u.cache_read_input_tokens ?? 0;
+      const cacheCreate = u.cache_creation_input_tokens ?? 0;
+      const cached = cacheRead + cacheCreate;
+      const context = (u.input_tokens ?? 0) + cached;
       onChunk({
         type: 'usage',
         usage: {
           inputTokens: u.input_tokens,
           outputTokens: u.output_tokens,
-          cachedTokens: u.cache_read_input_tokens,
+          cachedTokens: cached > 0 ? cached : undefined,
+          contextTokens: context > 0 ? context : undefined,
           totalTokens:
             (u.input_tokens ?? 0) + (u.output_tokens ?? 0) || undefined,
         },
       });
+    }
+  };
+
+  const emitRateLimits = (raw: unknown) => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
+    const windows = parseClaudeRateLimits(raw as Record<string, any>);
+    if (windows.length > 0) {
+      onChunk({ type: 'rate_limit', rateLimits: windows });
+    }
+  };
+
+  const emitContextWindow = (raw: unknown, model?: string) => {
+    const size = asNumber(raw);
+    if (size === undefined || size <= 0) return;
+    onChunk({
+      type: 'context_window',
+      contextWindow: String(Math.round(size)),
+      contextWindowModel: model,
+    });
+  };
+
+  const emitModelUsageContext = (modelUsage: unknown) => {
+    if (!modelUsage || typeof modelUsage !== 'object' || Array.isArray(modelUsage)) return;
+    for (const [modelId, entry] of Object.entries(modelUsage as Record<string, unknown>)) {
+      if (!entry || typeof entry !== 'object') continue;
+      const rec = entry as Record<string, unknown>;
+      emitContextWindow(rec.contextWindow ?? rec.context_window, modelId);
     }
   };
 
@@ -133,11 +235,31 @@ export function handleClaudeJsonLine(
     onChunk({ type: 'session_id', sessionId: obj.session_id });
   }
 
+  const rateLimitInfo = obj.rate_limit_info ?? obj.rateLimitInfo;
+  if (rateLimitInfo) emitRateLimits(rateLimitInfo);
+  if (obj.type === 'rate_limit_event') return;
+
   if (obj.type === 'stream_event') {
     if (obj.event?.type === 'message_start') {
       state.currentMsgSawText = false;
       state.currentMsgSawThinking = false;
       emitUsage(obj.event.message?.usage);
+      return;
+    }
+    if (
+      obj.event?.type === 'content_block_start' &&
+      obj.event?.content_block?.type === 'tool_use'
+    ) {
+      const cb = obj.event.content_block as Record<string, any>;
+      onChunk({
+        type: 'activity',
+        activity: {
+          id: typeof cb.id === 'string' ? cb.id : undefined,
+          kind: 'tool',
+          label: typeof cb.name === 'string' ? cb.name : 'Tool',
+          status: 'running',
+        },
+      });
       return;
     }
     if (obj.event?.usage) emitUsage(obj.event.usage);
@@ -182,6 +304,7 @@ export function handleClaudeJsonLine(
       return;
     }
     if (obj.subtype === 'init') {
+      emitContextWindow(obj.context_window ?? obj.contextWindow, obj.model);
       onChunk({ type: 'thinking', delta: '[Claude CLI] Session initialized\n' });
     }
     return;
@@ -192,6 +315,15 @@ export function handleClaudeJsonLine(
       if (!block || typeof block !== 'object' || block.type !== 'tool_result') continue;
       const text = stringifyContent(block.content ?? block.text);
       if (!text) continue;
+      onChunk({
+        type: 'activity',
+        activity: {
+          id: typeof block.tool_use_id === 'string' ? block.tool_use_id : undefined,
+          kind: 'tool',
+          detail: text.slice(0, 140),
+          status: block.is_error ? 'error' : 'done',
+        },
+      });
       if (
         block.is_error &&
         /permission|denied|not allowed|requires approval|approval required|blocked|disallowed/i.test(
@@ -221,6 +353,15 @@ export function handleClaudeJsonLine(
               type: 'thinking',
               delta: `[Tasks] ${countCompletedTasks(tasks)}/${tasks.length} done\n`,
             });
+            onChunk({
+              type: 'activity',
+              activity: {
+                id: typeof block.id === 'string' ? block.id : undefined,
+                kind: 'task',
+                label: 'Updated task list',
+                status: 'done',
+              },
+            });
             continue;
           }
         }
@@ -228,6 +369,16 @@ export function handleClaudeJsonLine(
           typeof block.input === 'object' && block.input !== null
             ? JSON.stringify(block.input).slice(0, 220)
             : '';
+        onChunk({
+          type: 'activity',
+          activity: {
+            id: typeof block.id === 'string' ? block.id : undefined,
+            kind: 'tool',
+            label: block.name,
+            detail: inputPreview || undefined,
+            status: 'running',
+          },
+        });
         onChunk({
           type: 'thinking',
           delta: `[Tool] ${block.name}${inputPreview ? ` ${inputPreview}` : ''}\n`,
@@ -244,6 +395,8 @@ export function handleClaudeJsonLine(
 
   if (obj.type === 'result') {
     if (obj.usage) emitUsage(obj.usage);
+    emitModelUsageContext(obj.modelUsage);
+    emitContextWindow(obj.context_window ?? obj.context_window_size, obj.model);
     const isError = Boolean(obj.is_error) || (obj.subtype ? obj.subtype.startsWith('error') : false);
     if (isError) {
       const msg =
@@ -347,6 +500,7 @@ export const claudeCliProvider: AgentProvider = {
       permissionMode: modelConfig.permissionMode,
       approvalBridge: modelConfig.approvalBridge,
       cliResumeId: modelConfig.cliSessionId,
+      ...cliModelRunOptions(modelConfig),
       signal: workspaceContext.signal,
       getParsedError: () => streamState.lastError,
       hasEmittedError: guard.hasError,

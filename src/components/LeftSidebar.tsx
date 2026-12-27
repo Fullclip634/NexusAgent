@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import {
   Check,
+  Clock,
   FolderOpen,
+  Loader2,
   MessageSquarePlus,
   Pencil,
   RefreshCw,
@@ -19,7 +21,10 @@ import { FileTree } from './FileTree';
 import { ProviderIcon } from './ProviderIcon';
 
 function formatThreadModel(providerId: ProviderId, model: string): string {
-  if (isCliProvider(providerId)) return getProvider(providerId).shortName;
+  if (isCliProvider(providerId)) {
+    const short = getProvider(providerId).shortName;
+    return model.trim() ? `${short} · ${model.trim()}` : short;
+  }
   if (providerId === 'custom' || providerId.startsWith('openai-compatible:')) {
     return model;
   }
@@ -32,7 +37,9 @@ export function LeftSidebar() {
   const workspacePath = useAppStore((s) => s.workspacePath);
   const fileTree = useAppStore((s) => s.fileTree);
   const isLoadingTree = useAppStore((s) => s.isLoadingTree);
-  const isStreaming = useAppStore((s) => s.isStreaming);
+  const runningThreadIds = useAppStore((s) => s.runningThreadIds);
+  const runStates = useAppStore((s) => s.runStates);
+  const threadQueues = useAppStore((s) => s.threadQueues);
   const isCompacting = useAppStore((s) => s.isCompacting);
 
   const createThread = useAppStore((s) => s.createThread);
@@ -50,9 +57,10 @@ export function LeftSidebar() {
   const [activeSection, setActiveSection] = useState<'threads' | 'workspace'>('threads');
 
   const folderName = workspacePath?.split(/[\\/]/).filter(Boolean).pop();
-  const runLocked = isStreaming || isCompacting;
-  const runLockedHint = runLocked
-    ? 'Stop the active run before switching or clearing threads/workspaces.'
+  const workspaceLocked =
+    runningThreadIds.includes(activeThreadId) || isCompacting;
+  const workspaceLockedHint = workspaceLocked
+    ? 'Stop the active run before switching or clearing this workspace.'
     : undefined;
 
   const beginRename = (id: string, currentTitle: string) => {
@@ -78,9 +86,8 @@ export function LeftSidebar() {
         <button
           id="new-thread-btn"
           type="button"
-          disabled={runLocked}
           onClick={() => void createThread()}
-          title={runLockedHint ?? 'Create a new thread'}
+          title="Create a new thread (other threads keep running in the background)"
           className="flex w-full items-center justify-center gap-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3 py-2 text-[13px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-elevated-hover)] disabled:cursor-not-allowed disabled:opacity-50"
         >
           <MessageSquarePlus className="h-3.5 w-3.5 text-[var(--accent)]" />
@@ -172,10 +179,9 @@ export function LeftSidebar() {
                     <div className="flex items-center justify-between px-2.5 py-2">
                       <button
                         type="button"
-                        disabled={runLocked}
                         onClick={() => void selectThread(thread.id)}
-                        title={runLockedHint}
-                        className="min-w-0 flex-1 text-left disabled:cursor-not-allowed disabled:opacity-60"
+                        title="Open this thread (running threads keep working in the background)"
+                        className="min-w-0 flex-1 text-left"
                       >
                         <div className="truncate text-[13px] font-medium leading-tight">
                           {thread.title}
@@ -191,6 +197,24 @@ export function LeftSidebar() {
                           </span>
                           <span>·</span>
                           <span className="shrink-0">{formatRelativeTime(thread.updatedAt)}</span>
+                          {runningThreadIds.includes(thread.id) && (
+                            <span className="inline-flex shrink-0 items-center gap-1 text-[var(--accent-text)]">
+                              <Loader2 className="h-2.5 w-2.5 animate-spin" aria-hidden="true" />
+                              <span>
+                                {runStates[thread.id]?.status === 'waiting_approval'
+                                  ? 'Approval'
+                                  : runStates[thread.id]?.status === 'stopping'
+                                    ? 'Stopping'
+                                    : runStates[thread.id]?.activity?.label ?? 'Working'}
+                              </span>
+                            </span>
+                          )}
+                          {(threadQueues[thread.id]?.length ?? 0) > 0 && (
+                            <span className="inline-flex shrink-0 items-center gap-1 text-[var(--text-muted)]">
+                              <Clock className="h-2.5 w-2.5" aria-hidden="true" />
+                              <span>{threadQueues[thread.id]!.length} queued</span>
+                            </span>
+                          )}
                         </div>
                       </button>
 
@@ -210,7 +234,6 @@ export function LeftSidebar() {
                           <>
                             <button
                               type="button"
-                              disabled={runLocked}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 void deleteThread(thread.id);
@@ -237,8 +260,7 @@ export function LeftSidebar() {
                         ) : (
                           <button
                             type="button"
-                            disabled={runLocked}
-                            title={runLockedHint ?? 'Delete thread'}
+                            title="Delete thread (stops its run if active)"
                             onClick={(e) => {
                               e.stopPropagation();
                               setConfirmDeleteId(thread.id);
@@ -266,8 +288,8 @@ export function LeftSidebar() {
               <button
                 id="pick-workspace-btn"
                 type="button"
-                disabled={runLocked}
-                title={runLockedHint}
+                disabled={workspaceLocked}
+                title={workspaceLockedHint}
                 onClick={() => void selectWorkspaceFolder()}
                 className="flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-2 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
               >
@@ -290,10 +312,10 @@ export function LeftSidebar() {
                   </button>
                   <button
                     type="button"
-                    disabled={runLocked}
+                    disabled={workspaceLocked}
                     onClick={() => void clearWorkspace()}
                     className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--text-muted)] transition-colors hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] disabled:cursor-not-allowed disabled:opacity-50"
-                    title={runLockedHint ?? 'Close workspace'}
+                    title={workspaceLockedHint ?? 'Close workspace'}
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>

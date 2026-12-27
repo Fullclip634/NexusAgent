@@ -1056,3 +1056,269 @@ fn approval_bridge_entry_is_merged_into_claude_mcp_config() {
     assert_eq!(merged["mcpServers"].as_object().unwrap().len(), 1);
     assert!(build_mcp_servers_config_json(&[], None).is_none());
 }
+
+#[test]
+fn opencode_models_verbose_parser_reads_names_variants_and_context() {
+    let output = r#"opencode/big-pickle
+{
+  "id": "big-pickle",
+  "name": "Big Pickle",
+  "limit": {
+    "context": 200000
+  },
+  "variants": {}
+}
+opencode/muse
+{
+  "id": "muse",
+  "name": "Muse Ember",
+  "limit": {
+    "context": 1048576
+  },
+  "variants": {
+    "low": {"reasoningEffort": "low"},
+    "high": {"reasoningEffort": "high"}
+  }
+}
+"#;
+    let models = parse_opencode_models(output);
+    assert_eq!(models.len(), 2);
+    assert_eq!(models[0].id, "opencode/big-pickle");
+    assert_eq!(models[0].label.as_deref(), Some("Big Pickle"));
+    assert_eq!(models[0].context_window.as_deref(), Some("200000"));
+    assert!(models[0].effort_levels.is_empty());
+    assert_eq!(models[1].id, "opencode/muse");
+    assert_eq!(models[1].effort_levels.len(), 2);
+    assert!(models[1].effort_levels.contains(&"low".to_string()));
+    assert_eq!(models[1].context_window.as_deref(), Some("1048576"));
+}
+
+#[test]
+fn opencode_models_plain_parser_keeps_provider_model_ids() {
+    let output = "opencode/big-pickle\nopencode/deepseek-v4.1-flash-free\n";
+    let models = parse_opencode_models(output);
+    assert_eq!(models.len(), 2);
+    assert_eq!(models[1].id, "opencode/deepseek-v4.1-flash-free");
+    assert!(models[1].effort_levels.is_empty());
+}
+
+#[test]
+fn codex_models_parser_reads_effort_levels_and_context_window() {
+    let raw = r#"{"models":[{"slug":"gpt-6.3-astra","display_name":"GPT-6.3-Astra","context_window":272000,"default_reasoning_level":"low","supported_reasoning_levels":[{"effort":"low"},{"effort":"high"}]}]}"#;
+    let models = parse_codex_models(raw);
+    assert_eq!(models.len(), 1);
+    assert_eq!(models[0].id, "gpt-6.3-astra");
+    assert_eq!(models[0].label.as_deref(), Some("GPT-6.3-Astra"));
+    assert_eq!(models[0].default_effort.as_deref(), Some("low"));
+    assert_eq!(models[0].effort_levels, vec!["low", "high"]);
+    assert_eq!(models[0].context_window.as_deref(), Some("272000"));
+}
+
+#[test]
+fn effort_values_are_extracted_from_different_cli_help_formats() {
+    let claude = "--effort <level>  Effort level for the current session\n                  (low, medium, high, xhigh, max)\n";
+    assert_eq!(
+        extract_effort_values(claude, "--effort"),
+        vec!["low", "medium", "high", "xhigh", "max"]
+    );
+    let copilot = "--reasoning-effort <level>  Set reasoning effort [possible values: none, minimal, low, high]\n";
+    assert_eq!(
+        extract_effort_values(copilot, "--reasoning-effort"),
+        vec!["none", "minimal", "low", "high"]
+    );
+    let cline = "--thinking <level>  Set reasoning effort:\n                      none|low|medium|high|xhigh.\n";
+    assert_eq!(
+        extract_effort_values(cline, "--thinking"),
+        vec!["none", "low", "medium", "high", "xhigh"]
+    );
+}
+
+#[test]
+fn unsupported_auth_probe_command_is_not_treated_as_signed_out() {
+    assert!(looks_like_unsupported_probe(
+        "error: unknown option '--status'"
+    ));
+    assert!(looks_like_unsupported_probe("Usage: agy login [options]"));
+    assert!(!looks_like_unsupported_probe(
+        "Error: Not signed in. Run `agy login`."
+    ));
+    assert!(!looks_like_unsupported_probe("Not logged in"));
+}
+
+#[test]
+fn parse_codex_rate_limits_reads_windows_plan_and_auth_errors() {
+    let raw = serde_json::json!({
+        "id": 2,
+        "result": {
+            "rateLimits": {
+                "limitId": "codex",
+                "limitName": null,
+                "planType": "plus",
+                "primary": {
+                    "usedPercent": 42.5,
+                    "windowDurationMins": 300,
+                    "resetsAt": 1_700_000_000
+                },
+                "secondary": {
+                    "usedPercent": 12,
+                    "windowDurationMins": 10080,
+                    "resetsAt": 1_700_500_000
+                }
+            },
+            "rateLimitsByLimitId": {
+                "codex": {
+                    "limitId": "codex",
+                    "primary": { "usedPercent": 42.5, "windowDurationMins": 300 }
+                }
+            }
+        }
+    });
+    let snapshot = parse_codex_rate_limits_response("codex", &raw);
+    assert!(snapshot.error.is_none());
+    assert_eq!(snapshot.plan.as_deref(), Some("plus"));
+    assert_eq!(snapshot.windows.len(), 2);
+    assert_eq!(snapshot.windows[0].id, "primary");
+    assert_eq!(snapshot.windows[0].label, "5-hour limit");
+    assert_eq!(snapshot.windows[0].used_percent, 42.5);
+    assert_eq!(snapshot.windows[0].resets_at, Some(1_700_000_000));
+    assert_eq!(snapshot.windows[1].label, "Weekly limit");
+    assert_eq!(snapshot.windows[1].used_percent, 12.0);
+
+    let auth_error = serde_json::json!({
+        "id": 2,
+        "error": {
+            "code": -32600,
+            "message": "codex account authentication required to read rate limits"
+        }
+    });
+    let snapshot = parse_codex_rate_limits_response("codex", &auth_error);
+    assert_eq!(
+        snapshot.error.as_deref(),
+        Some("Sign in to Codex CLI to view account limits.")
+    );
+    assert!(snapshot.windows.is_empty());
+}
+
+#[test]
+fn parse_agy_usage_output_reads_quota_buckets_and_sign_in_errors() {
+    let raw = r#"Fetching usage...
+{"buckets":[
+  {"bucketId":"gemini","displayName":"Gemini","refreshWindowLabel":"5 hours","remainingFraction":0.35,"resetTime":"2026-01-01T12:00:00Z"},
+  {"bucketId":"disabled","displayName":"Disabled","remainingFraction":0.5,"disabled":true}
+]}"#;
+    let snapshot = parse_agy_usage_output("antigravity", raw);
+    assert!(snapshot.error.is_none());
+    assert_eq!(snapshot.windows.len(), 1);
+    assert_eq!(snapshot.windows[0].id, "gemini");
+    assert_eq!(snapshot.windows[0].label, "Gemini · 5 hours");
+    assert!((snapshot.windows[0].used_percent - 65.0).abs() < 0.01);
+    assert_eq!(snapshot.windows[0].remaining_percent, Some(35.0));
+    assert_eq!(
+        snapshot.windows[0].resets_at_text.as_deref(),
+        Some("2026-01-01T12:00:00Z")
+    );
+
+    let signed_out = parse_agy_usage_output(
+        "antigravity",
+        "Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.",
+    );
+    assert_eq!(
+        signed_out.error.as_deref(),
+        Some("Sign in to Antigravity CLI to view account limits.")
+    );
+}
+
+#[test]
+fn parse_claude_usage_output_reads_summary_text_and_errors() {
+    let raw = r#"{"is_error":false,"subtype":"success","result":"Current session\nUsage: 12 input, 3 output"}"#;
+    let snapshot = parse_claude_usage_output("claude", raw);
+    assert!(snapshot.error.is_none());
+    assert_eq!(
+        snapshot.summary_text.as_deref(),
+        Some("Current session\nUsage: 12 input, 3 output")
+    );
+
+    let error = r#"{"is_error":true,"subtype":"error_auth","result":"Not logged in"}"#;
+    let snapshot = parse_claude_usage_output("claude", error);
+    assert_eq!(snapshot.error.as_deref(), Some("Not logged in"));
+    assert!(snapshot.summary_text.is_none());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn codex_app_server_handshake_reads_rate_limit_response() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = make_temp_dir("codex_fake");
+    let script = dir.join("codex");
+    let content = r#"#!/bin/sh
+read line
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"userAgent":"fake"}}'
+read line
+read line
+printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"rateLimits":{"limitId":"codex","planType":"pro","primary":{"usedPercent":25,"windowDurationMins":300,"resetsAt":1700000000}}}}'
+sleep 1
+"#;
+    std::fs::write(&script, content).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let response = run_codex_rate_limits(&script).await.unwrap();
+    let snapshot = parse_codex_rate_limits_response("codex", &response);
+    assert!(snapshot.error.is_none());
+    assert_eq!(snapshot.plan.as_deref(), Some("pro"));
+    assert_eq!(snapshot.windows.len(), 1);
+    assert_eq!(snapshot.windows[0].used_percent, 25.0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn kill_process_tree_terminates_child_and_grandchild() {
+    let dir = make_temp_dir("kill_tree");
+    let pid_file = dir.join("grandchild.pid");
+    let script = format!("sleep 30 & echo $! > '{}'; wait", pid_file.display());
+    let mut cmd = Command::new("sh");
+    cmd.arg("-c")
+        .arg(script)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0);
+    let mut child = cmd.spawn().unwrap();
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    let grandchild_pid = loop {
+        if let Ok(text) = std::fs::read_to_string(&pid_file) {
+            if let Ok(pid) = text.trim().parse::<u32>() {
+                break pid;
+            }
+        }
+        if std::time::Instant::now() > deadline {
+            let _ = child.kill().await;
+            panic!("fake CLI never wrote its grandchild pid");
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+
+    kill_process_tree(&mut child).await;
+
+    let mut gone = false;
+    for _ in 0..40 {
+        let alive = Command::new("kill")
+            .arg("-0")
+            .arg(grandchild_pid.to_string())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .await
+            .map(|status| status.success())
+            .unwrap_or(false);
+        if !alive {
+            gone = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(
+        gone,
+        "grandchild process {grandchild_pid} survived kill_process_tree"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

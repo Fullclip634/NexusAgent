@@ -1,12 +1,10 @@
 import { useEffect, useRef } from 'react';
 
-import { Code2, Eye, FileDiff, FolderOpen, Play } from 'lucide-react';
-import { createSampleArtifact } from '../lib/demoWorkspace';
+import { Code2, FileDiff, FolderOpen, Play } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import { ComposerBar } from './ComposerBar';
 import { MessageItem } from './MessageItem';
 import { OnboardingChecklist } from './OnboardingChecklist';
-import { ProviderIcon } from './ProviderIcon';
 import { TerminalPanel } from './TerminalPanel';
 
 const STARTER_PROMPTS = [
@@ -27,19 +25,6 @@ const STARTER_PROMPTS = [
   },
 ];
 
-const PROVIDER_SHOWCASE = [
-  { providerId: 'claude-cli', label: 'Claude Code' },
-  { providerId: 'codex-cli', label: 'OpenAI Codex' },
-  { providerId: 'antigravity-cli', label: 'Google Antigravity' },
-  { providerId: 'opencode-cli', label: 'OpenCode' },
-  { providerId: 'copilot-cli', label: 'GitHub Copilot' },
-  { providerId: 'codebuddy-cli', label: 'CodeBuddy / WorkBuddy' },
-  { providerId: 'cline-cli', label: 'Cline' },
-  { providerId: 'anthropic', label: 'Claude API' },
-  { providerId: 'gemini', label: 'Google Gemini API' },
-  { providerId: 'openai-compatible:deepseek', label: 'DeepSeek API' },
-] as const;
-
 export function CenterPane() {
   const activeThread = useAppStore((s) =>
     s.threads.find((t) => t.id === s.activeThreadId),
@@ -47,7 +32,6 @@ export function CenterPane() {
   const sendMessage = useAppStore((s) => s.sendMessage);
   const selectWorkspaceFolder = useAppStore((s) => s.selectWorkspaceFolder);
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
-  const openArtifact = useAppStore((s) => s.openArtifact);
   const isTerminalOpen = useAppStore((s) => s.isTerminalOpen);
 
   const scrollEndRef = useRef<HTMLDivElement>(null);
@@ -110,28 +94,6 @@ export function CenterPane() {
 
             <OnboardingChecklist />
 
-            <div
-              className="mt-5 flex flex-col items-center gap-2"
-              role="group"
-              aria-label="Supported providers and CLIs"
-            >
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                Works with
-              </span>
-              <div className="flex flex-wrap items-center justify-center gap-1.5">
-                {PROVIDER_SHOWCASE.map((item) => (
-                  <span
-                    key={item.providerId}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)]"
-                    title={item.label}
-                  >
-                    <ProviderIcon providerId={item.providerId} size={14} />
-                    <span>{item.label}</span>
-                  </span>
-                ))}
-              </div>
-            </div>
-
             <div className="mt-6 grid w-full gap-2.5 @lg:grid-cols-3">
               {STARTER_PROMPTS.map((item) => {
                 const Icon = item.icon;
@@ -166,15 +128,6 @@ export function CenterPane() {
                 className="rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
               >
                 Configure providers &amp; keys
-              </button>
-              <button
-                type="button"
-                onClick={() => openArtifact(createSampleArtifact())}
-                className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
-                title="Open a small sample artifact in the Preview panel"
-              >
-                <Eye className="h-3.5 w-3.5" />
-                Try a sample preview
               </button>
             </div>
           </div>

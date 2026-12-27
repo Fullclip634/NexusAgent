@@ -10,13 +10,19 @@ import {
   ArrowUp,
   Check,
   ChevronDown,
+  Clock,
   FileCode2,
+  Film,
+  Gauge,
   ImagePlus,
   KeyRound,
+  Loader2,
   Paperclip,
+  RefreshCw,
   Shield,
   Square,
   Terminal,
+  Upload,
   X,
 } from 'lucide-react';
 import {
@@ -29,32 +35,44 @@ import {
   describeContextUsage,
   estimateTextTokens,
 } from '../lib/slashCommands';
-import type { PermissionMode } from '../types';
+import type { LocalFileInput, PermissionMode } from '../types';
 import {
   API_PROVIDER_ORDER,
   CLI_PROVIDER_ORDER,
-  DEFAULT_DEEPSEEK_CONNECTION_ID,
+  getApiModelOptions,
+  getCliModelOptions,
   getCliToolKey,
   getConnectionLabel,
   getConnectionPreset,
-  getPresetLabel,
+  getEffortOptions,
+  getModelLabel,
   getProvider,
   isCliProvider,
   isConnectionConfigured,
-  MODEL_PRESETS,
   OPENAI_COMPATIBLE_PREFIX,
+  parseCustomList,
+  resolveContextWindow,
 } from '../providers';
+import {
+  CLI_TOOL_LABELS,
+  cliStatusToneClass,
+  getCliConnectionState,
+} from '../lib/cliStatus';
+import { USAGE_CAPABLE_CLI_TOOLS } from '../lib/cliUsage';
+import { isTauriRuntime, pickLocalFiles, readLocalFile } from '../lib/tauriBridge';
 import { useAppStore } from '../store/useAppStore';
 import { ProviderBadge, ProviderIcon } from './ProviderIcon';
+import { UsagePanel } from './UsagePanel';
 import type {
   ApiProviderId,
-  ModelPreset,
   ProviderId,
+  QueuedMessage,
   WorkspaceNode,
 } from '../types';
 
 const COMPOSER_MIN_HEIGHT = 42;
 const COMPOSER_MAX_HEIGHT = 180;
+const EMPTY_QUEUE: QueuedMessage[] = [];
 
 function flattenFiles(nodes: WorkspaceNode[]): WorkspaceNode[] {
   const files: WorkspaceNode[] = [];
@@ -78,21 +96,34 @@ export function ComposerBar() {
   const [attachSearch, setAttachSearch] = useState('');
   const [customModelInput, setCustomModelInput] = useState('');
   const [slashIndex, setSlashIndex] = useState(0);
+  const [usagePanelOpen, setUsagePanelOpen] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const modelMenuRef = useRef<HTMLDivElement>(null);
   const attachMenuRef = useRef<HTMLDivElement>(null);
+  const usagePanelRef = useRef<HTMLDivElement>(null);
   const modelButtonRef = useRef<HTMLButtonElement>(null);
   const attachButtonRef = useRef<HTMLButtonElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const anyFileInputRef = useRef<HTMLInputElement>(null);
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
 
   const activeThread = useAppStore((s) =>
     s.threads.find((t) => t.id === s.activeThreadId),
   );
   const settings = useAppStore((s) => s.settings);
   const cliStatuses = useAppStore((s) => s.cliStatuses);
-  const isStreaming = useAppStore((s) => s.isStreaming);
+  const activeThreadId = useAppStore((s) => s.activeThreadId);
+  const isRunning = useAppStore((s) => s.runningThreadIds.includes(s.activeThreadId));
+  const runState = useAppStore((s) => s.runStates[s.activeThreadId]);
+  const queuedMessages = useAppStore(
+    (s) => s.threadQueues[s.activeThreadId] ?? EMPTY_QUEUE,
+  );
   const isDetectingClis = useAppStore((s) => s.isDetectingClis);
+  const cliContextWindows = useAppStore((s) => s.cliContextWindows);
+  const cliUsage = useAppStore((s) => s.cliUsage);
+  const cliUsageLoading = useAppStore((s) => s.cliUsageLoading);
+  const refreshCliUsage = useAppStore((s) => s.refreshCliUsage);
   const fileTree = useAppStore((s) => s.fileTree);
   const workspacePath = useAppStore((s) => s.workspacePath);
   const attachedFiles = useAppStore((s) => s.attachedFiles);
@@ -101,10 +132,16 @@ export function ComposerBar() {
   const sendMessage = useAppStore((s) => s.sendMessage);
   const stopStreaming = useAppStore((s) => s.stopStreaming);
   const setThreadModel = useAppStore((s) => s.setThreadModel);
+  const setThreadEffort = useAppStore((s) => s.setThreadEffort);
+  const refreshProviderModels = useAppStore((s) => s.refreshProviderModels);
+  const removeQueuedMessage = useAppStore((s) => s.removeQueuedMessage);
+  const updateProviderSettings = useAppStore((s) => s.updateProviderSettings);
+  const updateCliSettings = useAppStore((s) => s.updateCliSettings);
   const attachFileFromTree = useAppStore((s) => s.attachFileFromTree);
   const removeAttachment = useAppStore((s) => s.removeAttachment);
   const addPendingImage = useAppStore((s) => s.addPendingImage);
   const removePendingImage = useAppStore((s) => s.removePendingImage);
+  const attachLocalFiles = useAppStore((s) => s.attachLocalFiles);
   const selectWorkspaceFolder = useAppStore((s) => s.selectWorkspaceFolder);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const compactActiveThread = useAppStore((s) => s.compactActiveThread);
@@ -165,11 +202,15 @@ export function ComposerBar() {
       if (attachMenuRef.current && !attachMenuRef.current.contains(target)) {
         setAttachMenuOpen(false);
       }
+      if (usagePanelRef.current && !usagePanelRef.current.contains(target)) {
+        setUsagePanelOpen(false);
+      }
     };
     const onEscape = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setModelMenuOpen(false);
         setAttachMenuOpen(false);
+        setUsagePanelOpen(false);
       }
     };
     document.addEventListener('mousedown', onDocClick);
@@ -191,7 +232,7 @@ export function ComposerBar() {
   }, []);
 
   const handleSubmit = () => {
-    if (!draft.trim() || isStreaming) return;
+    if (!draft.trim()) return;
     const text = draft;
     updateDraft('');
     void sendMessage(text);
@@ -268,13 +309,18 @@ export function ComposerBar() {
 
 
   const currentProviderId: ProviderId = activeThread?.providerId ?? 'claude-cli';
-  const currentModel = activeThread?.model ?? 'claude-cli';
+  const currentModel = activeThread?.model ?? '';
   const currentProvider = getProvider(currentProviderId);
   const currentIsCli = isCliProvider(currentProviderId);
   const currentCliToolKey = currentIsCli
     ? currentProvider.capabilities.cliToolKey
     : undefined;
-
+  const currentCliConnection = currentIsCli
+    ? getCliConnectionState(
+        cliStatuses.find((item) => item.provider === currentCliToolKey),
+        isDetectingClis,
+      )
+    : null;
   const handleImageFiles = (files: FileList | null) => {
     if (!files) return;
     for (const file of Array.from(files)) {
@@ -299,6 +345,99 @@ export function ComposerBar() {
       reader.readAsDataURL(file);
     }
   };
+
+  /** Reads browser File objects (drag/drop, paste, or the web file picker). */
+  const readBrowserFile = async (file: File): Promise<LocalFileInput> => {
+    const base: LocalFileInput = {
+      name: file.name,
+      path: `upload://${file.name}`,
+      size: file.size,
+      mimeType: file.type || null,
+      kind: 'binary',
+    };
+    const imageMimes = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+    if (imageMimes.includes(file.type)) {
+      if (file.size > 6_000_000) {
+        throw new Error(`${file.name} is too large (max 6 MB for images).`);
+      }
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+        reader.onerror = () => reject(new Error(`Could not read ${file.name}.`));
+        reader.readAsDataURL(file);
+      });
+      const idx = dataUrl.indexOf(',');
+      return {
+        ...base,
+        kind: 'image',
+        base64: idx >= 0 ? dataUrl.slice(idx + 1) : '',
+      };
+    }
+    if (file.size <= 2_000_000) {
+      const buffer = await file.arrayBuffer();
+      const bytes = new Uint8Array(buffer);
+      if (!bytes.includes(0)) {
+        try {
+          const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+          return { ...base, kind: 'text', text };
+        } catch {
+          // Not valid UTF-8 text: treat as a binary attachment.
+        }
+      }
+    }
+    return base;
+  };
+
+  const handleBrowserFiles = async (files: File[]) => {
+    if (files.length === 0) return;
+    const inputs: LocalFileInput[] = [];
+    for (const file of files) {
+      try {
+        inputs.push(await readBrowserFile(file));
+      } catch (err) {
+        useAppStore
+          .getState()
+          .pushToast(
+            'error',
+            err instanceof Error ? err.message : `Could not read ${file.name}.`,
+          );
+      }
+    }
+    await attachLocalFiles(inputs);
+  };
+
+  const handleUploadFiles = async () => {
+    setAttachMenuOpen(false);
+    if (isTauriRuntime()) {
+      try {
+        const paths = await pickLocalFiles();
+        if (paths.length === 0) return;
+        const inputs: LocalFileInput[] = [];
+        for (const path of paths) {
+          try {
+            inputs.push(await readLocalFile(path));
+          } catch (err) {
+            useAppStore
+              .getState()
+              .pushToast(
+                'error',
+                err instanceof Error ? err.message : `Could not read ${path}.`,
+              );
+          }
+        }
+        await attachLocalFiles(inputs);
+      } catch (err) {
+        useAppStore
+          .getState()
+          .pushToast(
+            'error',
+            err instanceof Error ? err.message : 'Could not open the file picker.',
+          );
+      }
+      return;
+    }
+    anyFileInputRef.current?.click();
+  };
   const currentApiCfg = currentIsCli
     ? null
     : settings.providers[currentProviderId as ApiProviderId] ?? null;
@@ -313,14 +452,19 @@ export function ComposerBar() {
     !currentIsCli && currentApiCfg
       ? getConnectionPreset(currentProviderId as ApiProviderId, currentApiCfg)?.key
       : undefined;
+  const modelForLabel = currentIsCli
+    ? currentModel
+    : currentModel.trim() || currentApiCfg?.customModel.trim() || '';
+  const currentModelLabel = modelForLabel
+    ? getModelLabel(currentProviderId, modelForLabel, settings, cliStatuses)
+    : '';
   const currentLabel = currentIsCli
-    ? currentProvider.shortName
+    ? currentModelLabel
+      ? `${currentProvider.shortName} · ${currentModelLabel}`
+      : currentProvider.shortName
     : currentIsConnection
-      ? `${currentConnectionLabel} · ${getPresetLabel(currentProviderId, currentModel)}`
-      : getPresetLabel(
-          currentProviderId,
-          currentModel || currentApiCfg?.customModel || currentProvider.shortName,
-        );
+      ? `${currentConnectionLabel} · ${currentModelLabel || 'Default model'}`
+      : currentModelLabel || currentProvider.shortName;
 
   const apiProviderIds = useMemo<ApiProviderId[]>(() => {
     const dynamicIds = Object.keys(settings.providers).filter(
@@ -331,25 +475,25 @@ export function ComposerBar() {
     return [...API_PROVIDER_ORDER, ...dynamicIds, ...legacy];
   }, [settings.providers]);
 
-  const apiMenuModels = (
-    providerId: ApiProviderId,
-    cfg: (typeof settings.providers)[string],
-  ): ModelPreset[] => {
-    const presets = MODEL_PRESETS.filter((m) => m.providerId === providerId);
-    const configuredModel = cfg?.customModel.trim();
-    if (configuredModel && !presets.some((m) => m.id === configuredModel)) {
-      return [
-        {
-          id: configuredModel,
-          label: configuredModel,
-          providerId,
-          defaultApiStyle: cfg?.openAiApiStyle,
-        },
-        ...presets,
-      ];
-    }
-    return presets;
-  };
+  const effortOptions = getEffortOptions(
+    currentProviderId,
+    currentIsCli ? currentModel : modelForLabel,
+    settings,
+    cliStatuses,
+  );
+  const currentEffort = activeThread?.effort ?? '';
+
+  const contextWindowResolution = useMemo(
+    () =>
+      resolveContextWindow(
+        currentProviderId,
+        modelForLabel,
+        settings,
+        cliStatuses,
+        cliContextWindows,
+      ),
+    [currentProviderId, modelForLabel, settings, cliStatuses, cliContextWindows],
+  );
 
   const contextStats = useMemo(() => {
     const msgs = activeThread?.messages ?? [];
@@ -361,34 +505,69 @@ export function ComposerBar() {
       }
     }
     for (const a of attachedFiles) tokens += estimateTextTokens(a.content);
-    const preset = MODEL_PRESETS.find(
-      (p) => p.providerId === currentProviderId && p.id === currentModel,
-    );
-    return describeContextUsage(tokens, preset?.contextWindow);
-  }, [activeThread?.messages, attachedFiles, currentProviderId, currentModel]);
+    // Local CLIs report the real context size of their latest request; prefer it
+    // over the local estimate while the thread is idle so the meter reflects
+    // the CLI's own system prompt and tool output.
+    const last = msgs[msgs.length - 1];
+    const reported =
+      currentIsCli && last?.role === 'assistant' ? (last.tokenUsage?.contextTokens ?? 0) : 0;
+    const used = reported > 0 ? Math.max(tokens, reported) : tokens;
+    return describeContextUsage(used, contextWindowResolution.value);
+  }, [
+    activeThread?.messages,
+    attachedFiles,
+    currentIsCli,
+    contextWindowResolution.value,
+  ]);
+
+  const activeCliUsage = currentCliToolKey ? cliUsage[currentCliToolKey] : undefined;
+  const activeCliUsageLoading = Boolean(
+    currentCliToolKey && cliUsageLoading[currentCliToolKey],
+  );
+
+  // Refresh account limits when the panel opens (or the provider changes while
+  // it is open) if the last snapshot is stale.
+  useEffect(() => {
+    if (!usagePanelOpen || !currentIsCli || !currentCliToolKey) return;
+    if (!USAGE_CAPABLE_CLI_TOOLS.includes(currentCliToolKey)) return;
+    const fetchedAt = useAppStore.getState().cliUsage[currentCliToolKey]?.fetchedAt ?? 0;
+    if (Date.now() - fetchedAt > 60_000) {
+      void refreshCliUsage(currentCliToolKey);
+    }
+  }, [usagePanelOpen, currentIsCli, currentCliToolKey, refreshCliUsage]);
+
+  // While the panel stays open, poll stale limits once a minute.
+  useEffect(() => {
+    if (!usagePanelOpen || !currentIsCli || !currentCliToolKey) return;
+    if (!USAGE_CAPABLE_CLI_TOOLS.includes(currentCliToolKey)) return;
+    const timer = setInterval(() => {
+      const fetchedAt = useAppStore.getState().cliUsage[currentCliToolKey]?.fetchedAt ?? 0;
+      if (Date.now() - fetchedAt > 60_000) {
+        void refreshCliUsage(currentCliToolKey);
+      }
+    }, 60_000);
+    return () => clearInterval(timer);
+  }, [usagePanelOpen, currentIsCli, currentCliToolKey, refreshCliUsage]);
 
   const applyCustomModel = () => {
     const clean = customModelInput.trim();
     if (!clean) return;
-    let targetProvider: ApiProviderId;
-    if (!currentIsCli) {
-      targetProvider = currentProviderId as ApiProviderId;
-    } else if (settings.providers[DEFAULT_DEEPSEEK_CONNECTION_ID]) {
-      targetProvider = DEFAULT_DEEPSEEK_CONNECTION_ID;
-    } else {
-      const dynamic = apiProviderIds.find((id) =>
-        id.startsWith(OPENAI_COMPATIBLE_PREFIX),
+    if (currentIsCli && currentCliToolKey) {
+      const cfg = settings.cliProviders[currentCliToolKey];
+      const next = [...parseCustomList(cfg?.customModels), clean].filter(
+        (id, index, arr) => arr.indexOf(id) === index,
       );
-      targetProvider =
-        dynamic ??
-        (settings.providers.custom
-          ? 'custom'
-          : isConnectionConfigured('openai', settings.providers)
-            ? 'openai'
-            : DEFAULT_DEEPSEEK_CONNECTION_ID);
+      updateCliSettings(currentCliToolKey, { customModels: next.join(', ') });
+      setThreadModel(currentProviderId, clean);
+    } else {
+      const providerId = currentProviderId as ApiProviderId;
+      const cfg = settings.providers[providerId];
+      const next = [...(cfg?.customModels ?? []), clean].filter(
+        (id, index, arr) => arr.indexOf(id) === index,
+      );
+      updateProviderSettings(providerId, { customModels: next });
+      setThreadModel(providerId, clean, cfg?.openAiApiStyle);
     }
-    const targetStyle = settings.providers[targetProvider]?.openAiApiStyle;
-    setThreadModel(targetProvider, clean, targetStyle);
     setCustomModelInput('');
     setModelMenuOpen(false);
   };
@@ -412,7 +591,33 @@ export function ComposerBar() {
   return (
     <div className="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 pb-4 pt-3">
       <div className="mx-auto w-full max-w-3xl">
-        <div className="relative rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-input)] transition-colors focus-within:border-[var(--accent)]/60">
+        <div
+          className={`relative rounded-2xl border bg-[var(--bg-input)] transition-colors focus-within:border-[var(--accent)]/60 ${
+            isDraggingFiles
+              ? 'border-[var(--accent)] ring-2 ring-[var(--accent)]/25'
+              : 'border-[var(--border-strong)]'
+          }`}
+          onDragOver={(e) => {
+            if (!e.dataTransfer.types.includes('Files')) return;
+            e.preventDefault();
+            setIsDraggingFiles(true);
+          }}
+          onDragLeave={(e) => {
+            if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+            setIsDraggingFiles(false);
+          }}
+          onDrop={(e) => {
+            if (!e.dataTransfer.files || e.dataTransfer.files.length === 0) return;
+            e.preventDefault();
+            setIsDraggingFiles(false);
+            void handleBrowserFiles(Array.from(e.dataTransfer.files));
+          }}
+        >
+          {isDraggingFiles && (
+            <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center rounded-2xl bg-[var(--bg-input)]/90 text-[12.5px] font-medium text-[var(--accent-text)]">
+              Drop files to attach
+            </div>
+          )}
           {/* Attached workspace files */}
           {attachedFiles.length > 0 && (
             <div className="flex flex-wrap gap-1.5 border-b border-[var(--border-subtle)] px-3.5 py-2">
@@ -420,14 +625,33 @@ export function ComposerBar() {
                 <span
                   key={file.path}
                   className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-0.5 font-mono text-[11px] text-[var(--text-secondary)]"
+                  title={
+                    file.referenceOnly
+                      ? `${file.name} — passed to the CLI agent by local path, not inlined`
+                      : file.source === 'upload'
+                        ? `${file.name} — uploaded from your computer`
+                        : file.relativePath
+                  }
                 >
-                  <FileCode2 className="h-3 w-3 text-[var(--accent)]" />
-                  <span className="max-w-[180px] truncate">{file.relativePath}</span>
+                  {file.referenceOnly ? (
+                    <Film className="h-3 w-3 text-[var(--accent)]" />
+                  ) : file.source === 'upload' ? (
+                    <Upload className="h-3 w-3 text-[var(--accent)]" />
+                  ) : (
+                    <FileCode2 className="h-3 w-3 text-[var(--accent)]" />
+                  )}
+                  <span className="max-w-[180px] truncate">{file.name}</span>
+                  {file.referenceOnly && (
+                    <span className="rounded bg-[var(--accent-soft)] px-1 text-[9.5px] font-semibold text-[var(--accent-text)]">
+                      path
+                    </span>
+                  )}
                   <button
                     type="button"
                     onClick={() => removeAttachment(file.path)}
                     className="rounded text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                     title="Remove attachment"
+                    aria-label={`Remove attachment ${file.name}`}
                   >
                     <X className="h-3 w-3" />
                   </button>
@@ -494,6 +718,58 @@ export function ComposerBar() {
             </div>
           )}
 
+          {queuedMessages.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--border-subtle)] px-3.5 py-2">
+              <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                <Clock className="h-3 w-3" aria-hidden="true" />
+                Queued ({queuedMessages.length})
+              </span>
+              {queuedMessages.map((item) => (
+                <span
+                  key={item.id}
+                  className="inline-flex max-w-[260px] items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)]"
+                  title={item.text}
+                >
+                  <span className="truncate">{item.text}</span>
+                  <button
+                    type="button"
+                    onClick={() => removeQueuedMessage(activeThreadId, item.id)}
+                    className="rounded text-[var(--text-muted)] hover:text-[var(--danger)]"
+                    title="Remove queued message"
+                    aria-label="Remove queued message"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+
+          {isRunning && runState && (
+            <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] px-3.5 py-2 text-[11.5px] text-[var(--text-secondary)]">
+              {runState.status === 'waiting_approval' ? (
+                <Shield className="h-3.5 w-3.5 shrink-0 text-amber-500" aria-hidden="true" />
+              ) : (
+                <Loader2
+                  className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--accent)]"
+                  aria-hidden="true"
+                />
+              )}
+              <span className="min-w-0 flex-1 truncate font-medium">
+                {runState.status === 'waiting_approval'
+                  ? 'Waiting for your approval…'
+                  : runState.status === 'stopping'
+                    ? 'Stopping…'
+                    : runState.activity
+                      ? `${runState.activity.label}${runState.activity.detail ? ` · ${runState.activity.detail}` : ''}`
+                      : 'Working…'}
+              </span>
+              <span className="hidden shrink-0 text-[10.5px] text-[var(--text-muted)] sm:inline">
+                Keep typing — follow-ups are queued.
+              </span>
+            </div>
+          )}
+
           {/* Auto-expanding textarea */}
           <textarea
             id="composer-input"
@@ -502,10 +778,19 @@ export function ComposerBar() {
             value={draft}
             onChange={(e) => updateDraft(e.target.value)}
             onKeyDown={handleKeyDown}
+            onPaste={(e) => {
+              const pastedFiles = Array.from(e.clipboardData.files ?? []);
+              if (pastedFiles.length > 0) {
+                e.preventDefault();
+                void handleBrowserFiles(pastedFiles);
+              }
+            }}
             placeholder={
-              currentIsCli
-                ? `Message ${currentProvider.shortName} inside your workspace…`
-                : 'Ask NexusAgent to code, explain, or propose edits…'
+              isRunning
+                ? 'Queue a follow-up — it runs when this turn finishes…'
+                : currentIsCli && currentCliConnection?.key === 'connected'
+                  ? `Message ${currentProvider.shortName} inside your workspace…`
+                  : 'Ask NexusAgent to code, explain, or propose edits…'
             }
             className="block max-h-[180px] min-h-[42px] w-full resize-none bg-transparent px-4 pt-3 pb-1.5 text-[14px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
           />
@@ -536,10 +821,29 @@ export function ComposerBar() {
                     onKeyDown={(e) => handleMenuArrowNav(e, '[role="menuitem"]')}
                     className="absolute bottom-10 left-0 z-40 w-72 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in"
                   >
+                    <div className="border-b border-[var(--border-subtle)] p-1">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => void handleUploadFiles()}
+                        className="flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-[var(--bg-canvas)]"
+                      >
+                        <Upload className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                        <span className="min-w-0">
+                          <span className="block text-[12.5px] font-medium text-[var(--text-primary)]">
+                            Upload files from computer…
+                          </span>
+                          <span className="block text-[10.5px] leading-snug text-[var(--text-muted)]">
+                            Text and images are sent with the message. Video, audio, and PDF
+                            are passed to local CLI agents by path.
+                          </span>
+                        </span>
+                      </button>
+                    </div>
                     {!workspacePath ? (
                       <div className="p-3 text-[12px] text-[var(--text-secondary)]">
                         <p className="mb-2 leading-relaxed">
-                          Open a workspace folder first to attach files to your message.
+                          Open a workspace folder to also attach project files by path.
                         </p>
                         <button
                           type="button"
@@ -614,10 +918,20 @@ export function ComposerBar() {
                   e.target.value = '';
                 }}
               />
+              <input
+                ref={anyFileInputRef}
+                type="file"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  const files = Array.from(e.target.files ?? []);
+                  e.target.value = '';
+                  void handleBrowserFiles(files);
+                }}
+              />
               <button
                 id="attach-image-btn"
                 type="button"
-                disabled={isStreaming}
                 onClick={() => fileInputRef.current?.click()}
                 className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-transparent text-[var(--text-secondary)] transition-colors hover:border-[var(--border-subtle)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-50"
                 title="Attach images (PNG, JPEG, WebP, GIF · max 4, ~1.8MB each)"
@@ -708,46 +1022,99 @@ export function ComposerBar() {
                           const status = cliStatuses.find(
                             (s) => s.provider === toolKey,
                           );
+                          const connection = getCliConnectionState(
+                            status,
+                            isDetectingClis,
+                          );
                           const selected = currentProviderId === providerId;
+                          const models = getCliModelOptions(
+                            providerId,
+                            settings,
+                            cliStatuses,
+                          );
                           return (
-                            <button
-                              key={providerId}
-                              type="button"
-                              role="option"
-                              aria-selected={selected}
-                              onClick={() => {
-                                setThreadModel(providerId, providerId);
-                                setModelMenuOpen(false);
-                              }}
-                              className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[12.5px] transition-colors ${
-                                selected
-                                  ? 'bg-[var(--accent-soft)] text-[var(--text-primary)]'
-                                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]'
-                              }`}
-                            >
-                              <span className="flex min-w-0 items-center gap-2.5 font-medium">
-                                <ProviderBadge providerId={providerId} size={22} />
-                                <span className="truncate">{provider.displayName}</span>
-                              </span>
-                              <span
-                                className={`ml-2 flex shrink-0 items-center gap-1.5 text-[10.5px] ${
-                                  status?.installed
-                                    ? 'text-[var(--success)]'
-                                    : 'text-[var(--text-muted)]'
+                            <div key={providerId} className="mb-0.5">
+                              <button
+                                type="button"
+                                role="option"
+                                aria-selected={selected}
+                                onClick={() => {
+                                  if (!selected) setThreadModel(providerId, '');
+                                }}
+                                className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[12.5px] transition-colors ${
+                                  selected
+                                    ? 'bg-[var(--accent-soft)] text-[var(--text-primary)]'
+                                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]'
                                 }`}
                               >
-                                <span>
-                                  {status?.installed
-                                    ? 'Installed'
-                                    : isDetectingClis
-                                      ? 'Checking…'
-                                      : 'Not Found'}
+                                <span className="flex min-w-0 items-center gap-2.5 font-medium">
+                                  <ProviderBadge providerId={providerId} size={22} />
+                                  <span className="truncate">
+                                    {toolKey ? CLI_TOOL_LABELS[toolKey] : provider.displayName}
+                                  </span>
                                 </span>
-                                {selected && (
-                                  <Check className="h-3.5 w-3.5 text-[var(--accent)]" />
-                                )}
-                              </span>
-                            </button>
+                                <span className="ml-2 flex shrink-0 items-center gap-1.5">
+                                  <span
+                                    className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${cliStatusToneClass(connection.tone)}`}
+                                    title={connection.detail}
+                                  >
+                                    {connection.label}
+                                  </span>
+                                  {selected && (
+                                    <Check className="h-3.5 w-3.5 text-[var(--accent)]" />
+                                  )}
+                                </span>
+                              </button>
+                              {selected && (
+                                <div className="mb-1 ml-8 mr-1 mt-0.5 space-y-0.5 border-l border-[var(--border-subtle)] pl-2">
+                                  {models.map((option) => {
+                                    const modelSelected = currentModel === option.id;
+                                    return (
+                                      <button
+                                        key={option.id || 'default'}
+                                        type="button"
+                                        role="option"
+                                        aria-selected={modelSelected}
+                                        onClick={() => {
+                                          setThreadModel(providerId, option.id);
+                                          setModelMenuOpen(false);
+                                        }}
+                                        className={`flex w-full items-center justify-between rounded-md px-2 py-1 text-left text-[11.5px] transition-colors ${
+                                          modelSelected
+                                            ? 'bg-[var(--bg-canvas)] font-medium text-[var(--text-primary)]'
+                                            : 'text-[var(--text-secondary)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]'
+                                        }`}
+                                      >
+                                        <span className="truncate">{option.label}</span>
+                                        <span className="ml-2 flex shrink-0 items-center gap-1 text-[10px] text-[var(--text-muted)]">
+                                          {option.effortLevels?.length ? (
+                                            <span>{option.effortLevels.length} efforts</span>
+                                          ) : null}
+                                          {modelSelected && (
+                                            <Check className="h-3 w-3 text-[var(--accent)]" />
+                                          )}
+                                        </span>
+                                      </button>
+                                    );
+                                  })}
+                                  {connection.key === 'sign_in' && (
+                                    <p className="px-2 py-1 text-[10.5px] leading-snug text-amber-500">
+                                      Installed but not signed in — open Settings → Local CLIs to sign in.
+                                    </p>
+                                  )}
+                                  {connection.key === 'not_installed' && (
+                                    <p className="px-2 py-1 text-[10.5px] leading-snug text-[var(--text-muted)]">
+                                      Not installed yet. Install it, then re-detect in Settings.
+                                    </p>
+                                  )}
+                                  {status?.modelsError && (
+                                    <p className="px-2 py-1 text-[10.5px] leading-snug text-[var(--text-muted)]">
+                                      Model discovery: {status.modelsError}
+                                    </p>
+                                  )}
+                                </div>
+                              )}
+                            </div>
                           );
                         })}
                       </div>
@@ -763,7 +1130,7 @@ export function ComposerBar() {
                         {apiProviderIds.map((providerId) => {
                           const cfg = settings.providers[providerId];
                           if (!cfg) return null;
-                          const models = apiMenuModels(providerId, cfg);
+                          const models = getApiModelOptions(providerId, settings);
                           const isConnection =
                             providerId === 'custom' ||
                             providerId.startsWith(OPENAI_COMPATIBLE_PREFIX);
@@ -787,24 +1154,39 @@ export function ComposerBar() {
                                   />
                                   <span>{groupLabel}</span>
                                 </span>
-                                {!configured && <span>API key missing</span>}
+                                <span className="flex items-center gap-1.5">
+                                  {!configured && <span>API key missing</span>}
+                                  <button
+                                    type="button"
+                                    onClick={() => void refreshProviderModels(providerId)}
+                                    className="flex h-4 w-4 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+                                    title={`Refresh models for ${groupLabel}`}
+                                    aria-label={`Refresh models for ${groupLabel}`}
+                                  >
+                                    <RefreshCw className="h-2.5 w-2.5" />
+                                  </button>
+                                </span>
                               </div>
-                              {models.map((preset) => {
+                              {models.length === 0 && (
+                                <p className="px-2.5 py-1 text-[10.5px] text-[var(--text-muted)]">
+                                  No models yet — refresh or add one below.
+                                </p>
+                              )}
+                              {models.map((option) => {
                                 const selected =
-                                  currentProviderId === preset.providerId &&
-                                  currentModel === preset.id;
+                                  currentProviderId === providerId &&
+                                  modelForLabel === option.id;
                                 return (
                                   <button
-                                    key={`${preset.providerId}-${preset.id}`}
+                                    key={`${providerId}-${option.id}`}
                                     type="button"
                                     role="option"
                                     aria-selected={selected}
                                     onClick={() => {
                                       setThreadModel(
-                                        preset.providerId,
-                                        preset.id,
-                                        preset.defaultApiStyle ??
-                                          cfg.openAiApiStyle,
+                                        providerId,
+                                        option.id,
+                                        option.defaultApiStyle ?? cfg.openAiApiStyle,
                                       );
                                       setModelMenuOpen(false);
                                     }}
@@ -816,19 +1198,19 @@ export function ComposerBar() {
                                   >
                                     <span className="flex min-w-0 items-center gap-2">
                                       <ProviderIcon
-                                        providerId={preset.providerId}
+                                        providerId={providerId}
                                         preset={groupPresetKey}
-                                        model={preset.id}
+                                        model={option.id}
                                         size={14}
                                       />
                                       <span className="truncate font-medium">
-                                        {preset.label}
+                                        {option.label}
                                       </span>
                                     </span>
                                     <span className="ml-2 flex shrink-0 items-center gap-1.5 text-[10.5px] text-[var(--text-muted)]">
-                                      {preset.contextWindow && (
-                                        <span>{preset.contextWindow}</span>
-                                      )}
+                                      {option.effortLevels?.length ? (
+                                        <span>{option.effortLevels.length} efforts</span>
+                                      ) : null}
                                       {selected && (
                                         <Check className="h-3.5 w-3.5 text-[var(--accent)]" />
                                       )}
@@ -850,10 +1232,11 @@ export function ComposerBar() {
                           onKeyDown={(e) => {
                             if (e.key === 'Enter') applyCustomModel();
                           }}
-                          placeholder={
+                          placeholder="Add a custom model ID…"
+                          title={
                             currentIsCli
-                              ? 'Custom model ID (switches to Direct API)'
-                              : `Custom ${currentConnectionLabel ?? currentProvider.shortName} model ID`
+                              ? `Add a custom model ID for ${currentProvider.shortName}`
+                              : `Add a custom model ID for ${currentConnectionLabel ?? currentProvider.shortName}`
                           }
                           className="min-w-0 flex-1 rounded-lg bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none ring-1 ring-[var(--border-subtle)] focus:ring-[var(--accent)]"
                         />
@@ -871,56 +1254,121 @@ export function ComposerBar() {
               </div>
             </div>
 
-            {/* Send / Stop button */}
-            {isStreaming ? (
-              <button
-                id="stop-stream-btn"
-                type="button"
-                onClick={stopStreaming}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--text-primary)] text-[var(--bg-canvas)] transition-opacity hover:opacity-90"
-                title="Stop running agent / stream"
+            {effortOptions.length > 0 && (
+              <div
+                className="flex shrink-0 items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5"
+                title="Reasoning effort for this thread (uses the global default when unset)"
               >
-                <Square className="h-3.5 w-3.5 fill-current" />
-              </button>
-            ) : (
+                <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                  Effort
+                </span>
+                <select
+                  aria-label="Reasoning effort"
+                  value={effortOptions.includes(currentEffort) ? currentEffort : ''}
+                  onChange={(e) => setThreadEffort(e.target.value || undefined)}
+                  className="h-8 max-w-[96px] cursor-pointer bg-transparent pr-1 text-[11.5px] font-medium text-[var(--text-primary)] outline-none"
+                >
+                  <option
+                    value=""
+                    className="bg-[var(--bg-elevated)] text-[var(--text-primary)]"
+                  >
+                    Default
+                  </option>
+                  {effortOptions.map((level) => (
+                    <option
+                      key={level}
+                      value={level}
+                      className="bg-[var(--bg-elevated)] text-[var(--text-primary)]"
+                    >
+                      {level}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {/* Send / Stop buttons */}
+            <div className="flex shrink-0 items-center gap-1.5">
+              {isRunning && (
+                <button
+                  id="stop-stream-btn"
+                  type="button"
+                  onClick={() => stopStreaming(activeThreadId)}
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--text-primary)] text-[var(--bg-canvas)] transition-opacity hover:opacity-90"
+                  title="Stop this run and clear queued messages"
+                >
+                  <Square className="h-3.5 w-3.5 fill-current" />
+                </button>
+              )}
               <button
                 id="send-message-btn"
                 type="button"
                 disabled={!draft.trim()}
                 onClick={handleSubmit}
                 className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--accent)] text-white transition-colors hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:bg-[var(--bg-elevated)] disabled:text-[var(--text-muted)]"
-                title="Send message (Enter)"
+                title={
+                  isRunning
+                    ? 'Queue message (runs after the current turn finishes)'
+                    : 'Send message (Enter)'
+                }
               >
                 <ArrowUp className="h-4 w-4" />
               </button>
-            )}
+            </div>
           </div>
         </div>
 
         {/* Context meter and quick compaction */}
         <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1 text-[10.5px] text-[var(--text-muted)]">
-          <div className="flex items-center gap-2">
-            <span>{contextStats.label}</span>
-            {contextStats.pct !== null && (
-              <div className="h-1 w-16 overflow-hidden rounded-full bg-[var(--border-subtle)]">
-                <div
-                  className={`h-full rounded-full ${
-                    contextStats.pct >= 85
-                      ? 'bg-[var(--danger)]'
-                      : contextStats.pct >= 65
-                        ? 'bg-amber-500'
-                        : 'bg-[var(--accent)]'
-                  }`}
-                  style={{ width: `${contextStats.pct}%` }}
-                />
-              </div>
+          <div ref={usagePanelRef} className="relative flex items-center gap-2">
+            <button
+              type="button"
+              id="context-meter-btn"
+              onClick={() => setUsagePanelOpen((open) => !open)}
+              aria-expanded={usagePanelOpen}
+              aria-haspopup="dialog"
+              className="inline-flex items-center gap-1.5 rounded-md px-1 py-0.5 text-left transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-secondary)]"
+              title="Show context window usage, thread token totals, and CLI account limits"
+            >
+              <Gauge className="h-3 w-3 shrink-0 text-[var(--accent)]" aria-hidden="true" />
+              <span>{contextStats.label}</span>
+              {contextStats.pct !== null && (
+                <span className="h-1 w-16 overflow-hidden rounded-full bg-[var(--border-subtle)]">
+                  <span
+                    className={`block h-full rounded-full ${
+                      contextStats.pct >= 85
+                        ? 'bg-[var(--danger)]'
+                        : contextStats.pct >= 65
+                          ? 'bg-amber-500'
+                          : 'bg-[var(--accent)]'
+                    }`}
+                    style={{ width: `${contextStats.pct}%` }}
+                  />
+                </span>
+              )}
+            </button>
+            {usagePanelOpen && (
+              <UsagePanel
+                modelLabel={currentModelLabel || currentProvider.shortName}
+                isCli={currentIsCli}
+                cliTool={currentCliToolKey}
+                contextStats={contextStats}
+                contextWindowSource={contextWindowResolution.source}
+                messages={activeThread?.messages ?? []}
+                cliUsage={activeCliUsage}
+                usageLoading={activeCliUsageLoading}
+                onRefresh={() => {
+                  if (currentCliToolKey) void refreshCliUsage(currentCliToolKey);
+                }}
+                onClose={() => setUsagePanelOpen(false)}
+              />
             )}
           </div>
           <div className="flex items-center gap-2">
             <span className="hidden sm:inline">@file to attach · / for commands</span>
             <button
               type="button"
-              disabled={isCompacting || isStreaming}
+              disabled={isCompacting || isRunning}
               onClick={() => void compactActiveThread()}
               className="rounded px-1.5 py-0.5 font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-50"
               title="Summarize older messages to free context space (/compact)"

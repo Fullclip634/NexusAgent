@@ -1,0 +1,120 @@
+import type { CliAuthState, CliStatus, CliToolKey } from '../types';
+
+/**
+ * One name per CLI used everywhere in the UI (sidebar, Settings, model menu).
+ * Kept distinct from the API provider names ("Claude", "OpenAI") so the model
+ * menu never shows two entries called "Claude".
+ */
+export const CLI_TOOL_LABELS: Record<CliToolKey, string> = {
+  claude: 'Claude Code CLI',
+  codex: 'OpenAI Codex CLI',
+  antigravity: 'Antigravity CLI',
+  opencode: 'OpenCode CLI',
+  copilot: 'GitHub Copilot CLI',
+  codebuddy: 'CodeBuddy / WorkBuddy CLI',
+  cline: 'Cline CLI',
+};
+
+export type CliConnectionKey =
+  | 'checking'
+  | 'not_installed'
+  | 'connected'
+  | 'sign_in'
+  | 'installed'
+  | 'error';
+
+export interface CliConnectionState {
+  key: CliConnectionKey;
+  label: string;
+  /** Short explanation shown as a tooltip or under the status badge. */
+  detail: string;
+  tone: 'success' | 'warning' | 'danger' | 'muted';
+  canSignIn: boolean;
+}
+
+function normalizeAuth(auth: CliAuthState | undefined): CliAuthState {
+  if (auth === 'signed_in' || auth === 'signed_out' || auth === 'error') return auth;
+  return 'unknown';
+}
+
+/**
+ * Turns the raw CLI probe result into one unambiguous state the UI can show.
+ * Never claims a CLI is connected unless the probe actually confirmed it.
+ */
+export function getCliConnectionState(
+  status: CliStatus | undefined,
+  isDetecting = false,
+): CliConnectionState {
+  if (!status) {
+    return {
+      key: isDetecting ? 'checking' : 'not_installed',
+      label: isDetecting ? 'Checking…' : 'Not detected',
+      detail: 'No detection result yet. Re-detect local CLIs.',
+      tone: 'muted',
+      canSignIn: false,
+    };
+  }
+  if (!status.installed) {
+    return {
+      key: isDetecting ? 'checking' : 'not_installed',
+      label: isDetecting ? 'Checking…' : 'Not installed',
+      detail: status.authHint,
+      tone: 'muted',
+      canSignIn: false,
+    };
+  }
+  const auth = normalizeAuth(status.auth);
+  if (auth === 'signed_in') {
+    const detail = [status.authDetail, status.authMethod, status.loginExpiresAt]
+      .filter(Boolean)
+      .join(' · ');
+    return {
+      key: 'connected',
+      label: 'Connected',
+      detail: detail || `Signed in${status.version ? ` · ${status.version}` : ''}`,
+      tone: 'success',
+      canSignIn: false,
+    };
+  }
+  if (auth === 'signed_out') {
+    return {
+      key: 'sign_in',
+      label: 'Sign in needed',
+      detail: status.authDetail || status.authHint,
+      tone: 'warning',
+      canSignIn: true,
+    };
+  }
+  if (auth === 'error') {
+    return {
+      key: 'error',
+      label: 'Check failed',
+      detail: status.authDetail || 'Could not verify sign-in status.',
+      tone: 'danger',
+      canSignIn: true,
+    };
+  }
+  return {
+    key: 'installed',
+    label: 'Installed',
+    detail:
+      status.authDetail ||
+      'Installed, but sign-in status could not be verified. Run the sign-in command to be sure.',
+    tone: 'warning',
+    canSignIn: true,
+  };
+}
+
+/** Tailwind classes for the status pill, shared by the sidebar, settings and composer. */
+export function cliStatusToneClass(tone: CliConnectionState['tone']): string {
+  switch (tone) {
+    case 'success':
+      return 'border-[var(--success)]/30 bg-[var(--success)]/10 text-[var(--success)]';
+    case 'warning':
+      return 'border-amber-500/30 bg-amber-500/10 text-amber-500';
+    case 'danger':
+      return 'border-[var(--danger)]/30 bg-[var(--danger-soft)] text-[var(--danger)]';
+    default:
+      return 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-muted)]';
+  }
+}

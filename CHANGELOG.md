@@ -5,6 +5,34 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.8.0] - 2026-12-27
+
+### Added
+
+- **Attach files from your computer.** The attach menu uploads any file from disk (or drag files onto the composer, or paste images). Text and code files are inlined into the prompt; images are sent as vision input (for local CLIs they are saved to a temp folder and their paths passed to the agent); video, audio, PDF, and other binaries are passed to local CLI agents by absolute path, with a clear note when an API connection cannot read them.
+- **Independent threads and message queue.** Each thread now owns its run state, CLI session, and approvals. Switching threads or starting another thread no longer stops a running agent. Sending while a turn is running queues the message (shown as removable chips) and runs it automatically when the current turn finishes. **Stop** cancels the active turn and clears its queue.
+- **Token usage and CLI account limits.** The composer gauge opens a usage panel with the context-window limit and current usage (plus where that number came from), per-thread input/output/cached token totals, and account limit windows. Codex reads `account/rateLimits/read` through `codex app-server`, Antigravity runs `agy usage --json`, and Claude Code shows the 5-hour and weekly windows it reports live while a reply runs, alongside its `/usage` report. Live updates arrive during replies, snapshots persist across restarts, and each CLI has a refresh action and a context-window override in Settings.
+- **Live progress timeline.** Assistant replies show tool, command, file, search, MCP, and task activity with running/done/error states, durations, and expandable history. Local CLI parsers and the Direct API agent loop emit these updates; approval prompts show the thread that triggered them.
+- **Clear CLI connection states.** Every CLI reports **Connected**, **Sign in needed**, **Installed** (unverified), **Check failed**, or **Not installed** in the sidebar, Settings, and model switcher. The Sign in button is hidden once the CLI is confirmed signed in, and the onboarding checklist only counts connected CLIs.
+- **Dynamic model and effort selection.** Removed the fixed `MODEL_PRESETS` catalog. Direct API connections fetch models from `/models` (cached 24h, refresh button in the switcher and Settings), merge discovered and user-added models, and support per-connection effort-level overrides. Local CLIs report models, effort levels, and model/effort flags from the installed binary, with user overrides for custom models, effort values, flag names, and run timeout.
+- **Configurable reasoning and context.** API connections can force reasoning/thinking parameters on or off when a newly released model is not recognized automatically. The context meter uses a per-connection/CLI context-window setting or a model-family estimate, and the reasoning-effort picker is available per thread in the composer.
+- **No default CLI timeout.** Local CLI runs wait until the CLI exits unless a timeout is configured (minutes) in Settings → Local CLIs, avoiding spurious Codex/Claude timeouts on long tasks.
+
+### Changed
+
+- The empty-thread welcome no longer shows the decorative "Works with" provider cloud; the setup checklist and composer switcher are the single source for what is available. The checklist's follow-up row is marked as a next step instead of a third numbered setup step.
+- CLI names are consistent everywhere (for example "Claude Code CLI" instead of a bare "Claude" that collided with the Claude API entry), and duplicate "Not installed" labels were removed from the sidebar and Settings cards. The title bar shows a connection dot for the active CLI.
+- After starting a CLI sign-in, NexusAgent re-checks connection state automatically (and whenever the window regains focus), so a completed login no longer leaves the Sign in button visible.
+- Stopped replies are marked "Stopped before finishing" instead of looking like a normal empty answer, and an untouched New Thread moves to a usable provider once CLI detection finishes.
+- CLI context windows discovered from the installed CLI's model catalog feed the composer context meter, falling back to the Settings override.
+- New threads pick the first configured API connection (or first connected CLI) instead of a fixed DeepSeek/Claude default, and use that connection's configured or discovered model.
+- Local CLI session IDs are mapped to their owning thread so CLI approval prompts are routed and denied correctly even with several runs active.
+- `hydrate` refreshes stale API model catalogs silently in the background without blocking startup.
+
+### Removed
+
+- The "Try a sample preview" demo artifact button and the `demoWorkspace` module.
+
 ## [0.7.4] - 2026-12-27
 
 ### Fixed

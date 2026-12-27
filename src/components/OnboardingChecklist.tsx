@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useState } from 'react';
 import {
+  ArrowRight,
   Check,
   FolderOpen,
   KeyRound,
@@ -21,7 +22,8 @@ function StepRow({
   detail,
   children,
 }: {
-  index: number;
+  /** Numbered setup step; omit for the follow-up "send a message" row. */
+  index?: number;
   done: boolean;
   title: string;
   detail: string;
@@ -37,7 +39,13 @@ function StepRow({
         }`}
         aria-hidden="true"
       >
-        {done ? <Check className="h-3 w-3" /> : index}
+        {done ? (
+          <Check className="h-3 w-3" />
+        ) : index !== undefined ? (
+          index
+        ) : (
+          <ArrowRight className="h-3 w-3" />
+        )}
       </span>
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -90,14 +98,14 @@ export function OnboardingChecklist() {
   if (dismissed || hasAnyMessage) return null;
 
   const status = getOnboardingStatus({ workspacePath, cliStatuses, providers });
-  const cliLabel = `${status.installedClis} of ${status.totalClis} local CLI${
+  const cliLabel = `${status.connectedClis} of ${status.totalClis} local CLI${
     status.totalClis === 1 ? '' : 's'
-  } installed`;
+  } connected`;
   const keyLabel = `${status.apiKeysConfigured} API key${
     status.apiKeysConfigured === 1 ? '' : 's'
   } added`;
   const modelDetail = status.modelReady
-    ? [status.installedClis > 0 ? cliLabel : null, status.apiKeysConfigured > 0 ? keyLabel : null]
+    ? [status.connectedClis > 0 ? cliLabel : null, status.apiKeysConfigured > 0 ? keyLabel : null]
         .filter(Boolean)
         .join(' · ')
     : 'Use a local CLI subscription you already have, or add an API key.';
@@ -175,9 +183,8 @@ export function OnboardingChecklist() {
         </StepRow>
 
         <StepRow
-          index={3}
           done={false}
-          title="Send your first message"
+          title="Then send your first message"
           detail="Pick a provider in the composer and describe what you need."
         >
           <button
