@@ -283,6 +283,7 @@ describe('retry and secret persistence', () => {
         copilot: { binaryPath: '', customArgs: '' },
         codebuddy: { binaryPath: '', customArgs: '' },
         cline: { binaryPath: '', customArgs: '' },
+        gemini: { binaryPath: '', customArgs: '' },
       },
       providers: {
         anthropic: { apiKey: 'secret-a', baseUrl: '', customModel: '' },

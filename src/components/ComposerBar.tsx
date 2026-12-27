@@ -19,6 +19,7 @@ import {
   KeyRound,
   Loader2,
   Paperclip,
+  Plug,
   RefreshCw,
   Search,
   Shield,
@@ -161,6 +162,7 @@ export function ComposerBar() {
   const updateSettings = useAppStore((s) => s.updateSettings);
   const compactActiveThread = useAppStore((s) => s.compactActiveThread);
   const isCompacting = useAppStore((s) => s.isCompacting);
+  const mcpStatus = useAppStore((s) => s.mcpStatus);
   const redoStack = useAppStore((s) => s.redoStack);
   const redoLastUndo = useAppStore((s) => s.redoLastUndo);
 
@@ -570,6 +572,7 @@ export function ComposerBar() {
     cliStatuses,
   );
   const currentEffort = activeThread?.effort ?? '';
+  const hasMessages = (activeThread?.messages.length ?? 0) > 0;
 
   const contextWindowResolution = useMemo(
     () =>
@@ -974,9 +977,10 @@ export function ComposerBar() {
             className="block max-h-[180px] min-h-[42px] w-full resize-none bg-transparent px-4 pt-3 pb-1.5 text-[14px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
           />
 
-          {/* Bottom controls bar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 pb-2.5 pt-1">
-            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+          {/* Bottom controls bar — a fixed single row so provider switches never
+              move the textarea above it. */}
+          <div className="flex items-center gap-2 px-2.5 pb-2.5 pt-1">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5">
               {/* Attach files button */}
               <div className="relative" ref={attachMenuRef}>
                 <button
@@ -1162,7 +1166,7 @@ export function ComposerBar() {
               </div>
 
               {/* Unified Agent & Auth Switcher */}
-              <div className="relative" ref={modelMenuRef}>
+              <div className="relative min-w-[132px] flex-1 max-w-[260px]" ref={modelMenuRef}>
                 <button
                   id="model-switcher-btn"
                   ref={modelButtonRef}
@@ -1170,7 +1174,8 @@ export function ComposerBar() {
                   aria-haspopup="listbox"
                   aria-expanded={modelMenuOpen}
                   onClick={() => setModelMenuOpen((v) => !v)}
-                  className="inline-flex h-8 min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)]"
+                  title={currentLabel}
+                  className="flex h-8 w-full min-w-0 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)]"
                 >
                   <ProviderIcon
                     providerId={currentProviderId}
@@ -1178,8 +1183,8 @@ export function ComposerBar() {
                     model={currentModel}
                     size={15}
                   />
-                  <span className="max-w-[130px] truncate sm:max-w-[205px]">{currentLabel}</span>
-                  <ChevronDown className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                  <span className="min-w-0 flex-1 truncate text-left">{currentLabel}</span>
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
                 </button>
 
                 {modelMenuOpen && (
@@ -1189,7 +1194,7 @@ export function ComposerBar() {
                     aria-label="Select model"
                     tabIndex={-1}
                     onKeyDown={(e) => handleMenuArrowNav(e, '[role="option"]')}
-                    className="absolute bottom-10 left-0 z-40 w-[340px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in focus:outline-none"
+                    className="absolute bottom-10 left-0 z-40 flex max-h-[min(70vh,560px)] w-[340px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-xl bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in focus:outline-none"
                   >
                     <div className="border-b border-[var(--border-subtle)] p-2">
                       <div className="flex items-center gap-1.5 rounded-lg bg-[var(--bg-input)] px-2 ring-1 ring-[var(--border-subtle)] focus-within:ring-[var(--accent)]">
@@ -1232,7 +1237,7 @@ export function ComposerBar() {
                         </button>
                       </div>
                     </div>
-                    <div className="max-h-96 overflow-y-auto p-1.5">
+                    <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
                       {modelSearchActive && !pickerHasMatches && (
                         <p className="px-2.5 py-3 text-[11.5px] leading-snug text-[var(--text-muted)]">
                           No models match {modelQuery.trim() ? `“${modelQuery.trim()}”` : 'this filter'}.
@@ -1606,38 +1611,42 @@ export function ComposerBar() {
               </div>
             </div>
 
-            {effortOptions.length > 0 && (
-              <div
-                className="flex shrink-0 items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5"
-                title="Reasoning effort for this thread (uses the global default when unset)"
-              >
-                <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                  Effort
-                </span>
-                <select
-                  aria-label="Reasoning effort"
-                  value={effortOptions.includes(currentEffort) ? currentEffort : ''}
-                  onChange={(e) => setThreadEffort(e.target.value || undefined)}
-                  className="h-8 max-w-[96px] cursor-pointer bg-transparent pr-1 text-[11.5px] font-medium text-[var(--text-primary)] outline-none"
+            {/* Fixed-width effort slot: keeps the chip width (and therefore the
+                textarea above) identical whether the provider exposes effort or not. */}
+            <div className="flex h-8 w-[132px] shrink-0 items-center">
+              {effortOptions.length > 0 && (
+                <div
+                  className="flex h-8 w-full items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5"
+                  title="Reasoning effort for this thread (uses the global default when unset)"
                 >
-                  <option
-                    value=""
-                    className="bg-[var(--bg-elevated)] text-[var(--text-primary)]"
+                  <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                    Effort
+                  </span>
+                  <select
+                    aria-label="Reasoning effort"
+                    value={effortOptions.includes(currentEffort) ? currentEffort : ''}
+                    onChange={(e) => setThreadEffort(e.target.value || undefined)}
+                    className="h-8 min-w-0 flex-1 cursor-pointer bg-transparent pr-1 text-[11.5px] font-medium text-[var(--text-primary)] outline-none"
                   >
-                    Default
-                  </option>
-                  {effortOptions.map((level) => (
                     <option
-                      key={level}
-                      value={level}
+                      value=""
                       className="bg-[var(--bg-elevated)] text-[var(--text-primary)]"
                     >
-                      {level}
+                      Default
                     </option>
-                  ))}
-                </select>
-              </div>
-            )}
+                    {effortOptions.map((level) => (
+                      <option
+                        key={level}
+                        value={level}
+                        className="bg-[var(--bg-elevated)] text-[var(--text-primary)]"
+                      >
+                        {level}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
 
             {/* Send / Stop buttons */}
             <div className="flex shrink-0 items-center gap-1.5">
@@ -1728,6 +1737,25 @@ export function ComposerBar() {
                 Not found: {unresolvedMentions.map((m) => `@${m}`).join(', ')}
               </span>
             )}
+            {mcpStatus && mcpStatus.total > 0 && (
+              <span
+                className={`inline-flex shrink-0 items-center gap-1 rounded px-1 py-0.5 ${
+                  mcpStatus.connected === 0
+                    ? 'text-[var(--danger)]'
+                    : mcpStatus.errors.length > 0
+                      ? 'text-amber-500'
+                      : 'text-[var(--text-muted)]'
+                }`}
+                title={
+                  mcpStatus.errors.length > 0
+                    ? `MCP: ${mcpStatus.connected}/${mcpStatus.total} connected · ${mcpStatus.tools} tools\n${mcpStatus.errors.join('\n')}`
+                    : `MCP: ${mcpStatus.connected}/${mcpStatus.total} connected · ${mcpStatus.tools} tools ready`
+                }
+              >
+                <Plug className="h-3 w-3" aria-hidden="true" />
+                MCP {mcpStatus.connected}/{mcpStatus.total}
+              </span>
+            )}
             {redoStack.length > 0 && (
               <button
                 type="button"
@@ -1740,10 +1768,14 @@ export function ComposerBar() {
             )}
             <button
               type="button"
-              disabled={isCompacting || isRunning}
+              disabled={isCompacting || isRunning || !hasMessages}
               onClick={() => void compactActiveThread()}
-              className="rounded px-1.5 py-0.5 font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-50"
-              title="Summarize older messages to free context space (/compact)"
+              className="min-w-[64px] whitespace-nowrap rounded px-1.5 py-0.5 text-right font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-50"
+              title={
+                hasMessages
+                  ? 'Summarize older messages to free context space (/compact)'
+                  : 'Nothing to compact yet — send a message first'
+              }
             >
               {isCompacting ? 'Compacting…' : 'Compact'}
             </button>

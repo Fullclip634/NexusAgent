@@ -47,7 +47,7 @@ import {
   resolveInitialApiKey,
   sanitizeSettingsForPersistence,
 } from '../lib/keychain';
-import { listMcpTools } from '../lib/mcpBridge';
+import { listMcpTools, type McpServerToolsReport } from '../lib/mcpBridge';
 import {
   buildCliApprovalRequest,
   resolveCliApproval,
@@ -194,6 +194,22 @@ interface ActiveRun {
   startedAt: number;
 }
 const activeRuns = new Map<string, ActiveRun>();
+
+/**
+ * In-memory cache of MCP tool discovery. The Rust side keeps stdio/HTTP
+ * sessions alive, so a second turn reuses both the sessions and this registry
+ * instead of re-running `npx` or re-printing "Connecting…".
+ */
+let mcpToolsCache: { key: string; reports: McpServerToolsReport[] } | null = null;
+
+function mcpCacheKeyFor(
+  workspacePath: string | null,
+  servers: { id: string; name: string; transport?: string; command: string; args: string[]; url?: string }[],
+): string {
+  return `${workspacePath ?? ''}::${JSON.stringify(
+    servers.map((s) => [s.id, s.name, s.transport ?? 'stdio', s.command, s.args, s.url ?? '']),
+  )}`;
+}
 const cliSessionToThread = new Map<string, string>();
 
 interface PendingApprovalEntry {
@@ -521,6 +537,8 @@ interface AppState {
   cliUsageLoading: Partial<Record<CliToolKey, boolean>>;
   /** Result of the last live connection check / model fetch per API provider. */
   connectionChecks: Record<string, ConnectionCheck>;
+  /** MCP tool discovery summary for the active workspace (null when none enabled). */
+  mcpStatus: { total: number; connected: number; tools: number; errors: string[] } | null;
 
   isSidebarOpen: boolean;
   isDrawerOpen: boolean;
@@ -1622,20 +1640,38 @@ export const useAppStore = create<AppState>((set, get) => {
             : [];
         let mcpRegistry = buildMcpToolRegistry([]);
 
+        const mcpCacheKey = mcpCacheKeyFor(workspacePath, enabledMcpServers);
         if (enabledMcpServers.length > 0) {
-          updateAssistant((m) => ({
-            ...m,
-            thinking: `${m.thinking ?? ''}[MCP] Connecting to ${enabledMcpServers.length} enabled MCP server(s)…\n`,
-          }));
-          const reports = await listMcpTools(enabledMcpServers, workspacePath);
+          let reports: McpServerToolsReport[];
+          if (mcpToolsCache?.key === mcpCacheKey) {
+            // Sessions and tools are already live from an earlier turn.
+            reports = mcpToolsCache.reports;
+          } else {
+            updateAssistant((m) => ({
+              ...m,
+              thinking: `${m.thinking ?? ''}[MCP] Connecting to ${enabledMcpServers.length} enabled MCP server(s)…\n`,
+            }));
+            reports = await listMcpTools(enabledMcpServers, workspacePath);
+            mcpToolsCache = { key: mcpCacheKey, reports };
+            for (const r of reports) {
+              const line = r.error
+                ? `[MCP] ${r.serverName}: failed (${r.error})\n`
+                : `[MCP] ${r.serverName}: ${r.tools.length} tool(s) ready\n`;
+              updateAssistant((m) => ({ ...m, thinking: (m.thinking ?? '') + line }));
+            }
+          }
           const allTools = reports.flatMap((r) => r.tools);
           mcpRegistry = buildMcpToolRegistry(allTools);
-          for (const r of reports) {
-            const line = r.error
-              ? `[MCP] ${r.serverName}: failed (${r.error})\n`
-              : `[MCP] ${r.serverName}: ${r.tools.length} tool(s) ready\n`;
-            updateAssistant((m) => ({ ...m, thinking: (m.thinking ?? '') + line }));
-          }
+          set({
+            mcpStatus: {
+              total: reports.length,
+              connected: reports.filter((r) => !r.error).length,
+              tools: allTools.length,
+              errors: reports
+                .filter((r) => r.error)
+                .map((r) => `${r.serverName}: ${r.error}`),
+            },
+          });
         }
 
         const advertisedMcpTools =
@@ -1895,7 +1931,28 @@ export const useAppStore = create<AppState>((set, get) => {
               detail: toolDetail,
               status: 'running',
             });
-            const out = await executeAgentTool(call.name, call.arguments, toolCtx);
+            let out = await executeAgentTool(call.name, call.arguments, toolCtx);
+            if (
+              out.isError &&
+              mcpRegistry.lookup(call.name) &&
+              /not connected|not running|connection (closed|lost)|broken pipe/i.test(out.content)
+            ) {
+              // The cached session died (for example `npx` crashed). Reconnect
+              // once and retry the call transparently.
+              mcpToolsCache = null;
+              try {
+                const refreshed = await listMcpTools(enabledMcpServers, workspacePath);
+                mcpToolsCache = { key: mcpCacheKey, reports: refreshed };
+                mcpRegistry = buildMcpToolRegistry(refreshed.flatMap((r) => r.tools));
+                toolCtx.lookupMcpTool = mcpRegistry.lookup;
+                toolCtx.allowedToolNames = new Set(
+                  [...builtinDefs, ...mcpRegistry.tools].map((t) => t.name),
+                );
+                out = await executeAgentTool(call.name, call.arguments, toolCtx);
+              } catch {
+                // Keep the original error if reconnecting fails.
+              }
+            }
             applyActivity({
               id: activityId,
               kind: toolKind,
@@ -2088,7 +2145,9 @@ export const useAppStore = create<AppState>((set, get) => {
           ? 'opencode auth login'
           : key === 'cline'
             ? 'cline auth'
-            : key === 'antigravity'
+            : key === 'gemini'
+              ? 'gemini'
+              : key === 'antigravity'
               ? 'agy login'
               : key === 'codebuddy'
                 ? 'codebuddy'
@@ -2114,6 +2173,7 @@ export const useAppStore = create<AppState>((set, get) => {
     checkedAt: 0,
   })),
   isDetectingClis: false,
+  mcpStatus: null,
   cliContextWindows: {},
   connectionChecks: {},
   cliUsage: {},
@@ -2287,7 +2347,11 @@ export const useAppStore = create<AppState>((set, get) => {
     }
     set({ settings: next });
     persistSettings(next);
-    if (partial.mcpServers !== undefined) syncProviderOrigins(next);
+    if (partial.mcpServers !== undefined) {
+      mcpToolsCache = null;
+      set({ mcpStatus: null });
+      syncProviderOrigins(next);
+    }
   },
 
   updateProviderSettings: (providerId, partial) => {

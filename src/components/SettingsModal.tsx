@@ -122,6 +122,11 @@ const CLI_META: Record<
     defaultCmd: 'cline --json <permission flags> "{{prompt}}" (prompt appended as the final positional argument)',
     argsHint: '--json (prompt is always appended as the final positional argument or placed at {{prompt}}; Cline does not read prompts from stdin; --plan / --auto-approve managed from mode)',
   },
+  gemini: {
+    title: 'Gemini CLI',
+    defaultCmd: 'gemini --output-format stream-json --approval-mode <plan|default|auto_edit|yolo> --skip-trust -p "{{prompt}}"',
+    argsHint: '--output-format stream-json -p {{prompt}} (omit {{prompt}} for stdin; --approval-mode is managed from mode)',
+  },
 };
 
 interface CliPreview {
@@ -501,11 +506,15 @@ export function SettingsModal() {
         updateSettings({ mcpServers: [...settings.mcpServers, mergedServer] });
       }
       resetMcpForm();
+      const secretCount =
+        (persistedEnv.envKeys?.length ?? 0) + (persistedHeaders.headerKeys?.length ?? 0);
+      const secretNote =
+        secretCount > 0 ? ` Secrets saved in OS keychain (${secretCount}).` : '';
       pushToast(
         existing ? 'success' : 'info',
         existing
-          ? `Updated MCP server "${name}".`
-          : `Added MCP server "${name}". Secrets saved in OS keychain.`,
+          ? `Updated MCP server "${name}".${secretNote}`
+          : `Added MCP server "${name}".${secretNote}`,
       );
     } catch (err) {
       pushToast('error', toErrorMessage(err, 'Failed to save MCP secrets.'));

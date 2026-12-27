@@ -7,7 +7,8 @@ export type CliToolKey =
   | 'opencode'
   | 'copilot'
   | 'codebuddy'
-  | 'cline';
+  | 'cline'
+  | 'gemini';
 
 export type CliProviderId =
   | 'claude-cli'
@@ -16,7 +17,8 @@ export type CliProviderId =
   | 'opencode-cli'
   | 'copilot-cli'
   | 'codebuddy-cli'
-  | 'cline-cli';
+  | 'cline-cli'
+  | 'gemini-cli';
 
 export type StaticApiProviderId = 'anthropic' | 'openai' | 'gemini';
 

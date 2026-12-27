@@ -13,6 +13,7 @@ export const CLI_TOOL_LABELS: Record<CliToolKey, string> = {
   copilot: 'GitHub Copilot CLI',
   codebuddy: 'CodeBuddy / WorkBuddy CLI',
   cline: 'Cline CLI',
+  gemini: 'Gemini CLI',
 };
 
 /**
@@ -48,6 +49,10 @@ export const CLI_INSTALL_INFO: Record<CliToolKey, { command: string; url: string
     command: 'npm install -g cline',
     url: 'https://docs.cline.bot/',
   },
+  gemini: {
+    command: 'npm install -g @google/gemini-cli',
+    url: 'https://github.com/google-gemini/gemini-cli',
+  },
 };
 
 export type CliConnectionKey =
@@ -80,19 +85,25 @@ export function getCliConnectionState(
   status: CliStatus | undefined,
   isDetecting = false,
 ): CliConnectionState {
-  if (!status) {
+  // A status without a completed check (initial placeholder, checkedAt === 0)
+  // is the only time "Checking…" is honest. Refreshes keep the last-known
+  // state visible so the menu opens instantly with real values.
+  if (!status || status.checkedAt === 0) {
+    const checking = isDetecting || status?.checkedAt === 0;
     return {
-      key: isDetecting ? 'checking' : 'not_installed',
-      label: isDetecting ? 'Checking…' : 'Not detected',
-      detail: 'No detection result yet. Re-detect local CLIs.',
+      key: checking ? 'checking' : 'not_installed',
+      label: checking ? 'Checking…' : 'Not detected',
+      detail: checking
+        ? 'Detecting local CLIs in the background…'
+        : 'No detection result yet. Re-detect local CLIs.',
       tone: 'muted',
       canSignIn: false,
     };
   }
   if (!status.installed) {
     return {
-      key: isDetecting ? 'checking' : 'not_installed',
-      label: isDetecting ? 'Checking…' : 'Not installed',
+      key: 'not_installed',
+      label: 'Not installed',
       detail: status.authHint,
       tone: 'muted',
       canSignIn: false,

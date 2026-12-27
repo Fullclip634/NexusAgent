@@ -164,6 +164,30 @@ export function getFallbackCliInvocationPreviews(
       },
     ];
   }
+  if (provider === 'gemini') {
+    const mode: Record<PermissionMode, string> = {
+      plan: 'plan',
+      ask: 'default',
+      auto_edit: 'auto_edit',
+      full_auto: 'yolo',
+    };
+    return [
+      {
+        binary: bin,
+        args: [
+          '--output-format',
+          'stream-json',
+          '--approval-mode',
+          mode[permissionMode],
+          '--skip-trust',
+          '-p',
+          '{{prompt}}',
+        ],
+        stdinPrompt: null,
+        promptTransport: 'argv',
+      },
+    ];
+  }
   if (provider === 'opencode') {
     const extra = permissionMode === 'full_auto' ? ['--auto'] : [];
     return [
@@ -251,6 +275,11 @@ const FALLBACK_CLI_META: Record<
     loginCommand: 'cline auth',
     authHint: 'Run `cline auth` to sign in with your Cline provider account.',
   },
+  gemini: {
+    binaryName: 'gemini',
+    loginCommand: 'gemini',
+    authHint: 'Run `gemini` and pick a Google account, or set GEMINI_API_KEY.',
+  },
 };
 
 const CLI_FALLBACK_ORDER: CliToolKey[] = [
@@ -261,6 +290,7 @@ const CLI_FALLBACK_ORDER: CliToolKey[] = [
   'copilot',
   'codebuddy',
   'cline',
+  'gemini',
 ];
 
 export async function detectCliTools(

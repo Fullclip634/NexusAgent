@@ -263,6 +263,12 @@ fn provider_spec(provider: &str) -> Result<ProviderSpec, String> {
             login_args: &["auth"],
             auth_hint: "Run `cline auth` to sign in with your Cline provider account.",
         }),
+        "gemini" => Ok(ProviderSpec {
+            id: "gemini",
+            default_bin: "gemini",
+            login_args: &[],
+            auth_hint: "Run `gemini` and choose a Google account, or set GEMINI_API_KEY.",
+        }),
         other => Err(format!("Unsupported CLI provider: {other}")),
     }
 }
@@ -495,6 +501,17 @@ fn env_non_empty(name: &str) -> bool {
     std::env::var(name)
         .map(|value| !value.trim().is_empty())
         .unwrap_or(false)
+}
+
+/// First non-empty environment variable from a list, for provider credentials
+/// supplied through the shell or a proxy configuration instead of a login file.
+fn first_env_auth(names: &[&'static str]) -> Option<&'static str> {
+    for name in names {
+        if env_non_empty(name) {
+            return Some(*name);
+        }
+    }
+    None
 }
 
 struct ProbeOutput {
@@ -1148,9 +1165,18 @@ async fn probe_claude_auth(bin: &Path) -> AuthInfo {
                 .detail("Claude reported success but the status output could not be read.");
         }
     }
-    if env_non_empty("ANTHROPIC_API_KEY") {
+    if let Some(var) = first_env_auth(&[
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+    ]) {
+        let detail = if env_non_empty("ANTHROPIC_BASE_URL") {
+            format!("Using {var} from the environment (custom base URL)")
+        } else {
+            format!("Using {var} from the environment")
+        };
         return AuthInfo::new("signed_in")
-            .detail("Using ANTHROPIC_API_KEY from the environment")
+            .detail(detail)
             .method("Anthropic API key");
     }
     if let Some(home) = home_dir() {
@@ -1188,6 +1214,11 @@ async fn probe_codex_auth(bin: &Path) -> AuthInfo {
                 .detail("Stored Codex credentials found")
                 .method("ChatGPT / Codex account");
         }
+    }
+    if let Some(var) = first_env_auth(&["OPENAI_API_KEY", "CODEX_API_KEY"]) {
+        return AuthInfo::new("signed_in")
+            .detail(format!("Using {var} from the environment"))
+            .method("OpenAI API key");
     }
     AuthInfo::new("unknown").detail("Could not run `codex login status`.")
 }
@@ -1377,6 +1408,25 @@ async fn probe_codebuddy_auth() -> AuthInfo {
                 .method("CodeBuddy account");
         }
     }
+    // CodeBuddy also runs against standard provider env vars (often through a
+    // proxy or gateway), so a working environment counts as signed in.
+    if let Some(var) = first_env_auth(&[
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "OPENAI_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "OPENROUTER_API_KEY",
+    ]) {
+        let detail = if env_non_empty("HTTPS_PROXY") || env_non_empty("HTTP_PROXY") {
+            format!("Using {var} from the environment (via proxy)")
+        } else {
+            format!("Using {var} from the environment")
+        };
+        return AuthInfo::new("signed_in")
+            .detail(detail)
+            .method(var);
+    }
     AuthInfo::new("signed_out").detail("Not signed in")
 }
 
@@ -1406,6 +1456,17 @@ async fn probe_cline_auth() -> AuthInfo {
         }
     }
     if names.is_empty() {
+        if let Some(var) = first_env_auth(&[
+            "OPENROUTER_API_KEY",
+            "ANTHROPIC_API_KEY",
+            "OPENAI_API_KEY",
+            "GEMINI_API_KEY",
+            "GOOGLE_API_KEY",
+        ]) {
+            return AuthInfo::new("signed_in")
+                .detail(format!("Using {var} from the environment"))
+                .method(var);
+        }
         AuthInfo::new("signed_out").detail("No provider credentials configured")
     } else {
         let method = names.join(", ");
@@ -1413,6 +1474,40 @@ async fn probe_cline_auth() -> AuthInfo {
             .detail(format!("Configured provider(s): {method}"))
             .method(method)
     }
+}
+
+async fn probe_gemini_auth() -> AuthInfo {
+    for var in ["GEMINI_API_KEY", "GOOGLE_API_KEY"] {
+        if env_non_empty(var) {
+            return AuthInfo::new("signed_in")
+                .detail(format!("Using {var} from the environment"))
+                .method(var);
+        }
+    }
+    if let Some(home) = home_dir() {
+        let creds = home.join(".gemini").join("oauth_creds.json");
+        if json_file_has_secret(&creds) {
+            return AuthInfo::new("signed_in")
+                .detail("Google account credentials found in ~/.gemini/oauth_creds.json")
+                .method("Google account");
+        }
+        if let Ok(text) = std::fs::read_to_string(home.join(".gemini").join("settings.json")) {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
+                let has_api_key = value
+                    .get("apiKey")
+                    .and_then(|v| v.as_str())
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false);
+                if has_api_key {
+                    return AuthInfo::new("signed_in")
+                        .detail("API key configured in ~/.gemini/settings.json")
+                        .method("Gemini API key");
+                }
+            }
+        }
+    }
+    AuthInfo::new("signed_out")
+        .detail("Sign in with `gemini` (Google account) or set GEMINI_API_KEY.")
 }
 
 async fn probe_auth(bin: &Path, provider: &str) -> AuthInfo {
@@ -1424,6 +1519,7 @@ async fn probe_auth(bin: &Path, provider: &str) -> AuthInfo {
         "copilot" => probe_copilot_auth().await,
         "codebuddy" => probe_codebuddy_auth().await,
         "cline" => probe_cline_auth().await,
+        "gemini" => probe_gemini_auth().await,
         _ => AuthInfo::new("unknown"),
     }
 }
@@ -1509,6 +1605,26 @@ async fn probe_capabilities(bin: &Path, provider: &str) -> (CliCapabilities, Str
     )
 }
 
+/// The model aliases documented by Gemini CLI (`gemini --help` also lists
+/// these). Concrete model names can still be typed as custom models.
+fn gemini_model_aliases() -> Vec<CliModelInfo> {
+    [
+        ("auto", "Auto (best available)"),
+        ("pro", "Gemini Pro"),
+        ("flash", "Gemini Flash"),
+        ("flash-lite", "Gemini Flash Lite"),
+    ]
+    .into_iter()
+    .map(|(id, label)| CliModelInfo {
+        id: id.to_string(),
+        label: Some(label.to_string()),
+        effort_levels: Vec::new(),
+        default_effort: None,
+        context_window: None,
+    })
+    .collect()
+}
+
 async fn probe_models(
     bin: &Path,
     provider: &str,
@@ -1520,6 +1636,7 @@ async fn probe_models(
         "codebuddy" => (parse_codebuddy_models(help), None),
         "copilot" => (parse_copilot_models(help), None),
         "cline" => (read_cline_models(), None),
+        "gemini" => (gemini_model_aliases(), None),
         "codex" => match run_probe(bin, &["debug", "models"], 8000).await {
             Some(out) => {
                 let models = parse_codex_models(&out.stdout);
@@ -1648,8 +1765,9 @@ pub async fn detect_cli_tools(
         "copilot",
         "codebuddy",
         "cline",
+        "gemini",
     ];
-    let (a, b, c, d, e, f, g) = tokio::join!(
+    let (a, b, c, d, e, f, g, h) = tokio::join!(
         detect_one(providers[0], map.get(providers[0]).map(String::as_str)),
         detect_one(providers[1], map.get(providers[1]).map(String::as_str)),
         detect_one(providers[2], map.get(providers[2]).map(String::as_str)),
@@ -1657,8 +1775,9 @@ pub async fn detect_cli_tools(
         detect_one(providers[4], map.get(providers[4]).map(String::as_str)),
         detect_one(providers[5], map.get(providers[5]).map(String::as_str)),
         detect_one(providers[6], map.get(providers[6]).map(String::as_str)),
+        detect_one(providers[7], map.get(providers[7]).map(String::as_str)),
     );
-    Ok(vec![a, b, c, d, e, f, g])
+    Ok(vec![a, b, c, d, e, f, g, h])
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -2604,6 +2723,17 @@ fn cline_permission_args(mode: &str) -> Vec<String> {
     }
 }
 
+fn gemini_permission_args(mode: &str) -> Vec<String> {
+    let mode = match mode {
+        "plan" => "plan",
+        "ask" => "default",
+        "auto_edit" => "auto_edit",
+        "full_auto" => "yolo",
+        _ => "default",
+    };
+    vec!["--approval-mode".into(), mode.into()]
+}
+
 fn provider_permission_args(provider: &str, mode: &str) -> Vec<String> {
     match provider {
         "claude" => claude_permission_args(mode),
@@ -2613,6 +2743,7 @@ fn provider_permission_args(provider: &str, mode: &str) -> Vec<String> {
         "copilot" => copilot_permission_args(mode),
         "codebuddy" => codebuddy_permission_args(mode),
         "cline" => cline_permission_args(mode),
+        "gemini" => gemini_permission_args(mode),
         _ => Vec::new(),
     }
 }
@@ -2860,6 +2991,31 @@ fn build_default_variants(
                 vec![make_invocation(a1, None), make_invocation(a2, None)]
             }
         }
+        "gemini" => {
+            if use_stdin {
+                let a1 = with_perm(vec![
+                    "--output-format".into(),
+                    "stream-json".into(),
+                    "--skip-trust".into(),
+                ]);
+                let a2 = with_perm(vec!["--skip-trust".into()]);
+                vec![
+                    make_invocation(a1, Some(prompt.to_string())),
+                    make_invocation(a2, Some(prompt.to_string())),
+                ]
+            } else {
+                let mut a1 = with_perm(vec![
+                    "--output-format".into(),
+                    "stream-json".into(),
+                    "--skip-trust".into(),
+                    "-p".into(),
+                ]);
+                a1.push(prompt.to_string());
+                let mut a2 = with_perm(vec!["--skip-trust".into(), "-p".into()]);
+                a2.push(prompt.to_string());
+                vec![make_invocation(a1, None), make_invocation(a2, None)]
+            }
+        }
         _ => Vec::new(),
     }
 }
@@ -2917,6 +3073,21 @@ fn build_cli_arg_variants_with_mode(
                         cleaned.push("-".to_string());
                     }
                     Some(prompt.to_string())
+                }
+            }
+            "gemini" => {
+                if has_placeholder {
+                    None
+                } else if cleaned
+                    .iter()
+                    .any(|a| a == "-p" || a == "--prompt" || a.starts_with("--prompt="))
+                {
+                    // `-p` appends stdin input to the prompt text.
+                    Some(prompt.to_string())
+                } else {
+                    cleaned.push("-p".to_string());
+                    cleaned.push(prompt.to_string());
+                    None
                 }
             }
             _ => {
@@ -2980,6 +3151,7 @@ fn strip_managed_permission_args(
             "--mode",
         ],
         "cline" => &["--auto-approve"],
+        "gemini" => &["--approval-mode"],
         "copilot" => &[
             "--allow-tool",
             "--deny-tool",
@@ -3003,6 +3175,7 @@ fn strip_managed_permission_args(
         ],
         "antigravity" => &["--dangerously-skip-permissions"],
         "cline" => &["--plan", "-p", "--yolo", "-y"],
+        "gemini" => &["--yolo", "-y"],
         "copilot" => &[
             "--plan",
             "--yolo",
@@ -3092,6 +3265,15 @@ fn ensure_noninteractive_shape(provider: &str, mut args: Vec<String>) -> Vec<Str
         }
         "cline" if !args.iter().any(|a| a == "--json") => {
             args.insert(0, "--json".to_string());
+        }
+        "gemini" => {
+            if !args
+                .iter()
+                .any(|a| a == "--output-format" || a.starts_with("--output-format="))
+            {
+                args.push("--output-format".to_string());
+                args.push("stream-json".to_string());
+            }
         }
         _ => {}
     }
@@ -3294,6 +3476,16 @@ fn build_resume_invocation(
                 stdin_prompt: base.stdin_prompt.clone(),
             }
         }
+        "gemini" => {
+            if !args.iter().any(|a| a == "--resume" || a == "-r") {
+                args.push("--resume".to_string());
+                args.push(sid.to_string());
+            }
+            CliInvocation {
+                args,
+                stdin_prompt: base.stdin_prompt.clone(),
+            }
+        }
         "copilot" => {
             if !args
                 .iter()
@@ -3440,7 +3632,7 @@ fn should_retry_without_resume(
 ) -> bool {
     let supports_resume = matches!(
         provider,
-        "claude" | "codex" | "opencode" | "copilot" | "codebuddy" | "antigravity"
+        "claude" | "codex" | "opencode" | "copilot" | "codebuddy" | "antigravity" | "gemini"
     );
     supports_resume
         && has_resume_id
@@ -4238,11 +4430,11 @@ pub async fn run_agent_cli(
         .as_ref()
         .map(|list| list.iter().filter(|s| s.enabled).count())
         .unwrap_or(0);
-    if enabled_mcp_count > 0 && matches!(provider.as_str(), "antigravity" | "cline") {
-        let own_cmd = if provider == "antigravity" {
-            "`agy mcp add`"
-        } else {
-            "`cline mcp`"
+    if enabled_mcp_count > 0 && matches!(provider.as_str(), "antigravity" | "cline" | "gemini") {
+        let own_cmd = match provider.as_str() {
+            "antigravity" => "`agy mcp add`",
+            "cline" => "`cline mcp`",
+            _ => "`gemini mcp add`",
         };
         let _ = app.emit(
             "cli-stream",

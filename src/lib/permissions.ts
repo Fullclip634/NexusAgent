@@ -271,6 +271,12 @@ const CLI_PERMISSION_LABELS: Record<CliToolKey, Record<PermissionMode, string>> 
     auto_edit: 'Auto-edit (--mode accept-edits)',
     full_auto: 'Full auto (--dangerously-skip-permissions)',
   },
+  gemini: {
+    plan: 'Plan (--approval-mode plan)',
+    ask: 'No approvals (headless: default prompts auto-denied)',
+    auto_edit: 'Auto-edit (--approval-mode auto_edit; shell prompts denied)',
+    full_auto: 'Full auto (--approval-mode yolo)',
+  },
 };
 
 const CLI_PERMISSION_DESCRIPTIONS: Record<CliToolKey, Record<PermissionMode, string>> = {
@@ -316,6 +322,12 @@ const CLI_PERMISSION_DESCRIPTIONS: Record<CliToolKey, Record<PermissionMode, str
     auto_edit: 'Passes `--mode accept-edits`, overriding any custom `--mode` argument. File edits auto-apply and are tracked via workspace snapshots; commands that need approval are denied in headless runs.',
     full_auto: 'Passes `--dangerously-skip-permissions` and removes custom `--mode` flags so Full auto is not blocked by `--mode plan`. Use with caution.',
   },
+  gemini: {
+    plan: 'Runs Gemini headless with `--approval-mode plan`; read/search tools work while edits and shell commands are blocked.',
+    ask: 'Runs Gemini headless with `--approval-mode default`. Non-interactive prompts cannot be answered, so actions that require approval are denied.',
+    auto_edit: 'Runs Gemini headless with `--approval-mode auto_edit`. File edits apply automatically and appear as diff cards; shell commands that need approval are denied.',
+    full_auto: 'Runs Gemini headless with `--approval-mode yolo`. All tool calls are auto-approved without prompts.',
+  },
 };
 
 const CLI_PERMISSION_SUMMARIES: Record<CliToolKey, Record<PermissionMode, string>> = {
@@ -360,6 +372,12 @@ const CLI_PERMISSION_SUMMARIES: Record<CliToolKey, Record<PermissionMode, string
     ask: 'No approvals: Antigravity runs headless in standard mode, so actions that need approval are denied.',
     auto_edit: 'Antigravity edits files automatically; commands that need approval are denied.',
     full_auto: 'Antigravity runs without permission prompts.',
+  },
+  gemini: {
+    plan: 'Gemini runs in plan mode; edits and shell commands are blocked.',
+    ask: 'No approvals: Gemini runs headless, so actions that need approval are denied.',
+    auto_edit: 'Gemini edits files automatically; shell commands that need approval are denied.',
+    full_auto: 'Gemini runs without permission prompts.',
   },
 };
 

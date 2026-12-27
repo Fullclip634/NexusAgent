@@ -6,19 +6,27 @@ import remarkGfm from 'remark-gfm';
 import { Check, Code2, Copy, Eye, Sparkles } from 'lucide-react';
 import { isTauriRuntime, openExternalUrlSafe } from '../lib/tauriBridge';
 import { useAppStore } from '../store/useAppStore';
+import type { ArtifactItem } from '../types';
 
-export function ArtifactPreview() {
-  const artifact = useAppStore((s) => s.activeArtifact);
+/**
+ * Renders the preview/source body for an artifact. Shared by the Preview tab
+ * and the file inspector so an agent-written HTML/SVG/Markdown file previews
+ * without leaving the file view.
+ */
+export function ArtifactPreviewBody({
+  artifact,
+  view = 'preview',
+}: {
+  artifact: ArtifactItem;
+  view?: 'preview' | 'source';
+}) {
   const theme = useAppStore((s) => s.settings.theme);
-  const [view, setView] = useState<'preview' | 'source'>('preview');
-  const [copied, setCopied] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewFailed, setPreviewFailed] = useState(false);
 
   const previewBg = theme === 'light' ? '#f8fafc' : '#13151b';
 
   const srcDoc = useMemo(() => {
-    if (!artifact) return '';
     if (artifact.type === 'svg') {
       return `<!doctype html><html><head><meta charset="utf-8"/><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:${previewBg};padding:24px;box-sizing:border-box;}svg{max-width:100%;height:auto;}</style></head><body>${artifact.content}</body></html>`;
     }
@@ -31,7 +39,7 @@ export function ArtifactPreview() {
   useEffect(() => {
     let cancelled = false;
     setPreviewFailed(false);
-    if (!artifact || artifact.type === 'markdown' || !isTauriRuntime()) {
+    if (artifact.type === 'markdown' || !isTauriRuntime()) {
       setPreviewUrl(null);
       return;
     }
@@ -47,6 +55,82 @@ export function ArtifactPreview() {
       cancelled = true;
     };
   }, [artifact, srcDoc]);
+
+  return (
+    <div className="h-full min-h-0 overflow-auto bg-[var(--bg-canvas)]">
+      {view === 'source' ? (
+        <pre className="m-0 min-h-full p-4 font-mono text-[12px] leading-relaxed text-[var(--text-primary)] whitespace-pre-wrap break-words">
+          {artifact.content}
+        </pre>
+      ) : artifact.type === 'markdown' ? (
+        <div className="nexus-prose p-5">
+          <ReactMarkdown
+            remarkPlugins={[remarkGfm]}
+            rehypePlugins={[rehypeHighlight]}
+            components={{
+              a({ href, children }) {
+                const targetUrl = href ?? '';
+                const isExternal =
+                  /^https?:\/\//i.test(targetUrl) || targetUrl.startsWith('mailto:');
+                if (!isExternal) {
+                  return <span className="text-[var(--accent-text)]">{children}</span>;
+                }
+                return (
+                  <a
+                    href={targetUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      void openExternalUrlSafe(targetUrl).catch(() => undefined);
+                    }}
+                    className="text-[var(--accent-text)] underline underline-offset-2"
+                  >
+                    {children}
+                  </a>
+                );
+              },
+            }}
+          >
+            {artifact.content}
+          </ReactMarkdown>
+        </div>
+      ) : isTauriRuntime() && previewUrl ? (
+        <iframe
+          title={artifact.title}
+          sandbox="allow-scripts"
+          src={previewUrl}
+          referrerPolicy="no-referrer"
+          style={{ backgroundColor: previewBg }}
+          className="h-full w-full border-0"
+        />
+      ) : isTauriRuntime() && previewFailed ? (
+        <div className="flex h-full items-center justify-center px-6 text-center text-[12px] text-[var(--text-muted)]">
+          Preview could not be prepared. Switch to Source to inspect the artifact.
+        </div>
+      ) : isTauriRuntime() ? (
+        <div className="flex h-full items-center justify-center text-[12px] text-[var(--text-muted)]">
+          Preparing isolated preview…
+        </div>
+      ) : (
+        <iframe
+          title={artifact.title}
+          sandbox="allow-scripts"
+          srcDoc={srcDoc}
+          referrerPolicy="no-referrer"
+          style={{ backgroundColor: previewBg }}
+          className="h-full w-full border-0"
+        />
+      )}
+    </div>
+  );
+}
+
+export function ArtifactPreview() {
+  const artifact = useAppStore((s) => s.activeArtifact);
+  const [view, setView] = useState<'preview' | 'source'>('preview');
+  const [copied, setCopied] = useState(false);
 
   if (!artifact) {
     return (
@@ -130,72 +214,8 @@ export function ArtifactPreview() {
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-auto bg-[var(--bg-canvas)]">
-        {view === 'source' ? (
-          <pre className="m-0 min-h-full p-4 font-mono text-[12px] leading-relaxed text-[var(--text-primary)] whitespace-pre-wrap break-words">
-            {artifact.content}
-          </pre>
-        ) : artifact.type === 'markdown' ? (
-          <div className="nexus-prose p-5">
-            <ReactMarkdown
-              remarkPlugins={[remarkGfm]}
-              rehypePlugins={[rehypeHighlight]}
-              components={{
-                a({ href, children }) {
-                  const targetUrl = href ?? '';
-                  const isExternal =
-                    /^https?:\/\//i.test(targetUrl) || targetUrl.startsWith('mailto:');
-                  if (!isExternal) {
-                    return <span className="text-[var(--accent-text)]">{children}</span>;
-                  }
-                  return (
-                    <a
-                      href={targetUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        void openExternalUrlSafe(targetUrl).catch(() => undefined);
-                      }}
-                      className="text-[var(--accent-text)] underline underline-offset-2"
-                    >
-                      {children}
-                    </a>
-                  );
-                },
-              }}
-            >
-              {artifact.content}
-            </ReactMarkdown>
-          </div>
-        ) : isTauriRuntime() && previewUrl ? (
-          <iframe
-            title={artifact.title}
-            sandbox="allow-scripts"
-            src={previewUrl}
-            referrerPolicy="no-referrer"
-            style={{ backgroundColor: previewBg }}
-            className="h-full w-full border-0"
-          />
-        ) : isTauriRuntime() && previewFailed ? (
-          <div className="flex h-full items-center justify-center px-6 text-center text-[12px] text-[var(--text-muted)]">
-            Preview could not be prepared. Switch to Source to inspect the artifact.
-          </div>
-        ) : isTauriRuntime() ? (
-          <div className="flex h-full items-center justify-center text-[12px] text-[var(--text-muted)]">
-            Preparing isolated preview…
-          </div>
-        ) : (
-          <iframe
-            title={artifact.title}
-            sandbox="allow-scripts"
-            srcDoc={srcDoc}
-            referrerPolicy="no-referrer"
-            style={{ backgroundColor: previewBg }}
-            className="h-full w-full border-0"
-          />
-        )}
+      <div className="min-h-0 flex-1">
+        <ArtifactPreviewBody artifact={artifact} view={view} />
       </div>
     </div>
   );

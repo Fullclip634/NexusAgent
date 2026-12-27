@@ -18,6 +18,7 @@ import { clineCliProvider } from './clineCli';
 import { codebuddyCliProvider } from './codebuddyCli';
 import { codexCliProvider } from './codexCli';
 import { copilotCliProvider } from './copilotCli';
+import { geminiCliProvider } from './geminiCli';
 import { geminiProvider } from './gemini';
 import { opencodeCliProvider } from './opencodeCli';
 import { createOpenAICompatibleProvider, customOpenAiProvider, openaiProvider } from './openai';
@@ -40,6 +41,7 @@ export const CLI_PROVIDER_BY_TOOL: Record<CliToolKey, CliProviderId> = {
   copilot: 'copilot-cli',
   codebuddy: 'codebuddy-cli',
   cline: 'cline-cli',
+  gemini: 'gemini-cli',
 };
 
 export const CLI_TOOL_BY_PROVIDER: Record<CliProviderId, CliToolKey> = {
@@ -50,6 +52,7 @@ export const CLI_TOOL_BY_PROVIDER: Record<CliProviderId, CliToolKey> = {
   'copilot-cli': 'copilot',
   'codebuddy-cli': 'codebuddy',
   'cline-cli': 'cline',
+  'gemini-cli': 'gemini',
 };
 
 const CLI_PROVIDERS: Record<string, AgentProvider> = {
@@ -60,6 +63,7 @@ const CLI_PROVIDERS: Record<string, AgentProvider> = {
   'copilot-cli': copilotCliProvider,
   'codebuddy-cli': codebuddyCliProvider,
   'cline-cli': clineCliProvider,
+  'gemini-cli': geminiCliProvider,
 };
 
 export const PROVIDER_REGISTRY: Record<string, AgentProvider> = {
@@ -78,6 +82,7 @@ export const CLI_TOOL_KEYS: CliToolKey[] = [
   'copilot',
   'codebuddy',
   'cline',
+  'gemini',
 ];
 
 export const CLI_PROVIDER_ORDER: ProviderId[] = [
@@ -88,6 +93,7 @@ export const CLI_PROVIDER_ORDER: ProviderId[] = [
   'copilot-cli',
   'codebuddy-cli',
   'cline-cli',
+  'gemini-cli',
 ];
 
 export const API_PROVIDER_ORDER: StaticApiProviderId[] = [
@@ -104,6 +110,7 @@ export const DEFAULT_CLI_SETTINGS: Record<CliToolKey, CliProviderSettings> = {
   copilot: { binaryPath: '', customArgs: '' },
   codebuddy: { binaryPath: '', customArgs: '' },
   cline: { binaryPath: '', customArgs: '' },
+  gemini: { binaryPath: '', customArgs: '' },
 };
 
 export interface ApiConnectionPreset {
