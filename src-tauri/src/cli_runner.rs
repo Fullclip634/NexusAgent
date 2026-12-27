@@ -1931,6 +1931,7 @@ const INSTALL_MAX_LINE_CHARS: usize = 400;
 const INSTALL_TIMEOUT_SECS: u64 = 600;
 
 /// Parses a Node version directory name such as `v22.22.3` or `20.11.0`.
+#[cfg(any(unix, test))]
 fn parse_node_version(name: &str) -> Option<(u32, u32, u32)> {
     let clean = name.trim().trim_start_matches('v');
     let mut parts = clean.split('.');
