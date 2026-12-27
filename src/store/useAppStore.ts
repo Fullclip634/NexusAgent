@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { createStarterThread } from '../lib/demoWorkspace';
+import { createStarterThread } from '../lib/starter';
 import { createId, detectLanguageFromPath } from '../lib/diffUtils';
 import { toErrorMessage } from '../lib/errors';
 import { extractArtifacts, extractFileEdits } from '../lib/parser';
@@ -32,6 +32,7 @@ import {
   partitionForCompaction,
 } from '../lib/compaction';
 import type {
+  ActivityUpdate,
   ModelConfig,
   ProviderMessage,
   ToolCallRequest,
@@ -52,11 +53,13 @@ import {
   resolveCliApproval,
   type CliApprovalEvent,
 } from '../lib/cliApprovals';
+import { mergeRateLimitWindows } from '../lib/cliUsage';
 import { readPersistedValue, writePersistedValue } from '../lib/storage';
 import {
   createWorkspaceEntry,
   deleteWorkspaceEntry,
   flattenTreePaths,
+  isTauriRuntime,
   loadWorkspaceTree,
   pickWorkspaceFolder,
   readWorkspaceFileByRelative,
@@ -64,6 +67,7 @@ import {
   renameWorkspaceEntry,
   revealWorkspacePathInOs,
   revertWorkspaceFile,
+  saveTempAttachment,
   syncAllowedApiOrigins,
   writeWorkspaceFile,
 } from '../lib/tauriBridge';
@@ -71,20 +75,26 @@ import {
   buildEffectiveSystemPrompt,
   cancelAgentCli,
   CLI_AGENTIC_SYSTEM_PROMPT,
+  CLI_PROVIDER_BY_TOOL,
   CLI_TOOL_KEYS,
   DEFAULT_CLI_SETTINGS,
   DEFAULT_DEEPSEEK_CONNECTION_ID,
   DEFAULT_PROVIDER_SETTINGS,
   detectCliTools,
+  fetchCliUsage,
   getCliToolKey,
+  getConnectionPreset,
+  getEffortOptions,
   getProvider,
   isCliProvider,
+  isConnectionConfigured,
   launchCliLogin,
-  MODEL_PRESETS,
   NATIVE_TOOLS_SYSTEM_PROMPT,
   splitCustomArgs,
 } from '../providers';
 import type {
+  ActivityItem,
+  ActivityKind,
   ApiProviderId,
   AppSettings,
   ArtifactItem,
@@ -92,22 +102,29 @@ import type {
   ChatMessage,
   CliProviderSettings,
   CliStatus,
+  CliUsageSnapshot,
+  LocalFileInput,
   CliToolKey,
   DrawerTab,
   FileEditStatus,
   InspectorState,
   ModifiedWorkspaceFile,
   OpenAIApiStyle,
+  PendingImageAttachment,
   ProviderId,
   ProviderSettings,
   ProviderSettingsMap,
+  QueuedMessage,
+  RateLimitWindowInfo,
   ThemeMode,
   Thread,
+  ThreadRunState,
   ToastItem,
   TokenUsageInfo,
   ToolTranscriptMessage,
   WorkspaceNode,
 } from '../types';
+export type { PendingImageAttachment } from '../types';
 
 function createDefaultCliProviders(): Record<CliToolKey, CliProviderSettings> {
   const entries = CLI_TOOL_KEYS.map((key) => [
@@ -160,12 +177,27 @@ const DEFAULT_SETTINGS: AppSettings = {
 const STORAGE_KEY_SETTINGS = 'settings_v1';
 const STORAGE_KEY_THREADS = 'threads_v1';
 const STORAGE_KEY_WORKSPACE = 'workspace_v1';
+const STORAGE_KEY_CLI_USAGE = 'cli_usage_v1';
+const STORAGE_KEY_CLI_CONTEXT_WINDOWS = 'cli_context_windows_v1';
 
-let activeAbortController: AbortController | null = null;
-let activeCliSessionId: string | null = null;
+let compactAbortController: AbortController | null = null;
+let compactCliSessionId: string | null = null;
+let compactThreadId: string | null = null;
+
+interface ActiveRun {
+  threadId: string;
+  controller: AbortController;
+  cliSessionId: string | null;
+  providerId: ProviderId;
+  startedAt: number;
+}
+const activeRuns = new Map<string, ActiveRun>();
+const cliSessionToThread = new Map<string, string>();
+
 interface PendingApprovalEntry {
   request: ApprovalRequest;
   resolve: (choice: ApprovalChoice) => void;
+  threadId?: string;
 }
 interface PendingConfirmEntry {
   request: ConfirmRequest;
@@ -175,19 +207,30 @@ const approvalQueue: PendingApprovalEntry[] = [];
 const confirmQueue: PendingConfirmEntry[] = [];
 const sessionGrants = new Set<string>();
 
-export interface PendingImageAttachment {
-  id: string;
-  name: string;
-  mimeType: string;
-  data: string;
-}
-
 export interface ConfirmRequest {
   title: string;
   message: string;
   confirmLabel?: string;
   cancelLabel?: string;
   danger?: boolean;
+}
+
+function resolveCliFlag(
+  override: string | undefined,
+  detected: string | null | undefined,
+  rawHelpAvailable: boolean | undefined,
+): string | null {
+  const clean = override?.trim();
+  if (clean) {
+    const lower = clean.toLowerCase();
+    // Explicit opt-out for CLIs that should not receive this flag.
+    if (lower === 'none' || lower === '-' || lower === 'off' || lower === 'disabled') {
+      return '';
+    }
+    return clean;
+  }
+  if (rawHelpAvailable) return detected ?? '';
+  return null;
 }
 
 function mergeTokenUsage(
@@ -197,11 +240,13 @@ function mergeTokenUsage(
   const inputTokens = next.inputTokens ?? prev?.inputTokens;
   const outputTokens = next.outputTokens ?? prev?.outputTokens;
   const cachedTokens = next.cachedTokens ?? prev?.cachedTokens;
+  const contextTokens = next.contextTokens ?? prev?.contextTokens;
   const summed = (inputTokens ?? 0) + (outputTokens ?? 0);
   return {
     inputTokens,
     outputTokens,
     cachedTokens,
+    contextTokens,
     totalTokens: next.totalTokens ?? (summed > 0 ? summed : prev?.totalTokens),
   };
 }
@@ -223,6 +268,7 @@ function sumTokenUsage(
     inputTokens,
     outputTokens,
     cachedTokens,
+    contextTokens: round.contextTokens ?? prev.contextTokens,
     totalTokens: totalSum > 0 ? totalSum : inputTokens + outputTokens || undefined,
   };
 }
@@ -312,18 +358,65 @@ function syncProviderOrigins(settings: AppSettings) {
   );
 }
 
-function defaultThreadTarget(settings: AppSettings): {
+function defaultThreadTarget(
+  settings: AppSettings,
+  cliStatuses: CliStatus[],
+): {
   providerId: ProviderId;
   model: string;
 } {
-  const deepseek = settings.providers[DEFAULT_DEEPSEEK_CONNECTION_ID];
-  if (deepseek?.apiKey?.trim()) {
+  // Prefer any configured API connection (model from settings / preset /
+  // last discovered catalog), then any connected local CLI, then Claude CLI.
+  for (const [id, cfg] of Object.entries(settings.providers)) {
+    if (!cfg) continue;
+    if (!isConnectionConfigured(id as ApiProviderId, settings.providers)) continue;
+    const preset = getConnectionPreset(id as ApiProviderId, cfg);
     return {
-      providerId: DEFAULT_DEEPSEEK_CONNECTION_ID,
-      model: deepseek.customModel.trim() || 'deepseek-chat',
+      providerId: id as ApiProviderId,
+      model: cfg.customModel.trim() || preset?.model || cfg.models?.[0] || '',
     };
   }
-  return { providerId: 'claude-cli', model: 'claude-cli' };
+  const cli = cliStatuses.find(
+    (item) =>
+      item.installed && item.auth !== 'signed_out' && item.auth !== 'error',
+  );
+  if (cli) {
+    const providerId = CLI_PROVIDER_BY_TOOL[cli.provider];
+    if (providerId) return { providerId, model: '' };
+  }
+  return { providerId: 'claude-cli', model: '' };
+}
+
+function isThreadProviderUsable(
+  providerId: ProviderId,
+  settings: AppSettings,
+  cliStatuses: CliStatus[],
+): boolean {
+  if (isCliProvider(providerId)) {
+    const toolKey = getCliToolKey(providerId);
+    const status = cliStatuses.find((item) => item.provider === toolKey);
+    return Boolean(
+      status?.installed && status.auth !== 'signed_out' && status.auth !== 'error',
+    );
+  }
+  return isConnectionConfigured(providerId as ApiProviderId, settings.providers);
+}
+
+/**
+ * An untouched "New Thread" should not keep pointing at a CLI that was not
+ * detected. Once detection finishes, move it to the same target a fresh
+ * thread would pick — unless the user already chose something usable.
+ */
+function retargetUntouchedThread(
+  thread: Thread,
+  settings: AppSettings,
+  cliStatuses: CliStatus[],
+): Thread | null {
+  if (thread.messages.length > 0) return null;
+  if (isThreadProviderUsable(thread.providerId, settings, cliStatuses)) return null;
+  const target = defaultThreadTarget(settings, cliStatuses);
+  if (target.providerId === thread.providerId && target.model === thread.model) return null;
+  return { ...thread, providerId: target.providerId, model: target.model };
 }
 
 function applyThemeClass(theme: ThemeMode) {
@@ -397,6 +490,11 @@ interface AppState {
 
   cliStatuses: CliStatus[];
   isDetectingClis: boolean;
+  /** Context windows reported at runtime by CLI streams, keyed `${providerId}::${model}`. */
+  cliContextWindows: Record<string, string>;
+  /** Last known account rate-limit snapshots per CLI tool. */
+  cliUsage: Partial<Record<CliToolKey, CliUsageSnapshot>>;
+  cliUsageLoading: Partial<Record<CliToolKey, boolean>>;
 
   isSidebarOpen: boolean;
   isDrawerOpen: boolean;
@@ -405,7 +503,10 @@ interface AppState {
   activeArtifact: ArtifactItem | null;
   inspector: InspectorState | null;
   isSettingsOpen: boolean;
-  isStreaming: boolean;
+  /** Threads with an active run (each thread runs independently). */
+  runningThreadIds: string[];
+  runStates: Record<string, ThreadRunState>;
+  threadQueues: Record<string, QueuedMessage[]>;
   isCompacting: boolean;
   pendingApproval: ApprovalRequest | null;
   pendingConfirm: ConfirmRequest | null;
@@ -430,6 +531,13 @@ interface AppState {
 
   detectClis: () => Promise<void>;
   launchLogin: (tool: CliToolKey) => Promise<void>;
+  recordCliContextWindow: (
+    providerId: ProviderId,
+    model: string,
+    contextWindow: string,
+  ) => void;
+  recordCliRateLimits: (tool: CliToolKey, windows: RateLimitWindowInfo[]) => void;
+  refreshCliUsage: (tool: CliToolKey) => Promise<void>;
 
   setSidebarOpen: (open: boolean) => void;
   setDrawerOpen: (open: boolean) => void;
@@ -450,6 +558,7 @@ interface AppState {
   addPendingImage: (image: { name: string; mimeType: string; data: string }) => void;
   removePendingImage: (id: string) => void;
   clearPendingImages: () => void;
+  attachLocalFiles: (files: LocalFileInput[]) => Promise<void>;
 
   openFileInInspector: (node: WorkspaceNode) => Promise<void>;
   openDiffInInspector: (params: {
@@ -472,9 +581,12 @@ interface AppState {
     model: string,
     apiStyle?: OpenAIApiStyle,
   ) => void;
+  setThreadEffort: (effort: string | undefined) => void;
+  refreshProviderModels: (providerId: ApiProviderId, silent?: boolean) => Promise<string[]>;
 
   sendMessage: (text: string) => Promise<void>;
-  stopStreaming: () => void;
+  stopStreaming: (threadId?: string) => void;
+  removeQueuedMessage: (threadId: string, queueId: string) => void;
   resolveApproval: (choice: ApprovalChoice) => void;
   /** Queues a local CLI permission prompt coming from the desktop runtime. */
   receiveCliApproval: (event: CliApprovalEvent) => void;
@@ -569,7 +681,1312 @@ function persistThreads(threads: Thread[], activeThreadId: string) {
   });
 }
 
-export const useAppStore = create<AppState>((set, get) => ({
+export const useAppStore = create<AppState>((set, get) => {
+  const denyApprovalsForThread = (threadId: string) => {
+    if (!approvalQueue.some((entry) => entry.threadId === threadId)) return;
+    const kept: PendingApprovalEntry[] = [];
+    for (const entry of approvalQueue) {
+      if (entry.threadId === threadId) entry.resolve('deny');
+      else kept.push(entry);
+    }
+    approvalQueue.length = 0;
+    approvalQueue.push(...kept);
+    const head = approvalQueue[0];
+    set({ pendingApproval: head ? head.request : null });
+  };
+
+  const appendLocalMessage = (threadId: string, content: string) => {
+    const state = get();
+    const thread = state.threads.find((t) => t.id === threadId);
+    if (!thread) return;
+    const msg: ChatMessage = {
+      id: createId('msg'),
+      role: 'assistant',
+      providerId: thread.providerId,
+      model: thread.model,
+      content,
+      localOnly: true,
+      createdAt: Date.now(),
+    };
+    const next = state.threads.map((t) =>
+      t.id === threadId
+        ? { ...t, messages: [...t.messages, msg], updatedAt: Date.now() }
+        : t,
+    );
+    set({ threads: next });
+    persistThreads(next, state.activeThreadId);
+  };
+
+  const clearThreadMessages = (threadId: string) => {
+    const state = get();
+    const nextThreads = state.threads.map((t) =>
+      t.id === threadId
+        ? { ...t, messages: [], cliSessionIds: {}, updatedAt: Date.now() }
+        : t,
+    );
+    sessionGrants.clear();
+    const isActive = state.activeThreadId === threadId;
+    set({
+      threads: nextThreads,
+      ...(isActive
+        ? {
+            activeArtifact: null,
+            inspector: null,
+            drawerTab: 'inspector' as DrawerTab,
+            pendingImages: [],
+          }
+        : {}),
+    });
+    persistThreads(nextThreads, state.activeThreadId);
+  };
+
+  const compactThread = async (threadId: string): Promise<void> => {
+    const state = get();
+    if (state.isCompacting) {
+      get().pushToast('info', 'A compaction is already running.');
+      return;
+    }
+    if (activeRuns.has(threadId)) {
+      get().pushToast('info', 'Wait for the active run to finish before compacting.');
+      return;
+    }
+    const thread = state.threads.find((t) => t.id === threadId);
+    if (!thread) return;
+    const { toSummarize, keepRecent } = partitionForCompaction(thread.messages);
+    if (toSummarize.length === 0) {
+      get().pushToast('info', 'Not enough history to compact yet (need at least 6 messages).');
+      return;
+    }
+
+    set({ isCompacting: true });
+    compactThreadId = threadId;
+    get().pushToast('info', 'Compacting earlier conversation history…');
+    const controller = new AbortController();
+    const compactSessionId = createId('compact');
+    compactAbortController = controller;
+    if (isCliProvider(thread.providerId)) {
+      compactCliSessionId = compactSessionId;
+    }
+    try {
+      const adapter = getProvider(thread.providerId);
+      const isCli = isCliProvider(thread.providerId);
+      const apiCfg = isCli
+        ? null
+        : state.settings.providers[thread.providerId as ApiProviderId] ?? null;
+      const cliCfg = isCli ? state.settings.cliProviders[getCliToolKey(thread.providerId)!] : null;
+      const cliStatus = isCli
+        ? state.cliStatuses.find(
+            (item) => item.provider === getCliToolKey(thread.providerId),
+          )
+        : undefined;
+      let summary = '';
+      let compactionError = '';
+      await adapter.sendMessage(
+        buildCompactionProviderMessages(toSummarize),
+        {
+          providerId: thread.providerId,
+          model: thread.model,
+          apiKey: apiCfg?.apiKey ?? '',
+          baseUrl: apiCfg?.baseUrl ?? '',
+          temperature: 0.2,
+          maxTokens: 1600,
+          systemPrompt: COMPACT_INSTRUCTION,
+          openAiApiStyle: thread.openAiApiStyle ?? apiCfg?.openAiApiStyle,
+          permissionMode: 'plan',
+          tools: [],
+          mcpServers: [],
+          cliBinaryPath: cliCfg?.binaryPath,
+          cliArgsOverride: splitCustomArgs(cliCfg?.customArgs),
+          cliSessionId: undefined,
+          sessionId: compactSessionId,
+          reasoningEffort: thread.effort ?? state.settings.reasoningEffort ?? undefined,
+          reasoningMode: apiCfg?.reasoningMode,
+          cliModelFlag: resolveCliFlag(
+            cliCfg?.modelFlag,
+            cliStatus?.capabilities?.modelFlag,
+            cliStatus?.capabilities?.rawHelpAvailable,
+          ),
+          cliEffortFlag: resolveCliFlag(
+            cliCfg?.effortFlag,
+            cliStatus?.capabilities?.effortFlag,
+            cliStatus?.capabilities?.rawHelpAvailable,
+          ),
+          cliTimeoutMs:
+            cliCfg?.timeoutMinutes && cliCfg.timeoutMinutes > 0
+              ? cliCfg.timeoutMinutes * 60_000
+              : undefined,
+        },
+        { workspacePath: thread.workspacePath, fileTreeSummary: [], attachedFiles: [], signal: controller.signal },
+        (chunk) => {
+          if (chunk.type === 'text' && chunk.delta) summary += chunk.delta;
+          else if (chunk.type === 'error' && chunk.error) compactionError = chunk.error;
+        },
+      );
+      if (controller.signal.aborted) return;
+      if (compactionError) throw new Error(compactionError);
+      if (!summary.trim()) throw new Error('Compaction returned an empty summary.');
+      const summaryMsg: ChatMessage = {
+        id: createId('summary'),
+        role: 'user',
+        content: buildCompactSummaryContent(summary),
+        isCompactSummary: true,
+        createdAt: Date.now(),
+      };
+      const nextMessages = [summaryMsg, ...keepRecent];
+      const nextThreads = get().threads.map((t) =>
+        t.id === thread.id
+          ? { ...t, messages: nextMessages, cliSessionIds: {}, updatedAt: Date.now() }
+          : t,
+      );
+      set({ threads: nextThreads });
+      persistThreads(nextThreads, get().activeThreadId);
+      get().pushToast('success', 'Conversation compacted.');
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        get().pushToast('error', toErrorMessage(err, 'Compaction failed.'));
+      }
+    } finally {
+      if (compactAbortController === controller) {
+        compactAbortController = null;
+        compactThreadId = null;
+        set({ isCompacting: false });
+      }
+      if (compactCliSessionId === compactSessionId) {
+        compactCliSessionId = null;
+      }
+      const pendingQueue = get().threadQueues[threadId];
+      if (
+        pendingQueue &&
+        pendingQueue.length > 0 &&
+        get().threads.some((t) => t.id === threadId)
+      ) {
+        const [next, ...rest] = pendingQueue;
+        set((state) => ({
+          threadQueues: { ...state.threadQueues, [threadId]: rest },
+        }));
+        void startThreadRun(threadId, next.text, next.attachments, next.images);
+      }
+    }
+  };
+
+
+  const startThreadRun = async (
+    threadId: string,
+    rawText: string,
+    queuedAttachments: AttachedFile[] = [],
+    queuedImages: PendingImageAttachment[] = [],
+  ): Promise<void> => {
+    const trimmedInput = rawText.trim();
+    if (!trimmedInput || activeRuns.has(threadId)) return;
+
+    const state = get();
+    const { threads, settings } = state;
+    const attachedFiles = queuedAttachments;
+    const pendingImages = queuedImages;
+    const activeThread = threads.find((t) => t.id === threadId);
+    if (!activeThread) return;
+    // A run always uses its own thread's workspace, even when it starts from
+    // the queue while another thread (with another workspace) is open.
+    const workspacePath = activeThread.workspacePath ?? null;
+    const fileTree =
+      workspacePath && workspacePath === state.workspacePath
+        ? state.fileTree
+        : workspacePath
+          ? await loadWorkspaceTree(workspacePath).catch(() => [])
+          : [];
+
+    // Handle builtin slash commands and skill invocations first.
+    const slash = parseSlashCommand(trimmedInput);
+    if (slash?.kind === 'builtin' && slash.name === 'clear') {
+      clearThreadMessages(threadId);
+      return;
+    }
+    if (slash?.kind === 'builtin' && slash.name === 'compact') {
+      await compactThread(threadId);
+      return;
+    }
+    if (slash?.kind === 'builtin' && slash.name === 'plan') {
+      get().updateSettings({ permissionMode: 'plan' });
+      if (!slash.args) {
+        appendLocalMessage(
+          threadId,
+          'Switched permission mode to **Plan (read-only)** for built-in and MCP tools. Send a prompt (or use `/plan <task>`) to explore safely before editing.',
+        );
+        return;
+      }
+    }
+    if (slash?.kind === 'builtin' && slash.name === 'help') {
+      appendLocalMessage(
+        threadId,
+        [
+          '### NexusAgent commands',
+          '- `/clear` — clear this thread’s messages (keeps thread & settings)',
+          '- `/compact` — summarize older turns to free context space',
+          '- `/plan [task]` — switch to Plan (read-only) mode for built-in and MCP tools',
+          '- `/review [focus]` — code review of workspace files',
+          '- `/explain [focus]` — explain code architecture and flow',
+          '- `/test [focus]` — write or improve tests and run them',
+          '- `/fix [issue]` — diagnose and fix an issue',
+          '- `/skill-name [args]` — run an installed skill (`.agents/skills`, `.codex/skills`, `.claude/skills`, `.nexus/skills`, `.gemini/skills`)',
+          '- `@filename` or `@"path with spaces"` — attach matching workspace files inline',
+        ].join('\n'),
+      );
+      return;
+    }
+
+    let effectivePrompt = trimmedInput;
+    if (slash?.kind === 'builtin' && slash.name === 'plan') {
+      effectivePrompt = slash.args;
+    } else if (slash?.kind === 'builtin') {
+      effectivePrompt = expandSlashPrompt(slash.name, slash.args);
+    } else if (slash?.kind === 'skill') {
+      const skills = await loadWorkspaceSkills(workspacePath ?? '');
+      const skill = findSkillByName(skills, slash.name);
+      if (!skill) {
+        get().pushToast('error', `Skill "${slash.name}" not found in workspace or user skill folders.`);
+        return;
+      }
+      const body = await loadSkillContent(skill);
+      effectivePrompt = [
+        `Follow the instructions of this skill ("${skill.name}") to handle the user's request.`,
+        '',
+        '--- SKILL.md ---',
+        body,
+        '--- END SKILL.md ---',
+        '',
+        `User request: ${slash.args || 'Apply this skill to the current task in our workspace.'}`,
+      ].join('\n');
+    }
+
+    const providerId = activeThread.providerId;
+    const cliKey = getCliToolKey(providerId);
+    const isCli = isCliProvider(providerId);
+    const apiCfg = isCli ? null : settings.providers[providerId as ApiProviderId] ?? null;
+    const cliCfg = cliKey ? settings.cliProviders[cliKey] : null;
+    const cliStatus = cliKey
+      ? get().cliStatuses.find((item) => item.provider === cliKey)
+      : undefined;
+    const effectiveModel = isCli
+      ? activeThread.model
+      : activeThread.model.trim() || apiCfg?.customModel.trim() || '';
+
+    // Auto-attach @mentioned workspace files so both API and CLI receive their contents.
+    const knownRelPaths = flattenTreePaths(fileTree, 1200).filter((p) => !p.endsWith('/'));
+    let mentionRels = workspacePath
+      ? extractMentionedPaths(trimmedInput, knownRelPaths).slice(0, 6)
+      : [];
+    const secretMentions = mentionRels.filter((rel) => isSecretFilePath(rel));
+    if (secretMentions.length > 0) {
+      const ok = await get().requestConfirm({
+        title: 'Attach secret file(s)?',
+        message: `You mentioned secret/credential file(s): ${secretMentions.join(', ')}. Their contents will be sent to the model provider. Attach them anyway?`,
+        confirmLabel: 'Attach secret files',
+        danger: true,
+      });
+      if (!ok) {
+        mentionRels = mentionRels.filter((rel) => !isSecretFilePath(rel));
+      }
+    }
+    const mentionAttachments: AttachedFile[] = [];
+    for (const rel of mentionRels) {
+      const content = await readWorkspaceFileByRelative(workspacePath!, rel).catch(() => null);
+      if (content !== null) {
+        const clipped = content.slice(0, 50_000);
+        mentionAttachments.push({
+          path: `${workspacePath!.replace(/[\\/]+$/, '')}/${rel}`,
+          relativePath: rel,
+          name: rel.split('/').pop() ?? rel,
+          content: clipped,
+          size: new TextEncoder().encode(clipped).length,
+        });
+      }
+    }
+    const skippedReferences: string[] = [];
+    const combinedAttachments = attachedFiles.filter((file) => {
+      if (!file.referenceOnly || isCli) return true;
+      skippedReferences.push(file.name);
+      return false;
+    });
+    if (skippedReferences.length > 0) {
+      get().pushToast(
+        'info',
+        `${skippedReferences.length} local file${
+          skippedReferences.length === 1 ? '' : 's'
+        } (${skippedReferences.slice(0, 2).join(', ')}${
+          skippedReferences.length > 2 ? '…' : ''
+        }) can only be opened by a local CLI agent and ${
+          skippedReferences.length === 1 ? 'was' : 'were'
+        } left out of this API request.`,
+      );
+    }
+    for (const ma of mentionAttachments) {
+      if (!combinedAttachments.some((a) => a.relativePath === ma.relativePath)) {
+        combinedAttachments.push(ma);
+      }
+    }
+
+    const userImages = pendingImages.map((img) => ({
+      data: img.data,
+      mimeType: img.mimeType,
+    }));
+    const userMsg: ChatMessage = {
+      id: createId('msg'),
+      role: 'user',
+      content: trimmedInput,
+      attachments: combinedAttachments.length > 0 ? combinedAttachments : undefined,
+      attachedImages: userImages.length > 0 ? userImages : undefined,
+      createdAt: Date.now(),
+    };
+
+    const assistantMsgId = createId('msg');
+    const sessionId = isCli ? createId(`cli-${cliKey ?? 'agent'}`) : undefined;
+    const assistantMsg: ChatMessage = {
+      id: assistantMsgId,
+      role: 'assistant',
+      providerId,
+      model: effectiveModel,
+      content: '',
+      thinking: '',
+      createdAt: Date.now(),
+      isStreaming: true,
+    };
+
+    const isFirstMessage = activeThread.messages.length === 0;
+    const nextThreads = threads.map((t) =>
+      t.id === threadId
+        ? {
+            ...t,
+            title: isFirstMessage ? deriveThreadTitle(trimmedInput) : t.title,
+            messages: [...t.messages, userMsg, assistantMsg],
+            updatedAt: Date.now(),
+          }
+        : t,
+    );
+
+    const controller = new AbortController();
+    const startedAt = Date.now();
+    const run: ActiveRun = {
+      threadId,
+      controller,
+      cliSessionId: sessionId ?? null,
+      providerId,
+      startedAt,
+    };
+    activeRuns.set(threadId, run);
+    if (sessionId) cliSessionToThread.set(sessionId, threadId);
+    set((state) => ({
+      // Functional update: another thread may have appended messages while
+      // this run was loading its workspace / waiting on a confirmation.
+      threads: state.threads.map((t) =>
+        t.id === threadId
+          ? {
+              ...t,
+              title:
+                isFirstMessage && t.messages.length === 0
+                  ? deriveThreadTitle(trimmedInput)
+                  : t.title,
+              messages: [...t.messages, userMsg, assistantMsg],
+              updatedAt: Date.now(),
+            }
+          : t,
+      ),
+      runningThreadIds: state.runningThreadIds.includes(threadId)
+        ? state.runningThreadIds
+        : [...state.runningThreadIds, threadId],
+      runStates: {
+        ...state.runStates,
+        [threadId]: {
+          threadId,
+          status: 'running',
+          providerId,
+          model: effectiveModel,
+          startedAt,
+          lastActivityAt: startedAt,
+        },
+      },
+    }));
+
+    const workspaceContext = {
+      workspacePath,
+      fileTreeSummary: flattenTreePaths(fileTree, 140),
+      attachedFiles: combinedAttachments.map((f) => ({
+        relativePath: f.relativePath,
+        content: f.content,
+      })),
+      signal: controller.signal,
+    };
+
+    const updateAssistant = (updater: (msg: ChatMessage) => ChatMessage) => {
+      set((state) => ({
+        threads: state.threads.map((t) =>
+          t.id === threadId
+            ? {
+                ...t,
+                messages: t.messages.map((m) =>
+                  m.id === assistantMsgId ? updater(m) : m,
+                ),
+                updatedAt: Date.now(),
+              }
+            : t,
+        ),
+      }));
+    };
+
+    // 40ms batched text/thinking flushing to avoid full re-render on every SSE token.
+    let bufferedText = '';
+    let bufferedThinking = '';
+    let flushTimer: ReturnType<typeof setTimeout> | null = null;
+    const flushBuffered = () => {
+      if (flushTimer) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+      }
+      if (!bufferedText && !bufferedThinking) return;
+      const dt = bufferedText;
+      const dth = bufferedThinking;
+      bufferedText = '';
+      bufferedThinking = '';
+      updateAssistant((m) => ({
+        ...m,
+        content: m.content + dt,
+        thinking: (m.thinking ?? '') + dth,
+      }));
+      touchRun();
+    };
+    const scheduleFlush = () => {
+      if (!flushTimer) flushTimer = setTimeout(flushBuffered, 40);
+    };
+
+    let lastRunTouch = 0;
+    const touchRun = (force = false) => {
+      const now = Date.now();
+      if (!force && now - lastRunTouch < 900) return;
+      lastRunTouch = now;
+      set((state) => {
+        const prev = state.runStates[threadId];
+        if (!prev) return {};
+        return {
+          runStates: {
+            ...state.runStates,
+            [threadId]: { ...prev, lastActivityAt: now },
+          },
+        };
+      });
+    };
+
+    const applyActivity = (update: ActivityUpdate) => {
+      const now = Date.now();
+      let current: ActivityItem | undefined;
+      updateAssistant((m) => {
+        const activities = [...(m.activities ?? [])];
+        const idx = update.id
+          ? activities.findIndex((item) => item.id === update.id)
+          : -1;
+        if (idx >= 0) {
+          const prev = activities[idx];
+          current = {
+            ...prev,
+            kind: update.kind ?? prev.kind,
+            label: update.label?.trim() || prev.label,
+            detail: update.detail ?? prev.detail,
+            status: update.status,
+            finishedAt: update.status === 'running' ? undefined : now,
+          };
+          activities[idx] = current;
+        } else {
+          current = {
+            id: update.id ?? createId('act'),
+            kind: update.kind,
+            label: update.label?.trim() || 'Tool',
+            detail: update.detail,
+            status: update.status,
+            startedAt: now,
+            finishedAt: update.status === 'running' ? undefined : now,
+          };
+          activities.push(current);
+        }
+        if (activities.length > 60) activities.splice(0, activities.length - 60);
+        return { ...m, activities };
+      });
+      set((state) => {
+        const prev = state.runStates[threadId];
+        if (!prev) return {};
+        return {
+          runStates: {
+            ...state.runStates,
+            [threadId]: {
+              ...prev,
+              lastActivityAt: now,
+              activity: current ?? prev.activity,
+            },
+          },
+        };
+      });
+    };
+
+    const requestApproval = (req: ApprovalRequest) =>
+      new Promise<ApprovalChoice>((resolve) => {
+        if (controller.signal.aborted) {
+          resolve('deny');
+          return;
+        }
+        const threadTitle = get().threads.find((t) => t.id === threadId)?.title;
+        const enriched = threadTitle ? { ...req, threadLabel: threadTitle } : req;
+        const entry: PendingApprovalEntry = {
+          request: enriched,
+          threadId,
+          resolve: (choice) => {
+            resolve(choice);
+            set((state) => {
+              const prev = state.runStates[threadId];
+              if (!prev || prev.status !== 'waiting_approval') return {};
+              return {
+                runStates: {
+                  ...state.runStates,
+                  [threadId]: {
+                    ...prev,
+                    status: 'running',
+                    lastActivityAt: Date.now(),
+                  },
+                },
+              };
+            });
+          },
+        };
+        approvalQueue.push(entry);
+        set((state) => ({
+          pendingApproval: approvalQueue[0].request,
+          runStates: state.runStates[threadId]
+            ? {
+                ...state.runStates,
+                [threadId]: {
+                  ...state.runStates[threadId],
+                  status: 'waiting_approval',
+                  lastActivityAt: Date.now(),
+                },
+              }
+            : state.runStates,
+        }));
+      });
+
+    try {
+      let [rulesText, skillsList] = ['', [] as SkillInfo[]] as [string, SkillInfo[]];
+      if (workspacePath) {
+        try {
+          [rulesText, skillsList] = await Promise.all([
+            loadProjectRules(workspacePath),
+            loadWorkspaceSkills(workspacePath),
+          ]);
+        } catch {
+          // Context extras should never block a message
+        }
+      }
+
+      const cliBasePrompt =
+        isCli && settings.promptMode === 'agentic' ? CLI_AGENTIC_SYSTEM_PROMPT : undefined;
+      let baseSystemPrompt = buildEffectiveSystemPrompt(
+        settings.promptMode,
+        settings.customSystemPrompt,
+        { ...workspaceContext, attachedFiles: [] },
+        cliBasePrompt,
+      );
+      let nativeSystemPrompt = buildEffectiveSystemPrompt(
+        settings.promptMode,
+        settings.customSystemPrompt,
+        { ...workspaceContext, attachedFiles: [] },
+        NATIVE_TOOLS_SYSTEM_PROMPT,
+      );
+      const rulesBlock = buildProjectRulesBlock(rulesText);
+      const skillsBlock = buildSkillsCatalogBlock(skillsList);
+      if (rulesBlock) {
+        baseSystemPrompt += `\n\n${rulesBlock}`;
+        nativeSystemPrompt += `\n\n${rulesBlock}`;
+      }
+      if (skillsBlock) {
+        baseSystemPrompt += `\n\n${skillsBlock}`;
+        nativeSystemPrompt += `\n\n${skillsBlock}`;
+      }
+
+      const enabledMcpServers = settings.mcpServers.filter(
+        (s) => s.enabled && s.command.trim().length > 0,
+      );
+      const adapter = getProvider(providerId);
+      if (userImages.length > 0 && !isCli && !adapter.capabilities.supportsVision) {
+        get().pushToast(
+          'info',
+          'Selected provider does not accept image input; images were ignored for this turn.',
+        );
+      }
+
+      if (isCli) {
+        if (
+          enabledMcpServers.length > 0 &&
+          cliKey &&
+          ['claude', 'codebuddy', 'copilot'].includes(cliKey)
+        ) {
+          const mcpFlag = cliKey === 'copilot' ? '--additional-mcp-config' : '--mcp-config';
+          updateAssistant((m) => ({
+            ...m,
+            thinking: `${m.thinking ?? ''}[MCP] Passing ${enabledMcpServers.length} MCP server config(s) natively to ${cliKey} CLI via ${mcpFlag}.\n`,
+          }));
+        }
+        const cliResumeId = activeThread.cliSessionIds?.[providerId];
+        if (cliResumeId) {
+          updateAssistant((m) => ({
+            ...m,
+            thinking: `${m.thinking ?? ''}[CLI] Resuming session ${cliResumeId}\n`,
+          }));
+        }
+
+        const cliConversation: ProviderMessage[] = nextThreads
+          .find((t) => t.id === threadId)!
+          .messages.filter((m) => m.id !== assistantMsgId && !m.error && !m.localOnly)
+          .map((m) => {
+            let content = m.id === userMsg.id ? effectivePrompt : m.content;
+            if (m.id !== userMsg.id && m.role === 'user' && m.attachments?.length) {
+              content += `\n\n[Previously attached files: ${m.attachments
+                .map((a) => a.relativePath)
+                .join(', ')}]`;
+            }
+            return {
+              role: m.role,
+              content,
+              ...(m.isCompactSummary ? { isCompactSummary: true } : {}),
+            };
+          });
+
+        if (pendingImages.length > 0) {
+          if (isTauriRuntime()) {
+            const imagePaths: string[] = [];
+            for (const img of pendingImages) {
+              try {
+                imagePaths.push(
+                  await saveTempAttachment(img.name || 'image.png', img.data),
+                );
+              } catch (err) {
+                get().pushToast(
+                  'error',
+                  toErrorMessage(err, `Could not prepare image ${img.name}.`),
+                );
+              }
+            }
+            if (imagePaths.length > 0) {
+              effectivePrompt += `\n\n[Attached images — saved locally; open them with your file tools if the task needs them]\n${imagePaths
+                .map((path) => `- ${path}`)
+                .join('\n')}`;
+            }
+          } else {
+            get().pushToast(
+              'info',
+              'Image attachments need the NexusAgent desktop app when using a local CLI.',
+            );
+          }
+        }
+
+        const latestCliIdHolder: { id?: string | null } = { id: cliResumeId };
+        const result = await adapter.sendMessage(
+          cliConversation,
+          {
+            providerId,
+            model: effectiveModel,
+            apiKey: '',
+            baseUrl: '',
+            temperature: settings.temperature,
+            maxTokens: settings.maxTokens,
+            systemPrompt: baseSystemPrompt,
+            cliBinaryPath: cliCfg?.binaryPath,
+            cliArgsOverride: splitCustomArgs(cliCfg?.customArgs),
+            mcpServers: enabledMcpServers,
+            permissionMode: settings.permissionMode,
+            approvalBridge: settings.cliApprovalBridge !== false,
+            cliSessionId: cliResumeId,
+            sessionId,
+            reasoningEffort: activeThread.effort ?? settings.reasoningEffort ?? undefined,
+            cliModelFlag: resolveCliFlag(
+              cliCfg?.modelFlag,
+              cliStatus?.capabilities?.modelFlag,
+              cliStatus?.capabilities?.rawHelpAvailable,
+            ),
+            cliEffortFlag: resolveCliFlag(
+              cliCfg?.effortFlag,
+              cliStatus?.capabilities?.effortFlag,
+              cliStatus?.capabilities?.rawHelpAvailable,
+            ),
+            cliTimeoutMs:
+              cliCfg?.timeoutMinutes && cliCfg.timeoutMinutes > 0
+                ? cliCfg.timeoutMinutes * 60_000
+                : undefined,
+          },
+          workspaceContext,
+          (chunk) => {
+            if (chunk.type === 'text' && chunk.delta) {
+              bufferedText += chunk.delta;
+              scheduleFlush();
+            } else if (chunk.type === 'thinking' && chunk.delta) {
+              bufferedThinking += chunk.delta;
+              scheduleFlush();
+            } else if (chunk.type === 'session_id' && chunk.sessionId !== undefined) {
+              latestCliIdHolder.id = chunk.sessionId || null;
+            } else if (chunk.type === 'activity' && chunk.activity) {
+              flushBuffered();
+              applyActivity(chunk.activity);
+            } else if (chunk.type === 'modified_files' && chunk.modifiedFiles) {
+              flushBuffered();
+              updateAssistant((m) => ({
+                ...m,
+                detectedFiles: chunk.modifiedFiles,
+                modifiedFilesTruncated: Boolean(chunk.modifiedFilesTruncated),
+              }));
+              if (workspacePath === get().workspacePath) void get().refreshWorkspaceTree();
+            } else if (chunk.type === 'error' && chunk.error) {
+              flushBuffered();
+              updateAssistant((m) => ({ ...m, error: chunk.error }));
+            } else if (chunk.type === 'usage' && chunk.usage) {
+              updateAssistant((m) => ({
+                ...m,
+                tokenUsage: mergeTokenUsage(m.tokenUsage, chunk.usage!),
+              }));
+            } else if (chunk.type === 'context_window' && chunk.contextWindow) {
+              const thread = get().threads.find((t) => t.id === threadId);
+              if (thread) {
+                get().recordCliContextWindow(
+                  thread.providerId,
+                  thread.model,
+                  chunk.contextWindow,
+                );
+                if (chunk.contextWindowModel && chunk.contextWindowModel !== thread.model) {
+                  get().recordCliContextWindow(
+                    thread.providerId,
+                    chunk.contextWindowModel,
+                    chunk.contextWindow,
+                  );
+                }
+              }
+            } else if (chunk.type === 'rate_limit' && chunk.rateLimits?.length) {
+              const thread = get().threads.find((t) => t.id === threadId);
+              const tool = thread ? getCliToolKey(thread.providerId) : undefined;
+              if (tool) get().recordCliRateLimits(tool, chunk.rateLimits);
+            } else if (chunk.type === 'tasks' && chunk.tasks) {
+              flushBuffered();
+              const tasks = chunk.tasks;
+              updateAssistant((m) => ({ ...m, tasks }));
+            }
+          },
+        );
+        flushBuffered();
+        if (result && result.startedNewSession && latestCliIdHolder.id === cliResumeId) {
+          latestCliIdHolder.id = null;
+        }
+        if (latestCliIdHolder.id !== cliResumeId) {
+          const savedSid = latestCliIdHolder.id || undefined;
+          set((state) => ({
+            threads: state.threads.map((t) => {
+              if (t.id !== threadId) return t;
+              const nextIds = { ...t.cliSessionIds };
+              if (savedSid) nextIds[providerId] = savedSid;
+              else delete nextIds[providerId];
+              return { ...t, cliSessionIds: nextIds };
+            }),
+          }));
+        }
+      } else {
+        // Direct API mode: native function-calling agent loop over built-in + MCP tools.
+        const rawHistory = nextThreads
+          .find((t) => t.id === threadId)!
+          .messages.filter((m) => m.id !== assistantMsgId && !m.error && !m.localOnly);
+
+        const mappedHistory: ProviderMessage[] = [];
+        for (const m of rawHistory) {
+          if (m.role === 'assistant' && m.contextMessages && m.contextMessages.length > 0) {
+            for (const cm of m.contextMessages) {
+              mappedHistory.push({
+                role: cm.role,
+                content: cm.content,
+                ...(cm.thinking ? { thinking: cm.thinking } : {}),
+                ...(cm.thinkingBlocks ? { thinkingBlocks: cm.thinkingBlocks } : {}),
+                ...(cm.toolCalls ? { toolCalls: cm.toolCalls } : {}),
+                ...(cm.toolResults ? { toolResults: cm.toolResults } : {}),
+                ...(cm.responseOutputItems
+                  ? { responseOutputItems: cm.responseOutputItems }
+                  : {}),
+              });
+            }
+            continue;
+          }
+          const isCurrentUser = m.id === userMsg.id;
+          let content = isCurrentUser ? effectivePrompt : m.content;
+          if (m.role === 'user' && m.attachments?.length) {
+            if (isCurrentUser) {
+              content += m.attachments
+                .map((a) => `\n\n[Attached: ${a.relativePath}]\n\`\`\`\n${a.content}\n\`\`\``)
+                .join('');
+            } else {
+              content += `\n\n[Previously attached files: ${m.attachments
+                .map((a) => a.relativePath)
+                .join(', ')}]`;
+            }
+          }
+          const images =
+            isCurrentUser && userImages.length > 0 && adapter.capabilities.supportsVision
+              ? userImages
+              : undefined;
+          mappedHistory.push({
+            role: m.role,
+            content,
+            ...(m.isCompactSummary ? { isCompactSummary: true } : {}),
+            ...(images ? { attachedImages: images } : {}),
+          });
+        }
+        let conversationMessages: ProviderMessage[] =
+          normalizeConversationMessages(mappedHistory);
+
+        const activePermissionMode = get().settings.permissionMode;
+        const builtinDefs =
+          workspacePath && settings.promptMode === 'agentic'
+            ? getBuiltinToolDefinitions(activePermissionMode)
+            : [];
+        let mcpRegistry = buildMcpToolRegistry([]);
+
+        if (enabledMcpServers.length > 0) {
+          updateAssistant((m) => ({
+            ...m,
+            thinking: `${m.thinking ?? ''}[MCP] Connecting to ${enabledMcpServers.length} enabled MCP server(s)…\n`,
+          }));
+          const reports = await listMcpTools(enabledMcpServers, workspacePath);
+          const allTools = reports.flatMap((r) => r.tools);
+          mcpRegistry = buildMcpToolRegistry(allTools);
+          for (const r of reports) {
+            const line = r.error
+              ? `[MCP] ${r.serverName}: failed (${r.error})\n`
+              : `[MCP] ${r.serverName}: ${r.tools.length} tool(s) ready\n`;
+            updateAssistant((m) => ({ ...m, thinking: (m.thinking ?? '') + line }));
+          }
+        }
+
+        const advertisedMcpTools =
+          activePermissionMode === 'plan'
+            ? mcpRegistry.tools.filter(
+                (t) => mcpRegistry.lookup(t.name)?.readOnlyHint === true,
+              )
+            : mcpRegistry.tools;
+        const toolDefs = [...builtinDefs, ...advertisedMcpTools];
+        let useNativeTools = toolDefs.length > 0;
+        let retriedWithoutTools = false;
+        if (useNativeTools) {
+          updateAssistant((m) => ({
+            ...m,
+            thinking: `${m.thinking ?? ''}[Agent] Native tool mode: ${toolDefs.length} tool(s) available · permission mode: ${activePermissionMode}\n`,
+          }));
+        }
+
+        const baseModelConfig: ModelConfig = {
+          providerId,
+          model: effectiveModel,
+          apiKey: apiCfg?.apiKey ?? '',
+          baseUrl: apiCfg?.baseUrl ?? '',
+          temperature: settings.temperature,
+          maxTokens: settings.maxTokens,
+          systemPrompt: baseSystemPrompt,
+          openAiApiStyle: activeThread.openAiApiStyle ?? apiCfg?.openAiApiStyle,
+          reasoningEffort: activeThread.effort || settings.reasoningEffort || undefined,
+          reasoningMode: apiCfg?.reasoningMode,
+          mcpServers: enabledMcpServers,
+          sessionId,
+        };
+
+        const toolCtx = {
+          workspacePath,
+          permissionMode: activePermissionMode,
+          sessionGrants,
+          requestApproval,
+          lookupMcpTool: mcpRegistry.lookup,
+          allowedToolNames: new Set(toolDefs.map((t) => t.name)),
+          signal: controller.signal,
+        };
+
+        const maxToolRounds = Math.min(
+          60,
+          Math.max(1, Math.floor(Number(settings.maxToolRounds) || 20)),
+        );
+        let turnUsage: TokenUsageInfo | undefined;
+        const turnToolMessages: ToolTranscriptMessage[] = [];
+        let lastRoundText = '';
+        let lastRoundResponseItems: unknown[] = [];
+
+        for (let round = 0; ; round++) {
+          if (controller.signal.aborted) break;
+          if (round >= maxToolRounds) {
+            const notice = `[Stopped after ${maxToolRounds} tool rounds — send a follow-up message to continue.]`;
+            updateAssistant((m) => ({
+              ...m,
+              content: m.content ? `${m.content}\n\n${notice}` : notice,
+              thinking: `${m.thinking ?? ''}\n[Agent] Reached maximum of ${maxToolRounds} tool rounds for this turn. Send a follow-up to continue.\n`,
+            }));
+            break;
+          }
+
+          let roundText = '';
+          let roundThinking = '';
+          let roundThinkingBlocks: import('../providers/types').ThinkingBlockData[] = [];
+          let roundHadError = false;
+          let roundErrorMessage = '';
+          let roundToolCalls: ToolCallRequest[] = [];
+          let roundResponseItems: unknown[] = [];
+          let roundUsage: TokenUsageInfo | undefined;
+          const assistantContentBeforeRound =
+            get()
+              .threads.find((t) => t.id === threadId)
+              ?.messages.find((m) => m.id === assistantMsgId)?.content ?? '';
+          const modelCfg: ModelConfig = {
+            ...baseModelConfig,
+            systemPrompt: useNativeTools ? nativeSystemPrompt : baseSystemPrompt,
+            ...(useNativeTools ? { tools: toolDefs } : {}),
+          };
+
+          try {
+            await adapter.sendMessage(
+              conversationMessages,
+              modelCfg,
+              workspaceContext,
+              (chunk) => {
+                if (chunk.type === 'text' && chunk.delta) {
+                  roundText += chunk.delta;
+                  bufferedText += chunk.delta;
+                  scheduleFlush();
+                } else if (chunk.type === 'thinking' && chunk.delta) {
+                  roundThinking += chunk.delta;
+                  bufferedThinking += chunk.delta;
+                  scheduleFlush();
+                } else if (chunk.type === 'tool_calls' && chunk.toolCalls) {
+                  roundToolCalls = [...roundToolCalls, ...chunk.toolCalls];
+                  if (chunk.responseOutputItems?.length) {
+                    roundResponseItems = [...chunk.responseOutputItems];
+                  }
+                } else if (chunk.type === 'error' && chunk.error) {
+                  roundHadError = true;
+                  roundErrorMessage = chunk.error;
+                  updateAssistant((m) => ({ ...m, error: chunk.error }));
+                } else if (chunk.type === 'usage' && chunk.usage) {
+                  roundUsage = mergeTokenUsage(roundUsage, chunk.usage);
+                } else if (chunk.type === 'activity' && chunk.activity) {
+                  applyActivity(chunk.activity);
+                } else if (chunk.type === 'done') {
+                  if (chunk.thinkingBlocks?.length) {
+                    roundThinkingBlocks = chunk.thinkingBlocks;
+                  }
+                  if (
+                    chunk.responseOutputItems?.length &&
+                    roundResponseItems.length === 0
+                  ) {
+                    roundResponseItems = [...chunk.responseOutputItems];
+                  }
+                }
+              },
+            );
+          } catch (roundErr) {
+            flushBuffered();
+            const msg = toErrorMessage(roundErr);
+            if (
+              !retriedWithoutTools &&
+              useNativeTools &&
+              looksLikeUnsupportedToolsError(msg)
+            ) {
+              retriedWithoutTools = true;
+              useNativeTools = false;
+              round -= 1;
+              updateAssistant((m) => ({
+                ...m,
+                content: assistantContentBeforeRound,
+                error: undefined,
+                thinking: `${m.thinking ?? ''}[Agent] Model/endpoint does not support native tools — retrying in standard prompt mode.\n`,
+              }));
+              continue;
+            }
+            throw roundErr;
+          }
+
+          flushBuffered();
+          if (roundUsage) {
+            turnUsage = sumTokenUsage(turnUsage, roundUsage);
+            updateAssistant((m) => ({ ...m, tokenUsage: turnUsage }));
+          }
+          if (
+            roundHadError &&
+            !controller.signal.aborted &&
+            !retriedWithoutTools &&
+            useNativeTools &&
+            looksLikeUnsupportedToolsError(roundErrorMessage)
+          ) {
+            retriedWithoutTools = true;
+            useNativeTools = false;
+            round -= 1;
+            updateAssistant((m) => ({
+              ...m,
+              content: assistantContentBeforeRound,
+              error: undefined,
+              thinking: `${m.thinking ?? ''}[Agent] Model/endpoint does not support native tools — retrying in standard prompt mode.\n`,
+            }));
+            continue;
+          }
+          if (roundHadError || controller.signal.aborted) break;
+
+          lastRoundText = roundText;
+          lastRoundResponseItems = roundResponseItems;
+
+          if (!useNativeTools || roundToolCalls.length === 0) break;
+
+          // Native tool execution round: pair every tool_call_id with a result.
+          conversationMessages = [
+            ...conversationMessages,
+            {
+              role: 'assistant',
+              content: roundText,
+              ...(roundThinking.trim() ? { thinking: roundThinking } : {}),
+              toolCalls: roundToolCalls,
+              ...(roundThinkingBlocks.length > 0
+                ? { thinkingBlocks: roundThinkingBlocks }
+                : {}),
+              ...(roundResponseItems.length > 0
+                ? { responseOutputItems: roundResponseItems }
+                : {}),
+            },
+          ];
+          turnToolMessages.push({
+            role: 'assistant',
+            content: roundText,
+            ...(roundThinking.trim() ? { thinking: roundThinking } : {}),
+            ...(roundThinkingBlocks.length > 0
+              ? { thinkingBlocks: roundThinkingBlocks }
+              : {}),
+            toolCalls: roundToolCalls,
+            ...(roundResponseItems.length > 0
+              ? { responseOutputItems: roundResponseItems }
+              : {}),
+          });
+          updateAssistant((m) => ({
+            ...m,
+            thinking: `${m.thinking ?? ''}\n[Agent] Executing ${roundToolCalls.length} tool call(s): ${roundToolCalls.map((c) => c.name).join(', ')}\n`,
+          }));
+
+          const results: ToolResultMessage[] = [];
+          const modifiedInRound: ModifiedWorkspaceFile[] = [];
+          let truncatedInRound = false;
+          const executeOne = async (call: ToolCallRequest): Promise<ToolResultMessage> => {
+            if (controller.signal.aborted) {
+              return {
+                toolCallId: call.id,
+                name: call.name,
+                content: 'Cancelled before execution by user.',
+              };
+            }
+            if (call.parseError) {
+              updateAssistant((m) => ({
+                ...m,
+                thinking: `${m.thinking ?? ''}  → ${call.name}: invalid JSON arguments\n`,
+              }));
+              return {
+                toolCallId: call.id,
+                name: call.name,
+                content: `Invalid JSON arguments for ${call.name}: ${call.parseError}`,
+                isError: true,
+              };
+            }
+            const activityId = `tool-${call.id}`;
+            const detailParts = [
+              call.arguments?.command,
+              call.arguments?.path,
+              call.arguments?.file_path,
+              call.arguments?.relative_path,
+              call.arguments?.pattern,
+              call.arguments?.query,
+            ].filter((v): v is string => typeof v === 'string' && v.trim().length > 0);
+            const toolDetail = detailParts[0]?.slice(0, 180);
+            const toolKind: ActivityKind =
+              call.name === 'run_command'
+                ? 'command'
+                : call.name === 'search_files'
+                  ? 'search'
+                  : ['read_file', 'list_files', 'write_file', 'apply_patch', 'delete_file'].includes(
+                        call.name,
+                      )
+                    ? 'file'
+                    : call.name.includes('__') || call.name.startsWith('mcp')
+                      ? 'mcp'
+                      : 'tool';
+            applyActivity({
+              id: activityId,
+              kind: toolKind,
+              label: call.name,
+              detail: toolDetail,
+              status: 'running',
+            });
+            const out = await executeAgentTool(call.name, call.arguments, toolCtx);
+            applyActivity({
+              id: activityId,
+              kind: toolKind,
+              label: call.name,
+              detail: out.isError ? out.content.slice(0, 180) : toolDetail,
+              status: out.isError ? 'error' : 'done',
+            });
+            if (out.modifiedFiles?.length) modifiedInRound.push(...out.modifiedFiles);
+            if (out.modifiedFilesTruncated) truncatedInRound = true;
+            if (out.tasks) {
+              const tasks = out.tasks;
+              updateAssistant((m) => ({ ...m, tasks }));
+            }
+            updateAssistant((m) => ({
+              ...m,
+              thinking: `${m.thinking ?? ''}  → ${call.name}: ${out.isError ? 'error' : 'ok'}\n`,
+            }));
+            return {
+              toolCallId: call.id,
+              name: call.name,
+              content: out.content,
+              isError: out.isError,
+              ...(out.images && out.images.length > 0 ? { images: out.images } : {}),
+            };
+          };
+          const isParallelSafe = (call: ToolCallRequest): boolean => {
+            if (call.parseError || controller.signal.aborted) return false;
+            const mcpLookup = mcpRegistry.lookup(call.name);
+            if (mcpLookup) return mcpLookup.readOnlyHint === true;
+            if (call.name === 'read_file') {
+              return !isSecretFilePath(String(call.arguments?.path ?? ''));
+            }
+            return call.name === 'list_files' || call.name === 'search_files';
+          };
+          for (let ci = 0; ci < roundToolCalls.length; ) {
+            if (isParallelSafe(roundToolCalls[ci])) {
+              let cj = ci;
+              while (cj < roundToolCalls.length && isParallelSafe(roundToolCalls[cj])) cj++;
+              const batch = await Promise.all(
+                roundToolCalls.slice(ci, cj).map((call) => executeOne(call)),
+              );
+              results.push(...batch);
+              ci = cj;
+            } else {
+              results.push(await executeOne(roundToolCalls[ci]));
+              ci += 1;
+            }
+          }
+
+          if (modifiedInRound.length > 0) {
+            const batch = [...modifiedInRound];
+            updateAssistant((m) => ({
+              ...m,
+              detectedFiles: mergeTurnModifiedFiles(m.detectedFiles, batch),
+              ...(truncatedInRound ? { modifiedFilesTruncated: true } : {}),
+            }));
+            if (workspacePath === get().workspacePath) void get().refreshWorkspaceTree();
+          } else if (truncatedInRound) {
+            updateAssistant((m) => ({ ...m, modifiedFilesTruncated: true }));
+          }
+
+          conversationMessages = [
+            ...conversationMessages,
+            { role: 'user', content: '', toolResults: results },
+          ];
+          turnToolMessages.push({
+            role: 'user',
+            content: '',
+            toolResults: results.map((r) => ({
+              toolCallId: r.toolCallId,
+              name: r.name,
+              content:
+                r.content.length > 8000
+                  ? `${r.content.slice(0, 8000)}\n...[truncated]`
+                  : r.content,
+              isError: r.isError,
+            })),
+          });
+          updateAssistant((m) => ({
+            ...m,
+            content: m.content ? `${m.content}\n\n` : m.content,
+            thinking: `${m.thinking ?? ''}[Agent] Returned tool results to model (round ${round + 2}).\n`,
+          }));
+        }
+
+        if (turnToolMessages.length > 0 && !controller.signal.aborted) {
+          const transcript: ToolTranscriptMessage[] = [...turnToolMessages];
+          // Never persist an empty assistant turn: it corrupts replayed history
+          // (and tool-result-only endings are valid without a trailing message).
+          if (lastRoundText.trim() || lastRoundResponseItems.length > 0) {
+            transcript.push({
+              role: 'assistant',
+              content: lastRoundText,
+              ...(lastRoundResponseItems.length > 0
+                ? { responseOutputItems: lastRoundResponseItems }
+                : {}),
+            });
+          }
+          updateAssistant((m) => ({ ...m, contextMessages: transcript }));
+        }
+      }
+
+      const wasAborted = controller.signal.aborted;
+      updateAssistant((m) => ({
+        ...m,
+        isStreaming: false,
+        ...(wasAborted ? { stopped: true } : {}),
+      }));
+
+      const finishedThread = get().threads.find((t) => t.id === threadId);
+      const finishedMsg = finishedThread?.messages.find((m) => m.id === assistantMsgId);
+      if (finishedMsg && !finishedMsg.error && !controller.signal.aborted) {
+        const artifacts = extractArtifacts(finishedMsg.content, finishedMsg.id);
+        if (artifacts.length > 0) {
+          const latest = artifacts[artifacts.length - 1];
+          set({
+            activeArtifact: {
+              ...latest,
+              messageId: finishedMsg.id,
+              createdAt: finishedMsg.createdAt,
+            },
+            drawerTab: 'preview',
+            isDrawerOpen: true,
+          });
+        }
+      }
+    } catch (err) {
+      flushBuffered();
+      if (
+        (err instanceof DOMException && err.name === 'AbortError') ||
+        controller.signal.aborted
+      ) {
+        updateAssistant((m) => ({ ...m, isStreaming: false, stopped: true }));
+      } else {
+        const message = toErrorMessage(err, 'Request failed unexpectedly.');
+        updateAssistant((m) => ({ ...m, error: message, isStreaming: false }));
+      }
+    } finally {
+      flushBuffered();
+      activeRuns.delete(threadId);
+      if (sessionId) cliSessionToThread.delete(sessionId);
+      denyApprovalsForThread(threadId);
+      set((state) => {
+        const { [threadId]: _removed, ...restRunStates } = state.runStates;
+        return {
+          runningThreadIds: state.runningThreadIds.filter((id) => id !== threadId),
+          runStates: restRunStates,
+        };
+      });
+      persistThreads(get().threads, get().activeThreadId);
+      const pendingQueue = get().threadQueues[threadId];
+      if (
+        pendingQueue &&
+        pendingQueue.length > 0 &&
+        get().threads.some((t) => t.id === threadId)
+      ) {
+        const [next, ...rest] = pendingQueue;
+        set((state) => ({
+          threadQueues: { ...state.threadQueues, [threadId]: rest },
+        }));
+        void startThreadRun(threadId, next.text, next.attachments, next.images);
+      }
+    }
+  };
+
+  return {
   hydrated: false,
   settings: DEFAULT_SETTINGS,
   keychainBackend: 'OS Keychain',
@@ -605,8 +2022,26 @@ export const useAppStore = create<AppState>((set, get) => ({
       key === 'codebuddy'
         ? 'Run `codebuddy`, then use `/login` (or set CODEBUDDY_API_KEY / CODEBUDDY_AUTH_TOKEN).'
         : `Run the sign-in command in your terminal.`,
+    auth: 'unknown',
+    authDetail: null,
+    authMethod: null,
+    loginExpiresAt: null,
+    models: [],
+    modelsError: null,
+    capabilities: {
+      modelFlag: null,
+      effortFlag: null,
+      effortValues: [],
+      supportsStreamJson: false,
+      supportsModelListing: false,
+      rawHelpAvailable: false,
+    },
+    checkedAt: 0,
   })),
   isDetectingClis: false,
+  cliContextWindows: {},
+  cliUsage: {},
+  cliUsageLoading: {},
 
   isSidebarOpen: true,
   isDrawerOpen: false,
@@ -615,19 +2050,28 @@ export const useAppStore = create<AppState>((set, get) => ({
   activeArtifact: initialArtifact,
   inspector: null,
   isSettingsOpen: false,
-  isStreaming: false,
+  runningThreadIds: [],
+  runStates: {},
+  threadQueues: {},
   isCompacting: false,
   pendingApproval: null,
   pendingConfirm: null,
   toasts: [],
 
   hydrate: async () => {
-    const [savedSettings, savedThreadsPayload, savedWorkspace] =
-      await Promise.all([
-        readPersistedValue<Partial<AppSettings>>(STORAGE_KEY_SETTINGS),
-        readPersistedValue<PersistedThreadsPayload>(STORAGE_KEY_THREADS),
-        readPersistedValue<string>(STORAGE_KEY_WORKSPACE),
-      ]);
+    const [
+      savedSettings,
+      savedThreadsPayload,
+      savedWorkspace,
+      savedCliUsage,
+      savedCliContextWindows,
+    ] = await Promise.all([
+      readPersistedValue<Partial<AppSettings>>(STORAGE_KEY_SETTINGS),
+      readPersistedValue<PersistedThreadsPayload>(STORAGE_KEY_THREADS),
+      readPersistedValue<string>(STORAGE_KEY_WORKSPACE),
+      readPersistedValue<Partial<Record<CliToolKey, CliUsageSnapshot>>>(STORAGE_KEY_CLI_USAGE),
+      readPersistedValue<Record<string, string>>(STORAGE_KEY_CLI_CONTEXT_WINDOWS),
+    ]);
 
     const cliProviders = Object.fromEntries(
       CLI_TOOL_KEYS.map((key) => [
@@ -714,10 +2158,27 @@ export const useAppStore = create<AppState>((set, get) => ({
       workspacePath: initialWorkspace,
       activeArtifact: artifact,
       drawerTab: artifact ? 'preview' : 'inspector',
+      cliUsage:
+        savedCliUsage && typeof savedCliUsage === 'object' ? savedCliUsage : {},
+      cliContextWindows:
+        savedCliContextWindows && typeof savedCliContextWindows === 'object'
+          ? savedCliContextWindows
+          : {},
     });
     // Immediately scrub any legacy plaintext keys from disk storage.
     persistSettings(mergedSettings);
     syncProviderOrigins(mergedSettings);
+
+    // Keep model pickers current without blocking startup: refresh stale
+    // provider catalogs silently in the background (24h cache).
+    const staleAfterMs = 24 * 60 * 60 * 1000;
+    for (const [id, cfg] of Object.entries(mergedSettings.providers)) {
+      if (!cfg) continue;
+      const stale = !cfg.modelsFetchedAt || Date.now() - cfg.modelsFetchedAt > staleAfterMs;
+      if (stale && isConnectionConfigured(id as ApiProviderId, mergedSettings.providers)) {
+        void get().refreshProviderModels(id as ApiProviderId, true);
+      }
+    }
 
     await Promise.all([
       get().detectClis(),
@@ -802,7 +2263,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     const fallbackProviderId: ApiProviderId = DEFAULT_DEEPSEEK_CONNECTION_ID;
     const fallbackStyle: OpenAIApiStyle =
       fallback.openAiApiStyle ?? 'chat_completions';
-    const fallbackModel = fallback.customModel.trim() || 'deepseek-chat';
+    const fallbackModel =
+      fallback.customModel.trim() ||
+      getConnectionPreset(fallbackProviderId, fallback)?.model ||
+      '';
     const nextThreads: Thread[] = get().threads.map((t) => {
       if (t.providerId !== providerId) return t;
       const { openAiApiStyle: _oldStyle, ...rest } = t;
@@ -865,7 +2329,18 @@ export const useAppStore = create<AppState>((set, get) => ({
         if (path) customPaths[key] = path;
       }
       const statuses = await detectCliTools(customPaths);
-      set({ cliStatuses: statuses, isDetectingClis: false });
+      const state = get();
+      const nextThreads = state.threads.map((thread) => {
+        if (thread.id !== state.activeThreadId) return thread;
+        return retargetUntouchedThread(thread, state.settings, statuses) ?? thread;
+      });
+      const retargeted = nextThreads.some((thread, index) => thread !== state.threads[index]);
+      set({
+        cliStatuses: statuses,
+        isDetectingClis: false,
+        ...(retargeted ? { threads: nextThreads } : {}),
+      });
+      if (retargeted) persistThreads(nextThreads, state.activeThreadId);
     } catch {
       set({ isDetectingClis: false });
     }
@@ -875,12 +2350,115 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       const customPath = get().settings.cliProviders[tool].binaryPath;
       const message = await launchCliLogin(tool, customPath);
-      get().pushToast('info', message);
+      get().pushToast(
+        'info',
+        `${message} Finish signing in there — NexusAgent re-checks the connection automatically.`,
+      );
+      // Login happens in an external terminal/browser; poll a couple of times so
+      // the Sign in button disappears without the user pressing Re-detect.
+      for (const delay of [5000, 15000, 30000]) {
+        setTimeout(() => {
+          if (get().cliStatuses.some((item) => item.provider === tool)) {
+            void get().detectClis();
+          }
+        }, delay);
+      }
     } catch (err) {
       get().pushToast(
         'error',
         err instanceof Error ? err.message : `Unable to start sign-in for ${tool}.`,
       );
+    }
+  },
+
+  recordCliContextWindow: (providerId, model, contextWindow) => {
+    const clean = contextWindow.trim();
+    if (!clean) return;
+    const key = `${providerId}::${model.trim()}`;
+    const prev = get().cliContextWindows;
+    if (prev[key] === clean) return;
+    const next = { ...prev, [key]: clean };
+    set({ cliContextWindows: next });
+    void writePersistedValue(STORAGE_KEY_CLI_CONTEXT_WINDOWS, next);
+  },
+
+  recordCliRateLimits: (tool, windows) => {
+    if (windows.length === 0) return;
+    const prev = get().cliUsage;
+    const existing = prev[tool];
+    const snapshot: CliUsageSnapshot = {
+      provider: tool,
+      windows: mergeRateLimitWindows(existing?.windows ?? [], windows),
+      plan: existing?.plan ?? null,
+      summaryText: existing?.summaryText ?? null,
+      error: null,
+      source: 'live',
+      fetchedAt: Date.now(),
+    };
+    const next = { ...prev, [tool]: snapshot };
+    set({ cliUsage: next });
+    void writePersistedValue(STORAGE_KEY_CLI_USAGE, next);
+  },
+
+  refreshCliUsage: async (tool) => {
+    if (get().cliUsageLoading[tool]) return;
+    set((state) => ({
+      cliUsageLoading: { ...state.cliUsageLoading, [tool]: true },
+    }));
+    try {
+      const customPath = get().settings.cliProviders[tool]?.binaryPath;
+      const snapshot = await fetchCliUsage(tool, customPath);
+      const prev = get().cliUsage[tool];
+      let merged: CliUsageSnapshot;
+      if (snapshot.error && snapshot.windows.length === 0 && prev) {
+        merged = {
+          ...prev,
+          error: snapshot.error,
+          fetchedAt: snapshot.fetchedAt || Date.now(),
+        };
+      } else if (snapshot.error && snapshot.windows.length === 0) {
+        merged = snapshot;
+      } else {
+        const windows = mergeRateLimitWindows(prev?.windows ?? [], snapshot.windows);
+        merged = {
+          ...snapshot,
+          provider: tool,
+          windows,
+          plan: snapshot.plan ?? prev?.plan ?? null,
+          summaryText: snapshot.summaryText ?? prev?.summaryText ?? null,
+          // Keep the live source when a text-only refresh (Claude `/usage`)
+          // leaves previously reported limit windows in place.
+          source:
+            snapshot.windows.length > 0
+              ? snapshot.source
+              : (prev?.source ?? snapshot.source),
+        };
+      }
+      const next = { ...get().cliUsage, [tool]: merged };
+      set({ cliUsage: next });
+      void writePersistedValue(STORAGE_KEY_CLI_USAGE, next);
+    } catch (err) {
+      const prev = get().cliUsage[tool];
+      const message = toErrorMessage(err, `Could not read ${tool} usage.`);
+      const merged: CliUsageSnapshot = {
+        ...(prev ?? {
+          provider: tool,
+          windows: [],
+          plan: null,
+          summaryText: null,
+          source: 'cli' as const,
+          fetchedAt: 0,
+        }),
+        error: message,
+        fetchedAt: Date.now(),
+      };
+      const next = { ...get().cliUsage, [tool]: merged };
+      set({ cliUsage: next });
+      void writePersistedValue(STORAGE_KEY_CLI_USAGE, next);
+    } finally {
+      set((state) => ({
+        cliUsageLoading: { ...state.cliUsageLoading, [tool]: false },
+      }));
     }
   },
 
@@ -897,7 +2475,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     }),
 
   selectWorkspaceFolder: async () => {
-    if (get().isStreaming || get().isCompacting) {
+    if (
+      activeRuns.has(get().activeThreadId) ||
+      (get().isCompacting && compactThreadId === get().activeThreadId)
+    ) {
       get().pushToast('info', 'Stop the active run before switching workspaces.');
       return;
     }
@@ -913,7 +2494,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       const selected = await pickWorkspaceFolder();
       if (!selected) return;
-      if (get().isStreaming || get().isCompacting) {
+      if (
+        activeRuns.has(get().activeThreadId) ||
+        (get().isCompacting && compactThreadId === get().activeThreadId)
+      ) {
         get().pushToast('info', 'Stop the active run before switching workspaces.');
         return;
       }
@@ -961,7 +2545,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   clearWorkspace: async () => {
-    if (get().isStreaming || get().isCompacting) {
+    if (
+      activeRuns.has(get().activeThreadId) ||
+      (get().isCompacting && compactThreadId === get().activeThreadId)
+    ) {
       get().pushToast('info', 'Stop the active run before clearing the workspace.');
       return;
     }
@@ -1151,6 +2738,88 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   clearPendingImages: () => set({ pendingImages: [] }),
 
+  attachLocalFiles: async (files) => {
+    if (files.length === 0) return;
+    const activeThread = get().threads.find((t) => t.id === get().activeThreadId);
+    const cliActive = activeThread ? isCliProvider(activeThread.providerId) : false;
+    for (const file of files) {
+      if (file.kind === 'image' && file.base64) {
+        const mime = file.mimeType ?? 'image/png';
+        if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(mime)) {
+          get().pushToast(
+            'info',
+            `${file.name}: only PNG, JPEG, WebP, and GIF images can be sent as images.`,
+          );
+          continue;
+        }
+        get().addPendingImage({ name: file.name, mimeType: mime, data: file.base64 });
+        continue;
+      }
+      if (get().attachedFiles.some((item) => item.path === file.path)) {
+        get().pushToast('info', `${file.name} is already attached.`);
+        continue;
+      }
+      if (get().attachedFiles.length >= 12) {
+        get().pushToast(
+          'info',
+          'Attachment limit reached (12 files). Remove a file before attaching more.',
+        );
+        continue;
+      }
+      if (file.kind === 'text' && file.text != null) {
+        const clipped =
+          file.text.length > 100_000
+            ? `${file.text.slice(0, 100_000)}\n...[truncated at 100KB]`
+            : file.text;
+        set((state) => ({
+          attachedFiles: [
+            ...state.attachedFiles,
+            {
+              path: file.path,
+              relativePath: file.name,
+              name: file.name,
+              content: clipped,
+              size: new TextEncoder().encode(clipped).length,
+              mimeType: file.mimeType ?? undefined,
+              source: 'upload',
+            },
+          ],
+        }));
+        get().pushToast('info', `Attached ${file.name}`);
+        continue;
+      }
+      if (!cliActive) {
+        get().pushToast(
+          'info',
+          `${file.name} is a ${file.mimeType ?? 'binary'} file. Only local CLI agents can open it — switch to a CLI provider, or attach text and images instead.`,
+        );
+        continue;
+      }
+      const sizeLabel =
+        file.size >= 1_048_576
+          ? `${(file.size / 1_048_576).toFixed(1)} MB`
+          : `${Math.max(1, Math.round(file.size / 1024))} KB`;
+      set((state) => ({
+        attachedFiles: [
+          ...state.attachedFiles,
+          {
+            path: file.path,
+            relativePath: file.name,
+            name: file.name,
+            content: `[Local file attached by the user — not inlined: ${file.name} (${sizeLabel}, ${
+              file.mimeType ?? 'binary'
+            }).\nAbsolute path: ${file.path}\nUse your file or shell tools to open or process it if the task needs it.]`,
+            size: file.size,
+            mimeType: file.mimeType ?? undefined,
+            source: 'upload',
+            referenceOnly: true,
+          },
+        ],
+      }));
+      get().pushToast('info', `Attached ${file.name} by path (the CLI agent can open it).`);
+    }
+  },
+
   openFileInInspector: async (node) => {
     if (node.isDir) return;
     const prevInspector = get().inspector;
@@ -1323,10 +2992,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   createThread: async () => {
-    if (get().isStreaming || get().isCompacting) {
-      get().pushToast('info', 'Stop the active run before creating a new thread.');
-      return;
-    }
     if (get().inspector?.isDirty) {
       const ok = await get().requestConfirm({
         title: 'Discard unsaved edits?',
@@ -1338,7 +3003,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (!ok) return;
     }
     const current = get().threads.find((t) => t.id === get().activeThreadId);
-    const fallbackTarget = defaultThreadTarget(get().settings);
+    const fallbackTarget = defaultThreadTarget(get().settings, get().cliStatuses);
     const providerId: ProviderId = current?.providerId ?? fallbackTarget.providerId;
     const model = current?.model ?? fallbackTarget.model;
     const now = Date.now();
@@ -1369,10 +3034,6 @@ export const useAppStore = create<AppState>((set, get) => ({
     const thread = get().threads.find((t) => t.id === threadId);
     if (!thread) return;
     if (threadId === get().activeThreadId) return;
-    if (get().isStreaming || get().isCompacting) {
-      get().pushToast('info', 'Stop the active run before switching threads.');
-      return;
-    }
     if (get().inspector?.isDirty) {
       const ok = await get().requestConfirm({
         title: 'Discard unsaved edits?',
@@ -1418,8 +3079,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   deleteThread: async (threadId) => {
-    if (get().isStreaming || get().isCompacting) {
-      get().pushToast('info', 'Stop the active run before deleting a thread.');
+    if (get().isCompacting && compactThreadId === threadId) {
+      get().pushToast('info', 'Wait for compaction to finish before deleting this thread.');
       return;
     }
     if (get().inspector?.isDirty) {
@@ -1432,11 +3093,18 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
       if (!ok) return;
     }
+    if (activeRuns.has(threadId)) {
+      get().stopStreaming(threadId);
+    }
+    set((state) => {
+      const { [threadId]: _removedQueue, ...restQueues } = state.threadQueues;
+      return { threadQueues: restQueues };
+    });
     const wasActive = get().activeThreadId === threadId;
     const remaining = get().threads.filter((t) => t.id !== threadId);
     if (remaining.length === 0) {
       const deletedThread = get().threads.find((t) => t.id === threadId);
-      const fallbackTarget = defaultThreadTarget(get().settings);
+      const fallbackTarget = defaultThreadTarget(get().settings, get().cliStatuses);
       const fresh: Thread = {
         id: createId('thread'),
         title: 'New Thread',
@@ -1495,901 +3163,196 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   setThreadModel: (providerId, model, apiStyle) => {
-    const matchedPreset = MODEL_PRESETS.find(
-      (p) => p.providerId === providerId && p.id === model,
-    );
+    const state = get();
     const connectionStyle =
       providerId === 'custom' ||
       (typeof providerId === 'string' && providerId.startsWith('openai-compatible:'))
-        ? get().settings.providers[providerId]?.openAiApiStyle
+        ? state.settings.providers[providerId]?.openAiApiStyle
         : undefined;
-    const resolvedApiStyle =
-      apiStyle ?? matchedPreset?.defaultApiStyle ?? connectionStyle;
-    const nextThreads = get().threads.map((t) => {
-      if (t.id !== get().activeThreadId) return t;
-      const { openAiApiStyle: _previousStyle, ...rest } = t;
+    const resolvedApiStyle = apiStyle ?? connectionStyle;
+    const effortOptions = getEffortOptions(
+      providerId,
+      model,
+      state.settings,
+      state.cliStatuses,
+    );
+    const nextThreads = state.threads.map((t) => {
+      if (t.id !== state.activeThreadId) return t;
+      const {
+        openAiApiStyle: _previousStyle,
+        effort: previousEffort,
+        ...rest
+      } = t;
+      const nextEffort =
+        previousEffort && effortOptions.includes(previousEffort)
+          ? previousEffort
+          : undefined;
       return {
         ...rest,
         providerId,
         model,
+        ...(nextEffort ? { effort: nextEffort } : {}),
         ...(resolvedApiStyle ? { openAiApiStyle: resolvedApiStyle } : {}),
         updatedAt: Date.now(),
       };
     });
     set({ threads: nextThreads });
-    persistThreads(nextThreads, get().activeThreadId);
+    persistThreads(nextThreads, state.activeThreadId);
+  },
+
+  setThreadEffort: (effort) => {
+    const activeThreadId = get().activeThreadId;
+    const nextThreads = get().threads.map((t) => {
+      if (t.id !== activeThreadId) return t;
+      const { effort: _previousEffort, ...rest } = t;
+      return {
+        ...rest,
+        ...(effort ? { effort } : {}),
+        updatedAt: Date.now(),
+      };
+    });
+    set({ threads: nextThreads });
+    persistThreads(nextThreads, activeThreadId);
+  },
+
+  refreshProviderModels: async (providerId, silent = false) => {
+    const state = get();
+    const cfg = state.settings.providers[providerId];
+    if (!cfg) return [];
+    const adapter = getProvider(providerId);
+    if (!adapter.listModels) return [];
+    try {
+      const ids = await adapter.listModels(cfg.baseUrl, cfg.apiKey);
+      const clean = [...new Set(ids.map((id) => id.trim()).filter(Boolean))].slice(
+        0,
+        500,
+      );
+      const latest = get();
+      const latestCfg = latest.settings.providers[providerId];
+      if (!latestCfg) return clean;
+      const nextSettings: AppSettings = {
+        ...latest.settings,
+        providers: {
+          ...latest.settings.providers,
+          [providerId]: {
+            ...latestCfg,
+            models: clean,
+            modelsFetchedAt: Date.now(),
+          },
+        },
+      };
+      set({ settings: nextSettings });
+      persistSettings(nextSettings);
+      if (!silent) {
+        get().pushToast(
+          'success',
+          `Found ${clean.length} model${clean.length === 1 ? '' : 's'} from the provider.`,
+        );
+      }
+      return clean;
+    } catch (err) {
+      if (!silent) {
+        get().pushToast('error', `Could not fetch models: ${toErrorMessage(err)}`);
+      }
+      return [];
+    }
   },
 
   sendMessage: async (text) => {
     const trimmedInput = text.trim();
-    if (!trimmedInput || get().isStreaming || get().isCompacting) return;
-
-    const {
-      activeThreadId,
-      threads,
-      settings,
-      workspacePath,
-      fileTree,
-      attachedFiles,
-      pendingImages,
-    } = get();
-
-    const activeThread = threads.find((t) => t.id === activeThreadId);
+    if (!trimmedInput) return;
+    const state = get();
+    const activeThreadId = state.activeThreadId;
+    const activeThread = state.threads.find((t) => t.id === activeThreadId);
     if (!activeThread) return;
-
-    // Handle builtin slash commands and skill invocations first.
-    const slash = parseSlashCommand(trimmedInput);
-    if (slash?.kind === 'builtin' && slash.name === 'clear') {
-      get().clearActiveThread();
-      return;
-    }
-    if (slash?.kind === 'builtin' && slash.name === 'compact') {
-      await get().compactActiveThread();
-      return;
-    }
-    if (slash?.kind === 'builtin' && slash.name === 'plan') {
-      get().updateSettings({ permissionMode: 'plan' });
-      if (!slash.args) {
-        const planMsg: ChatMessage = {
-          id: createId('msg'),
-          role: 'assistant',
-          providerId: activeThread.providerId,
-          model: activeThread.model,
-          content: 'Switched permission mode to **Plan (read-only)** for built-in and MCP tools. Send a prompt (or use `/plan <task>`) to explore safely before editing.',
-          localOnly: true,
-          createdAt: Date.now(),
-        };
-        const next = threads.map((t) =>
-          t.id === activeThreadId
-            ? { ...t, messages: [...t.messages, planMsg], updatedAt: Date.now() }
-            : t,
-        );
-        set({ threads: next });
-        persistThreads(next, activeThreadId);
-        return;
-      }
-    }
-    if (slash?.kind === 'builtin' && slash.name === 'help') {
-      const helpMsg: ChatMessage = {
-        id: createId('msg'),
-        role: 'assistant',
-        providerId: activeThread.providerId,
-        model: activeThread.model,
-        localOnly: true,
-        content: [
-          '### NexusAgent commands',
-          '- `/clear` — clear this thread’s messages (keeps thread & settings)',
-          '- `/compact` — summarize older turns to free context space',
-          '- `/plan [task]` — switch to Plan (read-only) mode for built-in and MCP tools',
-          '- `/review [focus]` — code review of workspace files',
-          '- `/explain [focus]` — explain code architecture and flow',
-          '- `/test [focus]` — write or improve tests and run them',
-          '- `/fix [issue]` — diagnose and fix an issue',
-          '- `/skill-name [args]` — run an installed skill (`.agents/skills`, `.codex/skills`, `.claude/skills`, `.nexus/skills`, `.gemini/skills`)',
-          '- `@filename` or `@"path with spaces"` — attach matching workspace files inline',
-        ].join('\n'),
-        createdAt: Date.now(),
-      };
-      const next = threads.map((t) =>
-        t.id === activeThreadId
-          ? { ...t, messages: [...t.messages, helpMsg], updatedAt: Date.now() }
-          : t,
+    const queued: QueuedMessage = {
+      id: createId('queued'),
+      text: trimmedInput,
+      attachments: [...state.attachedFiles],
+      images: [...state.pendingImages],
+      createdAt: Date.now(),
+    };
+    if (
+      activeRuns.has(activeThreadId) ||
+      (state.isCompacting && compactThreadId === activeThreadId)
+    ) {
+      set((current) => ({
+        threadQueues: {
+          ...current.threadQueues,
+          [activeThreadId]: [
+            ...(current.threadQueues[activeThreadId] ?? []),
+            queued,
+          ],
+        },
+        attachedFiles: [],
+        pendingImages: [],
+      }));
+      get().pushToast(
+        'info',
+        'Message queued — it will run automatically when the current turn finishes.',
       );
-      set({ threads: next });
-      persistThreads(next, activeThreadId);
       return;
     }
-
-    let effectivePrompt = trimmedInput;
-    if (slash?.kind === 'builtin' && slash.name === 'plan') {
-      effectivePrompt = slash.args;
-    } else if (slash?.kind === 'builtin') {
-      effectivePrompt = expandSlashPrompt(slash.name, slash.args);
-    } else if (slash?.kind === 'skill') {
-      const skills = await loadWorkspaceSkills(workspacePath ?? '');
-      const skill = findSkillByName(skills, slash.name);
-      if (!skill) {
-        get().pushToast('error', `Skill "${slash.name}" not found in workspace or user skill folders.`);
-        return;
-      }
-      const body = await loadSkillContent(skill);
-      effectivePrompt = [
-        `Follow the instructions of this skill ("${skill.name}") to handle the user's request.`,
-        '',
-        '--- SKILL.md ---',
-        body,
-        '--- END SKILL.md ---',
-        '',
-        `User request: ${slash.args || 'Apply this skill to the current task in our workspace.'}`,
-      ].join('\n');
-    }
-
-    const providerId = activeThread.providerId;
-    const cliKey = getCliToolKey(providerId);
-    const isCli = isCliProvider(providerId);
-    const apiCfg = isCli ? null : settings.providers[providerId as ApiProviderId] ?? null;
-    const cliCfg = cliKey ? settings.cliProviders[cliKey] : null;
-    const effectiveModel = isCli
-      ? activeThread.model
-      : activeThread.model.trim() || apiCfg?.customModel.trim() || '';
-
-    // Auto-attach @mentioned workspace files so both API and CLI receive their contents.
-    const knownRelPaths = flattenTreePaths(fileTree, 1200).filter((p) => !p.endsWith('/'));
-    let mentionRels = workspacePath
-      ? extractMentionedPaths(trimmedInput, knownRelPaths).slice(0, 6)
-      : [];
-    const secretMentions = mentionRels.filter((rel) => isSecretFilePath(rel));
-    if (secretMentions.length > 0) {
-      const ok = await get().requestConfirm({
-        title: 'Attach secret file(s)?',
-        message: `You mentioned secret/credential file(s): ${secretMentions.join(', ')}. Their contents will be sent to the model provider. Attach them anyway?`,
-        confirmLabel: 'Attach secret files',
-        danger: true,
-      });
-      if (!ok) {
-        mentionRels = mentionRels.filter((rel) => !isSecretFilePath(rel));
-      }
-    }
-    const mentionAttachments: AttachedFile[] = [];
-    for (const rel of mentionRels) {
-      const content = await readWorkspaceFileByRelative(workspacePath!, rel).catch(() => null);
-      if (content !== null) {
-        const clipped = content.slice(0, 50_000);
-        mentionAttachments.push({
-          path: `${workspacePath!.replace(/[\\/]+$/, '')}/${rel}`,
-          relativePath: rel,
-          name: rel.split('/').pop() ?? rel,
-          content: clipped,
-          size: new TextEncoder().encode(clipped).length,
-        });
-      }
-    }
-    const combinedAttachments = [...attachedFiles];
-    for (const ma of mentionAttachments) {
-      if (!combinedAttachments.some((a) => a.relativePath === ma.relativePath)) {
-        combinedAttachments.push(ma);
-      }
-    }
-
-    const userImages = pendingImages.map((img) => ({
-      data: img.data,
-      mimeType: img.mimeType,
-    }));
-    const userMsg: ChatMessage = {
-      id: createId('msg'),
-      role: 'user',
-      content: trimmedInput,
-      attachments: combinedAttachments.length > 0 ? combinedAttachments : undefined,
-      attachedImages: userImages.length > 0 ? userImages : undefined,
-      createdAt: Date.now(),
-    };
-
-    const assistantMsgId = createId('msg');
-    const sessionId = isCli ? createId(`cli-${cliKey ?? 'agent'}`) : undefined;
-    const assistantMsg: ChatMessage = {
-      id: assistantMsgId,
-      role: 'assistant',
-      providerId,
-      model: effectiveModel,
-      content: '',
-      thinking: '',
-      createdAt: Date.now(),
-      isStreaming: true,
-    };
-
-    const isFirstMessage = activeThread.messages.length === 0;
-    const nextThreads = threads.map((t) =>
-      t.id === activeThreadId
-        ? {
-            ...t,
-            title: isFirstMessage ? deriveThreadTitle(trimmedInput) : t.title,
-            messages: [...t.messages, userMsg, assistantMsg],
-            updatedAt: Date.now(),
-          }
-        : t,
+    set({ attachedFiles: [], pendingImages: [] });
+    await startThreadRun(
+      activeThreadId,
+      trimmedInput,
+      queued.attachments,
+      queued.images,
     );
+  },
 
-    set({ threads: nextThreads, attachedFiles: [], pendingImages: [], isStreaming: true });
-
-    const controller = new AbortController();
-    activeAbortController = controller;
-    activeCliSessionId = sessionId ?? null;
-
-    const workspaceContext = {
-      workspacePath,
-      fileTreeSummary: flattenTreePaths(fileTree, 140),
-      attachedFiles: combinedAttachments.map((f) => ({
-        relativePath: f.relativePath,
-        content: f.content,
-      })),
-      signal: controller.signal,
-    };
-
-    const updateAssistant = (updater: (msg: ChatMessage) => ChatMessage) => {
-      set((state) => ({
-        threads: state.threads.map((t) =>
-          t.id === activeThreadId
-            ? {
-                ...t,
-                messages: t.messages.map((m) =>
-                  m.id === assistantMsgId ? updater(m) : m,
-                ),
-                updatedAt: Date.now(),
-              }
-            : t,
-        ),
-      }));
-    };
-
-    // 40ms batched text/thinking flushing to avoid full re-render on every SSE token.
-    let bufferedText = '';
-    let bufferedThinking = '';
-    let flushTimer: ReturnType<typeof setTimeout> | null = null;
-    const flushBuffered = () => {
-      if (flushTimer) {
-        clearTimeout(flushTimer);
-        flushTimer = null;
-      }
-      if (!bufferedText && !bufferedThinking) return;
-      const dt = bufferedText;
-      const dth = bufferedThinking;
-      bufferedText = '';
-      bufferedThinking = '';
-      updateAssistant((m) => ({
-        ...m,
-        content: m.content + dt,
-        thinking: (m.thinking ?? '') + dth,
-      }));
-    };
-    const scheduleFlush = () => {
-      if (!flushTimer) flushTimer = setTimeout(flushBuffered, 40);
-    };
-
-    const requestApproval = (req: ApprovalRequest) =>
-      new Promise<ApprovalChoice>((resolve) => {
-        if (controller.signal.aborted) {
-          resolve('deny');
-          return;
-        }
-        approvalQueue.push({ request: req, resolve });
-        set({ pendingApproval: approvalQueue[0].request });
-      });
-
-    try {
-      let [rulesText, skillsList] = ['', [] as SkillInfo[]] as [string, SkillInfo[]];
-      if (workspacePath) {
-        try {
-          [rulesText, skillsList] = await Promise.all([
-            loadProjectRules(workspacePath),
-            loadWorkspaceSkills(workspacePath),
-          ]);
-        } catch {
-          // Context extras should never block a message
-        }
-      }
-
-      const cliBasePrompt =
-        isCli && settings.promptMode === 'agentic' ? CLI_AGENTIC_SYSTEM_PROMPT : undefined;
-      let baseSystemPrompt = buildEffectiveSystemPrompt(
-        settings.promptMode,
-        settings.customSystemPrompt,
-        { ...workspaceContext, attachedFiles: [] },
-        cliBasePrompt,
-      );
-      let nativeSystemPrompt = buildEffectiveSystemPrompt(
-        settings.promptMode,
-        settings.customSystemPrompt,
-        { ...workspaceContext, attachedFiles: [] },
-        NATIVE_TOOLS_SYSTEM_PROMPT,
-      );
-      const rulesBlock = buildProjectRulesBlock(rulesText);
-      const skillsBlock = buildSkillsCatalogBlock(skillsList);
-      if (rulesBlock) {
-        baseSystemPrompt += `\n\n${rulesBlock}`;
-        nativeSystemPrompt += `\n\n${rulesBlock}`;
-      }
-      if (skillsBlock) {
-        baseSystemPrompt += `\n\n${skillsBlock}`;
-        nativeSystemPrompt += `\n\n${skillsBlock}`;
-      }
-
-      const enabledMcpServers = settings.mcpServers.filter(
-        (s) => s.enabled && s.command.trim().length > 0,
-      );
-      const adapter = getProvider(providerId);
-      if (userImages.length > 0 && !adapter.capabilities.supportsVision) {
+  stopStreaming: (threadId) => {
+    const targetId = threadId ?? get().activeThreadId;
+    const run = activeRuns.get(targetId);
+    if (run) {
+      const queuedCount = get().threadQueues[targetId]?.length ?? 0;
+      if (queuedCount > 0) {
+        set((state) => {
+          const { [targetId]: _removed, ...rest } = state.threadQueues;
+          return { threadQueues: rest };
+        });
         get().pushToast(
           'info',
-          'Selected provider does not accept image input; images were ignored for this turn.',
+          `Stopped and cleared ${queuedCount} queued message${queuedCount === 1 ? '' : 's'}.`,
         );
       }
-
-      if (isCli) {
-        if (
-          enabledMcpServers.length > 0 &&
-          cliKey &&
-          ['claude', 'codebuddy', 'copilot'].includes(cliKey)
-        ) {
-          const mcpFlag = cliKey === 'copilot' ? '--additional-mcp-config' : '--mcp-config';
-          updateAssistant((m) => ({
-            ...m,
-            thinking: `${m.thinking ?? ''}[MCP] Passing ${enabledMcpServers.length} MCP server config(s) natively to ${cliKey} CLI via ${mcpFlag}.\n`,
-          }));
-        }
-        const cliResumeId = activeThread.cliSessionIds?.[providerId];
-        if (cliResumeId) {
-          updateAssistant((m) => ({
-            ...m,
-            thinking: `${m.thinking ?? ''}[CLI] Resuming session ${cliResumeId}\n`,
-          }));
-        }
-
-        const cliConversation: ProviderMessage[] = nextThreads
-          .find((t) => t.id === activeThreadId)!
-          .messages.filter((m) => m.id !== assistantMsgId && !m.error && !m.localOnly)
-          .map((m) => {
-            let content = m.id === userMsg.id ? effectivePrompt : m.content;
-            if (m.id !== userMsg.id && m.role === 'user' && m.attachments?.length) {
-              content += `\n\n[Previously attached files: ${m.attachments
-                .map((a) => a.relativePath)
-                .join(', ')}]`;
-            }
-            return {
-              role: m.role,
-              content,
-              ...(m.isCompactSummary ? { isCompactSummary: true } : {}),
-            };
-          });
-
-        const latestCliIdHolder: { id?: string | null } = { id: cliResumeId };
-        const result = await adapter.sendMessage(
-          cliConversation,
-          {
-            providerId,
-            model: effectiveModel,
-            apiKey: '',
-            baseUrl: '',
-            temperature: settings.temperature,
-            maxTokens: settings.maxTokens,
-            systemPrompt: baseSystemPrompt,
-            cliBinaryPath: cliCfg?.binaryPath,
-            cliArgsOverride: splitCustomArgs(cliCfg?.customArgs),
-            mcpServers: enabledMcpServers,
-            permissionMode: settings.permissionMode,
-            approvalBridge: settings.cliApprovalBridge !== false,
-            cliSessionId: cliResumeId,
-            sessionId,
+      denyApprovalsForThread(targetId);
+      set((state) => {
+        const prev = state.runStates[targetId];
+        if (!prev) return {};
+        return {
+          runStates: {
+            ...state.runStates,
+            [targetId]: { ...prev, status: 'stopping' },
           },
-          workspaceContext,
-          (chunk) => {
-            if (chunk.type === 'text' && chunk.delta) {
-              bufferedText += chunk.delta;
-              scheduleFlush();
-            } else if (chunk.type === 'thinking' && chunk.delta) {
-              bufferedThinking += chunk.delta;
-              scheduleFlush();
-            } else if (chunk.type === 'session_id' && chunk.sessionId !== undefined) {
-              latestCliIdHolder.id = chunk.sessionId || null;
-            } else if (chunk.type === 'modified_files' && chunk.modifiedFiles) {
-              flushBuffered();
-              updateAssistant((m) => ({
-                ...m,
-                detectedFiles: chunk.modifiedFiles,
-                modifiedFilesTruncated: Boolean(chunk.modifiedFilesTruncated),
-              }));
-              void get().refreshWorkspaceTree();
-            } else if (chunk.type === 'error' && chunk.error) {
-              flushBuffered();
-              updateAssistant((m) => ({ ...m, error: chunk.error }));
-            } else if (chunk.type === 'usage' && chunk.usage) {
-              updateAssistant((m) => ({
-                ...m,
-                tokenUsage: mergeTokenUsage(m.tokenUsage, chunk.usage!),
-              }));
-            } else if (chunk.type === 'tasks' && chunk.tasks) {
-              flushBuffered();
-              const tasks = chunk.tasks;
-              updateAssistant((m) => ({ ...m, tasks }));
-            }
-          },
-        );
-        flushBuffered();
-        if (result && result.startedNewSession && latestCliIdHolder.id === cliResumeId) {
-          latestCliIdHolder.id = null;
-        }
-        if (latestCliIdHolder.id !== cliResumeId) {
-          const savedSid = latestCliIdHolder.id || undefined;
-          set((state) => ({
-            threads: state.threads.map((t) => {
-              if (t.id !== activeThreadId) return t;
-              const nextIds = { ...t.cliSessionIds };
-              if (savedSid) nextIds[providerId] = savedSid;
-              else delete nextIds[providerId];
-              return { ...t, cliSessionIds: nextIds };
-            }),
-          }));
-        }
-      } else {
-        // Direct API mode: native function-calling agent loop over built-in + MCP tools.
-        const rawHistory = nextThreads
-          .find((t) => t.id === activeThreadId)!
-          .messages.filter((m) => m.id !== assistantMsgId && !m.error && !m.localOnly);
-
-        const mappedHistory: ProviderMessage[] = [];
-        for (const m of rawHistory) {
-          if (m.role === 'assistant' && m.contextMessages && m.contextMessages.length > 0) {
-            for (const cm of m.contextMessages) {
-              mappedHistory.push({
-                role: cm.role,
-                content: cm.content,
-                ...(cm.thinking ? { thinking: cm.thinking } : {}),
-                ...(cm.thinkingBlocks ? { thinkingBlocks: cm.thinkingBlocks } : {}),
-                ...(cm.toolCalls ? { toolCalls: cm.toolCalls } : {}),
-                ...(cm.toolResults ? { toolResults: cm.toolResults } : {}),
-                ...(cm.responseOutputItems
-                  ? { responseOutputItems: cm.responseOutputItems }
-                  : {}),
-              });
-            }
-            continue;
-          }
-          const isCurrentUser = m.id === userMsg.id;
-          let content = isCurrentUser ? effectivePrompt : m.content;
-          if (m.role === 'user' && m.attachments?.length) {
-            if (isCurrentUser) {
-              content += m.attachments
-                .map((a) => `\n\n[Attached: ${a.relativePath}]\n\`\`\`\n${a.content}\n\`\`\``)
-                .join('');
-            } else {
-              content += `\n\n[Previously attached files: ${m.attachments
-                .map((a) => a.relativePath)
-                .join(', ')}]`;
-            }
-          }
-          const images =
-            isCurrentUser && userImages.length > 0 && adapter.capabilities.supportsVision
-              ? userImages
-              : undefined;
-          mappedHistory.push({
-            role: m.role,
-            content,
-            ...(m.isCompactSummary ? { isCompactSummary: true } : {}),
-            ...(images ? { attachedImages: images } : {}),
-          });
-        }
-        let conversationMessages: ProviderMessage[] =
-          normalizeConversationMessages(mappedHistory);
-
-        const activePermissionMode = get().settings.permissionMode;
-        const builtinDefs =
-          workspacePath && settings.promptMode === 'agentic'
-            ? getBuiltinToolDefinitions(activePermissionMode)
-            : [];
-        let mcpRegistry = buildMcpToolRegistry([]);
-
-        if (enabledMcpServers.length > 0) {
-          updateAssistant((m) => ({
-            ...m,
-            thinking: `${m.thinking ?? ''}[MCP] Connecting to ${enabledMcpServers.length} enabled MCP server(s)…\n`,
-          }));
-          const reports = await listMcpTools(enabledMcpServers, workspacePath);
-          const allTools = reports.flatMap((r) => r.tools);
-          mcpRegistry = buildMcpToolRegistry(allTools);
-          for (const r of reports) {
-            const line = r.error
-              ? `[MCP] ${r.serverName}: failed (${r.error})\n`
-              : `[MCP] ${r.serverName}: ${r.tools.length} tool(s) ready\n`;
-            updateAssistant((m) => ({ ...m, thinking: (m.thinking ?? '') + line }));
-          }
-        }
-
-        const advertisedMcpTools =
-          activePermissionMode === 'plan'
-            ? mcpRegistry.tools.filter(
-                (t) => mcpRegistry.lookup(t.name)?.readOnlyHint === true,
-              )
-            : mcpRegistry.tools;
-        const toolDefs = [...builtinDefs, ...advertisedMcpTools];
-        let useNativeTools = toolDefs.length > 0;
-        let retriedWithoutTools = false;
-        if (useNativeTools) {
-          updateAssistant((m) => ({
-            ...m,
-            thinking: `${m.thinking ?? ''}[Agent] Native tool mode: ${toolDefs.length} tool(s) available · permission mode: ${activePermissionMode}\n`,
-          }));
-        }
-
-        const baseModelConfig: ModelConfig = {
-          providerId,
-          model: effectiveModel,
-          apiKey: apiCfg?.apiKey ?? '',
-          baseUrl: apiCfg?.baseUrl ?? '',
-          temperature: settings.temperature,
-          maxTokens: settings.maxTokens,
-          systemPrompt: baseSystemPrompt,
-          openAiApiStyle: activeThread.openAiApiStyle ?? apiCfg?.openAiApiStyle,
-          reasoningEffort: settings.reasoningEffort || undefined,
-          mcpServers: enabledMcpServers,
-          sessionId,
         };
-
-        const toolCtx = {
-          workspacePath,
-          permissionMode: activePermissionMode,
-          sessionGrants,
-          requestApproval,
-          lookupMcpTool: mcpRegistry.lookup,
-          allowedToolNames: new Set(toolDefs.map((t) => t.name)),
-          signal: controller.signal,
-        };
-
-        const maxToolRounds = Math.min(
-          60,
-          Math.max(1, Math.floor(Number(settings.maxToolRounds) || 20)),
-        );
-        let turnUsage: TokenUsageInfo | undefined;
-        const turnToolMessages: ToolTranscriptMessage[] = [];
-        let lastRoundText = '';
-        let lastRoundResponseItems: unknown[] = [];
-
-        for (let round = 0; ; round++) {
-          if (controller.signal.aborted) break;
-          if (round >= maxToolRounds) {
-            const notice = `[Stopped after ${maxToolRounds} tool rounds — send a follow-up message to continue.]`;
-            updateAssistant((m) => ({
-              ...m,
-              content: m.content ? `${m.content}\n\n${notice}` : notice,
-              thinking: `${m.thinking ?? ''}\n[Agent] Reached maximum of ${maxToolRounds} tool rounds for this turn. Send a follow-up to continue.\n`,
-            }));
-            break;
-          }
-
-          let roundText = '';
-          let roundThinking = '';
-          let roundThinkingBlocks: import('../providers/types').ThinkingBlockData[] = [];
-          let roundHadError = false;
-          let roundErrorMessage = '';
-          let roundToolCalls: ToolCallRequest[] = [];
-          let roundResponseItems: unknown[] = [];
-          let roundUsage: TokenUsageInfo | undefined;
-          const assistantContentBeforeRound =
-            get()
-              .threads.find((t) => t.id === activeThreadId)
-              ?.messages.find((m) => m.id === assistantMsgId)?.content ?? '';
-          const modelCfg: ModelConfig = {
-            ...baseModelConfig,
-            systemPrompt: useNativeTools ? nativeSystemPrompt : baseSystemPrompt,
-            ...(useNativeTools ? { tools: toolDefs } : {}),
-          };
-
-          try {
-            await adapter.sendMessage(
-              conversationMessages,
-              modelCfg,
-              workspaceContext,
-              (chunk) => {
-                if (chunk.type === 'text' && chunk.delta) {
-                  roundText += chunk.delta;
-                  bufferedText += chunk.delta;
-                  scheduleFlush();
-                } else if (chunk.type === 'thinking' && chunk.delta) {
-                  roundThinking += chunk.delta;
-                  bufferedThinking += chunk.delta;
-                  scheduleFlush();
-                } else if (chunk.type === 'tool_calls' && chunk.toolCalls) {
-                  roundToolCalls = [...roundToolCalls, ...chunk.toolCalls];
-                  if (chunk.responseOutputItems?.length) {
-                    roundResponseItems = [...chunk.responseOutputItems];
-                  }
-                } else if (chunk.type === 'error' && chunk.error) {
-                  roundHadError = true;
-                  roundErrorMessage = chunk.error;
-                  updateAssistant((m) => ({ ...m, error: chunk.error }));
-                } else if (chunk.type === 'usage' && chunk.usage) {
-                  roundUsage = mergeTokenUsage(roundUsage, chunk.usage);
-                } else if (chunk.type === 'done') {
-                  if (chunk.thinkingBlocks?.length) {
-                    roundThinkingBlocks = chunk.thinkingBlocks;
-                  }
-                  if (
-                    chunk.responseOutputItems?.length &&
-                    roundResponseItems.length === 0
-                  ) {
-                    roundResponseItems = [...chunk.responseOutputItems];
-                  }
-                }
-              },
-            );
-          } catch (roundErr) {
-            flushBuffered();
-            const msg = toErrorMessage(roundErr);
-            if (
-              !retriedWithoutTools &&
-              useNativeTools &&
-              looksLikeUnsupportedToolsError(msg)
-            ) {
-              retriedWithoutTools = true;
-              useNativeTools = false;
-              round -= 1;
-              updateAssistant((m) => ({
-                ...m,
-                content: assistantContentBeforeRound,
-                error: undefined,
-                thinking: `${m.thinking ?? ''}[Agent] Model/endpoint does not support native tools — retrying in standard prompt mode.\n`,
-              }));
-              continue;
-            }
-            throw roundErr;
-          }
-
-          flushBuffered();
-          if (roundUsage) {
-            turnUsage = sumTokenUsage(turnUsage, roundUsage);
-            updateAssistant((m) => ({ ...m, tokenUsage: turnUsage }));
-          }
-          if (
-            roundHadError &&
-            !controller.signal.aborted &&
-            !retriedWithoutTools &&
-            useNativeTools &&
-            looksLikeUnsupportedToolsError(roundErrorMessage)
-          ) {
-            retriedWithoutTools = true;
-            useNativeTools = false;
-            round -= 1;
-            updateAssistant((m) => ({
-              ...m,
-              content: assistantContentBeforeRound,
-              error: undefined,
-              thinking: `${m.thinking ?? ''}[Agent] Model/endpoint does not support native tools — retrying in standard prompt mode.\n`,
-            }));
-            continue;
-          }
-          if (roundHadError || controller.signal.aborted) break;
-
-          lastRoundText = roundText;
-          lastRoundResponseItems = roundResponseItems;
-
-          if (!useNativeTools || roundToolCalls.length === 0) break;
-
-          // Native tool execution round: pair every tool_call_id with a result.
-          conversationMessages = [
-            ...conversationMessages,
-            {
-              role: 'assistant',
-              content: roundText,
-              ...(roundThinking.trim() ? { thinking: roundThinking } : {}),
-              toolCalls: roundToolCalls,
-              ...(roundThinkingBlocks.length > 0
-                ? { thinkingBlocks: roundThinkingBlocks }
-                : {}),
-              ...(roundResponseItems.length > 0
-                ? { responseOutputItems: roundResponseItems }
-                : {}),
-            },
-          ];
-          turnToolMessages.push({
-            role: 'assistant',
-            content: roundText,
-            ...(roundThinking.trim() ? { thinking: roundThinking } : {}),
-            ...(roundThinkingBlocks.length > 0
-              ? { thinkingBlocks: roundThinkingBlocks }
-              : {}),
-            toolCalls: roundToolCalls,
-            ...(roundResponseItems.length > 0
-              ? { responseOutputItems: roundResponseItems }
-              : {}),
-          });
-          updateAssistant((m) => ({
-            ...m,
-            thinking: `${m.thinking ?? ''}\n[Agent] Executing ${roundToolCalls.length} tool call(s): ${roundToolCalls.map((c) => c.name).join(', ')}\n`,
-          }));
-
-          const results: ToolResultMessage[] = [];
-          const modifiedInRound: ModifiedWorkspaceFile[] = [];
-          let truncatedInRound = false;
-          const executeOne = async (call: ToolCallRequest): Promise<ToolResultMessage> => {
-            if (controller.signal.aborted) {
-              return {
-                toolCallId: call.id,
-                name: call.name,
-                content: 'Cancelled before execution by user.',
-              };
-            }
-            if (call.parseError) {
-              updateAssistant((m) => ({
-                ...m,
-                thinking: `${m.thinking ?? ''}  → ${call.name}: invalid JSON arguments\n`,
-              }));
-              return {
-                toolCallId: call.id,
-                name: call.name,
-                content: `Invalid JSON arguments for ${call.name}: ${call.parseError}`,
-                isError: true,
-              };
-            }
-            const out = await executeAgentTool(call.name, call.arguments, toolCtx);
-            if (out.modifiedFiles?.length) modifiedInRound.push(...out.modifiedFiles);
-            if (out.modifiedFilesTruncated) truncatedInRound = true;
-            if (out.tasks) {
-              const tasks = out.tasks;
-              updateAssistant((m) => ({ ...m, tasks }));
-            }
-            updateAssistant((m) => ({
-              ...m,
-              thinking: `${m.thinking ?? ''}  → ${call.name}: ${out.isError ? 'error' : 'ok'}\n`,
-            }));
-            return {
-              toolCallId: call.id,
-              name: call.name,
-              content: out.content,
-              isError: out.isError,
-              ...(out.images && out.images.length > 0 ? { images: out.images } : {}),
-            };
-          };
-          const isParallelSafe = (call: ToolCallRequest): boolean => {
-            if (call.parseError || controller.signal.aborted) return false;
-            const mcpLookup = mcpRegistry.lookup(call.name);
-            if (mcpLookup) return mcpLookup.readOnlyHint === true;
-            if (call.name === 'read_file') {
-              return !isSecretFilePath(String(call.arguments?.path ?? ''));
-            }
-            return call.name === 'list_files' || call.name === 'search_files';
-          };
-          for (let ci = 0; ci < roundToolCalls.length; ) {
-            if (isParallelSafe(roundToolCalls[ci])) {
-              let cj = ci;
-              while (cj < roundToolCalls.length && isParallelSafe(roundToolCalls[cj])) cj++;
-              const batch = await Promise.all(
-                roundToolCalls.slice(ci, cj).map((call) => executeOne(call)),
-              );
-              results.push(...batch);
-              ci = cj;
-            } else {
-              results.push(await executeOne(roundToolCalls[ci]));
-              ci += 1;
-            }
-          }
-
-          if (modifiedInRound.length > 0) {
-            const batch = [...modifiedInRound];
-            updateAssistant((m) => ({
-              ...m,
-              detectedFiles: mergeTurnModifiedFiles(m.detectedFiles, batch),
-              ...(truncatedInRound ? { modifiedFilesTruncated: true } : {}),
-            }));
-            void get().refreshWorkspaceTree();
-          } else if (truncatedInRound) {
-            updateAssistant((m) => ({ ...m, modifiedFilesTruncated: true }));
-          }
-
-          conversationMessages = [
-            ...conversationMessages,
-            { role: 'user', content: '', toolResults: results },
-          ];
-          turnToolMessages.push({
-            role: 'user',
-            content: '',
-            toolResults: results.map((r) => ({
-              toolCallId: r.toolCallId,
-              name: r.name,
-              content:
-                r.content.length > 8000
-                  ? `${r.content.slice(0, 8000)}\n...[truncated]`
-                  : r.content,
-              isError: r.isError,
-            })),
-          });
-          updateAssistant((m) => ({
-            ...m,
-            content: m.content ? `${m.content}\n\n` : m.content,
-            thinking: `${m.thinking ?? ''}[Agent] Returned tool results to model (round ${round + 2}).\n`,
-          }));
-        }
-
-        if (turnToolMessages.length > 0 && !controller.signal.aborted) {
-          const transcript: ToolTranscriptMessage[] = [...turnToolMessages];
-          // Never persist an empty assistant turn: it corrupts replayed history
-          // (and tool-result-only endings are valid without a trailing message).
-          if (lastRoundText.trim() || lastRoundResponseItems.length > 0) {
-            transcript.push({
-              role: 'assistant',
-              content: lastRoundText,
-              ...(lastRoundResponseItems.length > 0
-                ? { responseOutputItems: lastRoundResponseItems }
-                : {}),
-            });
-          }
-          updateAssistant((m) => ({ ...m, contextMessages: transcript }));
-        }
+      });
+      if (run.cliSessionId) {
+        void cancelAgentCli(run.cliSessionId);
       }
-
-      updateAssistant((m) => ({ ...m, isStreaming: false }));
-
-      const finishedThread = get().threads.find((t) => t.id === activeThreadId);
-      const finishedMsg = finishedThread?.messages.find((m) => m.id === assistantMsgId);
-      if (finishedMsg && !finishedMsg.error && !controller.signal.aborted) {
-        const artifacts = extractArtifacts(finishedMsg.content, finishedMsg.id);
-        if (artifacts.length > 0) {
-          const latest = artifacts[artifacts.length - 1];
-          set({
-            activeArtifact: {
-              ...latest,
-              messageId: finishedMsg.id,
-              createdAt: finishedMsg.createdAt,
-            },
-            drawerTab: 'preview',
-            isDrawerOpen: true,
-          });
-        }
+      run.controller.abort();
+      return;
+    }
+    if (compactAbortController && compactThreadId === targetId) {
+      compactAbortController.abort();
+      if (compactCliSessionId) {
+        void cancelAgentCli(compactCliSessionId);
       }
-    } catch (err) {
-      flushBuffered();
-      if (
-        (err instanceof DOMException && err.name === 'AbortError') ||
-        controller.signal.aborted
-      ) {
-        updateAssistant((m) => ({ ...m, isStreaming: false }));
-      } else {
-        const message = toErrorMessage(err, 'Request failed unexpectedly.');
-        updateAssistant((m) => ({ ...m, error: message, isStreaming: false }));
-      }
-    } finally {
-      flushBuffered();
-      const isOwner = activeAbortController === controller;
-      if (isOwner) {
-        while (approvalQueue.length > 0) get().resolveApproval('deny');
-        activeAbortController = null;
-        set({ isStreaming: false });
-      }
-      if (sessionId && activeCliSessionId === sessionId) {
-        activeCliSessionId = null;
-      }
-      persistThreads(get().threads, get().activeThreadId);
     }
   },
 
-  stopStreaming: () => {
-    while (approvalQueue.length > 0) get().resolveApproval('deny');
-    let cancellationPending = false;
-    if (activeCliSessionId) {
-      // The CLI runner only resolves after the process tree is killed and the
-      // final `cli-stream` exit event is emitted; keep the UI in the streaming
-      // state until then instead of claiming an early stop.
-      void cancelAgentCli(activeCliSessionId);
-      activeCliSessionId = null;
-      cancellationPending = true;
-    }
-    if (activeAbortController) {
-      // Keep the controller assigned until the in-flight request's `finally`
-      // block runs: it is the owner check that clears `isStreaming` /
-      // `isCompacting` once the abort (or CLI cancellation) has settled.
-      activeAbortController.abort();
-      cancellationPending = true;
-    }
-    if (!cancellationPending) {
-      set({ isStreaming: false, isCompacting: false });
-    }
+  removeQueuedMessage: (threadId, queueId) => {
+    set((state) => {
+      const current = state.threadQueues[threadId];
+      if (!current) return {};
+      const next = current.filter((item) => item.id !== queueId);
+      if (next.length > 0) {
+        return { threadQueues: { ...state.threadQueues, [threadId]: next } };
+      }
+      const { [threadId]: _removed, ...rest } = state.threadQueues;
+      return { threadQueues: rest };
+    });
   },
 
   resolveApproval: (choice) => {
@@ -2402,7 +3365,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   receiveCliApproval: (event) => {
     // Drop prompts from a run that already ended or was cancelled; the bridge
     // is gone by then and the request can no longer be answered.
-    if (activeCliSessionId !== event.sessionId) {
+    const threadId = cliSessionToThread.get(event.sessionId);
+    if (!threadId || !activeRuns.has(threadId)) {
       void resolveCliApproval(event.sessionId, event.requestId, 'deny');
       return;
     }
@@ -2413,15 +3377,46 @@ export const useAppStore = create<AppState>((set, get) => ({
       void resolveCliApproval(event.sessionId, event.requestId, 'allow');
       return;
     }
-    const request = buildCliApprovalRequest(event, get().workspacePath);
+    const threadTitle = get().threads.find((t) => t.id === threadId)?.title;
+    const baseRequest = buildCliApprovalRequest(event, get().workspacePath);
+    const request = threadTitle
+      ? { ...baseRequest, threadLabel: threadTitle }
+      : baseRequest;
     approvalQueue.push({
       request,
+      threadId,
       resolve: (choice) => {
         if (choice === 'always') sessionGrants.add(grantKey);
         void resolveCliApproval(event.sessionId, event.requestId, choice);
+        set((state) => {
+          const prev = state.runStates[threadId];
+          if (!prev || prev.status !== 'waiting_approval') return {};
+          return {
+            runStates: {
+              ...state.runStates,
+              [threadId]: {
+                ...prev,
+                status: 'running',
+                lastActivityAt: Date.now(),
+              },
+            },
+          };
+        });
       },
     });
-    set({ pendingApproval: approvalQueue[0].request });
+    set((state) => ({
+      pendingApproval: approvalQueue[0].request,
+      runStates: state.runStates[threadId]
+        ? {
+            ...state.runStates,
+            [threadId]: {
+              ...state.runStates[threadId],
+              status: 'waiting_approval',
+              lastActivityAt: Date.now(),
+            },
+          }
+        : state.runStates,
+    }));
   },
 
   requestConfirm: (request) =>
@@ -2438,7 +3433,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   clearActiveThread: async () => {
-    if (get().isStreaming || get().isCompacting) {
+    const activeId = get().activeThreadId;
+    if (
+      activeRuns.has(activeId) ||
+      (get().isCompacting && compactThreadId === activeId)
+    ) {
       get().pushToast('info', 'Stop the active run before clearing this thread.');
       return;
     }
@@ -2452,109 +3451,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
       if (!ok) return;
     }
-    const activeId = get().activeThreadId;
-    const nextThreads = get().threads.map((t) =>
-      t.id === activeId
-        ? { ...t, messages: [], cliSessionIds: {}, updatedAt: Date.now() }
-        : t,
-    );
-    sessionGrants.clear();
-    set({
-      threads: nextThreads,
-      activeArtifact: null,
-      inspector: null,
-      drawerTab: 'inspector',
-      pendingImages: [],
-    });
-    persistThreads(nextThreads, activeId);
+    clearThreadMessages(activeId);
     get().pushToast('info', 'Cleared thread messages.');
   },
 
   compactActiveThread: async () => {
-    const state = get();
-    if (state.isStreaming || state.isCompacting) return;
-    const thread = state.threads.find((t) => t.id === state.activeThreadId);
-    if (!thread) return;
-    const { toSummarize, keepRecent } = partitionForCompaction(thread.messages);
-    if (toSummarize.length === 0) {
-      get().pushToast('info', 'Not enough history to compact yet (need at least 6 messages).');
-      return;
-    }
-
-    set({ isCompacting: true });
-    get().pushToast('info', 'Compacting earlier conversation history…');
-    const controller = new AbortController();
-    const compactSessionId = createId('compact');
-    activeAbortController = controller;
-    if (isCliProvider(thread.providerId)) {
-      activeCliSessionId = compactSessionId;
-    }
-    try {
-      const adapter = getProvider(thread.providerId);
-      const isCli = isCliProvider(thread.providerId);
-      const apiCfg = isCli
-        ? null
-        : state.settings.providers[thread.providerId as ApiProviderId] ?? null;
-      const cliCfg = isCli ? state.settings.cliProviders[getCliToolKey(thread.providerId)!] : null;
-      let summary = '';
-      let compactionError = '';
-      await adapter.sendMessage(
-        buildCompactionProviderMessages(toSummarize),
-        {
-          providerId: thread.providerId,
-          model: thread.model,
-          apiKey: apiCfg?.apiKey ?? '',
-          baseUrl: apiCfg?.baseUrl ?? '',
-          temperature: 0.2,
-          maxTokens: 1600,
-          systemPrompt: COMPACT_INSTRUCTION,
-          openAiApiStyle: thread.openAiApiStyle ?? apiCfg?.openAiApiStyle,
-          permissionMode: 'plan',
-          tools: [],
-          mcpServers: [],
-          cliBinaryPath: cliCfg?.binaryPath,
-          cliArgsOverride: splitCustomArgs(cliCfg?.customArgs),
-          cliSessionId: undefined,
-          sessionId: compactSessionId,
-        },
-        { workspacePath: thread.workspacePath, fileTreeSummary: [], attachedFiles: [], signal: controller.signal },
-        (chunk) => {
-          if (chunk.type === 'text' && chunk.delta) summary += chunk.delta;
-          else if (chunk.type === 'error' && chunk.error) compactionError = chunk.error;
-        },
-      );
-      if (controller.signal.aborted) return;
-      if (compactionError) throw new Error(compactionError);
-      if (!summary.trim()) throw new Error('Compaction returned an empty summary.');
-      const summaryMsg: ChatMessage = {
-        id: createId('summary'),
-        role: 'user',
-        content: buildCompactSummaryContent(summary),
-        isCompactSummary: true,
-        createdAt: Date.now(),
-      };
-      const nextMessages = [summaryMsg, ...keepRecent];
-      const nextThreads = get().threads.map((t) =>
-        t.id === thread.id
-          ? { ...t, messages: nextMessages, cliSessionIds: {}, updatedAt: Date.now() }
-          : t,
-      );
-      set({ threads: nextThreads });
-      persistThreads(nextThreads, get().activeThreadId);
-      get().pushToast('success', 'Conversation compacted.');
-    } catch (err) {
-      if (!controller.signal.aborted) {
-        get().pushToast('error', toErrorMessage(err, 'Compaction failed.'));
-      }
-    } finally {
-      if (activeAbortController === controller) {
-        activeAbortController = null;
-        set({ isCompacting: false });
-      }
-      if (activeCliSessionId === compactSessionId) {
-        activeCliSessionId = null;
-      }
-    }
+    await compactThread(get().activeThreadId);
   },
 
   rollbackTurn: async (messageId) => {
@@ -3058,4 +3960,5 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((state) => ({
       toasts: state.toasts.filter((t) => t.id !== id),
     })),
-}));
+  };
+});

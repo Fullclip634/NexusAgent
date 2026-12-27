@@ -10,9 +10,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, State};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, Command};
 use tokio::sync::{watch, Mutex};
 
@@ -115,6 +115,33 @@ fn kill_pid_group_blocking(pid: u32) {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CliCapabilities {
+    pub model_flag: Option<String>,
+    pub effort_flag: Option<String>,
+    #[serde(default)]
+    pub effort_values: Vec<String>,
+    pub supports_stream_json: bool,
+    pub supports_model_listing: bool,
+    pub raw_help_available: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CliModelInfo {
+    pub id: String,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub effort_levels: Vec<String>,
+    #[serde(default)]
+    pub default_effort: Option<String>,
+    /// Context window advertised by the installed CLI's model catalog, if any.
+    #[serde(default)]
+    pub context_window: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CliStatus {
@@ -125,6 +152,23 @@ pub struct CliStatus {
     pub version: Option<String>,
     pub login_command: String,
     pub auth_hint: String,
+    /// One of: "signed_in" | "signed_out" | "unknown" | "error".
+    #[serde(default)]
+    pub auth: String,
+    #[serde(default)]
+    pub auth_detail: Option<String>,
+    #[serde(default)]
+    pub auth_method: Option<String>,
+    #[serde(default)]
+    pub login_expires_at: Option<String>,
+    #[serde(default)]
+    pub models: Vec<CliModelInfo>,
+    #[serde(default)]
+    pub models_error: Option<String>,
+    #[serde(default)]
+    pub capabilities: CliCapabilities,
+    #[serde(default)]
+    pub checked_at: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -369,25 +413,29 @@ pub(crate) fn configure_command(binary: &Path, args: &[String]) -> Command {
 pub(crate) async fn kill_process_tree(child: &mut Child) {
     #[cfg(unix)]
     if let Some(pid) = child.id() {
-        let mut kill_cmd = Command::new("kill");
-        kill_cmd
-            .args(["-TERM", &format!("-{pid}")])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        let _ = kill_cmd.status().await;
+        extern "C" {
+            fn kill(pid: i32, sig: i32) -> i32;
+        }
+        let pgid = -(pid as i32);
+        // SAFETY: the child is spawned with process_group(0), so its pid is
+        // the process-group id and a negative pid signals the whole tree.
+        unsafe {
+            kill(pgid, 15);
+        }
 
         let exited = tokio::time::timeout(Duration::from_millis(300), child.wait()).await;
         if exited.is_err() {
-            let mut force_cmd = Command::new("kill");
-            force_cmd
-                .args(["-KILL", &format!("-{pid}")])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null());
-            let _ = force_cmd.status().await;
+            unsafe {
+                kill(pgid, 9);
+            }
             let _ = child.kill().await;
             let _ = child.wait().await;
+        } else {
+            // The group leader exited, but grandchildren that ignored SIGTERM
+            // may still be running in the same process group.
+            unsafe {
+                kill(pgid, 9);
+            }
         }
         return;
     }
@@ -430,6 +478,1105 @@ async fn probe_version(binary: &Path) -> Option<String> {
         .map(|s| s.chars().take(80).collect())
 }
 
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+}
+
+fn env_non_empty(name: &str) -> bool {
+    std::env::var(name)
+        .map(|value| !value.trim().is_empty())
+        .unwrap_or(false)
+}
+
+struct ProbeOutput {
+    code: Option<i32>,
+    stdout: String,
+    stderr: String,
+}
+
+impl ProbeOutput {
+    fn success(&self) -> bool {
+        self.code == Some(0)
+    }
+
+    fn combined(&self) -> String {
+        if self.stdout.trim().is_empty() {
+            self.stderr.clone()
+        } else if self.stderr.trim().is_empty() {
+            self.stdout.clone()
+        } else {
+            format!("{}\n{}", self.stdout, self.stderr)
+        }
+    }
+}
+
+/// Runs a short, non-interactive probe command (never prompts, never blocks).
+async fn run_probe(binary: &Path, args: &[&str], timeout_ms: u64) -> Option<ProbeOutput> {
+    let args: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
+    let mut cmd = configure_command(binary, &args);
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let output = tokio::time::timeout(Duration::from_millis(timeout_ms), cmd.output())
+        .await
+        .ok()?
+        .ok()?;
+    Some(ProbeOutput {
+        code: output.status.code(),
+        stdout: String::from_utf8_lossy(&output.stdout).to_string(),
+        stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+    })
+}
+
+fn first_meaningful_line(text: &str) -> Option<String> {
+    text.lines()
+        .map(str::trim)
+        .rfind(|line| {
+            !line.is_empty()
+                && !line.starts_with("WARNING")
+                && !line.starts_with("warning:")
+                && !line.starts_with("Fetching")
+        })
+        .map(|line| line.chars().take(180).collect())
+}
+
+fn json_has_secret(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Object(map) => map.iter().any(|(key, val)| {
+            let lower = key.to_lowercase();
+            let secret_key = lower.contains("token")
+                || lower.contains("apikey")
+                || lower.contains("api_key")
+                || lower.contains("oauth")
+                || lower.contains("credential")
+                || lower == "key"
+                || lower == "secret";
+            let non_empty = val.as_str().map(|s| !s.trim().is_empty()).unwrap_or(false);
+            (secret_key && non_empty) || json_has_secret(val)
+        }),
+        serde_json::Value::Array(items) => items.iter().any(json_has_secret),
+        _ => false,
+    }
+}
+
+fn json_file_has_secret(path: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    let trimmed = text.trim();
+    if trimmed.is_empty() || trimmed == "{}" || trimmed == "[]" {
+        return false;
+    }
+    match serde_json::from_str::<serde_json::Value>(trimmed) {
+        Ok(value) => json_has_secret(&value),
+        Err(_) => true,
+    }
+}
+
+fn is_effort_token(token: &str) -> bool {
+    !token.is_empty()
+        && token.len() <= 16
+        && token
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+}
+
+fn section_end(rest: &str) -> usize {
+    let bytes = rest.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'\n' {
+            let mut j = i + 1;
+            while j < bytes.len() && (bytes[j] == b' ' || bytes[j] == b'\t') {
+                j += 1;
+            }
+            if j < bytes.len() && bytes[j] == b'-' && j > i + 1 {
+                return i;
+            }
+        }
+        i += 1;
+    }
+    rest.len()
+}
+
+/// Returns the help block that starts at the line documenting `flag`.
+fn flag_section<'a>(help: &'a str, flag: &str) -> &'a str {
+    let mut offset = 0usize;
+    for line in help.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        let at_start = trimmed.starts_with(flag)
+            && trimmed[flag.len()..]
+                .chars()
+                .next()
+                .map(|c| c.is_whitespace() || c == '<' || c == '[')
+                .unwrap_or(true);
+        let inline = trimmed.starts_with('-')
+            && (trimmed.contains(&format!("{flag} "))
+                || trimmed.contains(&format!("{flag}<"))
+                || trimmed.contains(&format!("{flag}=")));
+        if at_start || inline {
+            let rest = &help[offset..];
+            let after = rest.get(flag.len()..).unwrap_or("");
+            let end = section_end(after).min(900);
+            return rest.get(..flag.len() + end).unwrap_or(rest);
+        }
+        offset += line.len();
+    }
+    ""
+}
+
+fn extract_effort_values(help: &str, flag: &str) -> Vec<String> {
+    let section = flag_section(help, flag);
+    if section.is_empty() {
+        return Vec::new();
+    }
+    let mut out: Vec<String> = Vec::new();
+    if let Some(pos) = section.find("[possible values:") {
+        let rest = &section[pos + "[possible values:".len()..];
+        if let Some(end) = rest.find(']') {
+            for part in rest[..end].split(',') {
+                let value = part
+                    .trim()
+                    .trim_matches(|c| c == '`' || c == '"' || c == '\'')
+                    .to_lowercase();
+                if is_effort_token(&value) {
+                    out.push(value);
+                }
+            }
+        }
+    }
+    if out.is_empty() {
+        let mut search_from = 0usize;
+        while let Some(rel_start) = section[search_from..].find('(') {
+            let start = search_from + rel_start;
+            let rest = &section[start + 1..];
+            let Some(rel_end) = rest.find(')') else {
+                break;
+            };
+            let inner = &rest[..rel_end];
+            let separator = if inner.contains('|') { '|' } else { ',' };
+            let tokens: Vec<String> = inner
+                .split(separator)
+                .map(|part| {
+                    part.trim()
+                        .trim_matches(|c| c == '`' || c == '"' || c == '\'')
+                        .to_lowercase()
+                })
+                .filter(|part| !part.is_empty())
+                .collect();
+            if tokens.len() >= 2 && tokens.iter().all(|token| is_effort_token(token)) {
+                out = tokens;
+                break;
+            }
+            search_from = start + 1;
+        }
+    }
+    if out.is_empty() {
+        let lower = section.to_lowercase();
+        for word in lower.split(|c: char| {
+            c.is_whitespace() || matches!(c, '(' | ')' | ',' | '.' | '[' | ']' | '`' | '"' | '\'')
+        }) {
+            if word.contains('|') {
+                let tokens: Vec<String> = word
+                    .split('|')
+                    .filter(|part| !part.is_empty())
+                    .map(String::from)
+                    .collect();
+                if tokens.len() >= 2 && tokens.iter().all(|token| is_effort_token(token)) {
+                    out = tokens;
+                    break;
+                }
+            }
+        }
+    }
+    let mut deduped: Vec<String> = Vec::new();
+    for value in out {
+        if !deduped.contains(&value) {
+            deduped.push(value);
+        }
+    }
+    deduped
+}
+
+fn parse_quoted_model_aliases(help: &str) -> Vec<CliModelInfo> {
+    let section = flag_section(help, "--model");
+    if section.is_empty() {
+        return Vec::new();
+    }
+    let mut models: Vec<CliModelInfo> = Vec::new();
+    let mut chars = section.char_indices().peekable();
+    while let Some((_, ch)) = chars.next() {
+        if ch != '\'' {
+            continue;
+        }
+        let mut token = String::new();
+        let mut closed = false;
+        for (_, next) in chars.by_ref() {
+            if next == '\'' {
+                closed = true;
+                break;
+            }
+            if token.len() > 48 {
+                break;
+            }
+            token.push(next);
+        }
+        let token = token.trim().to_string();
+        let valid = closed
+            && token.len() >= 2
+            && token
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '[' | ']'));
+        if valid && !models.iter().any(|m| m.id == token) {
+            models.push(CliModelInfo {
+                id: token.clone(),
+                label: Some(token),
+                effort_levels: Vec::new(),
+                default_effort: None,
+                context_window: None,
+            });
+        }
+    }
+    models
+}
+
+fn parse_codebuddy_models(help: &str) -> Vec<CliModelInfo> {
+    let section = flag_section(help, "--model");
+    let Some(pos) = section.find("Currently supported:") else {
+        return Vec::new();
+    };
+    let rest = &section[pos + "Currently supported:".len()..];
+    let Some(open) = rest.find('(') else {
+        return Vec::new();
+    };
+    let after = &rest[open + 1..];
+    let Some(close) = after.find(')') else {
+        return Vec::new();
+    };
+    let mut models: Vec<CliModelInfo> = Vec::new();
+    for part in after[..close].split(',') {
+        let id = part.trim().to_string();
+        let valid = !id.is_empty()
+            && id.len() <= 80
+            && id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | ':'));
+        if valid && !models.iter().any(|m| m.id == id) {
+            models.push(CliModelInfo {
+                id: id.clone(),
+                label: Some(id),
+                effort_levels: Vec::new(),
+                default_effort: None,
+                context_window: None,
+            });
+        }
+    }
+    models
+}
+
+fn parse_copilot_models(help: &str) -> Vec<CliModelInfo> {
+    let mut models = vec![CliModelInfo {
+        id: "auto".to_string(),
+        label: Some("Auto (Copilot chooses)".to_string()),
+        effort_levels: Vec::new(),
+        default_effort: None,
+        context_window: None,
+    }];
+    let mut rest = help;
+    while let Some(pos) = rest.find("--model ") {
+        let after = &rest[pos + "--model ".len()..];
+        let token = after.split_whitespace().next().unwrap_or("");
+        let clean = token.trim_matches(|c| c == '\'' || c == '"' || c == '`');
+        let valid = !clean.is_empty()
+            && !clean.starts_with('<')
+            && clean.len() <= 80
+            && clean
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'));
+        if valid && !models.iter().any(|m| m.id == clean) {
+            models.push(CliModelInfo {
+                id: clean.to_string(),
+                label: Some(clean.to_string()),
+                effort_levels: Vec::new(),
+                default_effort: None,
+                context_window: None,
+            });
+        }
+        rest = &after[token.len()..];
+    }
+    models
+}
+
+fn parse_codex_models(raw: &str) -> Vec<CliModelInfo> {
+    let Some(start) = raw.find('{') else {
+        return Vec::new();
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw[start..]) else {
+        return Vec::new();
+    };
+    let Some(list) = value.get("models").and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
+    let mut models: Vec<CliModelInfo> = Vec::new();
+    for entry in list {
+        let Some(id) = entry
+            .get("slug")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        if models.iter().any(|m| m.id == id) {
+            continue;
+        }
+        let effort_levels = entry
+            .get("supported_reasoning_levels")
+            .and_then(|v| v.as_array())
+            .map(|levels| {
+                levels
+                    .iter()
+                    .filter_map(|level| {
+                        level
+                            .get("effort")
+                            .and_then(|v| v.as_str())
+                            .map(String::from)
+                    })
+                    .collect::<Vec<String>>()
+            })
+            .unwrap_or_default();
+        let default_effort = entry
+            .get("default_reasoning_level")
+            .and_then(|v| v.as_str())
+            .map(String::from);
+        let label = entry
+            .get("display_name")
+            .and_then(|v| v.as_str())
+            .map(String::from);
+        let context_window = entry
+            .get("context_window")
+            .and_then(|v| v.as_u64())
+            .map(|n| n.to_string());
+        models.push(CliModelInfo {
+            id: id.to_string(),
+            label,
+            effort_levels,
+            default_effort,
+            context_window,
+        });
+    }
+    models
+}
+
+fn is_valid_opencode_model_token(token: &str) -> bool {
+    !token.is_empty()
+        && token.len() <= 120
+        && token.contains('/')
+        && !token.contains(char::is_whitespace)
+        && !token.starts_with("Error")
+        && !token.starts_with("Fetching")
+        && token
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | ':' | '@'))
+}
+
+fn opencode_model_from_json(id: String, obj: &serde_json::Value) -> CliModelInfo {
+    let label = obj
+        .get("name")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let effort_levels = obj
+        .get("variants")
+        .and_then(|v| v.as_object())
+        .map(|map| map.keys().cloned().collect::<Vec<String>>())
+        .unwrap_or_default();
+    let context_window = obj
+        .get("limit")
+        .and_then(|v| v.get("context"))
+        .and_then(|v| v.as_u64())
+        .map(|n| n.to_string());
+    CliModelInfo {
+        id,
+        label,
+        effort_levels,
+        default_effort: None,
+        context_window,
+    }
+}
+
+/// Parses both `opencode models` (plain `provider/model` lines) and
+/// `opencode models --verbose` (a header line followed by a pretty JSON object
+/// with the display name, reasoning variants, and context limit).
+fn push_unique_opencode_model(models: &mut Vec<CliModelInfo>, model: CliModelInfo) {
+    if models.len() < 500 && !models.iter().any(|m| m.id == model.id) {
+        models.push(model);
+    }
+}
+
+fn parse_opencode_models(output: &str) -> Vec<CliModelInfo> {
+    let mut models: Vec<CliModelInfo> = Vec::new();
+    let mut pending_id: Option<String> = None;
+    let mut block = String::new();
+    let mut in_block = false;
+
+    let flush_pending_plain = |models: &mut Vec<CliModelInfo>, pending: &mut Option<String>| {
+        if let Some(id) = pending.take() {
+            if models.len() < 500 && !models.iter().any(|m| m.id == id) {
+                models.push(CliModelInfo {
+                    id,
+                    label: None,
+                    effort_levels: Vec::new(),
+                    default_effort: None,
+                    context_window: None,
+                });
+            }
+        }
+    };
+
+    for line in output.lines() {
+        if in_block {
+            block.push('\n');
+            block.push_str(line);
+            let root_closed =
+                line.trim_end() == "}" && !line.starts_with(' ') && !line.starts_with('\t');
+            if root_closed {
+                if let (Some(id), Ok(obj)) = (
+                    pending_id.clone(),
+                    serde_json::from_str::<serde_json::Value>(&block),
+                ) {
+                    pending_id = None;
+                    push_unique_opencode_model(&mut models, opencode_model_from_json(id, &obj));
+                }
+                block.clear();
+                in_block = false;
+            }
+            continue;
+        }
+        let trimmed = line.trim();
+        if trimmed.starts_with('{') {
+            if let (Some(id), Ok(obj)) = (
+                pending_id.clone(),
+                serde_json::from_str::<serde_json::Value>(trimmed),
+            ) {
+                pending_id = None;
+                push_unique_opencode_model(&mut models, opencode_model_from_json(id, &obj));
+            } else {
+                in_block = true;
+                block.clear();
+                block.push_str(line);
+            }
+            continue;
+        }
+        if is_valid_opencode_model_token(trimmed) {
+            flush_pending_plain(&mut models, &mut pending_id);
+            pending_id = Some(trimmed.to_string());
+        }
+    }
+    flush_pending_plain(&mut models, &mut pending_id);
+    models
+}
+
+fn parse_agy_models(output: &str) -> Vec<CliModelInfo> {
+    let mut models: Vec<CliModelInfo> = Vec::new();
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty()
+            || trimmed.starts_with("Error")
+            || trimmed.starts_with("Fetching")
+            || trimmed.starts_with("Please")
+            || trimmed.ends_with(':')
+        {
+            continue;
+        }
+        let token = trimmed.split_whitespace().next().unwrap_or("");
+        let clean = token.trim_matches(|c| c == '●' || c == '•' || c == '-');
+        let valid = !clean.is_empty()
+            && clean.len() <= 80
+            && clean.chars().all(|c| {
+                c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | ':' | '@')
+            });
+        if valid && !models.iter().any(|m| m.id == clean) {
+            models.push(CliModelInfo {
+                id: clean.to_string(),
+                label: None,
+                effort_levels: Vec::new(),
+                default_effort: None,
+                context_window: None,
+            });
+        }
+        if models.len() >= 200 {
+            break;
+        }
+    }
+    models
+}
+
+fn read_cline_models() -> Vec<CliModelInfo> {
+    let Some(home) = home_dir() else {
+        return Vec::new();
+    };
+    let path = home
+        .join(".cline")
+        .join("data")
+        .join("settings")
+        .join("providers.json");
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return Vec::new();
+    };
+    let Some(providers) = value.get("providers").and_then(|v| v.as_object()) else {
+        return Vec::new();
+    };
+    let mut models: Vec<CliModelInfo> = Vec::new();
+    for (provider, entry) in providers {
+        let settings = entry.get("settings").unwrap_or(entry);
+        let Some(model) = settings
+            .get("model")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        if models.iter().any(|m| m.id == model) {
+            continue;
+        }
+        models.push(CliModelInfo {
+            id: model.to_string(),
+            label: Some(format!("{model} ({provider})")),
+            effort_levels: Vec::new(),
+            default_effort: None,
+            context_window: None,
+        });
+    }
+    models
+}
+
+struct AuthInfo {
+    state: &'static str,
+    detail: Option<String>,
+    method: Option<String>,
+    expires_at: Option<String>,
+}
+
+impl AuthInfo {
+    fn new(state: &'static str) -> Self {
+        Self {
+            state,
+            detail: None,
+            method: None,
+            expires_at: None,
+        }
+    }
+
+    fn detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
+
+    fn method(mut self, method: impl Into<String>) -> Self {
+        self.method = Some(method.into());
+        self
+    }
+}
+
+/// True when a CLI rejected the probe command itself (old version, renamed
+/// subcommand) rather than reporting a real signed-out state.
+fn looks_like_unsupported_probe(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    lower.contains("unknown command")
+        || lower.contains("unknown option")
+        || lower.contains("unknown flag")
+        || lower.contains("unrecognized")
+        || lower.contains("unexpected argument")
+        || lower.contains("invalid subcommand")
+        || lower.contains("not a recognized")
+        || lower.contains("usage:")
+}
+
+async fn probe_claude_auth(bin: &Path) -> AuthInfo {
+    if let Some(out) = run_probe(bin, &["auth", "status"], 6000).await {
+        if let Some(start) = out.stdout.find('{') {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&out.stdout[start..]) {
+                match value.get("loggedIn").and_then(|v| v.as_bool()) {
+                    Some(true) => {
+                        let raw_method = value
+                            .get("authMethod")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("claude.ai");
+                        let method = match raw_method {
+                            "claude.ai" => "Claude account",
+                            "oauth_token" => "Claude subscription",
+                            "api_key" => "Anthropic API key",
+                            "api_key_helper" => "API key helper",
+                            "third_party" => "Third-party provider",
+                            other if !other.is_empty() => other,
+                            _ => "Claude account",
+                        };
+                        let mut info = AuthInfo::new("signed_in")
+                            .detail(format!("Signed in with {method}"))
+                            .method(method);
+                        info.expires_at = value
+                            .get("loginExpiresAt")
+                            .and_then(|v| v.as_str())
+                            .map(String::from);
+                        return info;
+                    }
+                    Some(false) => {
+                        return AuthInfo::new("signed_out").detail("Not signed in");
+                    }
+                    None => {}
+                }
+            }
+        }
+        if out.success() {
+            return AuthInfo::new("unknown")
+                .detail("Claude reported success but the status output could not be read.");
+        }
+    }
+    if env_non_empty("ANTHROPIC_API_KEY") {
+        return AuthInfo::new("signed_in")
+            .detail("Using ANTHROPIC_API_KEY from the environment")
+            .method("Anthropic API key");
+    }
+    if let Some(home) = home_dir() {
+        if json_file_has_secret(&home.join(".claude").join(".credentials.json")) {
+            return AuthInfo::new("signed_in")
+                .detail("Stored Claude credentials found")
+                .method("Claude account");
+        }
+    }
+    AuthInfo::new("unknown")
+        .detail("Could not verify sign-in status. Run `claude auth status` in a terminal.")
+}
+
+async fn probe_codex_auth(bin: &Path) -> AuthInfo {
+    if let Some(out) = run_probe(bin, &["login", "status"], 6000).await {
+        let combined = out.combined();
+        if out.success() {
+            let detail =
+                first_meaningful_line(&combined).unwrap_or_else(|| "Signed in".to_string());
+            return AuthInfo::new("signed_in")
+                .detail(detail)
+                .method("ChatGPT / Codex account");
+        }
+        if looks_like_unsupported_probe(&combined) {
+            return AuthInfo::new("unknown")
+                .detail("Could not verify sign-in status with `codex login status`.");
+        }
+        let detail =
+            first_meaningful_line(&combined).unwrap_or_else(|| "Not signed in".to_string());
+        return AuthInfo::new("signed_out").detail(detail);
+    }
+    if let Some(home) = home_dir() {
+        if json_file_has_secret(&home.join(".codex").join("auth.json")) {
+            return AuthInfo::new("signed_in")
+                .detail("Stored Codex credentials found")
+                .method("ChatGPT / Codex account");
+        }
+    }
+    AuthInfo::new("unknown").detail("Could not run `codex login status`.")
+}
+
+async fn probe_agy_auth(bin: &Path) -> AuthInfo {
+    if let Some(out) = run_probe(bin, &["login", "--status"], 6000).await {
+        let combined = out.combined();
+        if out.success() {
+            let detail =
+                first_meaningful_line(&combined).unwrap_or_else(|| "Signed in".to_string());
+            return AuthInfo::new("signed_in")
+                .detail(detail)
+                .method("Google Antigravity");
+        }
+        if looks_like_unsupported_probe(&combined) {
+            return AuthInfo::new("unknown")
+                .detail("Could not verify sign-in status with `agy login --status`.");
+        }
+        let detail =
+            first_meaningful_line(&combined).unwrap_or_else(|| "Not signed in".to_string());
+        return AuthInfo::new("signed_out").detail(detail);
+    }
+    AuthInfo::new("unknown").detail("Could not run `agy login --status`.")
+}
+
+fn parse_opencode_auth_output(output: &str) -> (Option<usize>, Vec<String>) {
+    let mut count: Option<usize> = None;
+    let mut providers: Vec<String> = Vec::new();
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if let Some(pos) = trimmed.find("credential") {
+            let before = trimmed[..pos].trim();
+            let digits: String = before
+                .chars()
+                .rev()
+                .take_while(|c| c.is_ascii_digit())
+                .collect::<String>()
+                .chars()
+                .rev()
+                .collect();
+            if let Ok(value) = digits.parse::<usize>() {
+                count = Some(value);
+            }
+        }
+        if let Some(rest) = trimmed.strip_prefix('●') {
+            let provider = rest.trim();
+            if !provider.is_empty() {
+                providers.push(provider.chars().take(60).collect());
+            }
+        }
+    }
+    (count, providers)
+}
+
+async fn probe_opencode_auth(bin: &Path) -> AuthInfo {
+    let Some(out) = run_probe(bin, &["providers", "list"], 6000).await else {
+        return AuthInfo::new("unknown").detail("Could not run `opencode providers list`.");
+    };
+    let (count, providers) = parse_opencode_auth_output(&out.combined());
+    match count {
+        Some(0) => AuthInfo::new("signed_out").detail("No providers connected"),
+        Some(n) => {
+            let detail = if providers.is_empty() {
+                format!("{n} provider credential(s) configured")
+            } else {
+                format!("Connected providers: {}", providers.join(", "))
+            };
+            AuthInfo::new("signed_in")
+                .detail(detail)
+                .method("OpenCode provider credentials")
+        }
+        None => AuthInfo::new("unknown").detail("Could not read `opencode providers list` output."),
+    }
+}
+
+async fn probe_copilot_auth() -> AuthInfo {
+    for var in ["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"] {
+        if let Ok(raw) = std::env::var(var) {
+            let token = raw.trim();
+            if token.is_empty() {
+                continue;
+            }
+            if token.starts_with("ghp_") {
+                return AuthInfo::new("error")
+                    .detail(format!(
+                        "{var} is a classic personal access token (ghp_), which Copilot CLI does not support. Use a fine-grained PAT with the Copilot Requests permission, or run `copilot login`."
+                    ))
+                    .method(var);
+            }
+            return AuthInfo::new("signed_in")
+                .detail(format!("Using {var} from the environment"))
+                .method(var);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    if let Some(out) = run_probe(Path::new("secret-tool"), &["search", "copilot-cli"], 3000).await {
+        if out.success() && !out.stdout.trim().is_empty() {
+            return AuthInfo::new("signed_in")
+                .detail("Token stored in the system keyring")
+                .method("System keyring");
+        }
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(out) = run_probe(
+        Path::new("security"),
+        &["find-generic-password", "-s", "copilot-cli"],
+        3000,
+    )
+    .await
+    {
+        if out.success() {
+            return AuthInfo::new("signed_in")
+                .detail("Token stored in the macOS keychain")
+                .method("System keyring");
+        }
+    }
+    #[cfg(target_os = "windows")]
+    if let Some(out) = run_probe(Path::new("cmdkey"), &["/list"], 4000).await {
+        if out.success() && out.stdout.to_lowercase().contains("copilot") {
+            return AuthInfo::new("signed_in")
+                .detail("Token stored in Windows Credential Manager")
+                .method("System keyring");
+        }
+    }
+
+    let copilot_dir = std::env::var_os("COPILOT_HOME")
+        .map(PathBuf::from)
+        .or_else(|| home_dir().map(|home| home.join(".copilot")));
+    if let Some(dir) = copilot_dir {
+        if json_file_has_secret(&dir.join("config.json")) {
+            return AuthInfo::new("signed_in")
+                .detail("Token stored in ~/.copilot/config.json")
+                .method("Copilot config");
+        }
+    }
+    if let Some(out) = run_probe(Path::new("gh"), &["auth", "status"], 4000).await {
+        if out.success() {
+            return AuthInfo::new("unknown").detail(
+                "GitHub CLI is signed in, but no Copilot CLI token was found. Run `copilot login` if Copilot asks you to sign in.",
+            );
+        }
+    }
+    AuthInfo::new("signed_out").detail("Not signed in")
+}
+
+async fn probe_codebuddy_auth() -> AuthInfo {
+    for var in ["CODEBUDDY_AUTH_TOKEN", "CODEBUDDY_API_KEY"] {
+        if env_non_empty(var) {
+            return AuthInfo::new("signed_in")
+                .detail(format!("Using {var} from the environment"))
+                .method(var);
+        }
+    }
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(raw) = std::env::var("CODEBUDDY_AUTH_FILE_PATH") {
+        let trimmed = raw.trim().trim_matches('"');
+        if !trimmed.is_empty() {
+            candidates.push(PathBuf::from(trimmed));
+        }
+    }
+    if let Some(home) = home_dir() {
+        if let Ok(text) = std::fs::read_to_string(home.join(".codebuddy").join("settings.json")) {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
+                if value
+                    .get("apiKeyHelper")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .map(|s| !s.is_empty())
+                    .unwrap_or(false)
+                {
+                    return AuthInfo::new("signed_in")
+                        .detail("Using the configured apiKeyHelper")
+                        .method("API key helper");
+                }
+            }
+        }
+        candidates.push(home.join(".codebuddy").join(".credentials.json"));
+        candidates.push(home.join(".codebuddy").join("credentials.json"));
+        candidates.push(home.join(".credentials.json"));
+        candidates.push(home.join(".codebuddy.json"));
+    }
+    for path in candidates {
+        if json_file_has_secret(&path) {
+            return AuthInfo::new("signed_in")
+                .detail(format!("Credentials found at {}", path.display()))
+                .method("CodeBuddy account");
+        }
+    }
+    AuthInfo::new("signed_out").detail("Not signed in")
+}
+
+async fn probe_cline_auth() -> AuthInfo {
+    let Some(home) = home_dir() else {
+        return AuthInfo::new("signed_out").detail("Not signed in");
+    };
+    let path = home
+        .join(".cline")
+        .join("data")
+        .join("settings")
+        .join("providers.json");
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return AuthInfo::new("signed_out").detail("No provider credentials configured");
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return AuthInfo::new("unknown").detail("Could not read Cline provider settings.");
+    };
+    let Some(providers) = value.get("providers").and_then(|v| v.as_object()) else {
+        return AuthInfo::new("signed_out").detail("No provider credentials configured");
+    };
+    let mut names: Vec<String> = Vec::new();
+    for (name, entry) in providers {
+        let settings = entry.get("settings").unwrap_or(entry);
+        if json_has_secret(settings) {
+            names.push(name.clone());
+        }
+    }
+    if names.is_empty() {
+        AuthInfo::new("signed_out").detail("No provider credentials configured")
+    } else {
+        let method = names.join(", ");
+        AuthInfo::new("signed_in")
+            .detail(format!("Configured provider(s): {method}"))
+            .method(method)
+    }
+}
+
+async fn probe_auth(bin: &Path, provider: &str) -> AuthInfo {
+    match provider {
+        "claude" => probe_claude_auth(bin).await,
+        "codex" => probe_codex_auth(bin).await,
+        "antigravity" => probe_agy_auth(bin).await,
+        "opencode" => probe_opencode_auth(bin).await,
+        "copilot" => probe_copilot_auth().await,
+        "codebuddy" => probe_codebuddy_auth().await,
+        "cline" => probe_cline_auth().await,
+        _ => AuthInfo::new("unknown"),
+    }
+}
+
+async fn probe_capabilities(bin: &Path, provider: &str) -> (CliCapabilities, String) {
+    let args: &[&str] = match provider {
+        "codex" => &["exec", "--help"],
+        "opencode" => &["run", "--help"],
+        _ => &["--help"],
+    };
+    let help = match run_probe(bin, args, 5000).await {
+        Some(out) => format!("{}{}", out.stdout, out.stderr),
+        None => String::new(),
+    };
+    let raw_help_available = !help.trim().is_empty();
+    if !raw_help_available {
+        return (
+            CliCapabilities {
+                model_flag: None,
+                effort_flag: None,
+                effort_values: Vec::new(),
+                supports_stream_json: true,
+                supports_model_listing: false,
+                raw_help_available: false,
+            },
+            help,
+        );
+    }
+    let model_flag = if help.contains("--model") {
+        Some("--model".to_string())
+    } else if help.contains("-m") {
+        Some("-m".to_string())
+    } else {
+        None
+    };
+    let effort_flag = match provider {
+        "claude" | "codex" | "antigravity" | "codebuddy" => {
+            if help.contains("--effort") {
+                Some("--effort".to_string())
+            } else {
+                None
+            }
+        }
+        "opencode" => {
+            if help.contains("--variant") {
+                Some("--variant".to_string())
+            } else {
+                None
+            }
+        }
+        "copilot" => {
+            if help.contains("--reasoning-effort") {
+                Some("--reasoning-effort".to_string())
+            } else {
+                None
+            }
+        }
+        "cline" => {
+            if help.contains("--thinking") {
+                Some("--thinking".to_string())
+            } else {
+                None
+            }
+        }
+        _ => None,
+    };
+    let effort_values = effort_flag
+        .as_deref()
+        .map(|flag| extract_effort_values(&help, flag))
+        .unwrap_or_default();
+    let supports_stream_json = help.contains("stream-json") || help.contains("--json");
+    let supports_model_listing = matches!(provider, "codex" | "opencode" | "antigravity" | "cline");
+    (
+        CliCapabilities {
+            model_flag,
+            effort_flag,
+            effort_values,
+            supports_stream_json,
+            supports_model_listing,
+            raw_help_available,
+        },
+        help,
+    )
+}
+
+async fn probe_models(
+    bin: &Path,
+    provider: &str,
+    help: &str,
+    auth_state: &str,
+) -> (Vec<CliModelInfo>, Option<String>) {
+    match provider {
+        "claude" => (parse_quoted_model_aliases(help), None),
+        "codebuddy" => (parse_codebuddy_models(help), None),
+        "copilot" => (parse_copilot_models(help), None),
+        "cline" => (read_cline_models(), None),
+        "codex" => match run_probe(bin, &["debug", "models"], 8000).await {
+            Some(out) => {
+                let models = parse_codex_models(&out.stdout);
+                if models.is_empty() {
+                    (
+                        models,
+                        Some("`codex debug models` did not return a model catalog.".to_string()),
+                    )
+                } else {
+                    (models, None)
+                }
+            }
+            None => (
+                Vec::new(),
+                Some("Could not run `codex debug models`.".to_string()),
+            ),
+        },
+        "opencode" => match run_probe(bin, &["models", "--verbose"], 15000).await {
+            Some(out) => {
+                let models = parse_opencode_models(&out.stdout);
+                if models.is_empty() {
+                    (
+                        models,
+                        Some("`opencode models` returned no models.".to_string()),
+                    )
+                } else {
+                    (models, None)
+                }
+            }
+            None => (
+                Vec::new(),
+                Some("Could not run `opencode models --verbose`.".to_string()),
+            ),
+        },
+        "antigravity" => {
+            if auth_state != "signed_in" {
+                return (
+                    Vec::new(),
+                    Some("Sign in to list available Antigravity models.".to_string()),
+                );
+            }
+            match run_probe(bin, &["models"], 8000).await {
+                Some(out) => {
+                    let models = parse_agy_models(&out.stdout);
+                    if models.is_empty() {
+                        (models, Some("`agy models` returned no models.".to_string()))
+                    } else {
+                        (models, None)
+                    }
+                }
+                None => (Vec::new(), Some("Could not run `agy models`.".to_string())),
+            }
+        }
+        _ => (Vec::new(), None),
+    }
+}
+
 async fn detect_one(provider: &str, custom_path: Option<&str>) -> CliStatus {
     let spec = provider_spec(provider).expect("valid static provider");
     let resolved = resolve_provider_binary(provider, spec.default_bin, custom_path);
@@ -443,19 +1590,8 @@ async fn detect_one(provider: &str, custom_path: Option<&str>) -> CliStatus {
         format!("{} {}", bin_label, spec.login_args.join(" "))
     };
 
-    if let Some(path) = resolved {
-        let version = probe_version(&path).await;
-        CliStatus {
-            provider: spec.id.to_string(),
-            binary_name: spec.default_bin.to_string(),
-            resolved_path: Some(path.to_string_lossy().to_string()),
-            installed: true,
-            version,
-            login_command,
-            auth_hint: spec.auth_hint.to_string(),
-        }
-    } else {
-        CliStatus {
+    let Some(path) = resolved else {
+        return CliStatus {
             provider: spec.id.to_string(),
             binary_name: spec.default_bin.to_string(),
             resolved_path: None,
@@ -463,7 +1599,38 @@ async fn detect_one(provider: &str, custom_path: Option<&str>) -> CliStatus {
             version: None,
             login_command,
             auth_hint: spec.auth_hint.to_string(),
-        }
+            auth: "unknown".to_string(),
+            auth_detail: Some("Not installed".to_string()),
+            auth_method: None,
+            login_expires_at: None,
+            models: Vec::new(),
+            models_error: None,
+            capabilities: CliCapabilities::default(),
+            checked_at: now_ms(),
+        };
+    };
+
+    let version = probe_version(&path).await;
+    let (capabilities, help) = probe_capabilities(&path, provider).await;
+    let auth = probe_auth(&path, provider).await;
+    let (models, models_error) = probe_models(&path, provider, &help, auth.state).await;
+
+    CliStatus {
+        provider: spec.id.to_string(),
+        binary_name: spec.default_bin.to_string(),
+        resolved_path: Some(path.to_string_lossy().to_string()),
+        installed: true,
+        version,
+        login_command,
+        auth_hint: spec.auth_hint.to_string(),
+        auth: auth.state.to_string(),
+        auth_detail: auth.detail,
+        auth_method: auth.method,
+        login_expires_at: auth.expires_at,
+        models,
+        models_error,
+        capabilities,
+        checked_at: now_ms(),
     }
 }
 
@@ -492,6 +1659,612 @@ pub async fn detect_cli_tools(
         detect_one(providers[6], map.get(providers[6]).map(String::as_str)),
     );
     Ok(vec![a, b, c, d, e, f, g])
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CliUsageWindow {
+    pub id: String,
+    pub label: String,
+    pub used_percent: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window_minutes: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resets_at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resets_at_text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remaining_percent: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CliUsageSnapshot {
+    pub provider: String,
+    pub windows: Vec<CliUsageWindow>,
+    pub plan: Option<String>,
+    pub summary_text: Option<String>,
+    pub error: Option<String>,
+    pub source: String,
+    pub fetched_at: u64,
+}
+
+fn empty_usage_snapshot(provider: &str) -> CliUsageSnapshot {
+    CliUsageSnapshot {
+        provider: provider.to_string(),
+        windows: Vec::new(),
+        plan: None,
+        summary_text: None,
+        error: None,
+        source: "cli".to_string(),
+        fetched_at: now_ms(),
+    }
+}
+
+fn usage_error_snapshot(provider: &str, message: impl Into<String>) -> CliUsageSnapshot {
+    let mut snapshot = empty_usage_snapshot(provider);
+    snapshot.error = Some(message.into());
+    snapshot
+}
+
+fn json_number(value: Option<&serde_json::Value>) -> Option<f64> {
+    match value? {
+        serde_json::Value::Number(n) => n.as_f64(),
+        serde_json::Value::String(s) => s.trim().parse::<f64>().ok(),
+        _ => None,
+    }
+}
+
+fn json_i64(value: Option<&serde_json::Value>) -> Option<i64> {
+    match value? {
+        serde_json::Value::Number(n) => n.as_i64().or_else(|| n.as_f64().map(|f| f.round() as i64)),
+        serde_json::Value::String(s) => s
+            .trim()
+            .parse::<i64>()
+            .ok()
+            .or_else(|| s.trim().parse::<f64>().ok().map(|f| f.round() as i64)),
+        _ => None,
+    }
+}
+
+fn codex_window_label(minutes: Option<f64>, fallback_id: &str) -> String {
+    if let Some(m) = minutes {
+        if (m - 300.0).abs() <= 30.0 {
+            return "5-hour limit".to_string();
+        }
+        if (m - 10_080.0).abs() <= 720.0 {
+            return "Weekly limit".to_string();
+        }
+        if (m - 1_440.0).abs() <= 120.0 {
+            return "Daily limit".to_string();
+        }
+        if m >= 60.0 {
+            let hours = (m / 60.0 * 10.0).round() / 10.0;
+            if (hours.fract()).abs() < f64::EPSILON {
+                return format!("{hours:.0}-hour limit");
+            }
+            return format!("{hours:.1}-hour limit");
+        }
+        return format!("{m:.0}-minute limit");
+    }
+    match fallback_id {
+        "primary" => "Primary limit".to_string(),
+        "secondary" => "Secondary limit".to_string(),
+        other => other.to_string(),
+    }
+}
+
+fn parse_codex_window(id: &str, value: &serde_json::Value, prefix: &str) -> Option<CliUsageWindow> {
+    let used = json_number(
+        value
+            .get("usedPercent")
+            .or_else(|| value.get("used_percent")),
+    )?;
+    let minutes = json_number(
+        value
+            .get("windowDurationMins")
+            .or_else(|| value.get("window_minutes"))
+            .or_else(|| value.get("windowDurationMinutes")),
+    );
+    let resets_at = json_i64(value.get("resetsAt").or_else(|| value.get("resets_at")));
+    let label = codex_window_label(minutes, id);
+    Some(CliUsageWindow {
+        id: id.to_string(),
+        label: if prefix.is_empty() {
+            label
+        } else {
+            format!("{prefix} · {label}")
+        },
+        used_percent: (used * 10.0).round() / 10.0,
+        window_minutes: minutes,
+        resets_at,
+        resets_at_text: None,
+        remaining_percent: None,
+    })
+}
+
+fn push_codex_snapshot_windows(
+    out: &mut Vec<CliUsageWindow>,
+    snapshot: &serde_json::Value,
+    id_prefix: &str,
+) {
+    let limit_name = snapshot
+        .get("limitName")
+        .or_else(|| snapshot.get("limit_name"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let prefix = if limit_name.trim().is_empty() {
+        String::new()
+    } else {
+        limit_name.trim().to_string()
+    };
+    let primary = snapshot
+        .get("primary")
+        .or_else(|| snapshot.get("primary_limit"));
+    if let Some(value) = primary {
+        let id = if id_prefix.is_empty() {
+            "primary".to_string()
+        } else {
+            format!("{id_prefix}:primary")
+        };
+        if let Some(window) = parse_codex_window(&id, value, &prefix) {
+            out.push(window);
+        }
+    }
+    let secondary = snapshot
+        .get("secondary")
+        .or_else(|| snapshot.get("secondary_limit"));
+    if let Some(value) = secondary {
+        let id = if id_prefix.is_empty() {
+            "secondary".to_string()
+        } else {
+            format!("{id_prefix}:secondary")
+        };
+        if let Some(window) = parse_codex_window(&id, value, &prefix) {
+            out.push(window);
+        }
+    }
+}
+
+/// Parses a Codex `account/rateLimits/read` JSON-RPC response (or snapshot).
+fn parse_codex_rate_limits_response(provider: &str, raw: &serde_json::Value) -> CliUsageSnapshot {
+    let mut snapshot = empty_usage_snapshot(provider);
+    let root = raw.get("result").unwrap_or(raw);
+
+    if let Some(error) = root.get("error").or_else(|| raw.get("error")) {
+        let message = error
+            .get("message")
+            .and_then(|v| v.as_str())
+            .or_else(|| error.as_str())
+            .unwrap_or("Codex CLI could not read account limits.");
+        let lower = message.to_lowercase();
+        snapshot.error = Some(
+            if lower.contains("authentication")
+                || lower.contains("not logged in")
+                || lower.contains("login")
+            {
+                "Sign in to Codex CLI to view account limits.".to_string()
+            } else {
+                message.to_string()
+            },
+        );
+        return snapshot;
+    }
+
+    let limits = root
+        .get("rateLimits")
+        .or_else(|| root.get("rate_limits"))
+        .unwrap_or(root);
+    let plan = limits
+        .get("planType")
+        .or_else(|| limits.get("plan_type"))
+        .or_else(|| root.get("planType"))
+        .or_else(|| root.get("plan_type"))
+        .and_then(|v| v.as_str())
+        .map(String::from);
+    snapshot.plan = plan;
+
+    let mut windows = Vec::new();
+    push_codex_snapshot_windows(&mut windows, limits, "");
+
+    if let Some(map) = root
+        .get("rateLimitsByLimitId")
+        .or_else(|| root.get("rate_limits_by_limit_id"))
+        .and_then(|v| v.as_object())
+    {
+        let primary_limit_id = limits
+            .get("limitId")
+            .or_else(|| limits.get("limit_id"))
+            .and_then(|v| v.as_str());
+        for (limit_id, entry) in map {
+            if Some(limit_id.as_str()) == primary_limit_id {
+                continue;
+            }
+            push_codex_snapshot_windows(&mut windows, entry, limit_id);
+        }
+    }
+
+    snapshot.windows = windows;
+    snapshot
+}
+
+fn agy_bucket_array(value: &serde_json::Value) -> Option<&Vec<serde_json::Value>> {
+    if let Some(arr) = value.get("buckets").and_then(|v| v.as_array()) {
+        return Some(arr);
+    }
+    if let Some(arr) = value.as_array() {
+        return Some(arr);
+    }
+    if let Some(obj) = value.as_object() {
+        for child in obj.values() {
+            if let Some(arr) = child.get("buckets").and_then(|v| v.as_array()) {
+                return Some(arr);
+            }
+            if let Some(arr) = child.as_array() {
+                let looks_like_buckets = arr.iter().any(|item| {
+                    item.get("remainingFraction").is_some()
+                        || item.get("remaining_fraction").is_some()
+                        || item.get("bucketId").is_some()
+                        || item.get("bucket_id").is_some()
+                });
+                if looks_like_buckets {
+                    return Some(arr);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn parse_agy_usage_output(provider: &str, raw: &str) -> CliUsageSnapshot {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return usage_error_snapshot(provider, "Antigravity CLI returned no usage data.");
+    }
+    let lower = trimmed.to_lowercase();
+    if lower.contains("please sign in")
+        || lower.contains("not signed in")
+        || lower.contains("sign in to view")
+    {
+        return usage_error_snapshot(
+            provider,
+            "Sign in to Antigravity CLI to view account limits.",
+        );
+    }
+    let json_start = trimmed.find('{').or_else(|| trimmed.find('['));
+    let Some(start) = json_start else {
+        let snippet: String = trimmed.chars().take(300).collect();
+        return usage_error_snapshot(provider, snippet);
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&trimmed[start..]) else {
+        let snippet: String = trimmed.chars().take(300).collect();
+        return usage_error_snapshot(provider, snippet);
+    };
+    if let Some(err) = value
+        .get("error")
+        .or_else(|| {
+            value
+                .get("message")
+                .filter(|_| value.get("buckets").is_none())
+        })
+        .and_then(|v| v.as_str())
+    {
+        return usage_error_snapshot(provider, err.to_string());
+    }
+
+    let mut snapshot = empty_usage_snapshot(provider);
+    let Some(buckets) = agy_bucket_array(&value) else {
+        return usage_error_snapshot(
+            provider,
+            "Antigravity CLI returned usage data in an unexpected format.",
+        );
+    };
+    let mut windows = Vec::new();
+    for (index, bucket) in buckets.iter().enumerate() {
+        if bucket
+            .get("disabled")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        let id = bucket
+            .get("bucketId")
+            .or_else(|| bucket.get("bucket_id"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .unwrap_or_else(|| format!("bucket-{index}"));
+        let display = bucket
+            .get("displayName")
+            .or_else(|| bucket.get("display_name"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let refresh = bucket
+            .get("refreshWindowLabel")
+            .or_else(|| bucket.get("refresh_window_label"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let label = match (display, refresh) {
+            (Some(name), Some(window)) => format!("{name} · {window}"),
+            (Some(name), None) => name.to_string(),
+            (None, Some(window)) => format!("{} · {window}", id.replace(['_', '-'], " ")),
+            (None, None) => id.clone(),
+        };
+        let remaining_fraction = json_number(
+            bucket
+                .get("remainingFraction")
+                .or_else(|| bucket.get("remaining_fraction")),
+        );
+        let used_fraction = json_number(
+            bucket
+                .get("usedFraction")
+                .or_else(|| bucket.get("used_fraction")),
+        );
+        let (used_percent, remaining_percent) = if let Some(rem) = remaining_fraction {
+            let remaining = (rem * 100.0).clamp(0.0, 100.0);
+            ((100.0 - remaining).max(0.0), Some(remaining))
+        } else if let Some(used) = used_fraction {
+            (
+                (used * 100.0).max(0.0),
+                Some((100.0 - used * 100.0).clamp(0.0, 100.0)),
+            )
+        } else {
+            continue;
+        };
+        let reset_value = bucket.get("resetTime").or_else(|| bucket.get("reset_time"));
+        let mut resets_at = None;
+        let mut resets_at_text = None;
+        match reset_value {
+            Some(serde_json::Value::Number(n)) => {
+                resets_at = n.as_i64().or_else(|| n.as_f64().map(|f| f.round() as i64));
+            }
+            Some(serde_json::Value::String(s)) if !s.trim().is_empty() => {
+                if let Ok(epoch) = s.trim().parse::<i64>() {
+                    resets_at = Some(epoch);
+                } else {
+                    resets_at_text = Some(s.trim().to_string());
+                }
+            }
+            Some(serde_json::Value::Object(map)) => {
+                if let Some(seconds) = json_i64(map.get("seconds")) {
+                    resets_at = Some(seconds);
+                }
+            }
+            _ => {}
+        }
+        windows.push(CliUsageWindow {
+            id,
+            label,
+            used_percent: (used_percent * 10.0).round() / 10.0,
+            window_minutes: None,
+            resets_at,
+            resets_at_text,
+            remaining_percent,
+        });
+    }
+    snapshot.windows = windows;
+    snapshot
+}
+
+fn parse_claude_usage_output(provider: &str, raw: &str) -> CliUsageSnapshot {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return usage_error_snapshot(provider, "Claude CLI returned no usage data.");
+    }
+    let json_start = trimmed.find('{');
+    let Some(start) = json_start else {
+        let lower = trimmed.to_lowercase();
+        if lower.contains("not logged in") || lower.contains("sign in") || lower.contains("auth") {
+            return usage_error_snapshot(provider, "Sign in to Claude Code CLI to view usage.");
+        }
+        let mut snapshot = empty_usage_snapshot(provider);
+        snapshot.summary_text = Some(trimmed.chars().take(2000).collect());
+        return snapshot;
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&trimmed[start..]) else {
+        let mut snapshot = empty_usage_snapshot(provider);
+        snapshot.summary_text = Some(trimmed.chars().take(2000).collect());
+        return snapshot;
+    };
+    let is_error = value
+        .get("is_error")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+        || value
+            .get("subtype")
+            .and_then(|v| v.as_str())
+            .map(|s| s.starts_with("error"))
+            .unwrap_or(false);
+    let result_text = value
+        .get("result")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or("");
+    if is_error {
+        let message = if result_text.is_empty() {
+            "Claude CLI could not read usage.".to_string()
+        } else {
+            result_text.chars().take(500).collect()
+        };
+        return usage_error_snapshot(provider, message);
+    }
+    let mut snapshot = empty_usage_snapshot(provider);
+    if !result_text.is_empty() {
+        snapshot.summary_text = Some(result_text.to_string());
+    } else if let Some(usage) = value.get("usage") {
+        let input = json_i64(usage.get("input_tokens")).unwrap_or(0);
+        let output = json_i64(usage.get("output_tokens")).unwrap_or(0);
+        let cache_read = json_i64(usage.get("cache_read_input_tokens")).unwrap_or(0);
+        let cache_write = json_i64(usage.get("cache_creation_input_tokens")).unwrap_or(0);
+        snapshot.summary_text = Some(format!(
+            "Usage: {input} input, {output} output, {cache_read} cache read, {cache_write} cache write"
+        ));
+    }
+    snapshot
+}
+
+async fn run_claude_usage(bin: &Path, provider: &str) -> CliUsageSnapshot {
+    match run_probe(bin, &["-p", "/usage", "--output-format", "json"], 20_000).await {
+        Some(out) => {
+            let raw = if out.stdout.trim().is_empty() {
+                out.stderr
+            } else {
+                out.stdout
+            };
+            parse_claude_usage_output(provider, &raw)
+        }
+        None => usage_error_snapshot(provider, "Could not run `claude -p /usage`."),
+    }
+}
+
+async fn run_agy_usage(bin: &Path, provider: &str) -> CliUsageSnapshot {
+    match run_probe(bin, &["usage", "--json"], 20_000).await {
+        Some(out) => {
+            let raw = if out.stdout.trim().is_empty() {
+                out.stderr
+            } else {
+                out.stdout
+            };
+            parse_agy_usage_output(provider, &raw)
+        }
+        None => usage_error_snapshot(provider, "Could not run `agy usage --json`."),
+    }
+}
+
+async fn send_rpc_line(
+    stdin: &mut tokio::process::ChildStdin,
+    value: &serde_json::Value,
+) -> Result<(), String> {
+    let mut line = serde_json::to_string(value).map_err(|e| format!("JSON encode failed: {e}"))?;
+    line.push('\n');
+    stdin
+        .write_all(line.as_bytes())
+        .await
+        .map_err(|e| format!("Could not write to `codex app-server`: {e}"))?;
+    stdin
+        .flush()
+        .await
+        .map_err(|e| format!("Could not flush `codex app-server`: {e}"))?;
+    Ok(())
+}
+
+async fn read_rpc_response(
+    reader: &mut tokio::io::Lines<tokio::io::BufReader<tokio::process::ChildStdout>>,
+    id: i64,
+    timeout_secs: u64,
+) -> Result<serde_json::Value, String> {
+    let read = async {
+        loop {
+            match reader.next_line().await {
+                Ok(Some(line)) => {
+                    let trimmed = line.trim();
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    if let Ok(value) = serde_json::from_str::<serde_json::Value>(trimmed) {
+                        if value.get("id").and_then(|v| v.as_i64()) == Some(id) {
+                            break Ok(value);
+                        }
+                    }
+                }
+                Ok(None) => break Err("`codex app-server` closed before answering.".to_string()),
+                Err(err) => break Err(format!("Could not read `codex app-server` output: {err}")),
+            }
+        }
+    };
+    match tokio::time::timeout(Duration::from_secs(timeout_secs), read).await {
+        Ok(result) => result,
+        Err(_) => Err("`codex app-server` timed out while reading account limits.".to_string()),
+    }
+}
+
+async fn run_codex_rate_limits(bin: &Path) -> Result<serde_json::Value, String> {
+    let args: Vec<String> = vec!["app-server".to_string()];
+    let mut cmd = configure_command(bin, &args);
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Could not start `codex app-server`: {e}"))?;
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| "`codex app-server` stdin was unavailable.".to_string())?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "`codex app-server` stdout was unavailable.".to_string())?;
+    let mut reader = tokio::io::BufReader::new(stdout).lines();
+
+    let init = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "clientInfo": { "name": "nexusagent", "version": env!("CARGO_PKG_VERSION") }
+        }
+    });
+    let result = async {
+        send_rpc_line(&mut stdin, &init).await?;
+        let _ = read_rpc_response(&mut reader, 1, 8).await?;
+        send_rpc_line(
+            &mut stdin,
+            &serde_json::json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }),
+        )
+        .await?;
+        send_rpc_line(
+            &mut stdin,
+            &serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "account/rateLimits/read",
+                "params": {}
+            }),
+        )
+        .await?;
+        read_rpc_response(&mut reader, 2, 12).await
+    }
+    .await;
+    let _ = child.kill().await;
+    let _ = child.wait().await;
+    result
+}
+
+/// Reads account usage / rate-limit windows for a local CLI.
+#[tauri::command]
+pub async fn fetch_cli_usage(
+    provider: String,
+    custom_path: Option<String>,
+) -> Result<CliUsageSnapshot, String> {
+    let spec = provider_spec(&provider)?;
+    let Some(bin) = resolve_provider_binary(&provider, spec.default_bin, custom_path.as_deref())
+    else {
+        return Ok(usage_error_snapshot(
+            &provider,
+            format!(
+                "`{}` was not found. Install it or set a custom binary path in Settings.",
+                spec.default_bin
+            ),
+        ));
+    };
+    Ok(match provider.as_str() {
+        "codex" => match run_codex_rate_limits(&bin).await {
+            Ok(value) => parse_codex_rate_limits_response(&provider, &value),
+            Err(err) => usage_error_snapshot(&provider, err),
+        },
+        "antigravity" => run_agy_usage(&bin, &provider).await,
+        "claude" => run_claude_usage(&bin, &provider).await,
+        _ => usage_error_snapshot(
+            &provider,
+            "Account limit checks are available for Claude Code, Codex, and Antigravity CLI.",
+        ),
+    })
 }
 
 #[cfg(any(not(target_os = "windows"), test))]
@@ -1325,6 +3098,129 @@ fn ensure_noninteractive_shape(provider: &str, mut args: Vec<String>) -> Vec<Str
     args
 }
 
+fn default_model_flag(provider: &str) -> &'static str {
+    match provider {
+        "codex" | "opencode" | "cline" => "-m",
+        _ => "--model",
+    }
+}
+
+fn default_effort_flag(provider: &str) -> &'static str {
+    match provider {
+        "copilot" => "--reasoning-effort",
+        "opencode" => "--variant",
+        "cline" => "--thinking",
+        _ => "--effort",
+    }
+}
+
+fn normalize_cli_model(provider: &str, model: Option<&str>) -> Option<String> {
+    let trimmed = model?.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    // Older threads stored the CLI provider id as their "model"; treat that as
+    // the CLI's own default instead of passing `--model claude-cli`.
+    if trimmed == provider || trimmed == format!("{provider}-cli") {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+/// Builds the `--model` / effort argv pairs from the thread's selection. The
+/// frontend supplies the flag names it discovered from `--help`, so a future
+/// CLI release that renames a flag can be configured without touching Rust.
+/// `Some("")` explicitly disables a flag; `None` falls back to the provider default.
+fn build_managed_args(
+    provider: &str,
+    model: Option<&str>,
+    effort: Option<&str>,
+    model_flag: Option<&str>,
+    effort_flag: Option<&str>,
+) -> (Vec<String>, Vec<String>) {
+    let mut model_args: Vec<String> = Vec::new();
+    if let Some(value) = normalize_cli_model(provider, model) {
+        let flag = match model_flag {
+            Some("") => None,
+            Some(flag) => Some(flag.to_string()),
+            None => Some(default_model_flag(provider).to_string()),
+        };
+        if let Some(flag) = flag {
+            model_args.push(flag);
+            model_args.push(value);
+        }
+    }
+    let mut effort_args: Vec<String> = Vec::new();
+    if let Some(value) = effort.map(str::trim).filter(|s| !s.is_empty()) {
+        let flag = match effort_flag {
+            Some("") => None,
+            Some(flag) => Some(flag.to_string()),
+            None => Some(default_effort_flag(provider).to_string()),
+        };
+        if let Some(flag) = flag {
+            effort_args.push(flag);
+            effort_args.push(value.to_string());
+        }
+    }
+    (model_args, effort_args)
+}
+
+fn has_flag(args: &[String], flag: &str) -> bool {
+    let prefix = format!("{flag}=");
+    args.iter()
+        .any(|arg| arg == flag || arg.starts_with(&prefix))
+}
+
+/// Inserts managed model/effort flags in a position every CLI accepts. Flags
+/// go before trailing positional prompts (`-` for Codex, prompt for Cline) and
+/// after leading subcommands (`exec`, `run`).
+fn insert_managed_args(provider: &str, args: &mut Vec<String>, managed: &[String]) {
+    if managed.is_empty() {
+        return;
+    }
+    let position = match provider {
+        "codex" => args
+            .iter()
+            .rposition(|arg| arg == "-")
+            .or_else(|| {
+                if args.first().map(String::as_str) == Some("exec") {
+                    Some(1)
+                } else {
+                    None
+                }
+            })
+            .unwrap_or(0),
+        "opencode" => {
+            if args.first().map(String::as_str) == Some("run") {
+                1
+            } else {
+                0
+            }
+        }
+        "cline" if args.len() > 1 => args.len() - 1,
+        _ => 0,
+    };
+    args.splice(position..position, managed.iter().cloned());
+}
+
+fn apply_managed_args(
+    provider: &str,
+    args: &mut Vec<String>,
+    model_args: &[String],
+    effort_args: &[String],
+) {
+    if let Some(flag) = model_args.first() {
+        if !has_flag(args, flag) {
+            insert_managed_args(provider, args, model_args);
+        }
+    }
+    if let Some(flag) = effort_args.first() {
+        if !has_flag(args, flag) {
+            insert_managed_args(provider, args, effort_args);
+        }
+    }
+}
+
 fn build_resume_invocation(
     provider: &str,
     base: &CliInvocation,
@@ -2047,6 +3943,10 @@ pub async fn run_agent_cli(
     approval_bridge: Option<bool>,
     cli_resume_id: Option<String>,
     timeout_ms: Option<u64>,
+    model: Option<String>,
+    effort: Option<String>,
+    model_flag: Option<String>,
+    effort_flag: Option<String>,
 ) -> Result<CliRunResult, String> {
     let spec = provider_spec(&provider)?;
     let binary = resolve_provider_binary(&provider, spec.default_bin, custom_binary.as_deref())
@@ -2058,18 +3958,6 @@ pub async fn run_agent_cli(
                 .unwrap_or(spec.default_bin);
             format!("`{label}` was not found on your PATH. Install it or set a valid custom binary path in Settings.")
         })?;
-
-    // Cancel any existing run sharing this session_id
-    if let Some(prev) = state.cancellers.lock().await.remove(&session_id) {
-        let _ = prev.send(true);
-    }
-
-    let (cancel_tx, mut cancel_rx) = watch::channel(false);
-    state
-        .cancellers
-        .lock()
-        .await
-        .insert(session_id.clone(), cancel_tx.clone());
 
     let workspace_dir = match workspace_path
         .as_deref()
@@ -2087,6 +3975,19 @@ pub async fn run_agent_cli(
         }
         None => None,
     };
+
+    // Cancel any existing run sharing this session_id, then register this run
+    // before the (potentially slow) snapshot so Stop can interrupt it.
+    if let Some(prev) = state.cancellers.lock().await.remove(&session_id) {
+        let _ = prev.send(true);
+    }
+
+    let (cancel_tx, mut cancel_rx) = watch::channel(false);
+    state
+        .cancellers
+        .lock()
+        .await
+        .insert(session_id.clone(), cancel_tx.clone());
 
     let before_snapshot = match workspace_dir.as_deref() {
         Some(dir) => take_workspace_snapshot(dir).await,
@@ -2269,6 +4170,13 @@ pub async fn run_agent_cli(
         force_stdin,
         permission_mode.as_deref(),
     );
+    let (managed_model_args, managed_effort_args) = build_managed_args(
+        &provider,
+        model.as_deref(),
+        effort.as_deref(),
+        model_flag.as_deref(),
+        effort_flag.as_deref(),
+    );
 
     if workspace_dir.is_none() {
         let _ = app.emit(
@@ -2354,7 +4262,10 @@ pub async fn run_agent_cli(
     let mut final_exit_code: Option<i32> = None;
     let mut was_cancelled = false;
     let mut timed_out = false;
-    let run_timeout = Duration::from_millis(timeout_ms.unwrap_or(600_000).clamp(5_000, 3_600_000));
+    // No timeout unless the user configured one (0/None = wait until the CLI exits).
+    let run_timeout: Option<Duration> = timeout_ms
+        .filter(|ms| *ms > 0)
+        .map(|ms| Duration::from_millis(ms.clamp(5_000, 86_400_000)));
     let mut used_fallback = false;
     let mut retried_without_resume = false;
     let mut idx = 0;
@@ -2374,6 +4285,12 @@ pub async fn run_agent_cli(
             _ => variants[idx].clone(),
         };
         let mut full_args = invocation_owned.args.clone();
+        apply_managed_args(
+            &provider,
+            &mut full_args,
+            &managed_model_args,
+            &managed_effort_args,
+        );
         if let Some((flag, val)) = mcp_flag_value.as_ref() {
             let eq_prefix = format!("{flag}=");
             if !full_args
@@ -2448,7 +4365,7 @@ pub async fn run_agent_cli(
                 Some(ApprovalBridgeAdapter::Claude) => {
                     // The default MCP tool-call timeout is far shorter than a human
                     // decision; keep the waiting tools/call alive for the full wait.
-                    cmd.env("MCP_TOOL_TIMEOUT", "600000");
+                    cmd.env("MCP_TOOL_TIMEOUT", "3600000");
                 }
                 Some(ApprovalBridgeAdapter::CodeBuddy) => {
                     cmd.env("NEXUS_APPROVAL_URL", bridge.hook_url(HookKind::CodeBuddy));
@@ -2644,6 +4561,13 @@ pub async fn run_agent_cli(
             }
         };
         tokio::pin!(cancel_wait);
+        let timeout_wait = async {
+            match run_timeout {
+                Some(duration) => tokio::time::sleep(duration).await,
+                None => std::future::pending::<()>().await,
+            }
+        };
+        tokio::pin!(timeout_wait);
 
         let status = tokio::select! {
             res = child.wait() => res.ok(),
@@ -2652,7 +4576,7 @@ pub async fn run_agent_cli(
                 kill_process_tree(&mut child).await;
                 None
             }
-            _ = tokio::time::sleep(run_timeout) => {
+            _ = &mut timeout_wait => {
                 timed_out = true;
                 kill_process_tree(&mut child).await;
                 None

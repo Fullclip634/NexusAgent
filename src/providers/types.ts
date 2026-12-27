@@ -1,9 +1,13 @@
 import type {
+  ActivityKind,
+  ActivityStatus,
   CliToolKey,
   McpServerConfig,
   ModifiedWorkspaceFile,
   PermissionMode,
   ProviderId,
+  RateLimitWindowInfo,
+  ReasoningMode,
   TaskItem,
   TokenUsageInfo,
 } from '../types';
@@ -67,6 +71,8 @@ export interface ModelConfig {
   openAiApiStyle?: 'chat_completions' | 'responses';
   permissionMode?: PermissionMode;
   reasoningEffort?: string;
+  /** Auto-detect reasoning shape from model name, or force it on/off. */
+  reasoningMode?: ReasoningMode;
   /** Local CLI runner configuration (`claude`, `codex`, `antigravity`). */
   cliBinaryPath?: string;
   cliArgsOverride?: string[];
@@ -79,6 +85,11 @@ export interface ModelConfig {
   cliSessionId?: string;
   /** Route local CLI permission prompts through NexusAgent's approval dialog. */
   approvalBridge?: boolean;
+  /** Flag names discovered from the installed CLI's `--help` (null = use default). */
+  cliModelFlag?: string | null;
+  cliEffortFlag?: string | null;
+  /** Per-run timeout in ms; 0/undefined waits until the CLI exits. */
+  cliTimeoutMs?: number;
 }
 
 export interface WorkspaceContext {
@@ -95,13 +106,25 @@ export interface WorkspaceContext {
 export type StreamChunkType =
   | 'text'
   | 'thinking'
+  | 'activity'
   | 'modified_files'
   | 'tool_calls'
   | 'tasks'
   | 'session_id'
   | 'usage'
+  | 'context_window'
+  | 'rate_limit'
   | 'done'
   | 'error';
+
+export interface ActivityUpdate {
+  /** Stable id when a provider emits start/finish updates for the same tool call. */
+  id?: string;
+  kind: ActivityKind;
+  label?: string;
+  detail?: string;
+  status: ActivityStatus;
+}
 
 export interface StreamChunk {
   type: StreamChunkType;
@@ -114,8 +137,16 @@ export interface StreamChunk {
   toolCalls?: ToolCallRequest[];
   sessionId?: string;
   usage?: TokenUsageInfo;
+  /** Context window size reported by the CLI for a model (e.g. "200000"). */
+  contextWindow?: string;
+  /** Model id the context window was reported for (optional). */
+  contextWindowModel?: string;
+  /** Live account rate-limit windows reported by the CLI. */
+  rateLimits?: RateLimitWindowInfo[];
   thinkingBlocks?: ThinkingBlockData[];
   responseOutputItems?: unknown[];
+  /** Tool/command activity update for the live progress timeline. */
+  activity?: ActivityUpdate;
 }
 
 export interface ProviderCapabilities {

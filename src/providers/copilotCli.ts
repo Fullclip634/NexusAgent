@@ -1,5 +1,5 @@
 import { createId } from '../lib/diffUtils';
-import { buildCliPrompt, executeCliStream } from './cliBridge';
+import { buildCliPrompt, cliModelRunOptions, executeCliStream } from './cliBridge';
 import { createChunkErrorGuard, extractErrorText } from './streamErrors';
 import type {
   AgentProvider,
@@ -167,6 +167,15 @@ export function handleCopilotStreamLine(
       (typeof data.toolName === 'string' && data.toolName) ||
       (typeof data.name === 'string' && data.name) ||
       'tool';
+    const toolId =
+      (typeof data.toolCallId === 'string' && data.toolCallId) ||
+      (typeof data.toolExecutionId === 'string' && data.toolExecutionId) ||
+      (typeof data.id === 'string' && data.id) ||
+      undefined;
+    onChunk({
+      type: 'activity',
+      activity: { id: toolId, kind: 'tool', label: name, status: 'running' },
+    });
     onChunk({ type: 'thinking', delta: `[Tool] ${name}\n` });
     return;
   }
@@ -177,6 +186,21 @@ export function handleCopilotStreamLine(
       (typeof data.name === 'string' && data.name);
     const detailRaw = formatToolResult(data.result);
     const errText = extractErrorText(data.error);
+    const toolId =
+      (typeof data.toolCallId === 'string' && data.toolCallId) ||
+      (typeof data.toolExecutionId === 'string' && data.toolExecutionId) ||
+      (typeof data.id === 'string' && data.id) ||
+      undefined;
+    onChunk({
+      type: 'activity',
+      activity: {
+        id: toolId,
+        kind: 'tool',
+        label: name || 'Tool',
+        detail: errText ? errText.slice(0, 140) : detailRaw.slice(0, 140) || undefined,
+        status: errText ? 'error' : 'done',
+      },
+    });
     const detailParts: string[] = [];
     if (errText) detailParts.push(`error: ${errText}`);
     if (detailRaw) detailParts.push(detailRaw.slice(0, 500));
@@ -321,6 +345,7 @@ export const copilotCliProvider: AgentProvider = {
       permissionMode: modelConfig.permissionMode,
       mcpServers: modelConfig.mcpServers,
       cliResumeId: modelConfig.cliSessionId,
+      ...cliModelRunOptions(modelConfig),
       signal: workspaceContext.signal,
       getParsedError: () => state.lastError,
       hasEmittedError: guard.hasError,

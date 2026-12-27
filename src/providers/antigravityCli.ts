@@ -1,5 +1,5 @@
 import { createId } from '../lib/diffUtils';
-import { buildCliPrompt, executeCliStream } from './cliBridge';
+import { buildCliPrompt, cliModelRunOptions, executeCliStream } from './cliBridge';
 import { createChunkErrorGuard } from './streamErrors';
 import type {
   AgentProvider,
@@ -13,6 +13,7 @@ export interface AntigravityStreamState {
   conversationId?: string;
   sawTextDelta: boolean;
   lastError?: string;
+  lastContextWindow?: string;
 }
 
 export function createAntigravityStreamState(): AntigravityStreamState {
@@ -23,7 +24,53 @@ interface AgyUsage {
   input_tokens?: number;
   output_tokens?: number;
   cache_read_tokens?: number;
+  cache_write_tokens?: number;
   total_tokens?: number;
+}
+
+const CONTEXT_WINDOW_KEYS = [
+  'context_window',
+  'contextWindow',
+  'context_window_size',
+  'contextWindowSize',
+  'max_context_tokens',
+  'maxContextTokens',
+];
+
+/** Finds a numeric context window anywhere in an Antigravity event payload. */
+export function findAgyContextWindow(
+  value: unknown,
+  depth = 0,
+): { size: number; model?: string } | null {
+  if (!value || typeof value !== 'object' || depth > 4) return null;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = findAgyContextWindow(item, depth + 1);
+      if (found) return found;
+    }
+    return null;
+  }
+  const rec = value as Record<string, unknown>;
+  for (const key of CONTEXT_WINDOW_KEYS) {
+    const raw = rec[key];
+    const size =
+      typeof raw === 'number'
+        ? raw
+        : typeof raw === 'string' && raw.trim()
+          ? Number(raw)
+          : Number.NaN;
+    if (Number.isFinite(size) && size > 0) {
+      return {
+        size: Math.round(size),
+        model: typeof rec.model === 'string' ? rec.model : undefined,
+      };
+    }
+  }
+  for (const child of Object.values(rec)) {
+    const found = findAgyContextWindow(child, depth + 1);
+    if (found) return found;
+  }
+  return null;
 }
 
 export function handleAntigravityStreamLine(
@@ -51,12 +98,15 @@ export function handleAntigravityStreamLine(
 
   const emitUsage = (u?: AgyUsage) => {
     if (!u || typeof u !== 'object') return;
+    const cached = (u.cache_read_tokens ?? 0) + (u.cache_write_tokens ?? 0);
+    const context = (u.input_tokens ?? 0) + cached;
     onChunk({
       type: 'usage',
       usage: {
         inputTokens: u.input_tokens,
         outputTokens: u.output_tokens,
-        cachedTokens: u.cache_read_tokens,
+        cachedTokens: cached > 0 ? cached : undefined,
+        contextTokens: context > 0 ? context : undefined,
         totalTokens: u.total_tokens,
       },
     });
@@ -68,6 +118,19 @@ export function handleAntigravityStreamLine(
       onChunk({ type: 'session_id', sessionId: id });
     }
   };
+
+  const contextWindow = findAgyContextWindow(obj);
+  if (contextWindow) {
+    const sizeText = String(contextWindow.size);
+    if (state.lastContextWindow !== sizeText) {
+      state.lastContextWindow = sizeText;
+      onChunk({
+        type: 'context_window',
+        contextWindow: sizeText,
+        contextWindowModel: contextWindow.model,
+      });
+    }
+  }
 
   const event = String(obj.event ?? '');
 
@@ -84,17 +147,51 @@ export function handleAntigravityStreamLine(
     if (s.step_type === 'agent_response' && typeof s.text_delta === 'string' && s.text_delta) {
       state.sawTextDelta = true;
       onChunk({ type: 'text', delta: s.text_delta });
-    } else if (s.step_type === 'tool' && s.state === 'DONE') {
+    } else if (s.step_type === 'tool') {
       const name = String(s.tool_name ?? s.tool_info?.name ?? 'tool');
       const params =
         s.tool_info?.parameters && typeof s.tool_info.parameters === 'object'
           ? JSON.stringify(s.tool_info.parameters).slice(0, 180)
           : '';
       const errMsg = s.tool_info?.error?.message;
-      onChunk({
-        type: 'thinking',
-        delta: `[Tool] ${name}${params ? ` ${params}` : ''}${errMsg ? ` -> ${errMsg}` : ''}\n`,
-      });
+      const stepState = String(s.state ?? '').toUpperCase();
+      const stepId =
+        (typeof s.step_id === 'string' && s.step_id) ||
+        (typeof s.tool_call_id === 'string' && s.tool_call_id) ||
+        (typeof s.tool_info?.id === 'string' && s.tool_info.id) ||
+        undefined;
+      if (stepState === 'DONE' || stepState === 'ERROR' || stepState === 'FAILED') {
+        onChunk({
+          type: 'activity',
+          activity: {
+            id: stepId,
+            kind: 'tool',
+            label: name,
+            detail: errMsg ? String(errMsg).slice(0, 160) : params || undefined,
+            status: stepState === 'DONE' && !errMsg ? 'done' : 'error',
+          },
+        });
+        onChunk({
+          type: 'thinking',
+          delta: `[Tool] ${name}${params ? ` ${params}` : ''}${errMsg ? ` -> ${errMsg}` : ''}\n`,
+        });
+      } else if (
+        stepState === 'RUNNING' ||
+        stepState === 'ACTIVE' ||
+        stepState === 'PENDING' ||
+        stepState === 'IN_PROGRESS'
+      ) {
+        onChunk({
+          type: 'activity',
+          activity: {
+            id: stepId,
+            kind: 'tool',
+            label: name,
+            detail: params || undefined,
+            status: 'running',
+          },
+        });
+      }
     }
     return;
   }
@@ -179,6 +276,7 @@ export const antigravityCliProvider: AgentProvider = {
       permissionMode: modelConfig.permissionMode,
       mcpServers: modelConfig.mcpServers,
       cliResumeId: modelConfig.cliSessionId,
+      ...cliModelRunOptions(modelConfig),
       signal: workspaceContext.signal,
       getParsedError: () => state.lastError,
       hasEmittedError: guard.hasError,

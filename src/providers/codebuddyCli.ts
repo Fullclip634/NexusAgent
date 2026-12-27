@@ -1,5 +1,5 @@
 import { createId } from '../lib/diffUtils';
-import { buildCliPrompt, executeCliStream } from './cliBridge';
+import { buildCliPrompt, cliModelRunOptions, executeCliStream } from './cliBridge';
 import {
   createClaudeStreamState,
   handleClaudeJsonLine,
@@ -94,6 +94,7 @@ export const codebuddyCliProvider: AgentProvider = {
       permissionMode: modelConfig.permissionMode,
       mcpServers: modelConfig.mcpServers,
       cliResumeId: modelConfig.cliSessionId,
+      ...cliModelRunOptions(modelConfig),
       signal: workspaceContext.signal,
       getParsedError: () => state.lastError,
       hasEmittedError: guard.hasError,

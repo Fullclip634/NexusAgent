@@ -21,10 +21,12 @@ function normalizeBaseUrl(baseUrl: string): string {
 function buildThinkingParam(
   model: string,
   maxTokens: number,
+  mode: 'auto' | 'on' = 'auto',
 ): Record<string, unknown> | null {
   const m = model.toLowerCase();
-  if (m.includes('haiku-3-5') || m.includes('claude-3')) return null;
-  const supportsAdaptive = /claude-(?:opus|sonnet)-(?:4-[6-9]|[5-9](?:-|$))/.test(m);
+  if (mode !== 'on' && (m.includes('haiku-3-5') || m.includes('claude-3'))) return null;
+  const supportsAdaptive =
+    mode === 'on' || /claude-(?:opus|sonnet)-(?:4-[6-9]|[5-9](?:-|$))/.test(m);
   if (supportsAdaptive) {
     return { type: 'adaptive', display: 'summarized' };
   }
@@ -69,7 +71,14 @@ export const anthropicProvider: AgentProvider = {
 
     const formattedMessages = formatAnthropicMessages(messages, true);
     const maxTokens = modelConfig.maxTokens || 16_384;
-    const thinkingParam = buildThinkingParam(modelConfig.model, maxTokens);
+    const thinkingParam =
+      modelConfig.reasoningMode === 'off'
+        ? null
+        : buildThinkingParam(
+            modelConfig.model,
+            maxTokens,
+            modelConfig.reasoningMode === 'on' ? 'on' : 'auto',
+          );
 
     const toolDefs = modelConfig.tools?.length
       ? toAnthropicToolDefs(modelConfig.tools)
@@ -97,6 +106,12 @@ export const anthropicProvider: AgentProvider = {
       body.thinking = thinkingParam;
     } else {
       body.temperature = modelConfig.temperature;
+    }
+    if (
+      modelConfig.reasoningMode !== 'off' &&
+      modelConfig.reasoningEffort?.trim()
+    ) {
+      body.output_config = { effort: modelConfig.reasoningEffort.trim() };
     }
     if (toolDefs.length > 0) body.tools = toolDefs;
 

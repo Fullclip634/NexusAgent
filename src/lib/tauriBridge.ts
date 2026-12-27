@@ -1,6 +1,6 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
-import type { WorkspaceNode } from '../types';
+import type { LocalFileInput, WorkspaceNode } from '../types';
 import { toErrorMessage } from './errors';
 
 export function isTauriRuntime(): boolean {
@@ -372,6 +372,34 @@ export async function readWorkspaceFileByRelative(
     if (/does not exist|not found|not a file/i.test(msg)) return null;
     throw err;
   }
+}
+
+/** Opens the OS file picker and returns absolute paths for the chosen files. */
+export async function pickLocalFiles(): Promise<string[]> {
+  if (!isTauriRuntime()) return [];
+  const selected = await open({
+    directory: false,
+    multiple: true,
+    title: 'Attach files',
+  });
+  if (!selected) return [];
+  return Array.isArray(selected) ? selected : [selected];
+}
+
+/** Reads a user-picked file from disk (text inline, small images base64, other files metadata only). */
+export async function readLocalFile(
+  path: string,
+  maxBytes = 2_000_000,
+): Promise<LocalFileInput> {
+  return invoke<LocalFileInput>('read_external_file', { path, maxBytes });
+}
+
+/** Saves an attached image to a temp folder and returns its absolute path. */
+export async function saveTempAttachment(
+  name: string,
+  base64Data: string,
+): Promise<string> {
+  return invoke<string>('save_temp_attachment', { name, base64Data });
 }
 
 /** Returns base64 content of any file (text or binary), or `null` when missing. */

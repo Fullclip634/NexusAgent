@@ -70,9 +70,20 @@ export const geminiProvider: AgentProvider = {
           generationConfig: {
             temperature: modelConfig.temperature,
             maxOutputTokens: modelConfig.maxTokens || 16_384,
-            ...(/gemini-(2\.5|3)/i.test(modelPath)
-              ? { thinkingConfig: { includeThoughts: true } }
-              : {}),
+            ...(modelConfig.reasoningMode === 'off'
+              ? {}
+              : modelConfig.reasoningMode === 'on' ||
+                  /gemini-(2\.5|3|4)/i.test(modelPath) ||
+                  modelConfig.reasoningEffort?.trim()
+                ? {
+                    thinkingConfig: {
+                      includeThoughts: true,
+                      ...(modelConfig.reasoningEffort?.trim()
+                        ? { thinkingLevel: modelConfig.reasoningEffort.trim() }
+                        : {}),
+                    },
+                  }
+                : {}),
           },
           ...(geminiTools ? { tools: geminiTools } : {}),
         }),

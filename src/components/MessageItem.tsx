@@ -10,12 +10,14 @@ import {
   Paperclip,
   RotateCcw,
   Sparkles,
+  Square,
 } from 'lucide-react';
 import { parseAssistantContent } from '../lib/parser';
 import { openExternalUrlSafe } from '../lib/tauriBridge';
 import { getPresetLabel, getProvider, isCliProvider } from '../providers';
 import { useAppStore } from '../store/useAppStore';
 import type { ChatMessage, TokenUsageInfo } from '../types';
+import { ActivityTimeline } from './ActivityTimeline';
 import { CodeBlock } from './CodeBlock';
 import { InlineDiffCard } from './InlineDiffCard';
 import { TaskChecklist } from './TaskChecklist';
@@ -230,6 +232,13 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
           />
         )}
 
+        {message.activities && message.activities.length > 0 && (
+          <ActivityTimeline
+            activities={message.activities}
+            isStreaming={message.isStreaming}
+          />
+        )}
+
         {message.tasks && message.tasks.length > 0 && (
           <TaskChecklist tasks={message.tasks} />
         )}
@@ -373,7 +382,10 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
           </div>
         )}
 
-        {message.isStreaming && !message.content && !message.thinking && (
+        {message.isStreaming &&
+          !message.content &&
+          !message.thinking &&
+          !(message.activities?.length) && (
           <div className="flex items-center gap-1.5 py-1.5 text-[12.5px] text-[var(--text-muted)]">
             <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)] animate-pulse" />
             <span>Running agent…</span>
@@ -387,6 +399,17 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
               This turn modified more files than can be tracked in one snapshot.
               Some changed files may be missing from the review list — check your
               workspace diff before undoing changes.
+            </span>
+          </div>
+        )}
+
+        {!message.isStreaming && message.stopped && (
+          <div className="mt-1.5 inline-flex items-center gap-1.5 rounded-md bg-[var(--bg-elevated)] px-2 py-0.5 text-[11px] text-[var(--text-muted)]">
+            <Square className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
+            <span>
+              {message.content.trim()
+                ? 'Stopped before finishing'
+                : 'Stopped before any output'}
             </span>
           </div>
         )}

@@ -94,8 +94,14 @@ describe('handleClaudeJsonLine', () => {
       fallback.push(t),
     );
 
-    expect(chunks[0]?.type).toBe('thinking');
-    expect(chunks[0]?.delta).toContain('[Tool] Read');
+    const activity = chunks.find((c) => c.type === 'activity');
+    expect(activity?.activity).toMatchObject({
+      kind: 'tool',
+      label: 'Read',
+      status: 'running',
+    });
+    const thinking = chunks.find((c) => c.type === 'thinking');
+    expect(thinking?.delta).toContain('[Tool] Read');
     expect(fallback).toEqual(['plain text output\n']);
   });
 });

@@ -1,9 +1,10 @@
 import type {
+  ContextWindowSource,
   ApiProviderId,
   CliProviderSettings,
   CliProviderId,
+  CliStatus,
   CliToolKey,
-  ModelPreset,
   OpenAIApiStyle,
   ProviderId,
   ProviderSettings,
@@ -340,139 +341,260 @@ export function getProviderLabel(
   return getProvider(providerId).shortName;
 }
 
-export const MODEL_PRESETS: ModelPreset[] = [
-  // Subscription CLI Adapters
-  {
-    id: 'claude-cli',
-    label: 'Claude',
-    providerId: 'claude-cli',
-    supportsThinking: true,
-    isCli: true,
-  },
-  {
-    id: 'codex-cli',
-    label: 'Codex',
-    providerId: 'codex-cli',
-    supportsThinking: true,
-    isCli: true,
-  },
-  {
-    id: 'antigravity-cli',
-    label: 'Antigravity',
-    providerId: 'antigravity-cli',
-    supportsThinking: true,
-    isCli: true,
-  },
-  {
-    id: 'opencode-cli',
-    label: 'OpenCode',
-    providerId: 'opencode-cli',
-    supportsThinking: true,
-    isCli: true,
-  },
-  {
-    id: 'copilot-cli',
-    label: 'GitHub Copilot',
-    providerId: 'copilot-cli',
-    supportsThinking: true,
-    isCli: true,
-  },
-  {
-    id: 'codebuddy-cli',
-    label: 'CodeBuddy / WorkBuddy',
-    providerId: 'codebuddy-cli',
-    supportsThinking: true,
-    isCli: true,
-  },
-  {
-    id: 'cline-cli',
-    label: 'Cline',
-    providerId: 'cline-cli',
-    supportsThinking: true,
-    isCli: true,
-  },
+export interface ModelOption {
+  id: string;
+  label: string;
+  effortLevels?: string[];
+  defaultEffort?: string | null;
+  contextWindow?: string;
+  defaultApiStyle?: OpenAIApiStyle;
+}
 
-  // Direct API
-  {
-    id: 'claude-sonnet-4-6',
-    label: 'Claude Sonnet 4.6 (API)',
-    providerId: 'anthropic',
-    supportsThinking: true,
-    contextWindow: '200k',
-  },
-  {
-    id: 'claude-opus-4-6',
-    label: 'Claude Opus 4.6 (API)',
-    providerId: 'anthropic',
-    supportsThinking: true,
-    contextWindow: '200k',
-  },
-  {
-    id: 'claude-sonnet-4-5',
-    label: 'Claude Sonnet 4.5 (API)',
-    providerId: 'anthropic',
-    supportsThinking: true,
-    contextWindow: '200k',
-  },
-  {
-    id: 'gpt-5.4',
-    label: 'GPT-5.4 (Responses API)',
-    providerId: 'openai',
-    supportsThinking: true,
-    contextWindow: '1M',
-    defaultApiStyle: 'responses',
-  },
-  {
-    id: 'gpt-4.1',
-    label: 'GPT-4.1 (API)',
-    providerId: 'openai',
-    contextWindow: '1M',
-    defaultApiStyle: 'chat_completions',
-  },
-  {
-    id: 'o4-mini',
-    label: 'o4-mini (Responses API)',
-    providerId: 'openai',
-    supportsThinking: true,
-    contextWindow: '200k',
-    defaultApiStyle: 'responses',
-  },
-  {
-    id: 'gemini-3-pro-preview',
-    label: 'Gemini 3 Pro (Preview)',
-    providerId: 'gemini',
-    supportsThinking: true,
-    contextWindow: '1M',
-  },
-  {
-    id: 'gemini-2.5-flash',
-    label: 'Gemini 2.5 Flash (API)',
-    providerId: 'gemini',
-    supportsThinking: true,
-    contextWindow: '1M',
-  },
+const API_EFFORT_DEFAULTS: Record<string, string[]> = {
+  anthropic: ['low', 'medium', 'high', 'xhigh', 'max'],
+  openai: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
+  gemini: ['minimal', 'low', 'medium', 'high', 'xhigh'],
+  'openai-compatible': ['low', 'medium', 'high'],
+};
 
-  // Default DeepSeek connection (OpenAI-compatible)
-  {
-    id: 'deepseek-chat',
-    label: 'DeepSeek V3 · deepseek-chat',
-    providerId: DEFAULT_DEEPSEEK_CONNECTION_ID,
-    contextWindow: '128k',
-    defaultApiStyle: 'chat_completions',
+/** Splits a user-editable comma/newline separated list into unique values. */
+export function parseCustomList(raw?: string): string[] {
+  if (!raw) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of raw.split(/[\n,]+/)) {
+    const value = part.trim();
+    if (!value || seen.has(value)) continue;
+    seen.add(value);
+    out.push(value);
+  }
+  return out;
+}
+
+/** Models discovered from the provider endpoint plus user-added models. */
+export function getApiModelOptions(
+  providerId: ApiProviderId,
+  settings: { providers: ProviderSettingsMap },
+): ModelOption[] {
+  const cfg = settings.providers[providerId];
+  if (!cfg) return [];
+  const ids: string[] = [];
+  const push = (id?: string) => {
+    const clean = id?.trim();
+    if (clean && !ids.includes(clean)) ids.push(clean);
+  };
+  push(cfg.customModel);
+  for (const id of cfg.customModels ?? []) push(id);
+  for (const id of cfg.models ?? []) push(id);
+  return ids.map((id) => ({
+    id,
+    label: id,
+    defaultApiStyle: cfg.openAiApiStyle,
+  }));
+}
+
+/**
+ * Models for a local CLI: the CLI's own default, whatever the installed
+ * version reports (never a hardcoded catalog), and the user's custom entries.
+ */
+export function getCliModelOptions(
+  providerId: ProviderId,
+  settings: { cliProviders: Record<CliToolKey, CliProviderSettings> },
+  cliStatuses: CliStatus[],
+): ModelOption[] {
+  const toolKey = getCliToolKey(providerId);
+  if (!toolKey) return [];
+  const status = cliStatuses.find((item) => item.provider === toolKey);
+  const cfg = settings.cliProviders[toolKey];
+  const options: ModelOption[] = [{ id: '', label: 'Default (CLI setting)' }];
+  for (const model of status?.models ?? []) {
+    if (options.some((option) => option.id === model.id)) continue;
+    options.push({
+      id: model.id,
+      label: model.label?.trim() || model.id,
+      effortLevels: model.effortLevels,
+      defaultEffort: model.defaultEffort,
+      contextWindow: model.contextWindow ?? undefined,
+    });
+  }
+  for (const id of parseCustomList(cfg?.customModels)) {
+    if (options.some((option) => option.id === id)) continue;
+    options.push({ id, label: id });
+  }
+  return options;
+}
+
+/** Effort choices for the active provider/model; empty means unsupported. */
+export function getEffortOptions(
+  providerId: ProviderId,
+  model: string,
+  settings: { providers: ProviderSettingsMap; cliProviders: Record<CliToolKey, CliProviderSettings> },
+  cliStatuses: CliStatus[],
+): string[] {
+  if (isCliProvider(providerId)) {
+    const toolKey = getCliToolKey(providerId);
+    if (!toolKey) return [];
+    const cfg = settings.cliProviders[toolKey];
+    const configured = parseCustomList(cfg?.effortValues);
+    if (configured.length > 0) return configured;
+    const status = cliStatuses.find((item) => item.provider === toolKey);
+    if (!status) return [];
+    const caps = status.capabilities;
+    if (caps?.rawHelpAvailable && !caps.effortFlag) return [];
+    const modelInfo = status.models?.find((item) => item.id === model);
+    if (modelInfo?.effortLevels?.length) return modelInfo.effortLevels;
+    if (caps?.effortValues?.length) return caps.effortValues;
+    const union: string[] = [];
+    for (const item of status.models ?? []) {
+      for (const level of item.effortLevels ?? []) {
+        if (!union.includes(level)) union.push(level);
+      }
+    }
+    return union;
+  }
+  const cfg = settings.providers[providerId as ApiProviderId];
+  if (cfg?.effortLevels?.length) return cfg.effortLevels;
+  if (providerId === 'anthropic') return API_EFFORT_DEFAULTS.anthropic;
+  if (providerId === 'openai') return API_EFFORT_DEFAULTS.openai;
+  if (providerId === 'gemini') return API_EFFORT_DEFAULTS.gemini;
+  if (providerId === 'custom' || isOpenAiCompatibleProviderId(providerId)) {
+    return API_EFFORT_DEFAULTS['openai-compatible'];
+  }
+  return [];
+}
+
+function apiFamilyContextWindow(model: string): string | undefined {
+  const clean = model.trim().toLowerCase().replace(/^.*\//, '');
+  if (!clean) return undefined;
+  if (clean.includes('claude')) return '200k';
+  if (clean.includes('gemini')) return '1M';
+  if (clean.includes('deepseek')) return '128k';
+  if (/^(?:gpt-(?:4\.1|5)|o[3-9])/.test(clean)) return clean.startsWith('o') ? '200k' : '1M';
+  if (clean.startsWith('qwen') || clean.includes('llama-3') || clean.includes('llama3')) {
+    return '128k';
+  }
+  return undefined;
+}
+
+/**
+ * Family-level fallback for local CLIs when neither the CLI catalog nor a
+ * runtime report has told us the window yet. The panel labels these as
+ * estimates so they are never mistaken for a measured limit.
+ */
+function cliFamilyContextWindow(providerId: ProviderId, model: string): string | undefined {
+  const clean = model.trim().toLowerCase().replace(/^.*\//, '');
+  if (providerId === 'claude-cli') {
+    if (
+      !clean ||
+      clean.includes('claude') ||
+      clean.includes('sonnet') ||
+      clean.includes('opus') ||
+      clean.includes('haiku')
+    ) {
+      return '200k';
+    }
+    return undefined;
+  }
+  if (providerId === 'antigravity-cli') {
+    if (!clean || clean.includes('gemini')) return '1M';
+    if (clean.includes('claude')) return '200k';
+    return undefined;
+  }
+  if (providerId === 'codex-cli') {
+    if (!clean || /^(?:gpt-|o[0-9])/.test(clean)) return '272k';
+    return undefined;
+  }
+  return undefined;
+}
+
+export interface ResolvedContextWindow {
+  value?: string;
+  source: ContextWindowSource;
+}
+
+/**
+ * Resolves the context window shown by the composer meter and explains where
+ * the number came from. Priority: Settings override, CLI runtime report, CLI
+ * model catalog, then a small model-family estimate.
+ */
+export function resolveContextWindow(
+  providerId: ProviderId,
+  model: string,
+  settings: {
+    providers: ProviderSettingsMap;
+    cliProviders: Record<CliToolKey, CliProviderSettings>;
   },
-  {
-    id: 'deepseek-reasoner',
-    label: 'DeepSeek R1 · deepseek-reasoner',
-    providerId: DEFAULT_DEEPSEEK_CONNECTION_ID,
-    supportsThinking: true,
-    contextWindow: '128k',
-    defaultApiStyle: 'chat_completions',
+  cliStatuses: CliStatus[] = [],
+  runtimeContextWindows: Record<string, string> = {},
+): ResolvedContextWindow {
+  if (isCliProvider(providerId)) {
+    const toolKey = getCliToolKey(providerId);
+    if (!toolKey) return { source: 'none' };
+    const configured = settings.cliProviders[toolKey]?.contextWindow?.trim();
+    if (configured) return { value: configured, source: 'settings' };
+    const runtime = runtimeContextWindows[`${providerId}::${model.trim()}`]?.trim();
+    if (runtime) return { value: runtime, source: 'runtime' };
+    const discovered = cliStatuses
+      .find((item) => item.provider === toolKey)
+      ?.models?.find((item) => item.id === model)?.contextWindow?.trim();
+    if (discovered) return { value: discovered, source: 'catalog' };
+    const fallback = cliFamilyContextWindow(providerId, model);
+    if (fallback) return { value: fallback, source: 'family' };
+    return { source: 'none' };
+  }
+  const configured = settings.providers[providerId as ApiProviderId]?.contextWindow?.trim();
+  if (configured) return { value: configured, source: 'settings' };
+  const family = apiFamilyContextWindow(model);
+  if (family) return { value: family, source: 'family' };
+  return { source: 'none' };
+}
+
+/** Context window shown by the composer meter. */
+export function getContextWindow(
+  providerId: ProviderId,
+  model: string,
+  settings: {
+    providers: ProviderSettingsMap;
+    cliProviders: Record<CliToolKey, CliProviderSettings>;
   },
-];
+  cliStatuses: CliStatus[] = [],
+  runtimeContextWindows: Record<string, string> = {},
+): string | undefined {
+  return resolveContextWindow(providerId, model, settings, cliStatuses, runtimeContextWindows)
+    .value;
+}
 
 export function getPresetLabel(providerId: ProviderId, model: string): string {
-  const match = MODEL_PRESETS.find(
-    (p) => p.providerId === providerId && p.id === model,
-  );
-  return match ? match.label : model;
+  const trimmed = model.trim();
+  if (!trimmed) return 'Default model';
+  if (isCliProvider(providerId)) {
+    const toolKey = getCliToolKey(providerId);
+    if (
+      toolKey &&
+      (trimmed === providerId || trimmed === toolKey || trimmed === `${toolKey}-cli`)
+    ) {
+      return 'Default model';
+    }
+  }
+  return trimmed;
+}
+
+/** Human-readable label for a model, using discovered CLI labels when present. */
+export function getModelLabel(
+  providerId: ProviderId,
+  model: string,
+  settings: { providers: ProviderSettingsMap; cliProviders: Record<CliToolKey, CliProviderSettings> },
+  cliStatuses: CliStatus[],
+): string {
+  if (isCliProvider(providerId)) {
+    const option = getCliModelOptions(providerId, settings, cliStatuses).find(
+      (item) => item.id === model,
+    );
+    if (option) return option.label;
+  } else {
+    const cfg = settings.providers[providerId as ApiProviderId];
+    const clean = model.trim() || cfg?.customModel.trim() || '';
+    if (clean) return clean;
+  }
+  return getPresetLabel(providerId, model);
 }

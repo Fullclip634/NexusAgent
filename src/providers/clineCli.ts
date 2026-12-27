@@ -1,5 +1,5 @@
 import { createId } from '../lib/diffUtils';
-import { buildCliPrompt, executeCliStream } from './cliBridge';
+import { buildCliPrompt, cliModelRunOptions, executeCliStream } from './cliBridge';
 import { createChunkErrorGuard, extractErrorText } from './streamErrors';
 import type {
   AgentProvider,
@@ -228,6 +228,15 @@ export function handleClineStreamLine(
       if (contentType === 'tool') {
         const name = event.toolName ?? event.name;
         if (typeof name === 'string' && name) {
+          onChunk({
+            type: 'activity',
+            activity: {
+              id: `tool:${idx}`,
+              kind: 'tool',
+              label: name,
+              status: 'running',
+            },
+          });
           onChunk({ type: 'thinking', delta: `[Tool] ${name}\n` });
         }
       }
@@ -258,6 +267,24 @@ export function handleClineStreamLine(
         const outputText = formatToolOutput(
           event.output !== undefined ? event.output : event.result,
         );
+        onChunk({
+          type: 'activity',
+          activity: {
+            id: `tool:${idx}`,
+            kind: 'tool',
+            label: toolLabel,
+            detail: errText
+              ? errText.slice(0, 140)
+              : outputText
+                ? outputText.slice(0, 140)
+                : undefined,
+            status: errText
+              ? 'error'
+              : eventType === 'content_end'
+                ? 'done'
+                : 'running',
+          },
+        });
         if (errText) {
           onChunk({
             type: 'thinking',
@@ -388,6 +415,7 @@ export const clineCliProvider: AgentProvider = {
       argsOverride: modelConfig.cliArgsOverride,
       permissionMode: modelConfig.permissionMode,
       mcpServers: modelConfig.mcpServers,
+      ...cliModelRunOptions(modelConfig),
       signal: workspaceContext.signal,
       getParsedError: () => state.lastError,
       hasEmittedError: guard.hasError,

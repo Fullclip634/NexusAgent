@@ -1,5 +1,5 @@
 import { createId } from '../lib/diffUtils';
-import { buildCliPrompt, executeCliStream } from './cliBridge';
+import { buildCliPrompt, cliModelRunOptions, executeCliStream } from './cliBridge';
 import { createChunkErrorGuard, extractErrorText } from './streamErrors';
 import { countCompletedTasks, tasksFromOpenCodeTodos } from '../lib/tasks';
 import type {
@@ -132,6 +132,15 @@ export function handleOpenCodeStreamLine(
       if (tasks) {
         onChunk({ type: 'tasks', tasks });
         onChunk({
+          type: 'activity',
+          activity: {
+            id: (typeof part?.callID === 'string' && part.callID) || undefined,
+            kind: 'task',
+            label: 'Updated task list',
+            status: 'done',
+          },
+        });
+        onChunk({
           type: 'thinking',
           delta: `[Tasks] ${countCompletedTasks(tasks)}/${tasks.length} done\n`,
         });
@@ -142,6 +151,29 @@ export function handleOpenCodeStreamLine(
       extractErrorText(toolState?.error) ||
       extractErrorText(input?.error) ||
       extractErrorText(part?.error);
+    const toolId =
+      (typeof part?.callID === 'string' && part.callID) ||
+      (typeof part?.id === 'string' && part.id) ||
+      (typeof part?.tool === 'string' && part.tool) ||
+      undefined;
+    onChunk({
+      type: 'activity',
+      activity: {
+        id: toolId,
+        kind: 'tool',
+        label: name,
+        detail: errText
+          ? errText.slice(0, 140)
+          : input
+            ? JSON.stringify(input).slice(0, 140)
+            : undefined,
+        status: errText || status === 'error'
+          ? 'error'
+          : status === 'completed' || status === 'done' || status === 'success'
+            ? 'done'
+            : 'running',
+      },
+    });
     const statusSuffix = status ? ` (${status})` : '';
     const lines = [`[Tool] ${name}${statusSuffix}`];
     if (errText) {
@@ -249,6 +281,7 @@ export const opencodeCliProvider: AgentProvider = {
       permissionMode: modelConfig.permissionMode,
       mcpServers: modelConfig.mcpServers,
       cliResumeId: modelConfig.cliSessionId,
+      ...cliModelRunOptions(modelConfig),
       signal: workspaceContext.signal,
       getParsedError: () => state.lastError,
       hasEmittedError: guard.hasError,

@@ -6,6 +6,7 @@ import {
   Sun,
   TerminalSquare,
 } from 'lucide-react';
+import { getCliConnectionState } from '../lib/cliStatus';
 import {
   getConnectionLabel,
   getProvider,
@@ -29,10 +30,30 @@ export function TitleBar() {
     s.threads.find((t) => t.id === s.activeThreadId),
   );
   const workspacePath = useAppStore((s) => s.workspacePath);
+  const cliStatuses = useAppStore((s) => s.cliStatuses);
+  const isDetectingClis = useAppStore((s) => s.isDetectingClis);
 
   const folderName = workspacePath?.split(/[\\/]/).filter(Boolean).pop();
   const provider = activeThread ? getProvider(activeThread.providerId) : null;
   const usingCli = activeThread ? isCliProvider(activeThread.providerId) : false;
+  const cliConnection =
+    usingCli && activeThread
+      ? getCliConnectionState(
+          cliStatuses.find(
+            (item) =>
+              item.provider === getProvider(activeThread.providerId).capabilities.cliToolKey,
+          ),
+          isDetectingClis,
+        )
+      : null;
+  const cliDotClass =
+    cliConnection?.tone === 'success'
+      ? 'bg-[var(--success)]'
+      : cliConnection?.tone === 'warning'
+        ? 'bg-amber-500'
+        : cliConnection?.tone === 'danger'
+          ? 'bg-[var(--danger)]'
+          : 'bg-[var(--text-muted)]';
   const providerLabel = activeThread
     ? isOpenAiCompatibleProviderId(activeThread.providerId) ||
       activeThread.providerId === 'custom'
@@ -81,12 +102,25 @@ export function TitleBar() {
 
       <div className="flex items-center gap-1">
         {provider && activeThread && (
-          <span className="hidden md:inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium text-[var(--text-muted)]">
+          <span
+            className="hidden md:inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium text-[var(--text-muted)]"
+            title={
+              cliConnection
+                ? `${cliConnection.label} — ${cliConnection.detail}`
+                : undefined
+            }
+          >
             <ProviderIcon
               providerId={activeThread.providerId}
               model={activeThread.model}
               size={14}
             />
+            {cliConnection && (
+              <span
+                className={`h-1.5 w-1.5 shrink-0 rounded-full ${cliDotClass}`}
+                aria-hidden="true"
+              />
+            )}
             <span className="text-[var(--text-secondary)]">{providerLabel}</span>
             {!usingCli && (
               <>
