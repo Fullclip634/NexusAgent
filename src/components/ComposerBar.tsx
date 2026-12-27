@@ -59,6 +59,7 @@ import {
   getCliConnectionState,
 } from '../lib/cliStatus';
 import { USAGE_CAPABLE_CLI_TOOLS } from '../lib/cliUsage';
+import { toErrorMessage } from '../lib/errors';
 import { isTauriRuntime, pickLocalFiles, readLocalFile } from '../lib/tauriBridge';
 import { useAppStore } from '../store/useAppStore';
 import { ProviderBadge, ProviderIcon } from './ProviderIcon';
@@ -146,6 +147,8 @@ export function ComposerBar() {
   const updateSettings = useAppStore((s) => s.updateSettings);
   const compactActiveThread = useAppStore((s) => s.compactActiveThread);
   const isCompacting = useAppStore((s) => s.isCompacting);
+  const redoStack = useAppStore((s) => s.redoStack);
+  const redoLastUndo = useAppStore((s) => s.redoLastUndo);
 
   const allFiles = useMemo(() => flattenFiles(fileTree), [fileTree]);
   const filteredFiles = useMemo(() => {
@@ -399,7 +402,7 @@ export function ComposerBar() {
           .getState()
           .pushToast(
             'error',
-            err instanceof Error ? err.message : `Could not read ${file.name}.`,
+            toErrorMessage(err, `Could not read ${file.name}.`),
           );
       }
     }
@@ -421,7 +424,7 @@ export function ComposerBar() {
               .getState()
               .pushToast(
                 'error',
-                err instanceof Error ? err.message : `Could not read ${path}.`,
+                toErrorMessage(err, `Could not read ${path}.`),
               );
           }
         }
@@ -431,7 +434,7 @@ export function ComposerBar() {
           .getState()
           .pushToast(
             'error',
-            err instanceof Error ? err.message : 'Could not open the file picker.',
+            toErrorMessage(err, 'Could not open the file picker.'),
           );
       }
       return;
@@ -589,7 +592,13 @@ export function ComposerBar() {
   }, [draft]);
 
   return (
-    <div className="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 pb-4 pt-3">
+    <div
+      className={`shrink-0 ${
+        (activeThread?.messages.length ?? 0) > 0
+          ? 'border-t border-[var(--border-subtle)]'
+          : ''
+      } bg-[var(--bg-canvas)] px-4 pb-4 pt-3`}
+    >
       <div className="mx-auto w-full max-w-3xl">
         <div
           className={`relative rounded-2xl border bg-[var(--bg-input)] transition-colors focus-within:border-[var(--accent)]/60 ${
@@ -1225,6 +1234,14 @@ export function ComposerBar() {
                     </div>
 
                     <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 p-2">
+                      <div className="mb-1 px-0.5 text-[10.5px] text-[var(--text-muted)]">
+                        Add to{' '}
+                        <span className="font-medium text-[var(--text-secondary)]">
+                          {currentIsCli
+                            ? currentProvider.shortName
+                            : (currentConnectionLabel ?? currentProvider.shortName)}
+                        </span>
+                      </div>
                       <div className="flex items-center gap-1.5">
                         <input
                           value={customModelInput}
@@ -1232,7 +1249,11 @@ export function ComposerBar() {
                           onKeyDown={(e) => {
                             if (e.key === 'Enter') applyCustomModel();
                           }}
-                          placeholder="Add a custom model ID…"
+                          placeholder={`Add a custom model ID for ${
+                            currentIsCli
+                              ? currentProvider.shortName
+                              : (currentConnectionLabel ?? currentProvider.shortName)
+                          }…`}
                           title={
                             currentIsCli
                               ? `Add a custom model ID for ${currentProvider.shortName}`
@@ -1366,6 +1387,16 @@ export function ComposerBar() {
           </div>
           <div className="flex items-center gap-2">
             <span className="hidden sm:inline">@file to attach · / for commands</span>
+            {redoStack.length > 0 && (
+              <button
+                type="button"
+                onClick={() => void redoLastUndo()}
+                className="rounded px-1.5 py-0.5 font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+                title={`Redo: ${redoStack[redoStack.length - 1]?.label ?? 'last undo'}`}
+              >
+                Redo
+              </button>
+            )}
             <button
               type="button"
               disabled={isCompacting || isRunning}

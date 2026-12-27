@@ -62,7 +62,7 @@ html.dark {
 
   --text-primary: #e8eaf0;
   --text-secondary: #a6adbb;
-  --text-muted: #757d8c;
+  --text-muted: #8b93a3;
 
   --border-subtle: rgba(255, 255, 255, 0.075);
   --border-strong: rgba(255, 255, 255, 0.14);
@@ -99,7 +99,7 @@ html.light {
 
   --text-primary: #111827;
   --text-secondary: #4b5563;
-  --text-muted: #7b8494;
+  --text-muted: #5f6b7a;
 
   --border-subtle: rgba(17, 24, 39, 0.09);
   --border-strong: rgba(17, 24, 39, 0.16);

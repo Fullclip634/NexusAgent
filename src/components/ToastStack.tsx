@@ -31,6 +31,18 @@ export function ToastStack() {
             <Info className="h-4 w-4 shrink-0 text-[var(--accent)]" aria-hidden="true" />
           )}
           <span className="flex-1 leading-snug">{toast.message}</span>
+          {toast.actionLabel && toast.onAction && (
+            <button
+              type="button"
+              onClick={() => {
+                toast.onAction?.();
+                dismissToast(toast.id);
+              }}
+              className="shrink-0 rounded-md border border-[var(--border-subtle)] px-2 py-0.5 text-[11.5px] font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--bg-elevated-hover)]"
+            >
+              {toast.actionLabel}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => dismissToast(toast.id)}

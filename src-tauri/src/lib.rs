@@ -1082,13 +1082,24 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             cli_runner::cleanup_stale_mcp_temp_files();
+            // Fit the default window to the primary monitor so the composer is
+            // never pushed off-screen on 768p laptops or small displays.
+            let mut width = 1360.0_f64;
+            let mut height = 860.0_f64;
+            if let Ok(Some(monitor)) = app.primary_monitor() {
+                let scale = monitor.scale_factor();
+                let logical_width = monitor.size().width as f64 / scale;
+                let logical_height = monitor.size().height as f64 / scale;
+                width = width.min(logical_width * 0.92).max(960.0);
+                height = height.min(logical_height * 0.92).max(620.0);
+            }
             tauri::WebviewWindowBuilder::new(
                 app,
                 "main",
                 tauri::WebviewUrl::App("index.html".into()),
             )
             .title("NexusAgent")
-            .inner_size(1360.0, 860.0)
+            .inner_size(width, height)
             .min_inner_size(960.0, 620.0)
             .resizable(true)
             .center()

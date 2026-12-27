@@ -133,7 +133,7 @@ export const API_CONNECTION_PRESETS: ApiConnectionPreset[] = [
     label: 'OpenRouter',
     name: 'OpenRouter',
     baseUrl: 'https://openrouter.ai/api/v1',
-    model: 'deepseek/deepseek-chat',
+    model: 'openrouter/free',
     apiStyle: 'chat_completions',
     requiresKey: true,
     keyPlaceholder: 'sk-or-...',

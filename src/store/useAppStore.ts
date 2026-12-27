@@ -116,6 +116,7 @@ import type {
   ProviderSettingsMap,
   QueuedMessage,
   RateLimitWindowInfo,
+  RedoEntry,
   ThemeMode,
   Thread,
   ThreadRunState,
@@ -341,9 +342,7 @@ function scheduleApiKeyPersist(
       if (now - lastNotified > 8_000) {
         apiKeyErrorNotifiedAt[providerId] = now;
         onError(
-          err instanceof Error
-            ? `Could not save API key to OS keychain: ${err.message}`
-            : 'Could not save API key to OS keychain.',
+          `Could not save API key to OS keychain: ${toErrorMessage(err)}`,
         );
       }
     });
@@ -511,6 +510,8 @@ interface AppState {
   pendingApproval: ApprovalRequest | null;
   pendingConfirm: ConfirmRequest | null;
   toasts: ToastItem[];
+  /** In-memory stack of undone file edits that can be redone (most recent last). */
+  redoStack: RedoEntry[];
 
   hydrate: () => Promise<void>;
   setTheme: (theme: ThemeMode) => void;
@@ -585,6 +586,8 @@ interface AppState {
   refreshProviderModels: (providerId: ApiProviderId, silent?: boolean) => Promise<string[]>;
 
   sendMessage: (text: string) => Promise<void>;
+  /** Removes a failed reply and re-runs the user message that produced it. */
+  retryMessage: (messageId: string) => Promise<void>;
   stopStreaming: (threadId?: string) => void;
   removeQueuedMessage: (threadId: string, queueId: string) => void;
   resolveApproval: (choice: ApprovalChoice) => void;
@@ -593,6 +596,7 @@ interface AppState {
   compactActiveThread: () => Promise<void>;
   clearActiveThread: () => Promise<void>;
   rollbackTurn: (messageId: string) => Promise<void>;
+  redoLastUndo: () => Promise<void>;
   acceptAllFileEdits: (messageId: string) => Promise<void>;
   rejectAllFileEdits: (messageId: string) => Promise<void>;
 
@@ -607,7 +611,11 @@ interface AppState {
   requestConfirm: (request: ConfirmRequest) => Promise<boolean>;
   resolveConfirm: (confirmed: boolean) => void;
 
-  pushToast: (kind: ToastItem['kind'], message: string) => void;
+  pushToast: (
+    kind: ToastItem['kind'],
+    message: string,
+    action?: { label: string; run: () => void },
+  ) => void;
   dismissToast: (id: string) => void;
 }
 
@@ -875,6 +883,7 @@ export const useAppStore = create<AppState>((set, get) => {
     rawText: string,
     queuedAttachments: AttachedFile[] = [],
     queuedImages: PendingImageAttachment[] = [],
+    options: { skipUserMessage?: boolean } = {},
   ): Promise<void> => {
     const trimmedInput = rawText.trim();
     if (!trimmedInput || activeRuns.has(threadId)) return;
@@ -1057,7 +1066,9 @@ export const useAppStore = create<AppState>((set, get) => {
         ? {
             ...t,
             title: isFirstMessage ? deriveThreadTitle(trimmedInput) : t.title,
-            messages: [...t.messages, userMsg, assistantMsg],
+            messages: options.skipUserMessage
+              ? [...t.messages, assistantMsg]
+              : [...t.messages, userMsg, assistantMsg],
             updatedAt: Date.now(),
           }
         : t,
@@ -2057,6 +2068,7 @@ export const useAppStore = create<AppState>((set, get) => {
   pendingApproval: null,
   pendingConfirm: null,
   toasts: [],
+  redoStack: [],
 
   hydrate: async () => {
     const [
@@ -2366,7 +2378,7 @@ export const useAppStore = create<AppState>((set, get) => {
     } catch (err) {
       get().pushToast(
         'error',
-        err instanceof Error ? err.message : `Unable to start sign-in for ${tool}.`,
+        toErrorMessage(err, `Unable to start sign-in for ${tool}.`),
       );
     }
   },
@@ -2520,7 +2532,7 @@ export const useAppStore = create<AppState>((set, get) => {
     } catch (err) {
       get().pushToast(
         'error',
-        err instanceof Error ? err.message : 'Unable to open workspace folder.',
+        toErrorMessage(err, 'Unable to open workspace folder.'),
       );
     }
   },
@@ -2539,7 +2551,7 @@ export const useAppStore = create<AppState>((set, get) => {
       set({ isLoadingTree: false });
       get().pushToast(
         'error',
-        err instanceof Error ? err.message : 'Failed to scan workspace directory.',
+        toErrorMessage(err, 'Failed to scan workspace directory.'),
       );
     }
   },
@@ -2694,7 +2706,7 @@ export const useAppStore = create<AppState>((set, get) => {
     } catch (err) {
       get().pushToast(
         'error',
-        err instanceof Error ? err.message : `Could not read ${node.name}.`,
+        toErrorMessage(err, `Could not read ${node.name}.`),
       );
     }
   },
@@ -2855,7 +2867,7 @@ export const useAppStore = create<AppState>((set, get) => {
     } catch (err) {
       get().pushToast(
         'error',
-        err instanceof Error ? err.message : `Unable to open ${node.name}.`,
+        toErrorMessage(err, `Unable to open ${node.name}.`),
       );
     }
   },
@@ -2986,7 +2998,7 @@ export const useAppStore = create<AppState>((set, get) => {
     } catch (err) {
       get().pushToast(
         'error',
-        err instanceof Error ? err.message : 'Failed to save file.',
+        toErrorMessage(err, 'Failed to save file.'),
       );
     }
   },
@@ -3004,8 +3016,18 @@ export const useAppStore = create<AppState>((set, get) => {
     }
     const current = get().threads.find((t) => t.id === get().activeThreadId);
     const fallbackTarget = defaultThreadTarget(get().settings, get().cliStatuses);
-    const providerId: ProviderId = current?.providerId ?? fallbackTarget.providerId;
-    const model = current?.model ?? fallbackTarget.model;
+    const inheritCurrent = Boolean(
+      current &&
+        isThreadProviderUsable(
+          current.providerId,
+          get().settings,
+          get().cliStatuses,
+        ),
+    );
+    const providerId: ProviderId = inheritCurrent
+      ? current!.providerId
+      : fallbackTarget.providerId;
+    const model = inheritCurrent ? current!.model : fallbackTarget.model;
     const now = Date.now();
     const newThread: Thread = {
       id: createId('thread'),
@@ -3302,6 +3324,46 @@ export const useAppStore = create<AppState>((set, get) => {
     );
   },
 
+  retryMessage: async (messageId) => {
+    const thread = get().threads.find((t) =>
+      t.messages.some((m) => m.id === messageId),
+    );
+    if (!thread) return;
+    const index = thread.messages.findIndex((m) => m.id === messageId);
+    const failed = thread.messages[index];
+    if (!failed || failed.role !== 'assistant') return;
+    const prevUser = [...thread.messages.slice(0, index)]
+      .reverse()
+      .find((m) => m.role === 'user');
+    if (!prevUser) return;
+    if (activeRuns.has(thread.id)) {
+      get().pushToast('info', 'Stop the current reply before retrying.');
+      return;
+    }
+    const nextThreads: Thread[] = get().threads.map((t) =>
+      t.id === thread.id
+        ? { ...t, messages: t.messages.slice(0, index), updatedAt: Date.now() }
+        : t,
+    );
+    set({ threads: nextThreads });
+    persistThreads(nextThreads, get().activeThreadId);
+    const images: PendingImageAttachment[] = (prevUser.attachedImages ?? []).map(
+      (img, i) => ({
+        id: `${messageId}-retry-image-${i}`,
+        name: `image-${i + 1}`,
+        mimeType: img.mimeType,
+        data: img.data,
+      }),
+    );
+    await startThreadRun(
+      thread.id,
+      prevUser.content,
+      prevUser.attachments ?? [],
+      images,
+      { skipUserMessage: true },
+    );
+  },
+
   stopStreaming: (threadId) => {
     const targetId = threadId ?? get().activeThreadId;
     const run = activeRuns.get(targetId);
@@ -3476,8 +3538,17 @@ export const useAppStore = create<AppState>((set, get) => {
       get().pushToast('info', 'All changes from this reply are already undone.');
       return;
     }
+    const confirmed = await get().requestConfirm({
+      title: 'Undo all changes from this reply?',
+      message: `Revert ${targets.length} file(s) to their content before this reply. You can redo right after.`,
+      confirmLabel: 'Undo all',
+      danger: true,
+    });
+    if (!confirmed) return;
 
     let reverted = 0;
+    let hasBinaryReverted = false;
+    const revertedFiles: RedoEntry['files'] = [];
     const newlyRolledPaths = new Set<string>(message.rolledBackPaths ?? []);
     const statusPatch: ChatMessage['fileEditStatuses'] = { ...message.fileEditStatuses };
     const allTargets = message.detectedFiles ?? [];
@@ -3535,6 +3606,12 @@ export const useAppStore = create<AppState>((set, get) => {
           );
         }
         reverted++;
+        if (isBinary) hasBinaryReverted = true;
+        revertedFiles.push({
+          relativePath: f.relativePath,
+          content: f.isDeleted ? null : (f.currentContent ?? ''),
+          expected: f.isNew ? null : (f.originalContent ?? ''),
+        });
         newlyRolledPaths.add(f.relativePath);
         restoredByPath.set(
           f.relativePath,
@@ -3591,11 +3668,33 @@ export const useAppStore = create<AppState>((set, get) => {
     });
     persistThreads(nextThreads, get().activeThreadId);
     await get().refreshWorkspaceTree();
+    const canRedo = reverted > 0 && !hasBinaryReverted;
+    if (canRedo) {
+      set({
+        redoStack: [
+          ...get().redoStack.slice(-9),
+          {
+            id: createId('redo'),
+            threadId: ownerThread?.id ?? get().activeThreadId,
+            messageId,
+            editId: null,
+            label: `${reverted} file(s)`,
+            files: revertedFiles,
+            previousStatuses: message.fileEditStatuses,
+            previousRolledBackPaths: message.rolledBackPaths,
+            previousTurnRolledBack: message.turnRolledBack,
+          },
+        ],
+      });
+    }
     get().pushToast(
       reverted > 0 && allComplete ? 'success' : reverted > 0 ? 'info' : 'error',
       allComplete
         ? `Undid changes to ${allTargets.length} file(s) from this reply.`
         : `Undid changes to ${reverted} file(s); skipped files with external edits since this reply (you can retry the undo).`,
+      canRedo
+        ? { label: 'Redo', run: () => void get().redoLastUndo() }
+        : undefined,
     );
   },
 
@@ -3772,7 +3871,7 @@ export const useAppStore = create<AppState>((set, get) => {
         cliFile ? `Updated ${relativePath} with your inspector edits` : `Wrote ${relativePath} to disk`,
       );
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to write file.';
+      const msg = toErrorMessage(err, 'Failed to write file.');
       setStatus('error', msg);
       get().pushToast('error', msg);
     }
@@ -3838,6 +3937,31 @@ export const useAppStore = create<AppState>((set, get) => {
       });
     };
 
+    const markPathRolledBack = (relativePath: string) => {
+      const nextThreads: Thread[] = get().threads.map((t) =>
+        t.id === ownerThreadId
+          ? {
+              ...t,
+              messages: t.messages.map((m) => {
+                if (m.id !== messageId) return m;
+                const rolled = new Set(m.rolledBackPaths ?? []);
+                rolled.add(relativePath);
+                const detected = m.detectedFiles ?? [];
+                return {
+                  ...m,
+                  rolledBackPaths: [...rolled],
+                  turnRolledBack:
+                    detected.length > 0 &&
+                    detected.every((f) => rolled.has(f.relativePath)),
+                };
+              }),
+            }
+          : t,
+      );
+      set({ threads: nextThreads });
+      persistThreads(nextThreads, get().activeThreadId);
+    };
+
     if (cliFile && workspacePath) {
       try {
         const isBinary = Boolean(cliFile.originalBase64 || cliFile.currentBase64);
@@ -3874,6 +3998,13 @@ export const useAppStore = create<AppState>((set, get) => {
           }
         }
         if (!alreadyClean) {
+          const confirmed = await get().requestConfirm({
+            title: 'Undo file changes?',
+            message: `Revert ${cliFile.relativePath} to its content before this turn. You can redo right after.`,
+            confirmLabel: 'Undo file',
+            danger: true,
+          });
+          if (!confirmed) return;
           await revertWorkspaceFile(
             workspacePath,
             cliFile.relativePath,
@@ -3883,16 +4014,44 @@ export const useAppStore = create<AppState>((set, get) => {
           );
         }
         setStatus('rejected');
+        markPathRolledBack(cliFile.relativePath);
         patchInspectorRejected(cliFile.isNew ? '' : (cliFile.originalContent ?? ''));
         await get().refreshWorkspaceTree();
+        const canRedo = !isBinary && !alreadyClean;
+        if (canRedo) {
+          set({
+            redoStack: [
+              ...get().redoStack.slice(-9),
+              {
+                id: createId('redo'),
+                threadId: ownerThreadId,
+                messageId,
+                editId,
+                label: cliFile.relativePath,
+                files: [
+                  {
+                    relativePath: cliFile.relativePath,
+                    content: cliFile.isDeleted ? null : (cliFile.currentContent ?? ''),
+                    expected: cliFile.isNew ? null : (cliFile.originalContent ?? ''),
+                  },
+                ],
+                previousStatus:
+                  ownerMessage?.fileEditStatuses?.[editId]?.status ?? 'pending',
+              },
+            ],
+          });
+        }
         get().pushToast(
           'info',
           cliFile.isNew && !alreadyClean
             ? `Removed new file ${cliFile.relativePath}`
             : `Undid changes to ${cliFile.relativePath} on disk`,
+          canRedo
+            ? { label: 'Redo', run: () => void get().redoLastUndo() }
+            : undefined,
         );
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Failed to undo file changes.';
+        const msg = toErrorMessage(err, 'Failed to undo file changes.');
         setStatus('error', msg);
         get().pushToast('error', msg);
       }
@@ -3918,6 +4077,13 @@ export const useAppStore = create<AppState>((set, get) => {
           return;
         }
         if (!alreadyClean) {
+          const confirmed = await get().requestConfirm({
+            title: 'Undo file changes?',
+            message: `Revert ${acceptedEdit.path} to its content before this edit was applied. You can redo right after.`,
+            confirmLabel: 'Undo file',
+            danger: true,
+          });
+          if (!confirmed) return;
           await revertWorkspaceFile(
             workspacePath,
             acceptedEdit.path,
@@ -3929,12 +4095,38 @@ export const useAppStore = create<AppState>((set, get) => {
         setStatus('rejected');
         patchInspectorRejected(wasNew ? '' : (prevEntry.originalContent ?? ''));
         await get().refreshWorkspaceTree();
+        const canRedo = !alreadyClean;
+        if (canRedo) {
+          set({
+            redoStack: [
+              ...get().redoStack.slice(-9),
+              {
+                id: createId('redo'),
+                threadId: ownerThreadId,
+                messageId,
+                editId,
+                label: acceptedEdit.path,
+                files: [
+                  {
+                    relativePath: acceptedEdit.path,
+                    content: acceptedEdit.content,
+                    expected: wasNew ? null : (prevEntry.originalContent ?? ''),
+                  },
+                ],
+                previousStatus: 'accepted',
+              },
+            ],
+          });
+        }
         get().pushToast(
           'info',
           wasNew ? `Removed new file ${acceptedEdit.path}` : `Undid changes to ${acceptedEdit.path}`,
+          canRedo
+            ? { label: 'Redo', run: () => void get().redoLastUndo() }
+            : undefined,
         );
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Failed to undo file changes.';
+        const msg = toErrorMessage(err, 'Failed to undo file changes.');
         setStatus('error', msg);
         get().pushToast('error', msg);
       }
@@ -3946,12 +4138,100 @@ export const useAppStore = create<AppState>((set, get) => {
     get().pushToast('info', 'Rejected proposed edit (file was not modified).');
   },
 
-  pushToast: (kind, message) => {
+  redoLastUndo: async () => {
+    const entry = get().redoStack[get().redoStack.length - 1];
+    if (!entry) return;
+    const ownerThread = get().threads.find((t) => t.id === entry.threadId);
+    const workspacePath = ownerThread?.workspacePath ?? get().workspacePath;
+    if (!workspacePath) {
+      get().pushToast('error', 'Workspace folder is required to redo file changes.');
+      return;
+    }
+    try {
+      // Refuse to overwrite files that changed after the undo.
+      for (const file of entry.files) {
+        if (file.expected === undefined) continue;
+        const current = await readWorkspaceFileByRelative(
+          workspacePath,
+          file.relativePath,
+        ).catch(() => null);
+        if ((current ?? null) !== (file.expected ?? null)) {
+          get().pushToast(
+            'error',
+            `File ${file.relativePath} changed since the undo; redo skipped.`,
+          );
+          return;
+        }
+      }
+      for (const file of entry.files) {
+        if (file.content === null) {
+          const current = await readWorkspaceFileByRelative(
+            workspacePath,
+            file.relativePath,
+          ).catch(() => null);
+          if (current !== null) {
+            await revertWorkspaceFile(workspacePath, file.relativePath, '', true);
+          }
+        } else {
+          await writeWorkspaceFile(workspacePath, file.relativePath, file.content);
+        }
+      }
+    } catch (err) {
+      get().pushToast('error', toErrorMessage(err, 'Failed to redo file changes.'));
+      return;
+    }
+    const nextThreads: Thread[] = get().threads.map((t) => {
+      if (t.id !== entry.threadId) return t;
+      return {
+        ...t,
+        messages: t.messages.map((m) => {
+          if (m.id !== entry.messageId) return m;
+          if (entry.editId) {
+            const statuses = { ...(m.fileEditStatuses ?? {}) };
+            const current = statuses[entry.editId];
+            statuses[entry.editId] = {
+              ...(current ?? {}),
+              status: entry.previousStatus ?? 'pending',
+            };
+            const rolled = new Set(m.rolledBackPaths ?? []);
+            for (const file of entry.files) rolled.delete(file.relativePath);
+            return {
+              ...m,
+              fileEditStatuses: statuses,
+              rolledBackPaths: [...rolled],
+              turnRolledBack: false,
+            };
+          }
+          return {
+            ...m,
+            fileEditStatuses: entry.previousStatuses,
+            rolledBackPaths: entry.previousRolledBackPaths,
+            turnRolledBack: entry.previousTurnRolledBack ?? false,
+          };
+        }),
+      };
+    });
+    set({ threads: nextThreads, redoStack: get().redoStack.slice(0, -1) });
+    persistThreads(nextThreads, get().activeThreadId);
+    await get().refreshWorkspaceTree();
+    get().pushToast('success', `Redid changes to ${entry.files.length} file(s).`);
+  },
+
+  pushToast: (kind, message, action) => {
     const id = createId('toast');
     set((state) => ({
-      toasts: [...state.toasts.slice(-3), { id, kind, message }],
+      toasts: [
+        ...state.toasts.slice(-3),
+        {
+          id,
+          kind,
+          message,
+          actionLabel: action?.label,
+          onAction: action?.run,
+        },
+      ],
     }));
-    window.setTimeout(() => {
+    globalThis.setTimeout(() => {
       get().dismissToast(id);
     }, 3800);
   },

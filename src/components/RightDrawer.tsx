@@ -1,5 +1,5 @@
 import { Suspense, lazy } from 'react';
-import { Code2, Eye } from 'lucide-react';
+import { Code2, Eye, X } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import { ArtifactPreview } from './ArtifactPreview';
 
@@ -10,6 +10,7 @@ const CodeDiffInspector = lazy(() =>
 export function RightDrawer() {
   const drawerTab = useAppStore((s) => s.drawerTab);
   const setDrawerTab = useAppStore((s) => s.setDrawerTab);
+  const setDrawerOpen = useAppStore((s) => s.setDrawerOpen);
   const hasArtifact = useAppStore((s) => Boolean(s.activeArtifact));
   const hasInspector = useAppStore((s) => Boolean(s.inspector));
 
@@ -51,6 +52,16 @@ export function RightDrawer() {
           {hasInspector && (
             <span className="h-1.5 w-1.5 rounded-full bg-[var(--success)]" />
           )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setDrawerOpen(false)}
+          aria-label="Close panel"
+          title="Close panel (Ctrl+Shift+C)"
+          className="ml-auto inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+        >
+          <X className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
       </div>
 

@@ -124,8 +124,6 @@ export function CodeDiffInspector() {
               </button>
               <button
                 type="button"
-                aria-label={isCliDiff ? 'Undo file' : 'Reject proposed edit'}
-                title={isCliDiff ? 'Undo file' : 'Reject proposed edit'}
                 disabled={
                   inspector.editStatus !== undefined &&
                   inspector.editStatus !== 'pending'
@@ -133,9 +131,10 @@ export function CodeDiffInspector() {
                 onClick={() =>
                   void rejectFileEdit(inspector.messageId!, inspector.editId!)
                 }
-                className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 py-1 text-[11.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--danger)] disabled:opacity-45"
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--text-secondary)] hover:border-[var(--danger)]/40 hover:text-[var(--danger)] disabled:opacity-45"
               >
                 <X className="h-3 w-3" />
+                {isCliDiff ? 'Undo file' : 'Reject'}
               </button>
             </>
           ) : (

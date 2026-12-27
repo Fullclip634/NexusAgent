@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { isTauriRuntime } from './tauriBridge';
+import { toErrorMessage } from './errors';
 import type { ApiProviderId, AppSettings, McpServerConfig } from '../types';
 
 const BROWSER_KEY_PREFIX = 'nexus-agent-api-key:';
@@ -294,7 +295,7 @@ export async function getKeychainBackend(): Promise<{
   } catch (err) {
     return {
       available: false,
-      backend: err instanceof Error ? err.message : 'Keychain unavailable',
+      backend: toErrorMessage(err, 'Keychain unavailable'),
     };
   }
 }
