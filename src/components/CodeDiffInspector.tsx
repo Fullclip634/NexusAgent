@@ -161,7 +161,9 @@ export function CodeDiffInspector() {
             {inspector.relativePath}
           </div>
           <div className="text-[10.5px] uppercase tracking-wider text-[var(--text-muted)]">
-            {inspector.mode === 'diff' ? 'Diff Review' : inspector.language}
+            {inspector.mode === 'diff'
+              ? (inspector.diffLabel ?? 'Diff Review')
+              : inspector.language}
             {inspector.isDirty ? ' · modified' : ''}
           </div>
         </div>

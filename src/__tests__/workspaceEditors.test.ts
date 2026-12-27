@@ -39,7 +39,7 @@ vi.mock('../lib/tauriBridge', () => {
 });
 
 import { useAppStore } from '../store/useAppStore';
-import type { WorkspaceNode } from '../types';
+import type { Thread, WorkspaceNode } from '../types';
 
 function node(relativePath: string): WorkspaceNode {
   return {
@@ -151,6 +151,66 @@ describe('multi-tab editor', () => {
     expect(state.inspector?.relativePath).toBe('src/b.txt');
     expect(state.inspector?.revealLine).toBe(7);
     expect(state.inspector?.modifiedContent).toBe('beta');
+  });
+
+  it('previews a checkpoint diff from current disk content to the restore target', async () => {
+    const checkpointThread: Thread = {
+      id: 't1',
+      title: 'Checkpoint thread',
+      providerId: 'openai-compatible:or1',
+      model: 'test-model',
+      workspacePath: '/ws',
+      createdAt: 0,
+      updatedAt: 0,
+      messages: [
+        {
+          id: 'm1',
+          role: 'assistant',
+          content: 'Edited the file.',
+          createdAt: 10,
+          detectedFiles: [
+            {
+              relativePath: 'src/b.txt',
+              status: 'modified',
+              originalContent: 'before',
+              currentContent: 'beta',
+              isNew: false,
+            },
+          ],
+        },
+      ],
+    };
+    useAppStore.setState({
+      threads: [checkpointThread],
+      activeThreadId: 't1',
+      inspector: null,
+      editorTabs: [],
+    });
+    await useAppStore.getState().previewCheckpointDiff('m1', 'src/b.txt');
+    const inspector = useAppStore.getState().inspector;
+    expect(inspector?.mode).toBe('diff');
+    expect(inspector?.relativePath).toBe('src/b.txt');
+    expect(inspector?.originalContent).toBe('beta');
+    expect(inspector?.modifiedContent).toBe('before');
+    expect(inspector?.diffLabel).toContain('Checkpoint preview');
+  });
+
+  it('toggles desktop notification mute per thread', () => {
+    const mutedThread: Thread = {
+      id: 't1',
+      title: 'Muted thread',
+      providerId: 'openai-compatible:or1',
+      model: 'test-model',
+      workspacePath: '/ws',
+      createdAt: 0,
+      updatedAt: 0,
+      messages: [],
+    };
+    useAppStore.setState({ threads: [mutedThread], activeThreadId: 't1', toasts: [] });
+    useAppStore.getState().toggleThreadMuted('t1');
+    expect(useAppStore.getState().threads[0].muted).toBe(true);
+    useAppStore.getState().toggleThreadMuted('t1');
+    expect(useAppStore.getState().threads[0].muted).toBe(false);
   });
 
   it('opens a Git diff in the inspector without replacing the previous tab', async () => {

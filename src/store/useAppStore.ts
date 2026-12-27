@@ -558,6 +558,8 @@ interface AppState {
   /** Background editor tabs kept open next to the active inspector file. */
   editorTabs: InspectorState[];
   isSettingsOpen: boolean;
+  /** Checkpoints & rewind dialog (per-turn file snapshots). */
+  isCheckpointsOpen: boolean;
   /** Command palette / quick-open / search overlay mode (null when closed). */
   paletteMode: 'files' | 'commands' | 'threads' | 'search' | null;
   /** Threads with an active run (each thread runs independently). */
@@ -587,6 +589,9 @@ interface AppState {
     partial: Partial<CliProviderSettings>,
   ) => void;
   setSettingsOpen: (open: boolean) => void;
+  setCheckpointsOpen: (open: boolean) => void;
+  /** Opens a read-only diff of a checkpoint file: current disk state → restore target. */
+  previewCheckpointDiff: (messageId: string, relativePath: string) => Promise<void>;
 
   detectClis: () => Promise<void>;
   launchLogin: (tool: CliToolKey) => Promise<void>;
@@ -2259,6 +2264,7 @@ export const useAppStore = create<AppState>((set, get) => {
   inspector: null,
   editorTabs: [],
   isSettingsOpen: false,
+  isCheckpointsOpen: false,
   paletteMode: null,
   runningThreadIds: [],
   runStates: {},
@@ -2533,6 +2539,57 @@ export const useAppStore = create<AppState>((set, get) => {
   },
 
   setSettingsOpen: (open) => set({ isSettingsOpen: open }),
+  setCheckpointsOpen: (open) => set({ isCheckpointsOpen: open }),
+
+  previewCheckpointDiff: async (messageId, relativePath) => {
+    const ownerThread = get().threads.find((t) =>
+      t.messages.some((m) => m.id === messageId),
+    );
+    const message = ownerThread?.messages.find((m) => m.id === messageId);
+    const file = message?.detectedFiles?.find((f) => f.relativePath === relativePath);
+    if (!ownerThread || !file) return;
+    if (file.originalBase64 || file.currentBase64) {
+      get().pushToast(
+        'info',
+        `${relativePath} is a binary file — no text diff to preview.`,
+      );
+      return;
+    }
+    const workspaceRoot = ownerThread.workspacePath ?? get().workspacePath;
+    if (!workspaceRoot) {
+      get().pushToast('info', 'Open a workspace folder to preview checkpoint files.');
+      return;
+    }
+    let current = '';
+    if (!file.isDeleted) {
+      const disk = await readWorkspaceFileByRelative(workspaceRoot, relativePath).catch(
+        () => null,
+      );
+      current = disk ?? '';
+    }
+    const target = file.isNew ? '' : (file.originalContent ?? '');
+    const state = get();
+    set({
+      inspector: {
+        mode: 'diff',
+        path: `${workspaceRoot.replace(/[\\/]+$/, '')}/${relativePath.replace(/^\/+/, '')}`,
+        relativePath,
+        language: detectLanguageFromPath(relativePath),
+        originalContent: current,
+        modifiedContent: target,
+        isDirty: false,
+        diffLabel: file.isNew
+          ? 'Checkpoint preview — restore deletes this new file'
+          : 'Checkpoint preview — left is now, right is after restore',
+      },
+      editorTabs: removeEditorTab(
+        pushEditorTab(state.editorTabs, state.inspector),
+        relativePath,
+      ),
+      drawerTab: 'inspector',
+      isDrawerOpen: true,
+    });
+  },
 
   detectClis: async () => {
     set({ isDetectingClis: true });

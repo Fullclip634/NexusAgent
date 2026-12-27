@@ -1,4 +1,5 @@
 import {
+  History,
   Moon,
   PanelLeft,
   PanelRight,
@@ -26,6 +27,7 @@ export function TitleBar() {
   const setDrawerOpen = useAppStore((s) => s.setDrawerOpen);
   const setTerminalOpen = useAppStore((s) => s.setTerminalOpen);
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
+  const setCheckpointsOpen = useAppStore((s) => s.setCheckpointsOpen);
   const settings = useAppStore((s) => s.settings);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const toggleTheme = useAppStore((s) => s.toggleTheme);
@@ -163,6 +165,17 @@ export function TitleBar() {
           }
         >
           {settings.promptMode === 'agentic' ? 'Prompt: Agent' : 'Prompt: Chat'}
+        </button>
+
+        <button
+          id="checkpoints-btn"
+          type="button"
+          onClick={() => setCheckpointsOpen(true)}
+          className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+          title="Checkpoints & rewind (Ctrl+Shift+H)"
+          aria-label="Checkpoints and rewind"
+        >
+          <History className="h-3.5 w-3.5" />
         </button>
 
         <button

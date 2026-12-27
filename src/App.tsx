@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
 import { CenterPane } from './components/CenterPane';
+import { CheckpointsModal } from './components/CheckpointsModal';
 import { CommandPalette } from './components/CommandPalette';
 import { LeftSidebar } from './components/LeftSidebar';
 import { RightDrawer } from './components/RightDrawer';
@@ -156,6 +157,11 @@ export function App() {
         useAppStore.getState().setDrawerTab('git');
         return;
       }
+      if (key === 'h' && e.shiftKey) {
+        e.preventDefault();
+        useAppStore.getState().setCheckpointsOpen(true);
+        return;
+      }
       if (key === 'w' && !e.shiftKey) {
         const state = useAppStore.getState();
         if (state.inspector) {
@@ -276,6 +282,7 @@ export function App() {
       )}
 
       <SettingsModal />
+      <CheckpointsModal />
       <CommandPalette />
       <ApprovalModal />
       <ConfirmModal />

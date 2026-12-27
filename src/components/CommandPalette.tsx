@@ -4,6 +4,7 @@ import {
   Command,
   FileText,
   GitBranch,
+  History,
   MessageSquare,
   Moon,
   PanelLeft,
@@ -166,6 +167,13 @@ export function CommandPalette() {
           hint: 'Changes, staging and commits',
           icon: <GitBranch className="h-3.5 w-3.5" />,
           run: () => setDrawerTab('git'),
+        },
+        {
+          id: 'cmd-checkpoints',
+          label: 'Checkpoints & rewind…',
+          hint: 'Restore any reply that changed files',
+          icon: <History className="h-3.5 w-3.5" />,
+          run: () => useAppStore.getState().setCheckpointsOpen(true),
         },
         {
           id: 'cmd-settings',

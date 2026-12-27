@@ -489,6 +489,8 @@ export interface InspectorState {
   editStatus?: FileEditStatus;
   /** 1-based line to reveal when a search result opens a file. */
   revealLine?: number;
+  /** Short explanation shown under the file name for read-only diff previews. */
+  diffLabel?: string;
 }
 
 export interface ToastItem {
