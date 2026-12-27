@@ -6,8 +6,6 @@ import {
   Blocks,
   CheckCircle2,
   ChevronRight,
-  Copy,
-  ExternalLink,
   Eye,
   EyeOff,
   FolderOpen,
@@ -50,7 +48,6 @@ import {
 } from '../lib/permissions';
 import {
   cliStatusToneClass,
-  CLI_INSTALL_INFO,
   CLI_TOOL_LABELS,
   getCliConnectionState,
 } from '../lib/cliStatus';
@@ -75,6 +72,7 @@ import {
 } from '../providers';
 import { useAppStore } from '../store/useAppStore';
 import { ProviderBadge, ProviderIcon } from './ProviderIcon';
+import { CliInstallBox } from './CliInstallBox';
 import type {
   ApiProviderId,
   CliToolKey,
@@ -218,6 +216,7 @@ export function SettingsModal() {
   const testConnection = useAppStore((s) => s.testConnection);
   const connectionChecks = useAppStore((s) => s.connectionChecks) ?? {};
   const detectClis = useAppStore((s) => s.detectClis);
+  const loadCliInstallPlans = useAppStore((s) => s.loadCliInstallPlans);
   const launchLogin = useAppStore((s) => s.launchLogin);
   const pushToast = useAppStore((s) => s.pushToast);
   const activeThreadProviderId = useAppStore(
@@ -313,6 +312,13 @@ export function SettingsModal() {
       cancelled = true;
     };
   }, [isOpen]);
+
+  // Which CLIs can be installed with one click depends on npm, which may have
+  // been installed since the last time Settings was open.
+  useEffect(() => {
+    if (!isOpen || !isTauriRuntime()) return;
+    void loadCliInstallPlans();
+  }, [isOpen, loadCliInstallPlans]);
 
   useEffect(() => {
     if (!isOpen || !isTauriRuntime()) return;
@@ -748,15 +754,6 @@ export function SettingsModal() {
     }
   };
 
-  const handleCopyInstall = async (command: string) => {
-    try {
-      await navigator.clipboard.writeText(command);
-      pushToast('success', 'Install command copied.');
-    } catch {
-      pushToast('info', `Copy failed — run: ${command}`);
-    }
-  };
-
   const applyModelToActiveThread = (
     providerId: ApiProviderId,
     model: string,
@@ -1072,7 +1069,10 @@ export function SettingsModal() {
                   <button
                     type="button"
                     disabled={isDetectingClis}
-                    onClick={() => void detectClis()}
+                    onClick={() => {
+                      void detectClis();
+                      void loadCliInstallPlans();
+                    }}
                     className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated-hover)] disabled:opacity-50"
                   >
                     <RefreshCw
@@ -1133,37 +1133,7 @@ export function SettingsModal() {
                       </div>
 
                       {!status?.installed && (
-                        <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-2.5">
-                          <div className="text-[11px] font-medium text-[var(--text-primary)]">
-                            How to install
-                          </div>
-                          <div className="mt-1.5 flex items-center gap-1.5">
-                            <code className="min-w-0 flex-1 truncate rounded bg-[var(--bg-canvas)] px-2 py-1 font-mono text-[10.5px] text-[var(--text-secondary)]">
-                              {CLI_INSTALL_INFO[key].command}
-                            </code>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void handleCopyInstall(CLI_INSTALL_INFO[key].command)
-                              }
-                              title="Copy install command"
-                              aria-label={`Copy install command for ${meta.title}`}
-                              className="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]"
-                            >
-                              <Copy className="h-3 w-3" />
-                            </button>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void openExternalUrlSafe(CLI_INSTALL_INFO[key].url)
-                            }
-                            className="mt-1.5 inline-flex items-center gap-1 text-[10.5px] font-medium text-[var(--accent-text)] hover:underline"
-                          >
-                            <ExternalLink className="h-3 w-3" />
-                            Installation docs
-                          </button>
-                        </div>
+                        <CliInstallBox tool={key} title={meta.title} />
                       )}
 
                       {connection.key !== 'connected' && status?.installed && (

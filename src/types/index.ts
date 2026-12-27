@@ -130,6 +130,49 @@ export interface CliStatus {
   checkedAt?: number;
 }
 
+/**
+ * How a CLI can be installed: `npm` means NexusAgent can run the official
+ * `npm install -g` command itself; `manual` means the vendor ships an install
+ * script that stays in the user's hands.
+ */
+export type CliInstallMethod = 'npm' | 'manual';
+
+export interface CliInstallPlan {
+  provider: CliToolKey;
+  method: CliInstallMethod;
+  /** The exact command shown to the user. */
+  command: string;
+  available: boolean;
+  packageManager: string | null;
+  packageManagerVersion: string | null;
+  /** Why automatic installation is unavailable, when it is. */
+  reason: string | null;
+}
+
+export interface CliInstallResult {
+  provider: CliToolKey;
+  installId: string;
+  success: boolean;
+  exitCode: number | null;
+  cancelled: boolean;
+  timedOut: boolean;
+  command: string;
+  message: string;
+  outputTail: string[];
+  durationMs: number;
+}
+
+/** Live state of the current (or last) one-click CLI install. */
+export interface CliInstallState {
+  provider: CliToolKey;
+  installId: string;
+  phase: 'running' | 'done' | 'failed' | 'cancelled';
+  /** Recent npm output lines, oldest first. */
+  lines: string[];
+  /** Final explanation once the install stops running. */
+  message: string | null;
+}
+
 export interface CliProviderSettings {
   binaryPath: string;
   customArgs: string;

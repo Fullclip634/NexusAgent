@@ -18,8 +18,9 @@ use git_ops::{
 };
 use base64::Engine;
 use cli_runner::{
-    cancel_agent_cli, detect_cli_tools, fetch_cli_usage, launch_cli_login, preview_cli_invocations,
-    resolve_cli_approval, run_agent_cli, CliRunnerState,
+    cancel_agent_cli, cancel_cli_install, detect_cli_tools, fetch_cli_usage, install_cli_tool,
+    launch_cli_login, plan_cli_installs, preview_cli_invocations, resolve_cli_approval,
+    run_agent_cli, CliRunnerState,
 };
 use http_fetch::{api_http_fetch, cancel_api_http_fetch, set_allowed_api_origins, ApiHttpState};
 use keyring_store::{delete_api_key, get_api_key, get_keychain_status, set_api_key};
@@ -1174,6 +1175,9 @@ pub fn run() {
             reveal_workspace_path_in_os,
             open_external_url_safe,
             detect_cli_tools,
+            plan_cli_installs,
+            install_cli_tool,
+            cancel_cli_install,
             fetch_cli_usage,
             launch_cli_login,
             preview_cli_invocations,

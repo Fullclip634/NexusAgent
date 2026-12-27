@@ -86,6 +86,7 @@ import {
 import {
   buildEffectiveSystemPrompt,
   cancelAgentCli,
+  cancelCliInstall as cancelCliInstallRequest,
   CLI_AGENTIC_SYSTEM_PROMPT,
   CLI_PROVIDER_BY_TOOL,
   CLI_TOOL_KEYS,
@@ -98,12 +99,16 @@ import {
   getConnectionPreset,
   getEffortOptions,
   getProvider,
+  installCliTool,
   isCliProvider,
   isConnectionConfigured,
   launchCliLogin,
+  listenCliInstallProgress,
   NATIVE_TOOLS_SYSTEM_PROMPT,
+  planCliInstalls,
   splitCustomArgs,
 } from '../providers';
+import { CLI_TOOL_LABELS } from '../lib/cliStatus';
 import type {
   ActivityItem,
   ActivityKind,
@@ -113,6 +118,8 @@ import type {
   AttachedFile,
   BackgroundTask,
   ChatMessage,
+  CliInstallPlan,
+  CliInstallState,
   CliProviderSettings,
   CliStatus,
   CliUsageSnapshot,
@@ -543,6 +550,10 @@ interface AppState {
 
   cliStatuses: CliStatus[];
   isDetectingClis: boolean;
+  /** Per-CLI one-click install plans reported by the desktop backend. */
+  cliInstallPlans: Partial<Record<CliToolKey, CliInstallPlan>>;
+  /** The running (or most recently finished) CLI install, if any. */
+  cliInstall: CliInstallState | null;
   /** Context windows reported at runtime by CLI streams, keyed `${providerId}::${model}`. */
   cliContextWindows: Record<string, string>;
   /** Last known account rate-limit snapshots per CLI tool. */
@@ -601,6 +612,12 @@ interface AppState {
 
   detectClis: () => Promise<void>;
   launchLogin: (tool: CliToolKey) => Promise<void>;
+  /** Refreshes which CLIs can be installed automatically (probes npm once). */
+  loadCliInstallPlans: () => Promise<void>;
+  /** Runs the official install command for a CLI, then re-detects it. */
+  startCliInstall: (tool: CliToolKey) => Promise<void>;
+  cancelCliInstall: () => Promise<void>;
+  clearCliInstall: () => void;
   recordCliContextWindow: (
     providerId: ProviderId,
     model: string,
@@ -2306,6 +2323,8 @@ export const useAppStore = create<AppState>((set, get) => {
     checkedAt: 0,
   })),
   isDetectingClis: false,
+  cliInstallPlans: {},
+  cliInstall: null,
   mcpStatus: null,
   cliContextWindows: {},
   connectionChecks: {},
@@ -2699,6 +2718,140 @@ export const useAppStore = create<AppState>((set, get) => {
       );
     }
   },
+
+  loadCliInstallPlans: async () => {
+    try {
+      const plans = await planCliInstalls();
+      const next: Partial<Record<CliToolKey, CliInstallPlan>> = {};
+      for (const plan of plans) next[plan.provider] = plan;
+      set({ cliInstallPlans: next });
+    } catch {
+      // Install planning is advisory (it probes npm); keep the last known plans.
+    }
+  },
+
+  startCliInstall: async (tool) => {
+    if (get().cliInstall?.phase === 'running') return;
+    const installId = createId('cli-install');
+    const label = CLI_TOOL_LABELS[tool];
+    set({
+      cliInstall: {
+        provider: tool,
+        installId,
+        phase: 'running',
+        lines: [],
+        message: null,
+      },
+    });
+    let unlisten: (() => void) | null = null;
+    try {
+      unlisten = await listenCliInstallProgress((event) => {
+        if (event.installId !== installId) return;
+        set((state) => {
+          const current = state.cliInstall;
+          if (!current || current.installId !== installId) return {};
+          return {
+            cliInstall: {
+              ...current,
+              lines: [...current.lines, event.line].slice(-120),
+            },
+          };
+        });
+      });
+      const result = await installCliTool(tool, installId);
+      if (result.success) {
+        set((state) =>
+          state.cliInstall?.installId === installId
+            ? {
+                cliInstall: {
+                  ...state.cliInstall,
+                  phase: 'done',
+                  message: 'Installed. Checking the connection…',
+                },
+              }
+            : {},
+        );
+        await get().detectClis();
+        const detected = get().cliStatuses.find((item) => item.provider === tool)?.installed;
+        if (detected) {
+          set({ cliInstall: null });
+          get().pushToast('success', `${label} installed and detected.`);
+        } else {
+          set((state) =>
+            state.cliInstall?.installId === installId
+              ? {
+                  cliInstall: {
+                    ...state.cliInstall,
+                    phase: 'done',
+                    message:
+                      'npm finished, but NexusAgent still cannot find this CLI. Check the log, or set its program path under Advanced.',
+                  },
+                }
+              : {},
+          );
+          get().pushToast(
+            'info',
+            `${label} was installed, but it is not detected yet. Check its program path in Settings.`,
+          );
+        }
+      } else if (result.cancelled) {
+        set((state) =>
+          state.cliInstall?.installId === installId
+            ? {
+                cliInstall: {
+                  ...state.cliInstall,
+                  phase: 'cancelled',
+                  message: result.message,
+                },
+              }
+            : {},
+        );
+        get().pushToast('info', `${label} installation cancelled.`);
+      } else {
+        set((state) =>
+          state.cliInstall?.installId === installId
+            ? {
+                cliInstall: {
+                  ...state.cliInstall,
+                  phase: 'failed',
+                  message: result.message,
+                  lines:
+                    result.outputTail.length > 0
+                      ? result.outputTail.slice(-120)
+                      : state.cliInstall.lines,
+                },
+              }
+            : {},
+        );
+        get().pushToast('error', `${label} was not installed. ${result.message}`);
+      }
+    } catch (err) {
+      const message = toErrorMessage(err, `Unable to install ${label}.`);
+      set((state) =>
+        state.cliInstall?.installId === installId
+          ? { cliInstall: { ...state.cliInstall, phase: 'failed', message } }
+          : {},
+      );
+      get().pushToast('error', message);
+      // npm may be missing or was just installed; refresh the plan so the card
+      // shows the right guidance.
+      void get().loadCliInstallPlans();
+    } finally {
+      unlisten?.();
+    }
+  },
+
+  cancelCliInstall: async () => {
+    const current = get().cliInstall;
+    if (!current || current.phase !== 'running') return;
+    try {
+      await cancelCliInstallRequest(current.installId);
+    } catch (err) {
+      get().pushToast('error', toErrorMessage(err, 'Unable to cancel the installation.'));
+    }
+  },
+
+  clearCliInstall: () => set({ cliInstall: null }),
 
   recordCliContextWindow: (providerId, model, contextWindow) => {
     const clean = contextWindow.trim();

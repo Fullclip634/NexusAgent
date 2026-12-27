@@ -3,6 +3,8 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { isTauriRuntime } from '../lib/tauriBridge';
 import { toErrorMessage } from '../lib/errors';
 import type {
+  CliInstallPlan,
+  CliInstallResult,
   CliStatus,
   CliToolKey,
   CliUsageSnapshot,
@@ -339,6 +341,49 @@ export async function launchCliLogin(
     provider,
     customPath: customPath?.trim() || null,
   });
+}
+
+export interface CliInstallProgressEvent {
+  installId: string;
+  provider: CliToolKey;
+  stream: 'stdout' | 'stderr';
+  line: string;
+}
+
+/**
+ * Asks the backend which CLIs can be installed with one click right now.
+ * Empty outside the desktop app, where installing is not available.
+ */
+export async function planCliInstalls(): Promise<CliInstallPlan[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<CliInstallPlan[]>('plan_cli_installs');
+}
+
+/**
+ * Runs the official `npm install -g` command for a CLI. The command itself is
+ * chosen by the backend from a fixed table — only the provider id is passed.
+ */
+export async function installCliTool(
+  provider: CliToolKey,
+  installId: string,
+): Promise<CliInstallResult> {
+  if (!isTauriRuntime()) {
+    throw new Error('Installing a CLI requires the NexusAgent desktop app.');
+  }
+  return invoke<CliInstallResult>('install_cli_tool', { provider, installId });
+}
+
+export async function cancelCliInstall(installId: string): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>('cancel_cli_install', { installId });
+}
+
+export function listenCliInstallProgress(
+  callback: (event: CliInstallProgressEvent) => void,
+): Promise<UnlistenFn> {
+  return listen<CliInstallProgressEvent>('cli-install-progress', (event) =>
+    callback(event.payload),
+  );
 }
 
 /**

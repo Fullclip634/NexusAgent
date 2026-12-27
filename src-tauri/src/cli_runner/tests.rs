@@ -1322,3 +1322,96 @@ async fn kill_process_tree_terminates_child_and_grandchild() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn install_specs_cover_every_cli_with_official_commands() {
+    let expected = [
+        ("claude", "npm", Some("@anthropic-ai/claude-code"), "npm install -g @anthropic-ai/claude-code"),
+        ("codex", "npm", Some("@openai/codex"), "npm install -g @openai/codex"),
+        ("antigravity", "manual", None, "curl -fsSL https://antigravity.google/cli/install.sh | bash"),
+        ("opencode", "npm", Some("opencode-ai"), "npm install -g opencode-ai"),
+        ("copilot", "npm", Some("@github/copilot"), "npm install -g @github/copilot"),
+        ("codebuddy", "npm", Some("@tencent-ai/codebuddy-code"), "npm install -g @tencent-ai/codebuddy-code"),
+        ("cline", "npm", Some("cline"), "npm install -g cline"),
+        ("gemini", "npm", Some("@google/gemini-cli"), "npm install -g @google/gemini-cli"),
+    ];
+    for (provider, method, package, command) in expected {
+        let spec = install_spec(provider).unwrap();
+        assert_eq!(spec.method, method, "{provider} method");
+        assert_eq!(spec.package, package, "{provider} package");
+        assert_eq!(spec.command, command, "{provider} command");
+    }
+    assert!(install_spec("unknown").is_err());
+}
+
+#[test]
+fn parse_node_version_orders_releases_numerically() {
+    assert_eq!(parse_node_version("v22.22.3"), Some((22, 22, 3)));
+    assert_eq!(parse_node_version("20.11.0"), Some((20, 11, 0)));
+    assert_eq!(parse_node_version("v18"), Some((18, 0, 0)));
+    assert_eq!(parse_node_version("lts"), None);
+    assert_eq!(parse_node_version(""), None);
+    assert!(parse_node_version("v9.11.2") < parse_node_version("v22.0.0"));
+}
+
+#[test]
+fn npm_global_bin_dir_follows_platform_layout() {
+    let dir = npm_global_bin_dir("  /usr/local  ").unwrap();
+    if cfg!(windows) {
+        assert_eq!(dir, PathBuf::from("/usr/local"));
+    } else {
+        assert_eq!(dir, PathBuf::from("/usr/local/bin"));
+    }
+    assert_eq!(npm_global_bin_dir("   "), None);
+}
+
+#[test]
+fn install_failure_hint_explains_permission_and_network_errors() {
+    let permission = vec!["npm ERR! code EACCES".to_string()];
+    assert!(install_failure_hint(&permission)
+        .unwrap()
+        .contains("user-writable prefix"));
+    let network = vec!["npm ERR! code ENOTFOUND".to_string()];
+    assert!(install_failure_hint(&network)
+        .unwrap()
+        .contains("could not reach the registry"));
+    assert_eq!(install_failure_hint(&["npm ERR! weird".to_string()]), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn npm_command_puts_npm_bin_dir_first_on_path() {
+    let cmd = npm_command(Path::new("/opt/node/bin/npm"), &["--version".to_string()]);
+    let std_cmd = cmd.as_std();
+    let path = std_cmd
+        .get_envs()
+        .find(|(key, _)| *key == "PATH")
+        .and_then(|(_, value)| value)
+        .expect("PATH is set for npm commands");
+    assert!(path.to_string_lossy().starts_with("/opt/node/bin:"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+#[ignore = "manual check against the local Node installation"]
+async fn manual_npm_fallback_finds_nvm_install_without_path() {
+    let original = std::env::var_os("PATH");
+    std::env::remove_var("PATH");
+    let npm = resolve_npm();
+    let version = match &npm {
+        Some(path) => probe_npm_version(path).await,
+        None => None,
+    };
+    let dir = match &npm {
+        Some(path) => register_npm_global_bin_dir(path).await,
+        None => None,
+    };
+    if let Some(original) = original {
+        std::env::set_var("PATH", original);
+    }
+    eprintln!("npm={npm:?} version={version:?} bin_dir={dir:?}");
+    let npm = npm.expect("npm should be found via nvm fallback");
+    assert_eq!(npm.file_name().and_then(|name| name.to_str()), Some("npm"));
+    assert!(version.is_some());
+    assert!(dir.is_some());
+}
