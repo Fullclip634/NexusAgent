@@ -1485,9 +1485,7 @@ async fn probe_codebuddy_auth() -> AuthInfo {
         } else {
             format!("Using {var} from the environment")
         };
-        return AuthInfo::new("signed_in")
-            .detail(detail)
-            .method(var);
+        return AuthInfo::new("signed_in").detail(detail).method(var);
     }
     AuthInfo::new("signed_out").detail("Not signed in")
 }
@@ -1937,8 +1935,14 @@ fn parse_node_version(name: &str) -> Option<(u32, u32, u32)> {
     let clean = name.trim().trim_start_matches('v');
     let mut parts = clean.split('.');
     let major = parts.next()?.parse::<u32>().ok()?;
-    let minor = parts.next().and_then(|p| p.parse::<u32>().ok()).unwrap_or(0);
-    let patch = parts.next().and_then(|p| p.parse::<u32>().ok()).unwrap_or(0);
+    let minor = parts
+        .next()
+        .and_then(|p| p.parse::<u32>().ok())
+        .unwrap_or(0);
+    let patch = parts
+        .next()
+        .and_then(|p| p.parse::<u32>().ok())
+        .unwrap_or(0);
     Some((major, minor, patch))
 }
 
@@ -1970,7 +1974,7 @@ fn resolve_npm() -> Option<PathBuf> {
                     Some((parse_node_version(&name)?, entry.path()))
                 })
                 .collect();
-            versions.sort_by(|a, b| b.0.cmp(&a.0));
+            versions.sort_by_key(|entry| std::cmp::Reverse(entry.0));
             for (_, dir) in versions {
                 for candidate in [
                     dir.join("bin").join("npm"),
@@ -2040,7 +2044,14 @@ pub async fn plan_cli_installs() -> Result<Vec<CliInstallPlan>, String> {
         None => None,
     };
     let providers = [
-        "claude", "codex", "antigravity", "opencode", "copilot", "codebuddy", "cline", "gemini",
+        "claude",
+        "codex",
+        "antigravity",
+        "opencode",
+        "copilot",
+        "codebuddy",
+        "cline",
+        "gemini",
     ];
     let mut plans = Vec::with_capacity(providers.len());
     for provider in providers {
@@ -2166,11 +2177,7 @@ pub async fn install_cli_tool(
             .to_string()
     })?;
 
-    let args = vec![
-        "install".to_string(),
-        "-g".to_string(),
-        package.to_string(),
-    ];
+    let args = vec!["install".to_string(), "-g".to_string(), package.to_string()];
     let mut cmd = npm_command(&npm_path, &args);
     #[cfg(unix)]
     cmd.process_group(0);
@@ -3817,14 +3824,13 @@ fn ensure_noninteractive_shape(provider: &str, mut args: Vec<String>) -> Vec<Str
         "cline" if !args.iter().any(|a| a == "--json") => {
             args.insert(0, "--json".to_string());
         }
-        "gemini" => {
+        "gemini"
             if !args
                 .iter()
-                .any(|a| a == "--output-format" || a.starts_with("--output-format="))
-            {
-                args.push("--output-format".to_string());
-                args.push("stream-json".to_string());
-            }
+                .any(|a| a == "--output-format" || a.starts_with("--output-format=")) =>
+        {
+            args.push("--output-format".to_string());
+            args.push("stream-json".to_string());
         }
         _ => {}
     }

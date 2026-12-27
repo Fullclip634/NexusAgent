@@ -2,25 +2,25 @@ mod agent_tools;
 mod approval_bridge;
 mod artifact_preview;
 mod cli_runner;
+mod git_ops;
 mod http_fetch;
 mod keyring_store;
 mod mcp_client;
 mod skills;
 mod terminal;
 mod workspace_diff;
-mod git_ops;
 
 use agent_tools::{agent_run_command, agent_search_files, cancel_agent_shell, ShellRunnerState};
 use artifact_preview::{publish_artifact_preview, ArtifactStore};
-use git_ops::{
-    git_branches, git_checkout_branch, git_commit, git_file_diff, git_stage, git_status,
-    git_unstage,
-};
 use base64::Engine;
 use cli_runner::{
     cancel_agent_cli, cancel_cli_install, detect_cli_tools, fetch_cli_usage, install_cli_tool,
     launch_cli_login, plan_cli_installs, preview_cli_invocations, resolve_cli_approval,
     run_agent_cli, CliRunnerState,
+};
+use git_ops::{
+    git_branches, git_checkout_branch, git_commit, git_file_diff, git_stage, git_status,
+    git_unstage,
 };
 use http_fetch::{api_http_fetch, cancel_api_http_fetch, set_allowed_api_origins, ApiHttpState};
 use keyring_store::{delete_api_key, get_api_key, get_keychain_status, set_api_key};
@@ -1080,7 +1080,11 @@ fn notify_desktop(app: tauri::AppHandle, title: String, body: String) -> Result<
     }
     app.notification()
         .builder()
-        .title(if title.is_empty() { "NexusAgent" } else { title })
+        .title(if title.is_empty() {
+            "NexusAgent"
+        } else {
+            title
+        })
         .body(body)
         .show()
         .map_err(|e| e.to_string())

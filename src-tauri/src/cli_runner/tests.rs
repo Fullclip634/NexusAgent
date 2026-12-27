@@ -1326,14 +1326,49 @@ async fn kill_process_tree_terminates_child_and_grandchild() {
 #[test]
 fn install_specs_cover_every_cli_with_official_commands() {
     let expected = [
-        ("claude", "npm", Some("@anthropic-ai/claude-code"), "npm install -g @anthropic-ai/claude-code"),
-        ("codex", "npm", Some("@openai/codex"), "npm install -g @openai/codex"),
-        ("antigravity", "manual", None, "curl -fsSL https://antigravity.google/cli/install.sh | bash"),
-        ("opencode", "npm", Some("opencode-ai"), "npm install -g opencode-ai"),
-        ("copilot", "npm", Some("@github/copilot"), "npm install -g @github/copilot"),
-        ("codebuddy", "npm", Some("@tencent-ai/codebuddy-code"), "npm install -g @tencent-ai/codebuddy-code"),
+        (
+            "claude",
+            "npm",
+            Some("@anthropic-ai/claude-code"),
+            "npm install -g @anthropic-ai/claude-code",
+        ),
+        (
+            "codex",
+            "npm",
+            Some("@openai/codex"),
+            "npm install -g @openai/codex",
+        ),
+        (
+            "antigravity",
+            "manual",
+            None,
+            "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+        ),
+        (
+            "opencode",
+            "npm",
+            Some("opencode-ai"),
+            "npm install -g opencode-ai",
+        ),
+        (
+            "copilot",
+            "npm",
+            Some("@github/copilot"),
+            "npm install -g @github/copilot",
+        ),
+        (
+            "codebuddy",
+            "npm",
+            Some("@tencent-ai/codebuddy-code"),
+            "npm install -g @tencent-ai/codebuddy-code",
+        ),
         ("cline", "npm", Some("cline"), "npm install -g cline"),
-        ("gemini", "npm", Some("@google/gemini-cli"), "npm install -g @google/gemini-cli"),
+        (
+            "gemini",
+            "npm",
+            Some("@google/gemini-cli"),
+            "npm install -g @google/gemini-cli",
+        ),
     ];
     for (provider, method, package, command) in expected {
         let spec = install_spec(provider).unwrap();

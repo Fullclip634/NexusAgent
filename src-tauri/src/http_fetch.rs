@@ -193,7 +193,8 @@ fn describe_request_error(err: &reqwest::Error) -> String {
     parts.join(" — ")
 }
 
-fn http_client(connect_timeout_ms: u64) -> Result<reqwest::Client, String> {    static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+fn http_client(connect_timeout_ms: u64) -> Result<reqwest::Client, String> {
+    static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
     // Default shared client (30s connect timeout); custom connect timeouts get a
     // dedicated client so per-request settings are respected without mutating globals.
     let build = |ms: u64| {

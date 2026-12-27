@@ -106,7 +106,9 @@ fn safe_relative_path(relative_path: &str) -> Result<PathBuf, String> {
     }
     let path = Path::new(&trimmed);
     if path.is_absolute() {
-        return Err(format!("Path must be relative to the workspace: {relative_path}"));
+        return Err(format!(
+            "Path must be relative to the workspace: {relative_path}"
+        ));
     }
     let mut out = PathBuf::new();
     for component in path.components() {
@@ -114,13 +116,17 @@ fn safe_relative_path(relative_path: &str) -> Result<PathBuf, String> {
             Component::Normal(part) => {
                 let text = part.to_string_lossy();
                 if text.eq_ignore_ascii_case(".git") {
-                    return Err(format!("Access to .git metadata is blocked: {relative_path}"));
+                    return Err(format!(
+                        "Access to .git metadata is blocked: {relative_path}"
+                    ));
                 }
                 out.push(part);
             }
             Component::CurDir => {}
             _ => {
-                return Err(format!("Path escapes the workspace folder: {relative_path}"));
+                return Err(format!(
+                    "Path escapes the workspace folder: {relative_path}"
+                ));
             }
         }
     }
@@ -270,13 +276,11 @@ pub async fn git_status(workspace_path: String) -> Result<GitStatus, String> {
         let worktree = chars[1];
         let path = text[3..].to_string();
         let mut old_path: Option<String> = None;
-        if matches!(index, 'R' | 'C') || matches!(worktree, 'R' | 'C') {
-            if i < tokens.len() {
-                let next = String::from_utf8_lossy(tokens[i]).into_owned();
-                if !next.is_empty() {
-                    old_path = Some(next);
-                    i += 1;
-                }
+        if (matches!(index, 'R' | 'C') || matches!(worktree, 'R' | 'C')) && i < tokens.len() {
+            let next = String::from_utf8_lossy(tokens[i]).into_owned();
+            if !next.is_empty() {
+                old_path = Some(next);
+                i += 1;
             }
         }
         let staged = index != ' ' && index != '?' && index != '!';
@@ -376,7 +380,11 @@ pub async fn git_unstage(workspace_path: String, paths: Vec<String>) -> Result<(
     }
     let mut rel_paths: Vec<String> = Vec::new();
     for path in &paths {
-        rel_paths.push(safe_relative_path(path)?.to_string_lossy().replace('\\', "/"));
+        rel_paths.push(
+            safe_relative_path(path)?
+                .to_string_lossy()
+                .replace('\\', "/"),
+        );
     }
     let mut args: Vec<String> = vec!["reset".into(), "-q".into(), "HEAD".into(), "--".into()];
     args.extend(rel_paths.iter().cloned());
@@ -386,12 +394,22 @@ pub async fn git_unstage(workspace_path: String, paths: Vec<String>) -> Result<(
         return Ok(());
     }
     // A repository without commits has no HEAD to reset against.
-    let mut rm_args: Vec<String> = vec!["rm".into(), "--cached".into(), "-q".into(), "-r".into(), "--".into()];
+    let mut rm_args: Vec<String> = vec![
+        "rm".into(),
+        "--cached".into(),
+        "-q".into(),
+        "-r".into(),
+        "--".into(),
+    ];
     rm_args.extend(rel_paths);
     let rm_refs: Vec<&str> = rm_args.iter().map(String::as_str).collect();
     let rm = run_git(&dir, &rm_refs).await?;
     if !rm.success {
-        return Err(if out.stderr.is_empty() { rm.stderr } else { out.stderr });
+        return Err(if out.stderr.is_empty() {
+            rm.stderr
+        } else {
+            out.stderr
+        });
     }
     Ok(())
 }
@@ -419,7 +437,11 @@ pub async fn git_branches(workspace_path: String) -> Result<Vec<GitBranch>, Stri
     let dir = workspace_dir(&workspace_path)?;
     let out = run_git(
         &dir,
-        &["branch", "--format=%(HEAD)|%(refname:short)", "--sort=-committerdate"],
+        &[
+            "branch",
+            "--format=%(HEAD)|%(refname:short)",
+            "--sort=-committerdate",
+        ],
     )
     .await?;
     if !out.success {
