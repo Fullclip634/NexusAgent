@@ -41,7 +41,7 @@ export type PromptMode = 'agentic' | 'chat';
 
 export type PermissionMode = 'plan' | 'ask' | 'auto_edit' | 'full_auto';
 
-export type DrawerTab = 'preview' | 'inspector';
+export type DrawerTab = 'preview' | 'inspector' | 'git';
 
 export type FileEditStatus = 'pending' | 'accepted' | 'rejected' | 'error';
 
@@ -286,6 +286,37 @@ export interface WorkspaceNode {
   children?: WorkspaceNode[];
 }
 
+export interface GitFileStatus {
+  path: string;
+  status: string;
+  staged: boolean;
+  unstaged: boolean;
+  oldPath?: string | null;
+}
+
+export interface GitStatus {
+  isRepo: boolean;
+  branch: string | null;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  files: GitFileStatus[];
+  error?: string | null;
+}
+
+export interface GitDiffContent {
+  original: string;
+  modified: string;
+  isBinary: boolean;
+  originalExists: boolean;
+  modifiedExists: boolean;
+}
+
+export interface GitBranch {
+  name: string;
+  current: boolean;
+}
+
 export interface AttachedFile {
   path: string;
   relativePath: string;
@@ -444,6 +475,8 @@ export interface InspectorState {
   isDirty?: boolean;
   proposedBaseline?: string;
   editStatus?: FileEditStatus;
+  /** 1-based line to reveal when a search result opens a file. */
+  revealLine?: number;
 }
 
 export interface ToastItem {

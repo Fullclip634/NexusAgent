@@ -8,9 +8,14 @@ mod mcp_client;
 mod skills;
 mod terminal;
 mod workspace_diff;
+mod git_ops;
 
 use agent_tools::{agent_run_command, agent_search_files, cancel_agent_shell, ShellRunnerState};
 use artifact_preview::{publish_artifact_preview, ArtifactStore};
+use git_ops::{
+    git_branches, git_checkout_branch, git_commit, git_file_diff, git_stage, git_status,
+    git_unstage,
+};
 use base64::Engine;
 use cli_runner::{
     cancel_agent_cli, detect_cli_tools, fetch_cli_usage, launch_cli_login, preview_cli_invocations,
@@ -1176,6 +1181,13 @@ pub fn run() {
             terminal_write,
             terminal_resize,
             terminal_kill,
+            git_status,
+            git_file_diff,
+            git_stage,
+            git_unstage,
+            git_commit,
+            git_branches,
+            git_checkout_branch,
         ])
         .build(tauri::generate_context!())
         .expect("error while building NexusAgent");

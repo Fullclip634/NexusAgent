@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
 import { CenterPane } from './components/CenterPane';
+import { CommandPalette } from './components/CommandPalette';
 import { LeftSidebar } from './components/LeftSidebar';
 import { RightDrawer } from './components/RightDrawer';
 import { SettingsModal } from './components/SettingsModal';
@@ -106,11 +107,39 @@ export function App() {
         }
         return;
       }
+      if (key === 'p' && !e.shiftKey) {
+        e.preventDefault();
+        useAppStore.getState().setPaletteMode('files');
+        return;
+      }
+      if (key === 'p' && e.shiftKey) {
+        e.preventDefault();
+        useAppStore.getState().setPaletteMode('commands');
+        return;
+      }
+      if (key === 'f' && e.shiftKey) {
+        e.preventDefault();
+        useAppStore.getState().setPaletteMode('search');
+        return;
+      }
       if (key === 'c' && e.shiftKey) {
         e.preventDefault();
         const state = useAppStore.getState();
         state.setDrawerOpen(!state.isDrawerOpen);
         return;
+      }
+      if (key === 'g' && e.shiftKey) {
+        e.preventDefault();
+        useAppStore.getState().setDrawerTab('git');
+        return;
+      }
+      if (key === 'w' && !e.shiftKey) {
+        const state = useAppStore.getState();
+        if (state.inspector) {
+          e.preventDefault();
+          void state.closeEditorTab(state.inspector.relativePath);
+          return;
+        }
       }
       if ((key === '`' || e.code === 'Backquote') && !e.shiftKey) {
         e.preventDefault();
@@ -224,6 +253,7 @@ export function App() {
       )}
 
       <SettingsModal />
+      <CommandPalette />
       <ApprovalModal />
       <ConfirmModal />
       <ToastStack />

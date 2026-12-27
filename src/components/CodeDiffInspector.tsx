@@ -1,6 +1,6 @@
 import '../lib/monacoSetup';
 import { useEffect, useRef, useState } from 'react';
-import Editor, { DiffEditor, type DiffOnMount } from '@monaco-editor/react';
+import Editor, { DiffEditor, type DiffOnMount, type OnMount } from '@monaco-editor/react';
 import { Check, Code2, Columns2, Eye, FileCode2, Save, X } from 'lucide-react';
 import { artifactTypeForPath } from '../lib/preview';
 import { useAppStore } from '../store/useAppStore';
@@ -9,6 +9,9 @@ import { ArtifactPreviewBody } from './ArtifactPreview';
 
 export function CodeDiffInspector() {
   const inspector = useAppStore((s) => s.inspector);
+  const editorTabs = useAppStore((s) => s.editorTabs);
+  const switchEditorTab = useAppStore((s) => s.switchEditorTab);
+  const closeEditorTab = useAppStore((s) => s.closeEditorTab);
   const isCliDiff = useAppStore((s) =>
     inspector?.messageId
       ? s.threads.some((t) =>
@@ -30,6 +33,7 @@ export function CodeDiffInspector() {
   const [sideBySide, setSideBySide] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
   const diffSubRef = useRef<{ dispose: () => void } | null>(null);
+  const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
 
   useEffect(() => {
     return () => {
@@ -42,6 +46,21 @@ export function CodeDiffInspector() {
   useEffect(() => {
     setShowPreview(false);
   }, [inspector?.relativePath]);
+
+  const revealLine = () => {
+    const line = inspector?.revealLine;
+    const editor = editorRef.current;
+    if (!line || !editor || inspector?.mode !== 'file') return;
+    const target = Math.max(1, line);
+    editor.revealLineInCenter(target);
+    editor.setPosition({ lineNumber: target, column: 1 });
+    editor.focus();
+  };
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reveal when the requested line changes
+  useEffect(() => {
+    revealLine();
+  }, [inspector?.revealLine, inspector?.relativePath]);
 
   const handleDiffMount: DiffOnMount = (editor) => {
     diffSubRef.current?.dispose();
@@ -83,8 +102,59 @@ export function CodeDiffInspector() {
     : null;
   const previewing = showPreview && previewArtifact !== null;
 
+  const tabs = [...editorTabs, inspector];
+
   return (
     <div className="flex h-full min-h-0 flex-col">
+      {tabs.length > 1 && (
+        <div
+          role="tablist"
+          aria-label="Open files"
+          className="flex shrink-0 items-end gap-0.5 overflow-x-auto border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 pt-1"
+        >
+          {tabs.map((tab) => {
+            const active = tab.relativePath === inspector.relativePath;
+            const name = tab.relativePath.split('/').pop() ?? tab.relativePath;
+            return (
+              <div
+                key={tab.relativePath}
+                className={`group flex max-w-[180px] shrink-0 items-center gap-1 rounded-t-md border border-b-0 px-2 py-1 text-[11.5px] ${
+                  active
+                    ? 'border-[var(--border-subtle)] bg-[var(--bg-drawer)] text-[var(--text-primary)]'
+                    : 'border-transparent text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-secondary)]'
+                }`}
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  title={tab.relativePath}
+                  onClick={() => switchEditorTab(tab.relativePath)}
+                  className="flex min-w-0 items-center gap-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                >
+                  <span className="truncate font-mono">{name}</span>
+                  {tab.isDirty && (
+                    <span
+                      className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]"
+                      title="Unsaved changes"
+                      aria-label="Unsaved changes"
+                    />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void closeEditorTab(tab.relativePath)}
+                  title={`Close ${name}`}
+                  aria-label={`Close ${name}`}
+                  className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]"
+                >
+                  <X className="h-2.5 w-2.5" />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3 py-2">
         <div className="min-w-0">
           <div className="truncate font-mono text-[12px] font-medium text-[var(--text-primary)]">
@@ -189,7 +259,7 @@ export function CodeDiffInspector() {
                 {isCliDiff ? 'Undo file' : 'Reject'}
               </button>
             </>
-          ) : !previewing ? (
+          ) : !previewing && inspector.mode === 'file' ? (
             <button
               type="button"
               disabled={!inspector.isDirty}
@@ -237,6 +307,10 @@ export function CodeDiffInspector() {
             language={inspector.language}
             value={inspector.modifiedContent}
             theme={monacoTheme}
+            onMount={(editor) => {
+              editorRef.current = editor;
+              revealLine();
+            }}
             onChange={(value) => updateInspectorModified(value ?? '')}
             options={{
               minimap: { enabled: false },

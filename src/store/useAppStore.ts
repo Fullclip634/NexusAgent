@@ -48,6 +48,7 @@ import {
   sanitizeSettingsForPersistence,
 } from '../lib/keychain';
 import { listMcpTools, type McpServerToolsReport } from '../lib/mcpBridge';
+import { gitFileDiff } from '../lib/tauriBridge';
 import {
   buildCliApprovalRequest,
   resolveCliApproval,
@@ -546,7 +547,11 @@ interface AppState {
   isTerminalOpen: boolean;
   activeArtifact: ArtifactItem | null;
   inspector: InspectorState | null;
+  /** Background editor tabs kept open next to the active inspector file. */
+  editorTabs: InspectorState[];
   isSettingsOpen: boolean;
+  /** Command palette / quick-open / search overlay mode (null when closed). */
+  paletteMode: 'files' | 'commands' | 'threads' | 'search' | null;
   /** Threads with an active run (each thread runs independently). */
   runningThreadIds: string[];
   runStates: Record<string, ThreadRunState>;
@@ -607,6 +612,13 @@ interface AppState {
   attachLocalFiles: (files: LocalFileInput[]) => Promise<void>;
 
   openFileInInspector: (node: WorkspaceNode) => Promise<void>;
+  /** Opens a read-only diff of a workspace file against HEAD (Git panel). */
+  openGitDiff: (relativePath: string, staged?: boolean) => Promise<void>;
+  /** Opens a workspace file and reveals a specific 1-based line. */
+  openFileAtLine: (relativePath: string, line: number) => Promise<void>;
+  setPaletteMode: (mode: 'files' | 'commands' | 'threads' | 'search' | null) => void;
+  switchEditorTab: (relativePath: string) => void;
+  closeEditorTab: (relativePath: string) => Promise<void>;
   openDiffInInspector: (params: {
     messageId: string;
     editId: string;
@@ -668,6 +680,16 @@ interface AppState {
     action?: { label: string; run: () => void },
   ) => void;
   dismissToast: (id: string) => void;
+}
+
+/** Keeps the previous inspector as a background tab, de-duplicating by path. */
+function pushEditorTab(tabs: InspectorState[], previous: InspectorState | null): InspectorState[] {
+  if (!previous) return tabs;
+  return [...tabs.filter((tab) => tab.relativePath !== previous.relativePath), previous];
+}
+
+function removeEditorTab(tabs: InspectorState[], relativePath: string): InspectorState[] {
+  return tabs.filter((tab) => tab.relativePath !== relativePath);
 }
 
 const initialStarter = createStarterThread();
@@ -2185,7 +2207,9 @@ export const useAppStore = create<AppState>((set, get) => {
   isTerminalOpen: false,
   activeArtifact: initialArtifact,
   inspector: null,
+  editorTabs: [],
   isSettingsOpen: false,
+  paletteMode: null,
   runningThreadIds: [],
   runStates: {},
   threadQueues: {},
@@ -2963,33 +2987,28 @@ export const useAppStore = create<AppState>((set, get) => {
 
   openFileInInspector: async (node) => {
     if (node.isDir) return;
-    const prevInspector = get().inspector;
-    if (prevInspector?.isDirty) {
-      const ok = await get().requestConfirm({
-        title: 'Discard unsaved edits?',
-        message:
-          'You have unsaved edits in the inspector. Discard them and open another file?',
-        confirmLabel: 'Discard & Open',
-        danger: true,
-      });
-      if (!ok) return;
-    }
     try {
       const content = await readWorkspaceFileByRelative(
         get().workspacePath ?? '',
         node.relativePath,
       );
       if (content === null) throw new Error(`Could not read ${node.name} (not found or binary).`);
+      const state = get();
+      const nextInspector: InspectorState = {
+        mode: 'file',
+        path: node.path,
+        relativePath: node.relativePath,
+        language: detectLanguageFromPath(node.relativePath),
+        originalContent: content,
+        modifiedContent: content,
+        isDirty: false,
+      };
       set({
-        inspector: {
-          mode: 'file',
-          path: node.path,
-          relativePath: node.relativePath,
-          language: detectLanguageFromPath(node.relativePath),
-          originalContent: content,
-          modifiedContent: content,
-          isDirty: false,
-        },
+        inspector: nextInspector,
+        editorTabs: removeEditorTab(
+          pushEditorTab(state.editorTabs, state.inspector),
+          node.relativePath,
+        ),
         drawerTab: 'inspector',
         isDrawerOpen: true,
       });
@@ -2997,6 +3016,111 @@ export const useAppStore = create<AppState>((set, get) => {
       get().pushToast(
         'error',
         toErrorMessage(err, `Unable to open ${node.name}.`),
+      );
+    }
+  },
+
+  switchEditorTab: (relativePath) => {
+    const state = get();
+    if (state.inspector?.relativePath === relativePath) return;
+    const target = state.editorTabs.find((tab) => tab.relativePath === relativePath);
+    if (!target) return;
+    const tabs = removeEditorTab(pushEditorTab(state.editorTabs, state.inspector), relativePath);
+    set({
+      inspector: target,
+      editorTabs: tabs,
+      drawerTab: 'inspector',
+      isDrawerOpen: true,
+    });
+  },
+
+  closeEditorTab: async (relativePath) => {
+    const state = get();
+    const closingActive = state.inspector?.relativePath === relativePath;
+    if (closingActive && state.inspector?.isDirty) {
+      const ok = await get().requestConfirm({
+        title: 'Close without saving?',
+        message: `${relativePath} has unsaved edits. Closing the tab will discard them.`,
+        confirmLabel: 'Discard & close',
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    if (!closingActive) {
+      set({ editorTabs: removeEditorTab(state.editorTabs, relativePath) });
+      return;
+    }
+    const remaining = [...state.editorTabs];
+    const next = remaining.pop() ?? null;
+    set({ inspector: next, editorTabs: remaining });
+  },
+
+  openFileAtLine: async (relativePath, line) => {
+    const workspaceRoot = get().workspacePath;
+    if (!workspaceRoot) return;
+    try {
+      const content = await readWorkspaceFileByRelative(workspaceRoot, relativePath);
+      if (content === null) throw new Error(`Could not read ${relativePath}.`);
+      const state = get();
+      set({
+        inspector: {
+          mode: 'file',
+          path: `${workspaceRoot.replace(/[\\/]+$/, '')}/${relativePath.replace(/^\/+/, '')}`,
+          relativePath,
+          language: detectLanguageFromPath(relativePath),
+          originalContent: content,
+          modifiedContent: content,
+          isDirty: false,
+          revealLine: line,
+        },
+        editorTabs: removeEditorTab(
+          pushEditorTab(state.editorTabs, state.inspector),
+          relativePath,
+        ),
+        drawerTab: 'inspector',
+        isDrawerOpen: true,
+      });
+    } catch (err) {
+      get().pushToast('error', toErrorMessage(err, `Could not open ${relativePath}.`));
+    }
+  },
+
+  setPaletteMode: (mode) => set({ paletteMode: mode }),
+
+  openGitDiff: async (relativePath, staged = false) => {
+    const workspaceRoot = get().workspacePath;
+    if (!workspaceRoot) {
+      get().pushToast('info', 'Open a workspace folder to view Git changes.');
+      return;
+    }
+    try {
+      const diff = await gitFileDiff(workspaceRoot, relativePath, staged);
+      if (diff.isBinary) {
+        get().pushToast('info', `${relativePath} is a binary file — no text diff to show.`);
+        return;
+      }
+      const state = get();
+      set({
+        inspector: {
+          mode: 'diff',
+          path: `${workspaceRoot.replace(/[\\/]+$/, '')}/${relativePath.replace(/^\/+/, '')}`,
+          relativePath,
+          language: detectLanguageFromPath(relativePath),
+          originalContent: diff.original,
+          modifiedContent: diff.modified,
+          isDirty: false,
+        },
+        editorTabs: removeEditorTab(
+          pushEditorTab(state.editorTabs, state.inspector),
+          relativePath,
+        ),
+        drawerTab: 'inspector',
+        isDrawerOpen: true,
+      });
+    } catch (err) {
+      get().pushToast(
+        'error',
+        toErrorMessage(err, `Could not load the diff for ${relativePath}.`),
       );
     }
   },
@@ -3033,6 +3157,7 @@ export const useAppStore = create<AppState>((set, get) => {
       }
     }
 
+    const state = get();
     set({
       inspector: {
         mode: 'diff',
@@ -3047,6 +3172,10 @@ export const useAppStore = create<AppState>((set, get) => {
         proposedBaseline: proposedContent,
         editStatus: storedStatus?.status ?? 'pending',
       },
+      editorTabs: removeEditorTab(
+        pushEditorTab(state.editorTabs, state.inspector),
+        relativePath,
+      ),
       drawerTab: 'inspector',
       isDrawerOpen: true,
     });
