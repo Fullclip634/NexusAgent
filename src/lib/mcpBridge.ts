@@ -10,7 +10,7 @@ export interface McpToolInfo {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
-  /** MCP tool annotation `annotations.readOnlyHint`; only honored when explicitly `true`. */
+  /** MCP server annotation retained as metadata; it does not grant permission. */
   readOnlyHint?: boolean;
 }
 

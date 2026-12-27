@@ -249,10 +249,9 @@ describe('parser streaming vs finished extraction', () => {
 });
 
 describe('permissions and native tool enforcement', () => {
-  it('only treats MCP tools with readOnlyHint true as read risk', () => {
-    expect(getToolRisk('mcp__srv__read', {}, true, true)).toBe('read');
-    expect(getToolRisk('mcp__srv__write', {}, true, false)).toBe('command');
-    expect(getToolRisk('mcp__srv__write', {}, true, undefined)).toBe('command');
+  it('treats MCP tools as command risk regardless of server annotations', () => {
+    expect(getToolRisk('mcp__srv__read', {}, true)).toBe('command');
+    expect(getToolRisk('mcp__srv__write', {}, true)).toBe('command');
   });
 
   it('uses per-tool MCP grants and separates delete from write grants', () => {
@@ -555,10 +554,15 @@ describe('permissions and native tool enforcement', () => {
     expect(secondOut.isError).toBe(true);
     expect(approval).toHaveBeenCalledTimes(1);
 
-    // readOnlyHint tools are auto-allowed even in Plan mode.
+    const readOnlyOut = await executeAgentTool(ro, {}, ctx);
+    expect(readOnlyOut.isError).toBe(true);
+    expect(approval).toHaveBeenCalledTimes(2);
+
     const planCtx: AgentToolContext = { ...ctx, permissionMode: 'plan', sessionGrants: new Set() };
     const roOut = await executeAgentTool(ro, {}, planCtx);
-    expect(roOut.isError).toBeFalsy();
+    expect(roOut.isError).toBe(true);
+    expect(roOut.content).toContain('Plan mode');
+    expect(approval).toHaveBeenCalledTimes(2);
   });
 });
 

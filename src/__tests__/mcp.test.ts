@@ -17,6 +17,7 @@ const sampleTools: McpToolInfo[] = [
     name: 'create-entities',
     description: 'Create entities',
     inputSchema: { type: 'object', properties: { entities: { type: 'array' } } },
+    readOnlyHint: true,
   },
   {
     serverId: 'mcp-1',
@@ -59,12 +60,16 @@ describe('native MCP registry and tool bridge', () => {
     expect(reg.tools).toHaveLength(2);
     const names = reg.tools.map((t) => t.name);
     expect(new Set(names).size).toBe(2);
-    expect(reg.lookup(names[0])).toEqual({ serverId: 'mcp-1', toolName: 'create-entities' });
+    expect(reg.lookup(names[0])).toEqual({
+      serverId: 'mcp-1',
+      toolName: 'create-entities',
+      readOnlyHint: true,
+    });
     expect(reg.lookup(names[1])).toEqual({ serverId: 'mcp-1', toolName: 'create_entities' });
     expect(reg.lookup('missing')).toBeNull();
   });
 
-  it('enforces Plan mode denial on MCP tools without calling the MCP server', async () => {
+  it('denies Plan mode MCP calls even when the server marks a tool read-only', async () => {
     invokeMock.mockReset();
     const reg = buildMcpToolRegistry(sampleTools);
     const toolName = reg.tools[0].name;

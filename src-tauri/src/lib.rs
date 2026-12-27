@@ -712,8 +712,12 @@ async fn create_workspace_entry(
 ) -> Result<(), String> {
     tokio::task::spawn_blocking(move || {
         let (_, target) = resolve_contained_parent_target(&workspace_path, &relative_path, false)?;
-        if target.exists() {
-            return Err(format!("`{relative_path}` already exists."));
+        match std::fs::symlink_metadata(&target) {
+            Ok(_) => return Err(format!("`{relative_path}` already exists.")),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(format!("Failed to inspect `{relative_path}`: {error}"));
+            }
         }
         let parent = target
             .parent()
@@ -732,7 +736,10 @@ async fn create_workspace_entry(
             std::fs::create_dir(&target)
                 .map_err(|e| format!("Failed to create folder `{relative_path}`: {e}"))?;
         } else {
-            std::fs::File::create(&target)
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&target)
                 .map_err(|e| format!("Failed to create file `{relative_path}`: {e}"))?;
         }
         Ok(())
@@ -1227,6 +1234,30 @@ mod tests {
         // Lookalike names remain writable.
         write_workspace_file_safe(root_str, ".gitignore".into(), "node_modules\n".into()).unwrap();
         assert!(root.join(".gitignore").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn create_workspace_entry_does_not_follow_dangling_symlinks() {
+        use std::os::unix::fs::symlink;
+
+        let root = make_temp_dir("dangling_symlink");
+        let workspace = root.join("workspace");
+        std::fs::create_dir(&workspace).unwrap();
+        let outside = root.join("outside.txt");
+        symlink(&outside, workspace.join("escape.txt")).unwrap();
+
+        let result = create_workspace_entry(
+            workspace.to_string_lossy().to_string(),
+            "escape.txt".into(),
+            false,
+        )
+        .await;
+
+        assert!(result.is_err());
+        assert!(std::fs::symlink_metadata(workspace.join("escape.txt")).is_ok());
+        assert!(!outside.exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 
