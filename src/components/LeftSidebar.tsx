@@ -103,10 +103,16 @@ export function LeftSidebar() {
 
       {/* Compact section switch */}
       <div className="shrink-0 px-2.5 pb-2">
-        <div className="grid grid-cols-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 text-[12px]">
+        <div
+          role="tablist"
+          aria-label="Sidebar sections"
+          className="grid grid-cols-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 text-[12px]"
+        >
           <button
             id="sidebar-tab-threads"
             type="button"
+            role="tab"
+            aria-selected={activeSection === 'threads'}
             onClick={() => setActiveSection('threads')}
             className={`rounded-md py-1 font-medium transition-colors ${
               activeSection === 'threads'
@@ -119,6 +125,8 @@ export function LeftSidebar() {
           <button
             id="sidebar-tab-workspace"
             type="button"
+            role="tab"
+            aria-selected={activeSection === 'workspace'}
             onClick={() => setActiveSection('workspace')}
             className={`rounded-md py-1 font-medium transition-colors ${
               activeSection === 'workspace'

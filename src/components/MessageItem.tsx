@@ -15,6 +15,7 @@ import {
   Sparkles,
   Square,
 } from 'lucide-react';
+import { stripControlTags } from '../lib/controlTags';
 import { formatUsd } from '../lib/cost';
 import { parseAssistantContent } from '../lib/parser';
 import { openExternalUrlSafe } from '../lib/tauriBridge';
@@ -94,7 +95,7 @@ const MarkdownView = memo(function MarkdownView({ content }: { content: string }
           },
         }}
       >
-        {content}
+        {stripControlTags(content)}
       </ReactMarkdown>
     </div>
   );

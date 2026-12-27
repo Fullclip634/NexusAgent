@@ -83,6 +83,8 @@ export function TitleBar() {
           onClick={() => setSidebarOpen(!isSidebarOpen)}
           className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
           title={isSidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
+          aria-label={isSidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
+          aria-pressed={isSidebarOpen}
         >
           <PanelLeft className="h-4 w-4" />
         </button>
@@ -217,6 +219,7 @@ export function TitleBar() {
           onClick={toggleTheme}
           className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
           title={settings.theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+          aria-label={settings.theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
         >
           {settings.theme === 'dark' ? (
             <Sun className="h-3.5 w-3.5" />
@@ -231,6 +234,7 @@ export function TitleBar() {
           onClick={() => setSettingsOpen(true)}
           className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
           title="Settings"
+          aria-label="Settings"
         >
           <Settings className="h-3.5 w-3.5" />
         </button>
@@ -260,6 +264,8 @@ export function TitleBar() {
               : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
           }`}
           title={isDrawerOpen ? 'Hide right panel' : 'Show right panel'}
+          aria-label={isDrawerOpen ? 'Hide right panel' : 'Show right panel'}
+          aria-pressed={isDrawerOpen}
         >
           <PanelRight className="h-4 w-4" />
         </button>

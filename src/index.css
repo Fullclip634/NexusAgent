@@ -349,3 +349,10 @@ body,
 .terminal-host .xterm .xterm-viewport {
   background-color: var(--bg-code);
 }
+
+/* Keyboard focus must always be visible, including on controls that remove the
+   browser outline for custom styling (WCAG 2.4.7). */
+:where(button, a, input, select, textarea, summary, [tabindex], [role="button"], [role="tab"], [role="menuitem"]):focus-visible {
+  outline: 2px solid var(--accent) !important;
+  outline-offset: 2px !important;
+}

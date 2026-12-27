@@ -1,7 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
+  Copy,
+  Eye,
   FileCode2,
   FileJson,
   FilePlus2,
@@ -13,6 +15,7 @@ import {
   Pencil,
   Trash2,
 } from 'lucide-react';
+import { isPreviewablePath } from '../lib/preview';
 import { useAppStore } from '../store/useAppStore';
 import type { WorkspaceNode } from '../types';
 
@@ -55,9 +58,11 @@ const rowActionClass =
 interface TreeRowProps {
   node: WorkspaceNode;
   depth: number;
+  onContextMenu: (node: WorkspaceNode, x: number, y: number) => void;
+  renameSignal: { path: string; seq: number } | null;
 }
 
-function TreeRow({ node, depth }: TreeRowProps) {
+function TreeRow({ node, depth, onContextMenu, renameSignal }: TreeRowProps) {
   const [expanded, setExpanded] = useState(depth < 1);
   const [renaming, setRenaming] = useState(false);
   const [renameDraft, setRenameDraft] = useState(node.name);
@@ -77,6 +82,12 @@ function TreeRow({ node, depth }: TreeRowProps) {
     setRenameDraft(node.name);
     setRenaming(true);
   };
+
+  useEffect(() => {
+    if (!renameSignal || renameSignal.path !== node.path) return;
+    setRenameDraft(node.name);
+    setRenaming(true);
+  }, [renameSignal, node.name, node.path]);
 
   const commitRename = () => {
     const nextName = renameDraft.trim();
@@ -159,6 +170,11 @@ function TreeRow({ node, depth }: TreeRowProps) {
       <div>
         <div
           style={{ paddingLeft: `${depth * 12 + 8}px` }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onContextMenu(node, e.clientX, e.clientY);
+          }}
           className="group flex items-center rounded-md pr-1.5 text-[12.5px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
         >
           <button
@@ -184,7 +200,13 @@ function TreeRow({ node, depth }: TreeRowProps) {
         {expanded && node.children && node.children.length > 0 && (
           <div>
             {node.children.map((child) => (
-              <TreeRow key={child.path} node={child} depth={depth + 1} />
+              <TreeRow
+                key={child.path}
+                node={child}
+                depth={depth + 1}
+                onContextMenu={onContextMenu}
+                renameSignal={renameSignal}
+              />
             ))}
           </div>
         )}
@@ -195,6 +217,11 @@ function TreeRow({ node, depth }: TreeRowProps) {
   return (
     <div
       style={{ paddingLeft: `${depth * 12 + 24}px` }}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        onContextMenu(node, e.clientX, e.clientY);
+      }}
       className={`group flex items-center justify-between rounded-md py-1 pr-1.5 text-[12.5px] transition-colors ${
         isSelected
           ? 'bg-[var(--accent-soft)] text-[var(--text-primary)]'
@@ -241,6 +268,46 @@ export function FileTree({ nodes }: FileTreeProps) {
   const [createDraft, setCreateDraft] = useState('');
   const createWorkspaceEntry = useAppStore((s) => s.createWorkspaceEntry);
   const openFileInInspector = useAppStore((s) => s.openFileInInspector);
+  const previewWorkspaceFile = useAppStore((s) => s.previewWorkspaceFile);
+  const attachFileFromTree = useAppStore((s) => s.attachFileFromTree);
+  const deleteWorkspaceEntry = useAppStore((s) => s.deleteWorkspaceEntry);
+  const revealWorkspaceEntry = useAppStore((s) => s.revealWorkspaceEntry);
+  const pushToast = useAppStore((s) => s.pushToast);
+  const [contextMenu, setContextMenu] = useState<{
+    node: WorkspaceNode;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [renameSignal, setRenameSignal] = useState<{ path: string; seq: number } | null>(
+    null,
+  );
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const close = () => setContextMenu(null);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+    };
+    window.addEventListener('mousedown', close);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', close);
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('resize', close);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [contextMenu]);
+
+  const copyPath = async (node: WorkspaceNode) => {
+    try {
+      await navigator.clipboard.writeText(node.relativePath);
+      pushToast('success', `Copied ${node.relativePath}`);
+    } catch {
+      pushToast('error', 'Could not copy the path to the clipboard.');
+    }
+  };
 
   const matches = useMemo(() => {
     const query = filter.trim().toLowerCase();
@@ -382,8 +449,127 @@ export function FileTree({ nodes }: FileTreeProps) {
       ) : (
         <div className="space-y-0.5">
           {nodes.map((node) => (
-            <TreeRow key={node.path} node={node} depth={0} />
+            <TreeRow
+              key={node.path}
+              node={node}
+              depth={0}
+              onContextMenu={(target, x, y) => setContextMenu({ node: target, x, y })}
+              renameSignal={renameSignal}
+            />
           ))}
+        </div>
+      )}
+
+      {contextMenu && (
+        <div
+          role="menu"
+          aria-label={`Actions for ${contextMenu.node.name}`}
+          onMouseDown={(e) => e.stopPropagation()}
+          onContextMenu={(e) => e.preventDefault()}
+          style={{
+            left: Math.max(8, Math.min(contextMenu.x, (typeof window !== 'undefined' ? window.innerWidth : 1200) - 216)),
+            top: Math.max(8, Math.min(contextMenu.y, (typeof window !== 'undefined' ? window.innerHeight : 800) - 300)),
+          }}
+          className="fixed z-[85] w-[208px] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-popover)] animate-fade-in"
+        >
+          {!contextMenu.node.isDir && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const target = contextMenu.node;
+                setContextMenu(null);
+                void openFileInInspector(target);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-[var(--text-primary)] hover:bg-[var(--bg-canvas)]"
+            >
+              <FileText className="h-3.5 w-3.5 text-[var(--text-muted)]" aria-hidden="true" />
+              Open in editor
+            </button>
+          )}
+          {!contextMenu.node.isDir && isPreviewablePath(contextMenu.node.relativePath) && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const target = contextMenu.node;
+                setContextMenu(null);
+                void previewWorkspaceFile(target);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-[var(--text-primary)] hover:bg-[var(--bg-canvas)]"
+            >
+              <Eye className="h-3.5 w-3.5 text-[var(--text-muted)]" aria-hidden="true" />
+              Preview
+            </button>
+          )}
+          {!contextMenu.node.isDir && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const target = contextMenu.node;
+                setContextMenu(null);
+                void attachFileFromTree(target);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-[var(--text-primary)] hover:bg-[var(--bg-canvas)]"
+            >
+              <Paperclip className="h-3.5 w-3.5 text-[var(--text-muted)]" aria-hidden="true" />
+              Attach to prompt
+            </button>
+          )}
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const target = contextMenu.node;
+              setContextMenu(null);
+              void copyPath(target);
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-[var(--text-primary)] hover:bg-[var(--bg-canvas)]"
+          >
+            <Copy className="h-3.5 w-3.5 text-[var(--text-muted)]" aria-hidden="true" />
+            Copy path
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const target = contextMenu.node;
+              setContextMenu(null);
+              void revealWorkspaceEntry(target.relativePath);
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-[var(--text-primary)] hover:bg-[var(--bg-canvas)]"
+          >
+            <FolderOpen className="h-3.5 w-3.5 text-[var(--text-muted)]" aria-hidden="true" />
+            Reveal in file manager
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const target = contextMenu.node;
+              setContextMenu(null);
+              setRenameSignal((prev) => ({ path: target.path, seq: (prev?.seq ?? 0) + 1 }));
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-[var(--text-primary)] hover:bg-[var(--bg-canvas)]"
+          >
+            <Pencil className="h-3.5 w-3.5 text-[var(--text-muted)]" aria-hidden="true" />
+            Rename
+          </button>
+          <div className="my-1 border-t border-[var(--border-subtle)]" />
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const target = contextMenu.node;
+              setContextMenu(null);
+              void deleteWorkspaceEntry(target.relativePath, target.isDir);
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-[var(--danger)] hover:bg-[var(--danger-soft)]"
+          >
+            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+            Delete
+          </button>
         </div>
       )}
     </div>

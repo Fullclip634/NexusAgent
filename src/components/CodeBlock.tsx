@@ -81,7 +81,9 @@ export function CodeBlock({ language, rawCode, children }: CodeBlockProps) {
         </div>
       </div>
       <div className="overflow-x-auto px-3.5 py-3 font-mono text-[12.5px] leading-relaxed">
-        {children}
+        <pre className="m-0 whitespace-pre break-normal font-mono [overflow-wrap:normal]">
+          {children}
+        </pre>
       </div>
     </div>
   );

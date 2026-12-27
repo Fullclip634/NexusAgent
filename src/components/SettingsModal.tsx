@@ -908,6 +908,7 @@ export function SettingsModal() {
             <button
               id="settings-tab-clis"
               type="button"
+              aria-current={selectedTab === 'clis' ? 'page' : undefined}
               onClick={() => setSelectedTab('clis')}
               className={`mb-2 flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-[12.5px] font-medium transition-colors ${
                 selectedTab === 'clis'
@@ -931,6 +932,7 @@ export function SettingsModal() {
             <button
               id="settings-tab-mcp"
               type="button"
+              aria-current={selectedTab === 'mcp' ? 'page' : undefined}
               onClick={() => setSelectedTab('mcp')}
               className={`mb-2 flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-[12.5px] font-medium transition-colors ${
                 selectedTab === 'mcp'
@@ -1042,6 +1044,7 @@ export function SettingsModal() {
             <div className="my-2 border-t border-[var(--border-subtle)]" />
             <button
               type="button"
+              aria-current={selectedTab === 'general' ? 'page' : undefined}
               onClick={() => setSelectedTab('general')}
               className={`flex w-full items-center rounded-lg px-2.5 py-2 text-left text-[12.5px] font-medium transition-colors ${
                 selectedTab === 'general'

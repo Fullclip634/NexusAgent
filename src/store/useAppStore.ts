@@ -48,6 +48,7 @@ import {
   resolveInitialApiKey,
   sanitizeSettingsForPersistence,
 } from '../lib/keychain';
+import { artifactTypeForPath } from '../lib/preview';
 import { listMcpTools, type McpServerToolsReport } from '../lib/mcpBridge';
 import {
   budgetState,
@@ -57,6 +58,7 @@ import {
   monthlySpendUsd,
 } from '../lib/cost';
 import { notifyTurnEnd } from '../lib/notifications';
+import { stripControlTags } from '../lib/controlTags';
 import { gitFileDiff } from '../lib/tauriBridge';
 import {
   buildCliApprovalRequest,
@@ -629,6 +631,8 @@ interface AppState {
   attachLocalFiles: (files: LocalFileInput[]) => Promise<void>;
 
   openFileInInspector: (node: WorkspaceNode) => Promise<void>;
+  /** Opens a workspace file directly in the Preview tab (HTML/SVG/Markdown). */
+  previewWorkspaceFile: (node: WorkspaceNode) => Promise<void>;
   /** Opens a read-only diff of a workspace file against HEAD (Git panel). */
   openGitDiff: (relativePath: string, staged?: boolean) => Promise<void>;
   /** Opens a workspace file and reveals a specific 1-based line. */
@@ -2137,6 +2141,12 @@ export const useAppStore = create<AppState>((set, get) => {
         }
       }
 
+      // Strip provider control tags before the reply is saved to history.
+      updateAssistant((m) => {
+        const clean = stripControlTags(m.content);
+        return clean === m.content ? m : { ...m, content: clean };
+      });
+
       const wasAborted = controller.signal.aborted;
       updateAssistant((m) => ({
         ...m,
@@ -3171,6 +3181,35 @@ export const useAppStore = create<AppState>((set, get) => {
         'error',
         toErrorMessage(err, `Unable to open ${node.name}.`),
       );
+    }
+  },
+
+  previewWorkspaceFile: async (node) => {
+    if (node.isDir) return;
+    const workspaceRoot = get().workspacePath;
+    if (!workspaceRoot) {
+      get().pushToast('info', 'Open a workspace folder to preview files.');
+      return;
+    }
+    const type = artifactTypeForPath(node.relativePath);
+    if (!type) {
+      get().pushToast('info', `${node.name} has no visual preview — opening it in the editor.`);
+      void get().openFileInInspector(node);
+      return;
+    }
+    try {
+      const content = await readWorkspaceFileByRelative(workspaceRoot, node.relativePath);
+      if (content === null) throw new Error(`Could not read ${node.name}.`);
+      get().openArtifact({
+        id: `workspace-preview:${node.path}`,
+        title: node.name,
+        type,
+        content,
+        messageId: 'workspace-file',
+        createdAt: Date.now(),
+      });
+    } catch (err) {
+      get().pushToast('error', toErrorMessage(err, `Unable to preview ${node.name}.`));
     }
   },
 

@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
 import { CenterPane } from './components/CenterPane';
 import { CheckpointsModal } from './components/CheckpointsModal';
@@ -12,6 +13,7 @@ import { TitleBar } from './components/TitleBar';
 import { ToastStack } from './components/ToastStack';
 import { listenCliApprovalRequests } from './lib/cliApprovals';
 import { takeNotificationTarget } from './lib/notifications';
+import { isTauriRuntime } from './lib/tauriBridge';
 import { useAppStore } from './store/useAppStore';
 
 /**
@@ -41,11 +43,24 @@ export function App() {
   const isSidebarOpen = useAppStore((s) => s.isSidebarOpen);
   const isDrawerOpen = useAppStore((s) => s.isDrawerOpen);
   const setSidebarOpen = useAppStore((s) => s.setSidebarOpen);
+  const activeThreadTitle = useAppStore(
+    (s) => s.threads.find((t) => t.id === s.activeThreadId)?.title ?? '',
+  );
   const narrow = useNarrowViewport();
 
   useEffect(() => {
     void hydrate();
   }, [hydrate]);
+
+  // The app keeps native window decorations (so OS snap, resize and window
+  // controls work everywhere); mirror the active thread in the native title.
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    const title = activeThreadTitle ? `${activeThreadTitle} — NexusAgent` : 'NexusAgent';
+    void getCurrentWindow()
+      .setTitle(title)
+      .catch(() => undefined);
+  }, [activeThreadTitle]);
 
   // Local CLI permission prompts arrive from the Rust approval bridge; queue
   // them into the same approval dialog used for Direct API tool calls.
@@ -103,12 +118,25 @@ export function App() {
   }, []);
 
   // Panels start open for desktop widths; when the window is narrow they would
-  // cover the conversation as overlays, so start them closed.
+  // cover the conversation as overlays, so start them closed. Remember which
+  // panels the narrow breakpoint closed and restore them when it widens again.
+  const autoClosedRef = useRef({ sidebar: false, drawer: false });
   useEffect(() => {
-    if (!narrow) return;
     const state = useAppStore.getState();
-    if (state.isSidebarOpen) state.setSidebarOpen(false);
-    if (state.isDrawerOpen) state.setDrawerOpen(false);
+    if (narrow) {
+      if (state.isSidebarOpen) {
+        state.setSidebarOpen(false);
+        autoClosedRef.current.sidebar = true;
+      }
+      if (state.isDrawerOpen) {
+        state.setDrawerOpen(false);
+        autoClosedRef.current.drawer = true;
+      }
+      return;
+    }
+    if (autoClosedRef.current.sidebar) state.setSidebarOpen(true);
+    if (autoClosedRef.current.drawer) state.setDrawerOpen(true);
+    autoClosedRef.current = { sidebar: false, drawer: false };
   }, [narrow]);
 
   useEffect(() => {
