@@ -5,6 +5,12 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.7.4] - 2026-12-27
+
+### Fixed
+
+- Restore frontend startup by disabling Tauri prototype freezing, which caused Monaco to throw while initializing and left the application window blank.
+
 ## [0.7.3] - 2026-12-27
 
 ### Security

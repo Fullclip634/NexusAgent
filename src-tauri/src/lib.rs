@@ -1032,6 +1032,16 @@ mod tests {
     }
 
     #[test]
+    fn keeps_prototype_freezing_disabled_for_monaco_startup() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert_eq!(
+            config["app"]["security"]["freezePrototype"].as_bool(),
+            Some(false)
+        );
+    }
+
+    #[test]
     fn ignores_build_and_vcs_entries() {
         assert!(should_ignore("node_modules", true));
         assert!(should_ignore(".git", true));
