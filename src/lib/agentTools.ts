@@ -263,7 +263,7 @@ async function requestToolPermission(
   options?: PermissionOptions,
 ): Promise<{ allowed: boolean; reason?: string }> {
   const isMcp = Boolean(mcpInfo) || toolName.startsWith('mcp__');
-  const risk = getToolRisk(toolName, args, isMcp, mcpInfo?.readOnlyHint);
+  const risk = getToolRisk(toolName, args, isMcp);
   const key = grantKeyForTool(
     toolName,
     risk,

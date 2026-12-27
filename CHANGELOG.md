@@ -5,6 +5,13 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.7.3] - 2026-12-27
+
+### Security
+
+- Require normal permission checks for every MCP tool. Server-provided `readOnlyHint` annotations no longer bypass approval or Plan mode restrictions.
+- Create new workspace files exclusively so a dangling symlink cannot redirect file creation outside the workspace.
+
 ## [0.7.2] - 2026-12-27
 
 ### Fixed

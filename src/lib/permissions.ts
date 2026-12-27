@@ -161,12 +161,10 @@ export function getToolRisk(
   toolName: string,
   args: Record<string, unknown>,
   isMcpTool: boolean,
-  mcpReadOnlyHint?: boolean,
 ): ToolRisk {
   if (isMcpTool || toolName.startsWith('mcp__')) {
-    // Only explicit `readOnlyHint: true` from MCP annotations earns read-only treatment;
-    // unannotated or false hints remain `command` risk.
-    return mcpReadOnlyHint === true ? 'read' : 'command';
+    // MCP annotations come from the server and cannot grant permission to skip approval.
+    return 'command';
   }
   switch (toolName) {
     case 'read_file':
