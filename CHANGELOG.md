@@ -5,6 +5,34 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.9.0] - 2026-12-27
+
+### Added
+
+- **One-click CLI install.** Settings → Local AI apps installs Claude Code, Codex, OpenCode, GitHub Copilot, CodeBuddy, Cline, and Gemini CLI with one button: NexusAgent runs the official `npm install -g` command, streams the output live with Cancel, and re-detects the CLI when it finishes. npm is found on `PATH` or in nvm/asdf/fnm/volta installs, and the npm global bin directory is added to the search path so a newly installed binary is detected immediately. Antigravity stays manual because its installer is a remote shell script.
+- **Git panel and multi-tab editor.** Stage, unstage, and commit changes, switch branches, and review diffs from the workspace; open several files as editor tabs; jump anywhere with quick open / the command palette; search text across the workspace.
+- **Checkpoints and rewind.** Each turn can be rewound from the checkpoints dialog, with a per-file diff preview before files are restored.
+- **Background shell tasks.** Long-running commands run as background tasks with a task panel (output, stop, clear) and `task_output` / `task_stop` tools, so the agent can keep working while they run.
+- **Cost estimates, budgets, and notifications.** Each turn shows an estimated cost, Settings warns when the monthly budget is close or exceeded, and an optional desktop notification fires when a reply finishes (muted per thread).
+- **Model catalog metadata and a searchable picker.** Provider model lists now carry context windows and pricing (OpenRouter, Groq, Gemini), the context gauge uses the catalog before any name-based guess and uses reported prompt tokens, and the model picker has search, a Free-only toggle, context badges, provider groups, and "Show all" folding.
+- **Connection testing.** "Test connection" runs an authenticated, token-free model-list call and reports latency, model count, or the real error; provider dots show missing key / unverified / verified / failed with the check time; model-fetch errors render inline with Retry.
+- **@file mentions and slash-command titles.** Compose prompts with workspace file completion, threads started with `/plan`, `/help`, `/review`, `/explain`, `/test`, or `/fix` are titled by the task, and threads can be renamed from the sidebar.
+- **File previews.** HTML, SVG, and Markdown files open with a Preview/Code toggle in the inspector and from agent diff cards.
+- **Gemini CLI support.** Detection, auth via `oauth_creds.json` or `GEMINI_API_KEY`, model aliases, stream-json parsing, permission modes, and session resume.
+
+### Changed
+
+- **Beginner-first settings.** Plain section names (Local AI apps, AI providers, Connected tools, Behavior), one-line help, and technical controls (protocol, reasoning mode, custom models, context window, CLI paths/flags/overrides, permission mapping, bridge details, runtime info) inside a collapsed Advanced/Technical details block. Edits flash a "Saved" badge.
+- **Stable composer.** The footer is a fixed single row with fixed chip and effort slots so switching providers never moves the textarea; the model picker is capped to the viewport with its own scroll area.
+- **Chat flow polish.** The title-bar chip toggles Prompt: Agent/Chat; the composer labels its separate Permissions select; permission labels and summaries are provider-agnostic (CLI flag mapping lives under Details); compaction summaries render Markdown; activity steps expand on click/keyboard with failure reasons and approval wait time.
+- **MCP and CLI status.** MCP tool discovery is cached per workspace/servers, dead sessions reconnect once, and the composer shows connected/total MCP status; MCP approvals use the server's display name and pretty-printed arguments; CLI status keeps its last known state during background refreshes; auth probes accept provider environment credentials for Claude, Codex, CodeBuddy, Cline, and Gemini.
+- **TLS and proxies.** `reqwest` uses rustls with native roots so system and private CAs work, request errors flatten the source chain (TLS/proxy causes surface), and Settings documents `HTTPS_PROXY` and `SSL_CERT_FILE`.
+
+### Fixed
+
+- Safe undo/redo in the composer, honest first-run defaults, and actionable error messages instead of dead ends.
+- Stripped control tags from streamed text, horizontal scrolling for code blocks, panel state restored after a window resize, a legible terminal header, a file-tree context menu, visible focus rings on every control, and the native window title style.
+
 ## [0.8.0] - 2026-12-27
 
 ### Added
