@@ -21,7 +21,10 @@ const mockState = vi.hoisted(() => ({
       copilot: { binaryPath: '', customArgs: '' },
       codebuddy: { binaryPath: '', customArgs: '' },
       cline: { binaryPath: '', customArgs: '' },
-      gemini: { binaryPath: '', customArgs: '' },
+      gemini: { binaryPath: '', customArgs: '' },      kilo: { binaryPath: '', customArgs: '' },
+      pi: { binaryPath: '', customArgs: '' },
+      hermes: { binaryPath: '', customArgs: '' },
+
     },
     providers: {
       anthropic: { apiKey: '', baseUrl: '', customModel: '' },

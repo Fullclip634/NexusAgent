@@ -201,6 +201,45 @@ export function getFallbackCliInvocationPreviews(
       },
     ];
   }
+  if (provider === 'kilo') {
+    const extra =
+      permissionMode === 'full_auto'
+        ? ['--auto']
+        : permissionMode === 'plan'
+          ? ['--agent', 'plan']
+          : permissionMode === 'ask'
+            ? ['--agent', 'ask']
+            : [];
+    return [
+      {
+        binary: bin,
+        args: ['run', '--format', 'json', ...extra, '{{prompt}}'],
+        stdinPrompt: null,
+        promptTransport: 'argv',
+      },
+    ];
+  }
+  if (provider === 'pi') {
+    return [
+      {
+        binary: bin,
+        args: ['-p', '--mode', 'json', '--', '{{prompt}}'],
+        stdinPrompt: null,
+        promptTransport: 'argv',
+      },
+    ];
+  }
+  if (provider === 'hermes') {
+    const extra = permissionMode === 'full_auto' ? ['--yolo'] : [];
+    return [
+      {
+        binary: bin,
+        args: ['chat', '--format', 'stream-json', ...extra, '-q', '{{prompt}}'],
+        stdinPrompt: null,
+        promptTransport: 'argv',
+      },
+    ];
+  }
   const agyPerm: Record<PermissionMode, string[]> = {
     plan: ['--mode', 'plan'],
     ask: ['--mode', 'default'],
@@ -282,6 +321,21 @@ const FALLBACK_CLI_META: Record<
     loginCommand: 'gemini',
     authHint: 'Run `gemini` and pick a Google account, or set GEMINI_API_KEY.',
   },
+  kilo: {
+    binaryName: 'kilo',
+    loginCommand: 'kilo auth login',
+    authHint: 'Run `kilo auth login` to connect your Kilo Code provider account.',
+  },
+  pi: {
+    binaryName: 'pi',
+    loginCommand: 'pi',
+    authHint: 'Run `pi` and use `/login`, or `pi auth login <provider>` to connect a provider.',
+  },
+  hermes: {
+    binaryName: 'hermes',
+    loginCommand: 'hermes auth',
+    authHint: 'Run `hermes setup` or `hermes model` to connect a provider and choose a model.',
+  },
 };
 
 const CLI_FALLBACK_ORDER: CliToolKey[] = [
@@ -293,6 +347,9 @@ const CLI_FALLBACK_ORDER: CliToolKey[] = [
   'codebuddy',
   'cline',
   'gemini',
+  'kilo',
+  'pi',
+  'hermes',
 ];
 
 export async function detectCliTools(

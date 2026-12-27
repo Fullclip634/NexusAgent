@@ -5,6 +5,20 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.10.0] - 2026-12-28
+
+### Added
+
+- **Kilo Code CLI support.** `kilo run --format json` streams OpenCode-compatible JSONL events, `kilo models --verbose` supplies the catalog (display names, reasoning variants, context limits, `~` alias ids), `kilo auth list` drives connection status, and Kilo's `plan` / `ask` agents plus `--auto` map the permission modes. Session resume (`-s`), `--variant` effort, MCP hand-off and one-click npm install (`@kilocode/cli`) are included.
+- **Pi CLI support.** `pi -p --mode json` events (text/thinking deltas, tool execution, usage, retries, compaction), `pi --list-models` catalog, `--thinking` effort levels, `--session-id` resume, auth detection from Pi credentials or provider environment variables, and one-click npm install (`@earendil-works/pi-coding-agent`).
+- **Hermes Agent CLI support.** `hermes chat --format stream-json` with a plain `-Q` fallback for builds without `--format`, `--resume` sessions, `--yolo` for Full auto, fail-closed headless approvals (`HERMES_INTERACTIVE=1`), auth detection from Hermes credentials or `.env`, and a copyable manual install command.
+- **Gemini CLI model discovery.** The model picker now reads `gemini --list-models -o json` (text-table fallback, then built-in aliases if the probe fails), so live model ids, labels and context windows replace the four stale aliases.
+- **Catalog-driven effort levels for API providers.** OpenRouter's `reasoning.supported_efforts` and `reasoning.default_effort` now populate each model's effort choices; precedence is Settings override, then the model catalog, then family defaults.
+
+### Changed
+
+- Settings' effort-level override now explains that it replaces the built-in list and shows the provider's current defaults in the placeholder.
+
 ## [0.9.0] - 2026-12-27
 
 ### Added

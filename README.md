@@ -1,8 +1,8 @@
 # NexusAgent
 
-A desktop app for working with AI coding assistants. It runs on Windows, macOS, and Linux (Tauri v2) and connects either to local CLI subscriptions you already have — Claude Code, Codex, GitHub Copilot, OpenCode, CodeBuddy, Cline, and Google Antigravity — or to direct API providers and local OpenAI-compatible servers.
+A desktop app for working with AI coding assistants. It runs on Windows, macOS, and Linux (Tauri v2) and connects either to local CLI subscriptions you already have — Claude Code, Codex, GitHub Copilot, OpenCode, Kilo Code, CodeBuddy, Cline, Gemini, Pi, Hermes Agent, and Google Antigravity — or to direct API providers and local OpenAI-compatible servers.
 
-Version: 0.9.0 · License: MIT ([LICENSE](LICENSE)) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
+Version: 0.10.0 · License: MIT ([LICENSE](LICENSE)) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
 
 ## Screenshots
 
@@ -20,18 +20,18 @@ Screenshots show a sample workspace and conversation.
 
 - Chat in threads with streaming replies, Markdown, code blocks, file and image attachments, and a context-window meter. Attach files from your computer with the attach menu, drag and drop, or paste: text files are inlined, images are sent as vision input, and video/audio/PDF files are passed to local CLI agents by path.
 - Run threads independently: start a task in one thread, switch to another and keep working, or send follow-up messages while the current turn is still running. Follow-ups are queued (and can be removed before they run); **Stop** cancels the active turn and clears its queue.
-- Pick a model or CLI from a switcher that shows each provider's official mark — Claude, Claude Code, OpenAI/Codex, Gemini, DeepSeek, Antigravity, OpenCode, Copilot, CodeBuddy, Cline, Groq, OpenRouter, Ollama, LM Studio, and more. The same icons carry through Settings, the sidebar CLI panel, message headers, and the thread list.
+- Pick a model or CLI from a switcher that shows each provider's official mark — Claude, Claude Code, OpenAI/Codex, Gemini, DeepSeek, Antigravity, OpenCode, Kilo Code, Copilot, CodeBuddy, Cline, Pi, Hermes Agent, Groq, OpenRouter, Ollama, LM Studio, and more. The same icons carry through Settings, the sidebar CLI panel, message headers, and the thread list.
 - See what the agent is doing: each reply shows a live activity timeline of tools, commands, file edits, searches, MCP calls, and task updates, with running/done/error states and durations. Approvals show which thread they belong to.
 - Monitor token usage and limits: the composer gauge opens a usage panel with the context-window limit and current usage (and whether it came from Settings, the CLI model catalog, a runtime report, or a family estimate), per-thread input/output/cached totals, and account limit windows for Claude Code, Codex, and Antigravity CLI — updated live during replies and refreshable on demand.
 - Model, effort, and flag choices adapt to what is actually available. Direct API connections load their model catalog from the provider's `/models` endpoint (refresh on demand, cached for 24h) and keep user-added model IDs. Local CLIs report installed models, effort levels, and supported flags from the installed binary's own `--help`/catalog output. Anything a provider does not expose can be added in Settings — custom models, effort levels, model/effort flag overrides, run timeout, context window, and a reasoning-parameters mode — so new CLI releases and API models do not require a code change.
 - Connection status is explicit: the sidebar and Settings show **Connected**, **Sign in needed**, **Installed** (unverified), **Check failed**, or **Not installed** for every CLI, and the Sign in button is hidden once a CLI is confirmed signed in.
-- Install a missing CLI without leaving Settings: NexusAgent checks whether npm is available and, after you confirm, runs the official `npm install -g` command for Claude Code, Codex, OpenCode, Copilot, CodeBuddy, Cline, or Gemini — streaming the npm output with a Cancel button, then re-detecting the CLI automatically. If npm is missing, the card links to Node.js; CLIs distributed as vendor install scripts (Antigravity) keep the copyable command and docs link instead of running a remote script.
+- Install a missing CLI without leaving Settings: NexusAgent checks whether npm is available and, after you confirm, runs the official `npm install -g` command for Claude Code, Codex, OpenCode, Kilo Code, Copilot, CodeBuddy, Cline, Gemini, or Pi — streaming the npm output with a Cancel button, then re-detecting the CLI automatically. If npm is missing, the card links to Node.js; CLIs distributed as vendor install scripts (Antigravity, Hermes Agent) keep the copyable command and docs link instead of running a remote script.
 - Follow multi-step work with a live task checklist in the chat; it updates as the agent works and is saved with the thread.
 - Work in a project folder you choose. The assistant can read, search, edit, and run commands through built-in tools, and edits appear as reviewable diffs you can apply, undo, or edit by hand.
 - Choose how much the assistant may do without asking: Plan (read-only), Ask, Auto-edit, or Full auto (asks only for sensitive actions). Direct API chats, Claude Code, CodeBuddy, and Codex ask in the approval dialog; other local CLIs run headless and deny unapproved actions. Settings → General shows a plain summary for each mode, with per-CLI flags under Details.
 - Open a Preview panel on the right for live HTML/Markdown artifacts and a code/diff viewer for workspace files and proposed edits.
 - Open a built-in terminal at the bottom of the chat with the title-bar button or `Ctrl+Backquote`: a real PTY shell in the project folder (PowerShell on Windows, `$SHELL` on macOS/Linux) with tabs, restart, clickable links, and copy.
-- Add MCP servers — local stdio processes or remote Streamable HTTP / legacy SSE endpoints — to give Direct API chats and the Claude Code, CodeBuddy, GitHub Copilot, Codex, and OpenCode CLIs extra tools.
+- Add MCP servers — local stdio processes or remote Streamable HTTP / legacy SSE endpoints — to give Direct API chats and the Claude Code, CodeBuddy, GitHub Copilot, Codex, and OpenCode CLIs extra tools; Gemini, Kilo, Pi, Hermes, Antigravity, and Cline keep their own MCP configuration.
 - Store API keys in the OS keychain (Windows Credential Manager, macOS Keychain, Linux libsecret) rather than the app's JSON state or localStorage.
 - Start from a first-run checklist on an empty thread: open a project folder, connect a local CLI or API key, then send the first message. An installed CLI only counts as ready once its sign-in state is not reported as signed out or failed.
 - Update in-app from Settings → Check for updates on Windows, macOS, and Linux: NexusAgent checks the latest release, downloads the signed package for your platform, verifies its signature, installs it, and restarts.
@@ -80,8 +80,12 @@ npm run tauri build    # build an installer/bundle
 
 - Claude Code, CodeBuddy, and Codex route Ask and Auto-edit permission prompts to NexusAgent's approval dialog by default through a loopback bridge (MCP permission tool for Claude Code, `PreToolUse` hook for CodeBuddy, `PermissionRequest` hook for Codex). Turn the bridge off in Settings → General to restore headless auto-deny. Other local CLIs run headless, so their approval prompts are denied by the CLI and reported in chat. Direct API chats use the same approval dialog.
 - Antigravity CLI integration is verified against `agy` 1.6.4: stream-json stdin/stdout, `--mode accept-edits|auto|plan`, `--dangerously-skip-permissions`, and `--conversation` resume. Older builds fall back to `-p` prompt delivery.
+- Kilo Code CLI is an OpenCode fork: `kilo run --format json` shares OpenCode's event stream, `kilo models --verbose` its catalog (including `~` alias ids and reasoning variants), and `-s` / `--variant` / `--auto` its session, effort and permission flags.
+- Pi CLI runs as `pi -p --mode json`, with `--thinking` effort levels from `--help`, `pi --list-models` for the catalog, and `--session-id` resume. Pi has no permission system: every permission mode runs tools with your user permissions.
+- Hermes Agent CLI uses `hermes chat --format stream-json` when the installed build supports it and falls back to plain `-Q` output on builds without `--format`. Non-interactive runs set `HERMES_INTERACTIVE=1` so dangerous-command prompts fail closed (denied) instead of auto-approving; Full auto passes `--yolo`.
+- Gemini CLI models are read from `gemini --list-models -o json` (text-table fallback, then built-in aliases when the probe fails), and API effort tiers come from the model catalog (`reasoning.supported_efforts`) before falling back to family defaults.
 - CLI model/effort/flag discovery is best-effort against the installed version. When a CLI changes its flags or a model is not reported, set the flag overrides, custom models, or effort levels in Settings → Local CLIs. CLIs run without a default timeout; set a per-CLI timeout in minutes if you want one.
-- MCP supports local stdio servers and remote Streamable HTTP or legacy SSE endpoints. NexusAgent passes its servers to Claude Code, CodeBuddy, GitHub Copilot, Codex, and OpenCode; Antigravity (`agy mcp add`) and Cline (`cline mcp`) keep their own MCP configuration.
+- MCP supports local stdio servers and remote Streamable HTTP or legacy SSE endpoints. NexusAgent passes its servers to Claude Code, CodeBuddy, GitHub Copilot, Codex, and OpenCode; Antigravity (`agy mcp add`), Cline (`cline mcp`), Gemini, Kilo (`kilo mcp`), Pi (`pi mcp`), and Hermes (`hermes mcp`) keep their own MCP configuration.
 - Legacy SSE MCP servers are not bridged to Codex because Codex configures streamable HTTP only.
 - Secret-file protection is best-effort. NexusAgent asks before most secret access (`.env`, keys, `.npmrc`, and shell commands that reference them), but this is not a guarantee for every route and not a sandbox.
 - `run_command` uses a bubblewrap sandbox only on Linux when `bwrap` is installed; elsewhere it runs in the workspace folder with path checks and is not an OS sandbox.
@@ -92,7 +96,7 @@ npm run tauri build    # build an installer/bundle
 
 ## Brand icons
 
-Provider icons are bundled inline SVGs, so they render offline, follow the light/dark theme, and stay within the app's CSP. Monochrome marks (OpenAI, OpenCode, Cline, LM Studio, Ollama) use `currentColor`; color marks keep their official brand colors and gradients.
+Provider icons are bundled inline (SVGs, plus one 48 px PNG data URI for the Hermes Agent mascot), so they render offline and stay within the app's CSP. Monochrome marks (OpenAI, OpenCode, Kilo Code, Pi, Cline, LM Studio, Ollama) use `currentColor`; color marks keep their official brand colors and gradients.
 
 All marks remain trademarks of their respective owners and are used only to identify the provider a thread is talking to. NexusAgent is not affiliated with or endorsed by them. Sources and licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 

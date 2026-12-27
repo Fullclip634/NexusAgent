@@ -386,7 +386,10 @@ describe('Named OpenAI-compatible connections', () => {
         copilot: { binaryPath: '', customArgs: '' },
         codebuddy: { binaryPath: '', customArgs: '' },
         cline: { binaryPath: '', customArgs: '' },
-        gemini: { binaryPath: '', customArgs: '' },
+        gemini: { binaryPath: '', customArgs: '' },        kilo: { binaryPath: '', customArgs: '' },
+        pi: { binaryPath: '', customArgs: '' },
+        hermes: { binaryPath: '', customArgs: '' },
+
       },
       providers: {
         ...DEFAULT_PROVIDER_SETTINGS,

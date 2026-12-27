@@ -8,7 +8,10 @@ export type CliToolKey =
   | 'copilot'
   | 'codebuddy'
   | 'cline'
-  | 'gemini';
+  | 'gemini'
+  | 'kilo'
+  | 'pi'
+  | 'hermes';
 
 export type CliProviderId =
   | 'claude-cli'
@@ -18,7 +21,10 @@ export type CliProviderId =
   | 'copilot-cli'
   | 'codebuddy-cli'
   | 'cline-cli'
-  | 'gemini-cli';
+  | 'gemini-cli'
+  | 'kilo-cli'
+  | 'pi-cli'
+  | 'hermes-cli';
 
 export type StaticApiProviderId = 'anthropic' | 'openai' | 'gemini';
 
@@ -243,6 +249,10 @@ export interface ModelCatalogEntry {
   promptPricePerToken?: number;
   /** Advertised price in USD per output token. */
   completionPricePerToken?: number;
+  /** Reasoning effort tiers the catalog advertises for this model (e.g. OpenRouter `reasoning.supported_efforts`). */
+  effortLevels?: string[];
+  /** Default effort tier advertised by the catalog, when present. */
+  defaultEffort?: string | null;
 }
 
 /** Result of the last live check against an API provider (session only). */
