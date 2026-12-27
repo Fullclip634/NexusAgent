@@ -267,7 +267,13 @@ describe('permissions and native tool enforcement', () => {
 
   it('advertises only read tools in Plan mode', () => {
     const planNames = getBuiltinToolDefinitions('plan').map((t) => t.name);
-    expect(planNames).toEqual(['read_file', 'list_files', 'search_files', 'update_tasks']);
+    expect(planNames).toEqual([
+      'read_file',
+      'list_files',
+      'search_files',
+      'update_tasks',
+      'task_output',
+    ]);
     const askNames = getBuiltinToolDefinitions('ask').map((t) => t.name);
     expect(askNames).toContain('run_command');
     expect(askNames).toContain('apply_patch');
@@ -352,6 +358,12 @@ describe('permissions and native tool enforcement', () => {
     const mcp = summarizeToolApproval('mcp__files__read_file', { path: 'a.txt' });
     expect(mcp.title).toBe('Run MCP tool read_file');
     expect(mcp.title).not.toContain('mcp__');
+    const named = summarizeToolApproval('mcp__files__read_file', { path: 'a.txt' }, 'everything');
+    expect(named.title).toBe('Run MCP tool read_file on everything');
+    expect(named.detail).toContain('"path": "a.txt"');
+    expect(
+      describeGrantScope('mcp__files__read_file', 'command', 'mcp-my5v7cal-ldzn3', 'read_file', 'everything'),
+    ).toBe('MCP tool "read_file" on server "everything" (this session)');
     expect(summarizeToolApproval('run_command', { command: 'ls' }).title).toBe(
       'Run shell command',
     );

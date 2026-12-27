@@ -7,7 +7,8 @@ export type CliToolKey =
   | 'opencode'
   | 'copilot'
   | 'codebuddy'
-  | 'cline';
+  | 'cline'
+  | 'gemini';
 
 export type CliProviderId =
   | 'claude-cli'
@@ -16,7 +17,8 @@ export type CliProviderId =
   | 'opencode-cli'
   | 'copilot-cli'
   | 'codebuddy-cli'
-  | 'cline-cli';
+  | 'cline-cli'
+  | 'gemini-cli';
 
 export type StaticApiProviderId = 'anthropic' | 'openai' | 'gemini';
 
@@ -39,7 +41,7 @@ export type PromptMode = 'agentic' | 'chat';
 
 export type PermissionMode = 'plan' | 'ask' | 'auto_edit' | 'full_auto';
 
-export type DrawerTab = 'preview' | 'inspector';
+export type DrawerTab = 'preview' | 'inspector' | 'git' | 'tasks';
 
 export type FileEditStatus = 'pending' | 'accepted' | 'rejected' | 'error';
 
@@ -128,6 +130,49 @@ export interface CliStatus {
   checkedAt?: number;
 }
 
+/**
+ * How a CLI can be installed: `npm` means NexusAgent can run the official
+ * `npm install -g` command itself; `manual` means the vendor ships an install
+ * script that stays in the user's hands.
+ */
+export type CliInstallMethod = 'npm' | 'manual';
+
+export interface CliInstallPlan {
+  provider: CliToolKey;
+  method: CliInstallMethod;
+  /** The exact command shown to the user. */
+  command: string;
+  available: boolean;
+  packageManager: string | null;
+  packageManagerVersion: string | null;
+  /** Why automatic installation is unavailable, when it is. */
+  reason: string | null;
+}
+
+export interface CliInstallResult {
+  provider: CliToolKey;
+  installId: string;
+  success: boolean;
+  exitCode: number | null;
+  cancelled: boolean;
+  timedOut: boolean;
+  command: string;
+  message: string;
+  outputTail: string[];
+  durationMs: number;
+}
+
+/** Live state of the current (or last) one-click CLI install. */
+export interface CliInstallState {
+  provider: CliToolKey;
+  installId: string;
+  phase: 'running' | 'done' | 'failed' | 'cancelled';
+  /** Recent npm output lines, oldest first. */
+  lines: string[];
+  /** Final explanation once the install stops running. */
+  message: string | null;
+}
+
 export interface CliProviderSettings {
   binaryPath: string;
   customArgs: string;
@@ -189,6 +234,26 @@ export interface ModelPreset {
   isCli?: boolean;
 }
 
+export interface ModelCatalogEntry {
+  /** Context window advertised by the provider's model catalog. */
+  contextLength?: number;
+  /** True when the provider lists the model at zero prompt and completion price. */
+  free?: boolean;
+  /** Advertised price in USD per input token (OpenRouter reports per-token prices). */
+  promptPricePerToken?: number;
+  /** Advertised price in USD per output token. */
+  completionPricePerToken?: number;
+}
+
+/** Result of the last live check against an API provider (session only). */
+export interface ConnectionCheck {
+  state: 'ok' | 'error';
+  checkedAt: number;
+  latencyMs?: number;
+  modelCount?: number;
+  detail?: string;
+}
+
 export interface ProviderSettings {
   apiKey: string;
   baseUrl: string;
@@ -200,6 +265,8 @@ export interface ProviderSettings {
   preset?: string;
   /** Models discovered from the provider's `/models` endpoint (cached, never secrets). */
   models?: string[];
+  /** Metadata discovered with the model list (context length, free pricing). */
+  modelCatalog?: Record<string, ModelCatalogEntry>;
   modelsFetchedAt?: number;
   /** User-added model IDs kept even if the provider does not list them. */
   customModels?: string[];
@@ -253,6 +320,10 @@ export interface AppSettings {
   permissionMode: PermissionMode;
   /** Route local CLI permission prompts (Claude Code, CodeBuddy, Codex) to the in-app approval dialog (default true). */
   cliApprovalBridge?: boolean;
+  /** Show a desktop notification when a turn finishes while the window is unfocused (default true). */
+  notifyOnTurnEnd?: boolean;
+  /** Monthly spend warning threshold in USD; 0 or unset turns the warning off. */
+  monthlyBudgetUsd?: number;
   mcpServers: McpServerConfig[];
   cliProviders: Record<CliToolKey, CliProviderSettings>;
   providers: ProviderSettingsMap;
@@ -264,6 +335,37 @@ export interface WorkspaceNode {
   relativePath: string;
   isDir: boolean;
   children?: WorkspaceNode[];
+}
+
+export interface GitFileStatus {
+  path: string;
+  status: string;
+  staged: boolean;
+  unstaged: boolean;
+  oldPath?: string | null;
+}
+
+export interface GitStatus {
+  isRepo: boolean;
+  branch: string | null;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  files: GitFileStatus[];
+  error?: string | null;
+}
+
+export interface GitDiffContent {
+  original: string;
+  modified: string;
+  isBinary: boolean;
+  originalExists: boolean;
+  modifiedExists: boolean;
+}
+
+export interface GitBranch {
+  name: string;
+  current: boolean;
 }
 
 export interface AttachedFile {
@@ -316,6 +418,24 @@ export interface ActivityItem {
   status: ActivityStatus;
   startedAt: number;
   finishedAt?: number;
+  /** Milliseconds spent waiting on an approval prompt during this step. */
+  approvalWaitMs?: number;
+}
+
+/** A shell command started in the background by the agent (not tied to one turn). */
+export interface BackgroundTask {
+  id: string;
+  threadId: string;
+  command: string;
+  status: 'running' | 'done' | 'error' | 'cancelled';
+  startedAt: number;
+  finishedAt?: number;
+  exitCode?: number | null;
+  /** Combined stdout/stderr tail captured when the command finished. */
+  output?: string;
+  error?: string;
+  /** Rust shell run id used to cancel the command. */
+  runId: string;
 }
 
 export interface ThreadRunState {
@@ -392,6 +512,8 @@ export interface ChatMessage {
   activities?: ActivityItem[];
   /** True when the user stopped this reply before it finished. */
   stopped?: boolean;
+  /** Estimated USD cost of this turn, from catalog pricing × reported tokens. */
+  costUsd?: number;
 }
 
 export interface Thread {
@@ -405,6 +527,8 @@ export interface Thread {
   messages: ChatMessage[];
   workspacePath: string | null;
   cliSessionIds?: Partial<Record<ProviderId, string>>;
+  /** Mute OS notifications for this thread only. */
+  muted?: boolean;
   createdAt: number;
   updatedAt: number;
 }
@@ -422,6 +546,10 @@ export interface InspectorState {
   isDirty?: boolean;
   proposedBaseline?: string;
   editStatus?: FileEditStatus;
+  /** 1-based line to reveal when a search result opens a file. */
+  revealLine?: number;
+  /** Short explanation shown under the file name for read-only diff previews. */
+  diffLabel?: string;
 }
 
 export interface ToastItem {

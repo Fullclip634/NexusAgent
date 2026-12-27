@@ -15,11 +15,13 @@ import {
   Sparkles,
   Square,
 } from 'lucide-react';
+import { stripControlTags } from '../lib/controlTags';
+import { formatUsd } from '../lib/cost';
 import { parseAssistantContent } from '../lib/parser';
 import { openExternalUrlSafe } from '../lib/tauriBridge';
-import { getPresetLabel, getProvider, isCliProvider } from '../providers';
+import { getConnectionPreset, getPresetLabel, getProvider, isCliProvider } from '../providers';
 import { useAppStore } from '../store/useAppStore';
-import type { ChatMessage, TokenUsageInfo } from '../types';
+import type { ApiProviderId, ChatMessage, TokenUsageInfo } from '../types';
 import { ActivityTimeline } from './ActivityTimeline';
 import { CodeBlock } from './CodeBlock';
 import { InlineDiffCard } from './InlineDiffCard';
@@ -93,7 +95,7 @@ const MarkdownView = memo(function MarkdownView({ content }: { content: string }
           },
         }}
       >
-        {content}
+        {stripControlTags(content)}
       </ReactMarkdown>
     </div>
   );
@@ -131,6 +133,9 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
   const rollbackTurn = useAppStore((s) => s.rollbackTurn);
   const retryMessage = useAppStore((s) => s.retryMessage);
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
+  const providerSettings = useAppStore((s) =>
+    message.providerId ? s.settings.providers[message.providerId] : undefined,
+  );
 
   const segments = useMemo(
     () =>
@@ -147,7 +152,9 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
           <Layers className="h-3.5 w-3.5 text-[var(--accent)]" />
           Compacted earlier messages (click to view summary)
         </summary>
-        <pre className="mt-2 whitespace-pre-wrap font-sans leading-relaxed">{message.content}</pre>
+        <div className="mt-2 leading-relaxed">
+          <MarkdownView content={message.content} />
+        </div>
       </details>
     );
   }
@@ -213,6 +220,11 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
         {message.providerId ? (
           <ProviderBadge
             providerId={message.providerId}
+            preset={
+              providerIsCli
+                ? undefined
+                : getConnectionPreset(message.providerId as ApiProviderId, providerSettings)?.key
+            }
             model={message.model}
             size={22}
           />
@@ -498,6 +510,14 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
             {message.tokenUsage.totalTokens ? (
               <span className="font-mono">
                 {formatTokenCount(message.tokenUsage.totalTokens)} total
+              </span>
+            ) : null}
+            {typeof message.costUsd === 'number' ? (
+              <span
+                className="font-mono"
+                title="Estimated cost from the provider's catalog price × reported tokens"
+              >
+                {formatUsd(message.costUsd)}
               </span>
             ) : null}
           </div>

@@ -2,6 +2,7 @@ mod agent_tools;
 mod approval_bridge;
 mod artifact_preview;
 mod cli_runner;
+mod git_ops;
 mod http_fetch;
 mod keyring_store;
 mod mcp_client;
@@ -13,8 +14,13 @@ use agent_tools::{agent_run_command, agent_search_files, cancel_agent_shell, She
 use artifact_preview::{publish_artifact_preview, ArtifactStore};
 use base64::Engine;
 use cli_runner::{
-    cancel_agent_cli, detect_cli_tools, fetch_cli_usage, launch_cli_login, preview_cli_invocations,
-    resolve_cli_approval, run_agent_cli, CliRunnerState,
+    cancel_agent_cli, cancel_cli_install, detect_cli_tools, fetch_cli_usage, install_cli_tool,
+    launch_cli_login, plan_cli_installs, preview_cli_invocations, resolve_cli_approval,
+    run_agent_cli, CliRunnerState,
+};
+use git_ops::{
+    git_branches, git_checkout_branch, git_commit, git_file_diff, git_stage, git_status,
+    git_unstage,
 };
 use http_fetch::{api_http_fetch, cancel_api_http_fetch, set_allowed_api_origins, ApiHttpState};
 use keyring_store::{delete_api_key, get_api_key, get_keychain_status, set_api_key};
@@ -1062,6 +1068,28 @@ fn revert_workspace_file(
         .map_err(|e| format!("Failed to restore `{relative_path}`: {e}"))
 }
 
+/// Shows a native desktop notification. Called when a turn finishes while the
+/// window is unfocused; the UI handles switching to the thread on window focus.
+#[tauri::command]
+fn notify_desktop(app: tauri::AppHandle, title: String, body: String) -> Result<(), String> {
+    use tauri_plugin_notification::NotificationExt;
+    let title = title.trim();
+    let body = body.trim();
+    if title.is_empty() && body.is_empty() {
+        return Ok(());
+    }
+    app.notification()
+        .builder()
+        .title(if title.is_empty() {
+            "NexusAgent"
+        } else {
+            title
+        })
+        .body(body)
+        .show()
+        .map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let artifact_store = ArtifactStore::default();
@@ -1077,6 +1105,7 @@ pub fn run() {
         .manage(ApiHttpState::default())
         .manage(TerminalState::default())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -1150,6 +1179,9 @@ pub fn run() {
             reveal_workspace_path_in_os,
             open_external_url_safe,
             detect_cli_tools,
+            plan_cli_installs,
+            install_cli_tool,
+            cancel_cli_install,
             fetch_cli_usage,
             launch_cli_login,
             preview_cli_invocations,
@@ -1166,6 +1198,7 @@ pub fn run() {
             mcp_disconnect,
             mcp_disconnect_all,
             agent_search_files,
+            notify_desktop,
             agent_run_command,
             cancel_agent_shell,
             list_workspace_skills,
@@ -1176,6 +1209,13 @@ pub fn run() {
             terminal_write,
             terminal_resize,
             terminal_kill,
+            git_status,
+            git_file_diff,
+            git_stage,
+            git_unstage,
+            git_commit,
+            git_branches,
+            git_checkout_branch,
         ])
         .build(tauri::generate_context!())
         .expect("error while building NexusAgent");

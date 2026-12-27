@@ -3,6 +3,7 @@ import type {
   ActivityStatus,
   CliToolKey,
   McpServerConfig,
+  ModelCatalogEntry,
   ModifiedWorkspaceFile,
   PermissionMode,
   ProviderId,
@@ -176,4 +177,15 @@ export interface AgentProvider {
   ): Promise<ProviderRunResult | void>;
   /** Optional hook for dynamic model discovery. */
   listModels?(baseUrl: string, apiKey: string): Promise<string[]>;
+  /**
+   * Optional discovery with metadata. Providers that advertise context windows
+   * or pricing (OpenRouter, Gemini, Groq) implement this; callers fall back to
+   * listModels when it is absent.
+   */
+  listModelCatalog?(baseUrl: string, apiKey: string): Promise<ModelCatalogResult>;
+}
+
+export interface ModelCatalogResult {
+  ids: string[];
+  entries: Record<string, ModelCatalogEntry>;
 }

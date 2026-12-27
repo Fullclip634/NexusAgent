@@ -51,7 +51,7 @@ vi.mock('../lib/tauriBridge', () => {
 });
 
 import { API_CONNECTION_PRESETS } from '../providers/registry';
-import { useAppStore } from '../store/useAppStore';
+import { deriveThreadTitle, useAppStore } from '../store/useAppStore';
 import type { AppSettings, Thread } from '../types';
 
 const settings = {
@@ -195,5 +195,16 @@ describe('new thread target', () => {
     const created = state.threads.find((t) => t.id === state.activeThreadId);
     expect(created?.providerId).toBe('openai-compatible:or1');
     expect(created?.model).toBe('openrouter/free');
+  });
+});
+
+
+describe('thread titles', () => {
+  it('titles /plan threads by the task, never leaving "New Thread"', () => {
+    expect(deriveThreadTitle('/plan refactor the auth flow')).toBe('refactor the auth flow');
+    expect(deriveThreadTitle('/plan')).toBe('Plan mode');
+    expect(deriveThreadTitle('/help')).toBe('Commands & help');
+    expect(deriveThreadTitle('  hello   world ')).toBe('hello world');
+    expect(deriveThreadTitle('')).toBe('New Thread');
   });
 });

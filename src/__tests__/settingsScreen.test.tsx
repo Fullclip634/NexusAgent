@@ -21,6 +21,7 @@ const mockState = vi.hoisted(() => ({
       copilot: { binaryPath: '', customArgs: '' },
       codebuddy: { binaryPath: '', customArgs: '' },
       cline: { binaryPath: '', customArgs: '' },
+      gemini: { binaryPath: '', customArgs: '' },
     },
     providers: {
       anthropic: { apiKey: '', baseUrl: '', customModel: '' },
@@ -33,6 +34,8 @@ const mockState = vi.hoisted(() => ({
   workspacePath: null,
   cliStatuses: [],
   isDetectingClis: false,
+  cliInstallPlans: {},
+  cliInstall: null,
   updateSettings: vi.fn(),
   updateProviderSettings: vi.fn(),
   removeApiConnection: vi.fn(),
@@ -40,6 +43,10 @@ const mockState = vi.hoisted(() => ({
   updateCliSettings: vi.fn(),
   setThreadModel: vi.fn(),
   detectClis: vi.fn(),
+  loadCliInstallPlans: vi.fn(),
+  startCliInstall: vi.fn(),
+  cancelCliInstall: vi.fn(),
+  clearCliInstall: vi.fn(),
   launchLogin: vi.fn(),
   pushToast: vi.fn(),
   activeThreadProviderId: undefined,
@@ -69,7 +76,11 @@ describe('settings screen smoke test', () => {
     expect(html).toContain('Extra launch options (optional)');
     expect(html).toContain('Detected automatically');
     expect(html).toContain('Technical details');
-    expect(html).toContain('API connections');
+    expect(html).toContain('Local AI apps');
+    expect(html).toContain('AI providers');
+    expect(html).toContain('How to install');
+    expect(html).toContain('npm install -g @anthropic-ai/claude-code');
+    expect(html).toContain('Advanced');
     expect(html).not.toContain('Local Subscription CLI Wrappers');
     expect(html).not.toContain('Custom Args Override');
     expect(html).not.toContain('Custom Binary Path');

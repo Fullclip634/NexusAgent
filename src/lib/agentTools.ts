@@ -24,7 +24,7 @@ import { commandMayExposeSecrets, isSecretFilePath } from './secretFiles';
 import { computeDiffStats, createId } from './diffUtils';
 import { countCompletedTasks, normalizeTaskList } from './tasks';
 import { toErrorMessage } from './errors';
-import type { ModifiedWorkspaceFile, TaskItem } from '../types';
+import type { BackgroundTask, ModifiedWorkspaceFile, TaskItem } from '../types';
 import type { AgentToolDefinition } from '../providers/types';
 
 export { isSecretFilePath } from './secretFiles';
@@ -57,9 +57,19 @@ export interface ToolExecutionOutput {
 
 export type McpToolLookupResult = {
   serverId: string;
+  serverName?: string;
   toolName: string;
   readOnlyHint?: boolean;
 };
+
+export interface BackgroundTaskResult {
+  exitCode: number | null;
+  stdout: string;
+  stderr: string;
+  timedOut: boolean;
+  cancelled?: boolean;
+  durationMs?: number;
+}
 
 export interface AgentToolContext {
   workspacePath: string | null;
@@ -70,6 +80,17 @@ export interface AgentToolContext {
   /** Exact tool names advertised to the model in the current run/mode. */
   allowedToolNames?: Set<string>;
   signal?: AbortSignal;
+  /** Thread that owns background tasks started by this run. */
+  threadId?: string;
+  registerBackgroundTask?: (task: {
+    id: string;
+    threadId: string;
+    command: string;
+    runId: string;
+  }) => void;
+  finishBackgroundTask?: (taskId: string, result: BackgroundTaskResult) => void;
+  failBackgroundTask?: (taskId: string, error: string) => void;
+  getBackgroundTask?: (taskId: string) => BackgroundTask | undefined;
 }
 
 export function getBuiltinToolDefinitions(mode: PermissionMode): AgentToolDefinition[] {
@@ -139,6 +160,22 @@ export function getBuiltinToolDefinitions(mode: PermissionMode): AgentToolDefini
         required: ['tasks'],
       },
     },
+    {
+      name: 'task_output',
+      description:
+        'Read the status and captured output of a background command started with run_command background: true.',
+      parameters: {
+        type: 'object',
+        properties: {
+          task_id: { type: 'string', description: 'Task id returned when the command started' },
+          max_chars: {
+            type: 'number',
+            description: 'Maximum characters of output to return from the end (default 4000)',
+          },
+        },
+        required: ['task_id'],
+      },
+    },
   ];
 
   if (mode === 'plan') return readTools;
@@ -189,8 +226,24 @@ export function getBuiltinToolDefinitions(mode: PermissionMode): AgentToolDefini
         properties: {
           command: { type: 'string', description: 'Shell command to execute' },
           timeout_ms: { type: 'number', description: 'Timeout in ms (default 120000, max 600000)' },
+          background: {
+            type: 'boolean',
+            description:
+              'Start the command in the background and return a task id immediately (use task_output to check it and task_stop to cancel). Best for long builds, test watchers and dev servers.',
+          },
         },
         required: ['command'],
+      },
+    },
+    {
+      name: 'task_stop',
+      description: 'Cancel a running background command started with run_command background: true.',
+      parameters: {
+        type: 'object',
+        properties: {
+          task_id: { type: 'string', description: 'Task id returned when the command started' },
+        },
+        required: ['task_id'],
       },
     },
   ];
@@ -211,8 +264,13 @@ export function buildMcpToolRegistry(serversTools: McpToolInfo[], maxTools = 200
     map.set(
       name,
       t.readOnlyHint !== undefined
-        ? { serverId: t.serverId, toolName: t.name, readOnlyHint: t.readOnlyHint }
-        : { serverId: t.serverId, toolName: t.name },
+        ? {
+            serverId: t.serverId,
+            serverName: t.serverName,
+            toolName: t.name,
+            readOnlyHint: t.readOnlyHint,
+          }
+        : { serverId: t.serverId, serverName: t.serverName, toolName: t.name },
     );
     tools.push({
       name,
@@ -261,7 +319,12 @@ async function requestToolPermission(
   args: Record<string, unknown>,
   mode: PermissionMode,
   ctx: AgentToolContext,
-  mcpInfo?: { serverId: string; toolName?: string; readOnlyHint?: boolean } | null,
+  mcpInfo?: {
+    serverId: string;
+    serverName?: string;
+    toolName?: string;
+    readOnlyHint?: boolean;
+  } | null,
   options?: PermissionOptions,
 ): Promise<{ allowed: boolean; reason?: string }> {
   const isMcp = Boolean(mcpInfo) || toolName.startsWith('mcp__');
@@ -289,14 +352,21 @@ async function requestToolPermission(
     if (decision === 'auto') return { allowed: true };
   }
 
-  const summary = summarizeToolApproval(toolName, args);
+  const summary = summarizeToolApproval(toolName, args, mcpInfo?.serverName);
   const choice = await ctx.requestApproval({
     toolName,
     title: options?.title ?? summary.title,
     detail: options?.detail ?? summary.detail,
     filesSummary: options?.filesSummary,
     grantScopeLabel: allowSessionGrant
-      ? options?.grantScopeLabel ?? describeGrantScope(toolName, risk, mcpInfo?.serverId, mcpInfo?.toolName)
+      ? options?.grantScopeLabel ??
+        describeGrantScope(
+          toolName,
+          risk,
+          mcpInfo?.serverId,
+          mcpInfo?.toolName,
+          mcpInfo?.serverName,
+        )
       : undefined,
     allowSessionGrant,
   });
@@ -817,6 +887,60 @@ export async function executeAgentTool(
         });
         if (!perm.allowed) return { content: perm.reason ?? 'Denied.', isError: true };
         const runId = createId('shell');
+        const runArgs = {
+          command,
+          workspacePath: ctx.workspacePath,
+          timeoutMs: Number(args.timeout_ms) || 120_000,
+          runId,
+          restrictToWorkspace: true,
+          sandboxReadOnly: isReadOnlyShellCommand(command),
+          // Only set after explicit one-time user approval above; forces sandbox to run
+          // unsandboxed-with-prompt rather than auto-read-only and lets Rust's secret guard pass.
+          allowSecretAccess: touchesSecrets,
+        };
+        if (args.background === true) {
+          if (!ctx.registerBackgroundTask || !ctx.threadId) {
+            return {
+              content: 'Background tasks are not available in this runtime.',
+              isError: true,
+            };
+          }
+          const taskId = createId('task');
+          const pending = invoke<{
+            exitCode: number | null;
+            stdout: string;
+            stderr: string;
+            timedOut: boolean;
+            cancelled?: boolean;
+            durationMs?: number;
+          }>('agent_run_command', runArgs);
+          ctx.registerBackgroundTask({
+            id: taskId,
+            threadId: ctx.threadId,
+            command,
+            runId,
+          });
+          void pending
+            .then((bgResult) => {
+              ctx.finishBackgroundTask?.(taskId, {
+                exitCode: bgResult.exitCode ?? null,
+                stdout: bgResult.stdout ?? '',
+                stderr: bgResult.stderr ?? '',
+                timedOut: Boolean(bgResult.timedOut),
+                cancelled: Boolean(bgResult.cancelled),
+                durationMs: bgResult.durationMs,
+              });
+            })
+            .catch((err) => {
+              ctx.failBackgroundTask?.(
+                taskId,
+                toErrorMessage(err, 'Background command failed.'),
+              );
+            });
+          return {
+            content: `Started in the background as task ${taskId}. The command keeps running independently of this turn. Use task_output with task_id "${taskId}" to check progress, or task_stop to cancel it.`,
+          };
+        }
         const onAbort = () => {
           void invoke('cancel_agent_shell', { runId }).catch(() => undefined);
         };
@@ -833,17 +957,7 @@ export async function executeAgentTool(
           sandboxMode?: string;
         };
         try {
-          result = await invoke('agent_run_command', {
-            command,
-            workspacePath: ctx.workspacePath,
-            timeoutMs: Number(args.timeout_ms) || 120_000,
-            runId,
-            restrictToWorkspace: true,
-            sandboxReadOnly: isReadOnlyShellCommand(command),
-            // Only set after explicit one-time user approval above; forces sandbox to run
-            // unsandboxed-with-prompt rather than auto-read-only and lets Rust's secret guard pass.
-            allowSecretAccess: touchesSecrets,
-          });
+          result = await invoke('agent_run_command', runArgs);
         } finally {
           ctx.signal?.removeEventListener('abort', onAbort);
         }
@@ -865,6 +979,50 @@ export async function executeAgentTool(
             ? { modifiedFiles: result.modifiedFiles }
             : {}),
           ...(result.modifiedFilesTruncated ? { modifiedFilesTruncated: true } : {}),
+        };
+      }
+
+      case 'task_output': {
+        const taskId = String(args.task_id ?? '').trim();
+        if (!taskId) return { content: 'task_id is required.', isError: true };
+        const task = ctx.getBackgroundTask?.(taskId);
+        if (!task) return { content: `Unknown background task "${taskId}".`, isError: true };
+        const maxChars = Math.min(20_000, Math.max(200, Number(args.max_chars) || 4000));
+        const elapsedMs = (task.finishedAt ?? Date.now()) - task.startedAt;
+        const lines = [
+          `Task ${task.id}: ${task.status}`,
+          `Command: ${task.command}`,
+          `Elapsed: ${(elapsedMs / 1000).toFixed(1)}s`,
+          task.exitCode !== undefined ? `Exit code: ${task.exitCode ?? 'unknown'}` : '',
+          task.error ? `Error: ${task.error}` : '',
+        ].filter(Boolean);
+        const output = (task.output ?? '').trim();
+        if (output) {
+          lines.push(
+            'OUTPUT (tail):',
+            output.length > maxChars ? output.slice(-maxChars) : output,
+          );
+        } else if (task.status === 'running') {
+          lines.push('No output captured yet.');
+        }
+        return { content: lines.join('\n') };
+      }
+
+      case 'task_stop': {
+        const taskId = String(args.task_id ?? '').trim();
+        if (!taskId) return { content: 'task_id is required.', isError: true };
+        const task = ctx.getBackgroundTask?.(taskId);
+        if (!task) return { content: `Unknown background task "${taskId}".`, isError: true };
+        if (task.status !== 'running') {
+          return { content: `Task ${taskId} already ${task.status}.` };
+        }
+        const cancelled = await invoke<boolean>('cancel_agent_shell', {
+          runId: task.runId,
+        }).catch(() => false);
+        return {
+          content: cancelled
+            ? `Cancellation requested for task ${taskId}. Use task_output to confirm it stopped.`
+            : `Task ${taskId} was no longer running.`,
         };
       }
 

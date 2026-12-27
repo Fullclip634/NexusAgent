@@ -5,7 +5,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { Plus, RotateCcw, SquareTerminal, X } from 'lucide-react';
+import { ChevronDown, Plus, RotateCcw, SquareTerminal, X } from 'lucide-react';
 import type { IDisposable, ITheme, Terminal as XTerm } from '@xterm/xterm';
 import type { FitAddon as FitAddonType } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
@@ -491,7 +491,11 @@ export function TerminalPanel() {
       className="flex h-full min-h-0 flex-col border-t border-[var(--border-subtle)] bg-[var(--bg-code)]"
     >
       <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-drawer)] px-2">
-        <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
+        <div
+          role="tablist"
+          aria-label="Terminal tabs"
+          className="flex min-w-0 items-center gap-1 overflow-x-auto"
+        >
           <SquareTerminal
             className="ml-1 h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
             aria-hidden="true"
@@ -509,10 +513,18 @@ export function TerminalPanel() {
               >
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  title={tab.shell ? `${tab.title} — ${tab.shell}` : tab.title}
                   onClick={() => setActiveKey(tab.key)}
                   className="flex items-center gap-1 py-1 pl-2 pr-1 text-[11.5px] font-medium"
                 >
                   {tab.title}
+                  {tab.shell && (
+                    <span className="font-mono text-[10px] font-normal text-[var(--text-muted)]">
+                      {tab.shell}
+                    </span>
+                  )}
                   {tab.exited && (
                     <span className="text-[10px] font-normal text-[var(--text-muted)]">
                       exited
@@ -555,19 +567,15 @@ export function TerminalPanel() {
               Restart
             </button>
           )}
-          {activeTab?.shell && (
-            <span className="hidden text-[10.5px] text-[var(--text-muted)] sm:inline">
-              {activeTab.shell}
-            </span>
-          )}
           <button
             type="button"
-            aria-label="Close terminal panel"
-            title="Hide terminal (Ctrl+`)"
+            aria-label="Hide terminal panel"
+            title="Hide terminal panel (Ctrl+`)"
             onClick={() => setTerminalOpen(false)}
-            className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+            className="ml-1 inline-flex h-6 items-center gap-1 rounded-md border-l border-[var(--border-subtle)] pl-2 pr-1.5 text-[11px] font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
           >
-            <X className="h-3.5 w-3.5" />
+            <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="hidden sm:inline">Hide</span>
           </button>
         </div>
       </div>

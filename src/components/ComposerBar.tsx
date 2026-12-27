@@ -10,6 +10,7 @@ import {
   ArrowUp,
   Check,
   ChevronDown,
+  ChevronRight,
   Clock,
   FileCode2,
   Film,
@@ -18,7 +19,9 @@ import {
   KeyRound,
   Loader2,
   Paperclip,
+  Plug,
   RefreshCw,
+  Search,
   Shield,
   Square,
   Terminal,
@@ -35,6 +38,12 @@ import {
   describeContextUsage,
   estimateTextTokens,
 } from '../lib/slashCommands';
+import {
+  filterModelOptions,
+  isFreeModel,
+  isGroupCollapsed,
+  sortApiProviderIds,
+} from '../lib/modelPicker';
 import type { LocalFileInput, PermissionMode } from '../types';
 import {
   API_PROVIDER_ORDER,
@@ -59,6 +68,7 @@ import {
   getCliConnectionState,
 } from '../lib/cliStatus';
 import { USAGE_CAPABLE_CLI_TOOLS } from '../lib/cliUsage';
+import { getModelPricing, monthlySpendUsd } from '../lib/cost';
 import { toErrorMessage } from '../lib/errors';
 import { isTauriRuntime, pickLocalFiles, readLocalFile } from '../lib/tauriBridge';
 import { useAppStore } from '../store/useAppStore';
@@ -93,10 +103,16 @@ function flattenFiles(nodes: WorkspaceNode[]): WorkspaceNode[] {
 export function ComposerBar() {
   const [draft, setDraft] = useState('');
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const [modelQuery, setModelQuery] = useState('');
+  const [freeOnly, setFreeOnly] = useState(false);
+  const [showUninstalledClis, setShowUninstalledClis] = useState(false);
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [showAllModels, setShowAllModels] = useState<Record<string, boolean>>({});
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [attachSearch, setAttachSearch] = useState('');
   const [customModelInput, setCustomModelInput] = useState('');
   const [slashIndex, setSlashIndex] = useState(0);
+  const [mentionIndex, setMentionIndex] = useState(0);
   const [usagePanelOpen, setUsagePanelOpen] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -113,6 +129,11 @@ export function ComposerBar() {
     s.threads.find((t) => t.id === s.activeThreadId),
   );
   const settings = useAppStore((s) => s.settings);
+  const allThreads = useAppStore((s) => s.threads);
+  const threadPricing = activeThread
+    ? getModelPricing(settings, activeThread.providerId, activeThread.model)
+    : undefined;
+  const monthlySpend = monthlySpendUsd(allThreads);
   const cliStatuses = useAppStore((s) => s.cliStatuses);
   const activeThreadId = useAppStore((s) => s.activeThreadId);
   const isRunning = useAppStore((s) => s.runningThreadIds.includes(s.activeThreadId));
@@ -147,6 +168,7 @@ export function ComposerBar() {
   const updateSettings = useAppStore((s) => s.updateSettings);
   const compactActiveThread = useAppStore((s) => s.compactActiveThread);
   const isCompacting = useAppStore((s) => s.isCompacting);
+  const mcpStatus = useAppStore((s) => s.mcpStatus);
   const redoStack = useAppStore((s) => s.redoStack);
   const redoLastUndo = useAppStore((s) => s.redoLastUndo);
 
@@ -232,6 +254,7 @@ export function ComposerBar() {
   const updateDraft = useCallback((value: string) => {
     setDraft(value);
     setSlashIndex(0);
+    setMentionIndex(0);
   }, []);
 
   const handleSubmit = () => {
@@ -242,6 +265,30 @@ export function ComposerBar() {
   };
 
   const handleKeyDown = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    if (mentionSuggestions.length > 0) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setMentionIndex((i) => (i + 1) % mentionSuggestions.length);
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setMentionIndex((i) => (i - 1 + mentionSuggestions.length) % mentionSuggestions.length);
+        return;
+      }
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault();
+        const chosen =
+          mentionSuggestions[Math.min(mentionIndex, mentionSuggestions.length - 1)];
+        if (chosen) applyMention(chosen);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        updateDraft(draft.slice(0, mentionMatch?.start ?? draft.length));
+        return;
+      }
+    }
     if (slashSuggestions.length > 0) {
       if (e.key === 'ArrowDown') {
         e.preventDefault();
@@ -279,8 +326,24 @@ export function ComposerBar() {
   // Move focus into an opened popover so keyboard users can arrow through it.
   useEffect(() => {
     if (!modelMenuOpen) return;
+    const search = modelMenuRef.current?.querySelector<HTMLInputElement>(
+      'input[data-model-search]',
+    );
+    if (search) {
+      search.focus();
+      return;
+    }
     const menu = modelMenuRef.current?.querySelector<HTMLElement>('#model-switcher-menu');
     menu?.focus();
+  }, [modelMenuOpen]);
+  // Reset the picker's filters each time it closes so it always opens clean.
+  useEffect(() => {
+    if (modelMenuOpen) return;
+    setModelQuery('');
+    setFreeOnly(false);
+    setShowUninstalledClis(false);
+    setCollapsedGroups({});
+    setShowAllModels({});
   }, [modelMenuOpen]);
   useEffect(() => {
     if (!attachMenuOpen) return;
@@ -477,6 +540,36 @@ export function ComposerBar() {
     const legacy: ApiProviderId[] = settings.providers.custom ? ['custom'] : [];
     return [...API_PROVIDER_ORDER, ...dynamicIds, ...legacy];
   }, [settings.providers]);
+  const orderedApiProviderIds = useMemo(
+    () => sortApiProviderIds(apiProviderIds, settings.providers),
+    [apiProviderIds, settings.providers],
+  );
+  const modelSearchActive = modelQuery.trim().length > 0 || freeOnly;
+  const uninstalledCliCount = CLI_PROVIDER_ORDER.filter((providerId) => {
+    const toolKey = getCliToolKey(providerId);
+    const status = cliStatuses.find((s) => s.provider === toolKey);
+    return !status?.installed;
+  }).length;
+  const pickerHasMatches = useMemo(() => {
+    const cliMatch = CLI_PROVIDER_ORDER.some((providerId) => {
+      const toolKey = getCliToolKey(providerId);
+      const status = cliStatuses.find((s) => s.provider === toolKey);
+      if (!status?.installed && !modelSearchActive) return false;
+      return (
+        filterModelOptions(
+          getCliModelOptions(providerId, settings, cliStatuses),
+          modelQuery,
+          freeOnly,
+        ).length > 0
+      );
+    });
+    if (cliMatch) return true;
+    return apiProviderIds.some(
+      (providerId) =>
+        filterModelOptions(getApiModelOptions(providerId, settings), modelQuery, freeOnly)
+          .length > 0,
+    );
+  }, [cliStatuses, settings, apiProviderIds, modelQuery, freeOnly, modelSearchActive]);
 
   const effortOptions = getEffortOptions(
     currentProviderId,
@@ -485,6 +578,7 @@ export function ComposerBar() {
     cliStatuses,
   );
   const currentEffort = activeThread?.effort ?? '';
+  const hasMessages = (activeThread?.messages.length ?? 0) > 0;
 
   const contextWindowResolution = useMemo(
     () =>
@@ -508,18 +602,17 @@ export function ComposerBar() {
       }
     }
     for (const a of attachedFiles) tokens += estimateTextTokens(a.content);
-    // Local CLIs report the real context size of their latest request; prefer it
-    // over the local estimate while the thread is idle so the meter reflects
-    // the CLI's own system prompt and tool output.
+    // Providers and CLIs report the real prompt size of their latest request;
+    // prefer it over the local text estimate so the meter reflects system
+    // prompts, tool output and cached context too.
     const last = msgs[msgs.length - 1];
     const reported =
-      currentIsCli && last?.role === 'assistant' ? (last.tokenUsage?.contextTokens ?? 0) : 0;
+      last?.role === 'assistant' ? (last.tokenUsage?.contextTokens ?? 0) : 0;
     const used = reported > 0 ? Math.max(tokens, reported) : tokens;
-    return describeContextUsage(used, contextWindowResolution.value);
+    return describeContextUsage(used, contextWindowResolution.value, reported > 0);
   }, [
     activeThread?.messages,
     attachedFiles,
-    currentIsCli,
     contextWindowResolution.value,
   ]);
 
@@ -590,6 +683,54 @@ export function ComposerBar() {
     ];
     return all.filter((c) => c.name.startsWith(query)).slice(0, 6);
   }, [draft]);
+
+  const mentionMatch = useMemo(() => {
+    // An @mention being typed at the end of the draft (quoted or plain).
+    const match = /(?:^|\s)@(?:"([^"]*)"?|([^\s@]*))$/.exec(draft);
+    if (!match) return null;
+    return {
+      query: (match[1] ?? match[2] ?? '').toLowerCase(),
+      start: match.index + match[0].indexOf('@'),
+    };
+  }, [draft]);
+
+  const mentionSuggestions = useMemo(() => {
+    if (!mentionMatch) return [];
+    const q = mentionMatch.query;
+    return allFiles
+      .filter((file) => !q || file.relativePath.toLowerCase().includes(q))
+      .slice(0, 8);
+  }, [mentionMatch, allFiles]);
+
+  const unresolvedMentions = useMemo(() => {
+    if (!draft.includes('@') || allFiles.length === 0) return [];
+    const tokens = [...draft.matchAll(/(?:^|\s)@(?:"([^"]+)"|([^\s@]+))/g)].map((m) =>
+      (m[1] ?? m[2] ?? '').replace(/[.,;:!?]+$/, ''),
+    );
+    return [
+      ...new Set(
+        tokens.filter(
+          (t) =>
+            t &&
+            !allFiles.some(
+              (f) =>
+                f.relativePath === t ||
+                f.relativePath.split('/').pop()?.toLowerCase() === t.toLowerCase(),
+            ),
+        ),
+      ),
+    ];
+  }, [draft, allFiles]);
+
+  const applyMention = (node: WorkspaceNode) => {
+    if (!mentionMatch) return;
+    const token = /\s/.test(node.relativePath)
+      ? `@"${node.relativePath}"`
+      : `@${node.relativePath}`;
+    updateDraft(`${draft.slice(0, mentionMatch.start)}${token} `);
+    void attachFileFromTree(node);
+    textareaRef.current?.focus();
+  };
 
   return (
     <div
@@ -700,6 +841,44 @@ export function ComposerBar() {
             </div>
           )}
 
+          {mentionSuggestions.length > 0 && (
+            <div
+              role="listbox"
+              aria-label="Workspace files"
+              tabIndex={-1}
+              className="mx-2 mt-2 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] shadow-sm"
+            >
+              {mentionSuggestions.map((file, index) => (
+                <button
+                  key={file.relativePath}
+                  type="button"
+                  role="option"
+                  aria-selected={index === mentionIndex}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    applyMention(file);
+                  }}
+                  onMouseEnter={() => setMentionIndex(index)}
+                  className={`flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-[12px] ${
+                    index === mentionIndex ? 'bg-[var(--bg-canvas)]' : ''
+                  }`}
+                >
+                  <span className="truncate font-mono text-[11.5px] text-[var(--text-primary)]">
+                    {file.relativePath}
+                  </span>
+                  <span className="shrink-0 text-[10.5px] text-[var(--text-muted)]">
+                    Attach
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+          {mentionMatch && mentionSuggestions.length === 0 && (
+            <div className="mx-2 mt-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-[11.5px] text-[var(--text-muted)]">
+              No workspace files match “{mentionMatch.query}”.
+            </div>
+          )}
+
           {pendingImages.length > 0 && (
             <div className="flex flex-wrap gap-1.5 border-b border-[var(--border-subtle)] px-3.5 py-2">
               {pendingImages.map((img) => (
@@ -804,9 +983,10 @@ export function ComposerBar() {
             className="block max-h-[180px] min-h-[42px] w-full resize-none bg-transparent px-4 pt-3 pb-1.5 text-[14px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
           />
 
-          {/* Bottom controls bar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 pb-2.5 pt-1">
-            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+          {/* Bottom controls bar — a fixed single row so provider switches never
+              move the textarea above it. */}
+          <div className="flex items-center gap-2 px-2.5 pb-2.5 pt-1">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5">
               {/* Attach files button */}
               <div className="relative" ref={attachMenuRef}>
                 <button
@@ -959,8 +1139,11 @@ export function ComposerBar() {
                 )}
               >
                 <Shield className="h-3 w-3 shrink-0 text-[var(--accent)]" />
+                <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                  Permissions
+                </span>
                 <select
-                  aria-label="Agent permission mode"
+                  aria-label="Permissions"
                   value={settings.permissionMode}
                   onChange={(e) =>
                     updateSettings({ permissionMode: e.target.value as PermissionMode })
@@ -989,7 +1172,7 @@ export function ComposerBar() {
               </div>
 
               {/* Unified Agent & Auth Switcher */}
-              <div className="relative" ref={modelMenuRef}>
+              <div className="relative min-w-[132px] flex-1 max-w-[260px]" ref={modelMenuRef}>
                 <button
                   id="model-switcher-btn"
                   ref={modelButtonRef}
@@ -997,7 +1180,8 @@ export function ComposerBar() {
                   aria-haspopup="listbox"
                   aria-expanded={modelMenuOpen}
                   onClick={() => setModelMenuOpen((v) => !v)}
-                  className="inline-flex h-8 min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)]"
+                  title={currentLabel}
+                  className="flex h-8 w-full min-w-0 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)]"
                 >
                   <ProviderIcon
                     providerId={currentProviderId}
@@ -1005,8 +1189,8 @@ export function ComposerBar() {
                     model={currentModel}
                     size={15}
                   />
-                  <span className="max-w-[130px] truncate sm:max-w-[205px]">{currentLabel}</span>
-                  <ChevronDown className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                  <span className="min-w-0 flex-1 truncate text-left">{currentLabel}</span>
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
                 </button>
 
                 {modelMenuOpen && (
@@ -1016,9 +1200,56 @@ export function ComposerBar() {
                     aria-label="Select model"
                     tabIndex={-1}
                     onKeyDown={(e) => handleMenuArrowNav(e, '[role="option"]')}
-                    className="absolute bottom-10 left-0 z-40 w-[340px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in focus:outline-none"
+                    className="absolute bottom-10 left-0 z-40 flex max-h-[min(70vh,560px)] w-[340px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-xl bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in focus:outline-none"
                   >
-                    <div className="max-h-96 overflow-y-auto p-1.5">
+                    <div className="border-b border-[var(--border-subtle)] p-2">
+                      <div className="flex items-center gap-1.5 rounded-lg bg-[var(--bg-input)] px-2 ring-1 ring-[var(--border-subtle)] focus-within:ring-[var(--accent)]">
+                        <Search className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                        <input
+                          data-model-search
+                          type="text"
+                          value={modelQuery}
+                          onChange={(e) => setModelQuery(e.target.value)}
+                          placeholder="Search models…"
+                          aria-label="Search models"
+                          className="h-8 min-w-0 flex-1 bg-transparent text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
+                        />
+                        {modelQuery && (
+                          <button
+                            type="button"
+                            onClick={() => setModelQuery('')}
+                            aria-label="Clear search"
+                            className="flex h-5 w-5 items-center justify-center rounded text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        )}
+                      </div>
+                      <div className="mt-1.5 flex items-center justify-between px-0.5">
+                        <span className="text-[10.5px] text-[var(--text-muted)]">
+                          {freeOnly ? 'Showing free models only' : 'Filter by price'}
+                        </span>
+                        <button
+                          type="button"
+                          aria-pressed={freeOnly}
+                          onClick={() => setFreeOnly((v) => !v)}
+                          className={`rounded-md border px-2 py-0.5 text-[10.5px] font-medium transition-colors ${
+                            freeOnly
+                              ? 'border-[var(--success)]/50 bg-[var(--success-soft)] text-[var(--success)]'
+                              : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          Free only
+                        </button>
+                      </div>
+                    </div>
+                    <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
+                      {modelSearchActive && !pickerHasMatches && (
+                        <p className="px-2.5 py-3 text-[11.5px] leading-snug text-[var(--text-muted)]">
+                          No models match {modelQuery.trim() ? `“${modelQuery.trim()}”` : 'this filter'}.
+                          {freeOnly ? ' Try turning off “Free only”.' : ''}
+                        </p>
+                      )}
                       {/* Subscription CLIs */}
                       <div className="mb-1.5">
                         <div className="flex items-center gap-1.5 px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
@@ -1036,11 +1267,28 @@ export function ComposerBar() {
                             isDetectingClis,
                           );
                           const selected = currentProviderId === providerId;
-                          const models = getCliModelOptions(
+                          const allModels = getCliModelOptions(
                             providerId,
                             settings,
                             cliStatuses,
                           );
+                          const models = filterModelOptions(
+                            allModels,
+                            modelQuery,
+                            freeOnly,
+                          );
+                          const installed = Boolean(status?.installed);
+                          // Installed CLIs and the active selection stay visible;
+                          // the rest fold behind "Show not installed" unless searching.
+                          if (
+                            !installed &&
+                            !selected &&
+                            !showUninstalledClis &&
+                            !modelSearchActive
+                          ) {
+                            return null;
+                          }
+                          if (modelSearchActive && models.length === 0) return null;
                           return (
                             <div key={providerId} className="mb-0.5">
                               <button
@@ -1076,7 +1324,10 @@ export function ComposerBar() {
                               </button>
                               {selected && (
                                 <div className="mb-1 ml-8 mr-1 mt-0.5 space-y-0.5 border-l border-[var(--border-subtle)] pl-2">
-                                  {models.map((option) => {
+                                  {(showAllModels[providerId]
+                                    ? models
+                                    : models.slice(0, 40)
+                                  ).map((option) => {
                                     const modelSelected = currentModel === option.id;
                                     return (
                                       <button
@@ -1106,6 +1357,20 @@ export function ComposerBar() {
                                       </button>
                                     );
                                   })}
+                                  {models.length > 40 && !showAllModels[providerId] && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setShowAllModels((s) => ({
+                                          ...s,
+                                          [providerId]: true,
+                                        }))
+                                      }
+                                      className="px-2 py-1 text-[10.5px] font-medium text-[var(--accent-text)] hover:underline"
+                                    >
+                                      Show all {models.length} models
+                                    </button>
+                                  )}
                                   {connection.key === 'sign_in' && (
                                     <p className="px-2 py-1 text-[10.5px] leading-snug text-amber-500">
                                       Installed but not signed in — open Settings → Local CLIs to sign in.
@@ -1126,6 +1391,24 @@ export function ComposerBar() {
                             </div>
                           );
                         })}
+                        {uninstalledCliCount > 0 && !modelSearchActive && (
+                          <button
+                            type="button"
+                            onClick={() => setShowUninstalledClis((v) => !v)}
+                            aria-expanded={showUninstalledClis}
+                            className="mt-1 flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1 text-[10.5px] font-medium text-[var(--text-muted)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]"
+                          >
+                            <ChevronRight
+                              className={`h-3 w-3 transition-transform ${
+                                showUninstalledClis ? 'rotate-90' : ''
+                              }`}
+                            />
+                            <span>
+                              {showUninstalledClis ? 'Hide' : 'Show'} not installed (
+                              {uninstalledCliCount})
+                            </span>
+                          </button>
+                        )}
                       </div>
 
                       <div className="my-1.5 border-t border-[var(--border-subtle)]" />
@@ -1136,10 +1419,15 @@ export function ComposerBar() {
                           <KeyRound className="h-3 w-3 text-[var(--accent)]" />
                           <span>Direct API &amp; custom endpoints</span>
                         </div>
-                        {apiProviderIds.map((providerId) => {
+                        {orderedApiProviderIds.map((providerId) => {
                           const cfg = settings.providers[providerId];
                           if (!cfg) return null;
-                          const models = getApiModelOptions(providerId, settings);
+                          const allModels = getApiModelOptions(providerId, settings);
+                          const models = filterModelOptions(
+                            allModels,
+                            modelQuery,
+                            freeOnly,
+                          );
                           const isConnection =
                             providerId === 'custom' ||
                             providerId.startsWith(OPENAI_COMPATIBLE_PREFIX);
@@ -1151,18 +1439,45 @@ export function ComposerBar() {
                             ? getConnectionLabel(providerId, settings.providers)
                             : getProvider(providerId).displayName;
                           const groupPresetKey = getConnectionPreset(providerId, cfg)?.key;
+                          const groupKey = `api:${providerId}`;
+                          const isActiveGroup = currentProviderId === providerId;
+                          const collapsed =
+                            !modelSearchActive &&
+                            isGroupCollapsed(collapsedGroups, groupKey, isActiveGroup);
+                          if (modelSearchActive && models.length === 0) return null;
+                          const visibleModels = showAllModels[groupKey]
+                            ? models
+                            : models.slice(0, 40);
                           return (
                             <div key={providerId} className="mb-1 last:mb-0">
                               <div className="flex items-center justify-between px-2.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
-                                <span className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setCollapsedGroups((s) => ({
+                                      ...s,
+                                      [groupKey]: !collapsed,
+                                    }))
+                                  }
+                                  aria-expanded={!collapsed}
+                                  className="flex min-w-0 items-center gap-1.5 rounded px-0.5 py-0.5 text-left hover:text-[var(--text-primary)]"
+                                >
+                                  <ChevronRight
+                                    className={`h-3 w-3 shrink-0 transition-transform ${
+                                      collapsed ? '' : 'rotate-90'
+                                    }`}
+                                  />
                                   <ProviderIcon
                                     providerId={providerId}
                                     preset={groupPresetKey}
                                     model={cfg.customModel}
                                     size={14}
                                   />
-                                  <span>{groupLabel}</span>
-                                </span>
+                                  <span className="truncate">{groupLabel}</span>
+                                  <span className="shrink-0 text-[10px] text-[var(--text-muted)]">
+                                    {models.length}
+                                  </span>
+                                </button>
                                 <span className="flex items-center gap-1.5">
                                   {!configured && <span>API key missing</span>}
                                   <button
@@ -1176,57 +1491,84 @@ export function ComposerBar() {
                                   </button>
                                 </span>
                               </div>
-                              {models.length === 0 && (
+                              {!collapsed && models.length === 0 && (
                                 <p className="px-2.5 py-1 text-[10.5px] text-[var(--text-muted)]">
                                   No models yet — refresh or add one below.
                                 </p>
                               )}
-                              {models.map((option) => {
-                                const selected =
-                                  currentProviderId === providerId &&
-                                  modelForLabel === option.id;
-                                return (
-                                  <button
-                                    key={`${providerId}-${option.id}`}
-                                    type="button"
-                                    role="option"
-                                    aria-selected={selected}
-                                    onClick={() => {
-                                      setThreadModel(
-                                        providerId,
-                                        option.id,
-                                        option.defaultApiStyle ?? cfg.openAiApiStyle,
-                                      );
-                                      setModelMenuOpen(false);
-                                    }}
-                                    className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[12.5px] transition-colors ${
-                                      selected
-                                        ? 'bg-[var(--accent-soft)] text-[var(--text-primary)]'
-                                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]'
-                                    }`}
-                                  >
-                                    <span className="flex min-w-0 items-center gap-2">
-                                      <ProviderIcon
-                                        providerId={providerId}
-                                        preset={groupPresetKey}
-                                        model={option.id}
-                                        size={14}
-                                      />
-                                      <span className="truncate font-medium">
-                                        {option.label}
+                              {!collapsed &&
+                                visibleModels.map((option) => {
+                                  const selected =
+                                    currentProviderId === providerId &&
+                                    modelForLabel === option.id;
+                                  return (
+                                    <button
+                                      key={`${providerId}-${option.id}`}
+                                      type="button"
+                                      role="option"
+                                      aria-selected={selected}
+                                      onClick={() => {
+                                        setThreadModel(
+                                          providerId,
+                                          option.id,
+                                          option.defaultApiStyle ?? cfg.openAiApiStyle,
+                                        );
+                                        setModelMenuOpen(false);
+                                      }}
+                                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[12.5px] transition-colors ${
+                                        selected
+                                          ? 'bg-[var(--accent-soft)] text-[var(--text-primary)]'
+                                          : 'text-[var(--text-secondary)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]'
+                                      }`}
+                                    >
+                                      <span className="flex min-w-0 items-center gap-2">
+                                        <ProviderIcon
+                                          providerId={providerId}
+                                          preset={groupPresetKey}
+                                          model={option.id}
+                                          size={14}
+                                        />
+                                        <span className="truncate font-medium">
+                                          {option.label}
+                                        </span>
                                       </span>
-                                    </span>
-                                    <span className="ml-2 flex shrink-0 items-center gap-1.5 text-[10.5px] text-[var(--text-muted)]">
-                                      {option.effortLevels?.length ? (
-                                        <span>{option.effortLevels.length} efforts</span>
-                                      ) : null}
-                                      {selected && (
-                                        <Check className="h-3.5 w-3.5 text-[var(--accent)]" />
-                                      )}
-                                    </span>
+                                      <span className="ml-2 flex shrink-0 items-center gap-1.5 text-[10.5px] text-[var(--text-muted)]">
+                                        {isFreeModel(option) ? (
+                                          <span className="rounded border border-[var(--success)]/40 bg-[var(--success-soft)] px-1 py-px text-[9.5px] font-semibold uppercase text-[var(--success)]">
+                                            Free
+                                          </span>
+                                        ) : null}
+                                        {option.contextWindow ? (
+                                          <span title="Context window from the provider catalog">
+                                            {option.contextWindow}
+                                          </span>
+                                        ) : null}
+                                        {option.effortLevels?.length ? (
+                                          <span>{option.effortLevels.length} efforts</span>
+                                        ) : null}
+                                        {selected && (
+                                          <Check className="h-3.5 w-3.5 text-[var(--accent)]" />
+                                        )}
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                              {!collapsed &&
+                                models.length > 40 &&
+                                !showAllModels[groupKey] && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setShowAllModels((s) => ({
+                                        ...s,
+                                        [groupKey]: true,
+                                      }))
+                                    }
+                                    className="px-2.5 py-1 text-[10.5px] font-medium text-[var(--accent-text)] hover:underline"
+                                  >
+                                    Show all {models.length} models
                                   </button>
-                                );
-                              })}
+                                )}
                             </div>
                           );
                         })}
@@ -1275,38 +1617,42 @@ export function ComposerBar() {
               </div>
             </div>
 
-            {effortOptions.length > 0 && (
-              <div
-                className="flex shrink-0 items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5"
-                title="Reasoning effort for this thread (uses the global default when unset)"
-              >
-                <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                  Effort
-                </span>
-                <select
-                  aria-label="Reasoning effort"
-                  value={effortOptions.includes(currentEffort) ? currentEffort : ''}
-                  onChange={(e) => setThreadEffort(e.target.value || undefined)}
-                  className="h-8 max-w-[96px] cursor-pointer bg-transparent pr-1 text-[11.5px] font-medium text-[var(--text-primary)] outline-none"
+            {/* Fixed-width effort slot: keeps the chip width (and therefore the
+                textarea above) identical whether the provider exposes effort or not. */}
+            <div className="flex h-8 w-[132px] shrink-0 items-center">
+              {effortOptions.length > 0 && (
+                <div
+                  className="flex h-8 w-full items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5"
+                  title="Reasoning effort for this thread (uses the global default when unset)"
                 >
-                  <option
-                    value=""
-                    className="bg-[var(--bg-elevated)] text-[var(--text-primary)]"
+                  <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                    Effort
+                  </span>
+                  <select
+                    aria-label="Reasoning effort"
+                    value={effortOptions.includes(currentEffort) ? currentEffort : ''}
+                    onChange={(e) => setThreadEffort(e.target.value || undefined)}
+                    className="h-8 min-w-0 flex-1 cursor-pointer bg-transparent pr-1 text-[11.5px] font-medium text-[var(--text-primary)] outline-none"
                   >
-                    Default
-                  </option>
-                  {effortOptions.map((level) => (
                     <option
-                      key={level}
-                      value={level}
+                      value=""
                       className="bg-[var(--bg-elevated)] text-[var(--text-primary)]"
                     >
-                      {level}
+                      Default
                     </option>
-                  ))}
-                </select>
-              </div>
-            )}
+                    {effortOptions.map((level) => (
+                      <option
+                        key={level}
+                        value={level}
+                        className="bg-[var(--bg-elevated)] text-[var(--text-primary)]"
+                      >
+                        {level}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
 
             {/* Send / Stop buttons */}
             <div className="flex shrink-0 items-center gap-1.5">
@@ -1378,6 +1724,9 @@ export function ComposerBar() {
                 messages={activeThread?.messages ?? []}
                 cliUsage={activeCliUsage}
                 usageLoading={activeCliUsageLoading}
+                pricing={threadPricing}
+                monthlySpend={monthlySpend}
+                monthlyBudgetUsd={settings.monthlyBudgetUsd}
                 onRefresh={() => {
                   if (currentCliToolKey) void refreshCliUsage(currentCliToolKey);
                 }}
@@ -1386,7 +1735,36 @@ export function ComposerBar() {
             )}
           </div>
           <div className="flex items-center gap-2">
-            <span className="hidden sm:inline">@file to attach · / for commands</span>
+            <span className="hidden truncate sm:inline">
+              @ to attach a file · / for commands
+            </span>
+            {!mentionMatch && unresolvedMentions.length > 0 && (
+              <span
+                className="truncate font-medium text-amber-500"
+                title={`Not found in this workspace: ${unresolvedMentions.map((m) => `@${m}`).join(', ')}`}
+              >
+                Not found: {unresolvedMentions.map((m) => `@${m}`).join(', ')}
+              </span>
+            )}
+            {mcpStatus && mcpStatus.total > 0 && (
+              <span
+                className={`inline-flex shrink-0 items-center gap-1 rounded px-1 py-0.5 ${
+                  mcpStatus.connected === 0
+                    ? 'text-[var(--danger)]'
+                    : mcpStatus.errors.length > 0
+                      ? 'text-amber-500'
+                      : 'text-[var(--text-muted)]'
+                }`}
+                title={
+                  mcpStatus.errors.length > 0
+                    ? `MCP: ${mcpStatus.connected}/${mcpStatus.total} connected · ${mcpStatus.tools} tools\n${mcpStatus.errors.join('\n')}`
+                    : `MCP: ${mcpStatus.connected}/${mcpStatus.total} connected · ${mcpStatus.tools} tools ready`
+                }
+              >
+                <Plug className="h-3 w-3" aria-hidden="true" />
+                MCP {mcpStatus.connected}/{mcpStatus.total}
+              </span>
+            )}
             {redoStack.length > 0 && (
               <button
                 type="button"
@@ -1399,10 +1777,14 @@ export function ComposerBar() {
             )}
             <button
               type="button"
-              disabled={isCompacting || isRunning}
+              disabled={isCompacting || isRunning || !hasMessages}
               onClick={() => void compactActiveThread()}
-              className="rounded px-1.5 py-0.5 font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-50"
-              title="Summarize older messages to free context space (/compact)"
+              className="min-w-[64px] whitespace-nowrap rounded px-1.5 py-0.5 text-right font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-50"
+              title={
+                hasMessages
+                  ? 'Summarize older messages to free context space (/compact)'
+                  : 'Nothing to compact yet — send a message first'
+              }
             >
               {isCompacting ? 'Compacting…' : 'Compact'}
             </button>

@@ -6,13 +6,13 @@ use crate::workspace_diff::{
     collect_modified_files, take_workspace_snapshot, ModifiedFileInfo, MAX_MODIFIED_RESULTS,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, State};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::{watch, Mutex};
 
@@ -32,6 +32,8 @@ const CLINE_STDIN_HEADER: &str =
 #[derive(Clone, Default)]
 pub struct CliRunnerState {
     cancellers: Arc<Mutex<HashMap<String, watch::Sender<bool>>>>,
+    /// Cancellation channels for one-click CLI installs, keyed by install id.
+    install_cancellers: Arc<Mutex<HashMap<String, watch::Sender<bool>>>>,
     active_pids: Arc<std::sync::Mutex<HashSet<u32>>>,
     mcp_temp_files: Arc<std::sync::Mutex<HashSet<PathBuf>>>,
     approval_bridges: Arc<std::sync::Mutex<HashMap<String, Arc<ApprovalBridge>>>>,
@@ -47,6 +49,14 @@ impl CliRunnerState {
             v
         };
         for tx in senders {
+            let _ = tx.send(true);
+        }
+
+        let install_senders: Vec<watch::Sender<bool>> = {
+            let mut map = self.install_cancellers.lock().await;
+            map.drain().map(|(_, tx)| tx).collect()
+        };
+        for tx in install_senders {
             let _ = tx.send(true);
         }
 
@@ -263,6 +273,12 @@ fn provider_spec(provider: &str) -> Result<ProviderSpec, String> {
             login_args: &["auth"],
             auth_hint: "Run `cline auth` to sign in with your Cline provider account.",
         }),
+        "gemini" => Ok(ProviderSpec {
+            id: "gemini",
+            default_bin: "gemini",
+            login_args: &[],
+            auth_hint: "Run `gemini` and choose a Google account, or set GEMINI_API_KEY.",
+        }),
         other => Err(format!("Unsupported CLI provider: {other}")),
     }
 }
@@ -286,6 +302,31 @@ fn candidate_filenames(name: &str) -> Vec<String> {
     #[cfg(not(windows))]
     {
         vec![name.to_string()]
+    }
+}
+
+/// Directories learned at runtime (for example npm's global bin folder after a
+/// one-click install) that `resolve_binary` also searches. This lets a freshly
+/// installed CLI be found even when the desktop app's PATH does not include it.
+static EXTRA_SEARCH_DIRS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+pub(crate) fn register_search_dir(dir: PathBuf) {
+    if !dir.is_dir() {
+        return;
+    }
+    let mut guard = match EXTRA_SEARCH_DIRS.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    if !guard.iter().any(|existing| existing == &dir) {
+        guard.push(dir);
+    }
+}
+
+fn extra_search_dirs() -> Vec<PathBuf> {
+    match EXTRA_SEARCH_DIRS.lock() {
+        Ok(guard) => guard.clone(),
+        Err(poisoned) => poisoned.into_inner().clone(),
     }
 }
 
@@ -317,6 +358,8 @@ fn common_search_dirs() -> Vec<PathBuf> {
         dirs.push(PathBuf::from("/usr/bin"));
     }
 
+    // Learned directories come last so an explicit PATH entry still wins.
+    dirs.extend(extra_search_dirs());
     dirs
 }
 
@@ -497,6 +540,17 @@ fn env_non_empty(name: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// First non-empty environment variable from a list, for provider credentials
+/// supplied through the shell or a proxy configuration instead of a login file.
+fn first_env_auth(names: &[&'static str]) -> Option<&'static str> {
+    for name in names {
+        if env_non_empty(name) {
+            return Some(*name);
+        }
+    }
+    None
+}
+
 struct ProbeOutput {
     code: Option<i32>,
     stdout: String,
@@ -519,10 +573,7 @@ impl ProbeOutput {
     }
 }
 
-/// Runs a short, non-interactive probe command (never prompts, never blocks).
-async fn run_probe(binary: &Path, args: &[&str], timeout_ms: u64) -> Option<ProbeOutput> {
-    let args: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
-    let mut cmd = configure_command(binary, &args);
+async fn run_command_probe(mut cmd: Command, timeout_ms: u64) -> Option<ProbeOutput> {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -536,6 +587,34 @@ async fn run_probe(binary: &Path, args: &[&str], timeout_ms: u64) -> Option<Prob
         stdout: String::from_utf8_lossy(&output.stdout).to_string(),
         stderr: String::from_utf8_lossy(&output.stderr).to_string(),
     })
+}
+
+/// Runs a short, non-interactive probe command (never prompts, never blocks).
+async fn run_probe(binary: &Path, args: &[&str], timeout_ms: u64) -> Option<ProbeOutput> {
+    let args: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
+    let cmd = configure_command(binary, &args);
+    run_command_probe(cmd, timeout_ms).await
+}
+
+/// Builds a command for npm with its own directory prepended to PATH. npm's
+/// shims start with `#!/usr/bin/env node`, so node has to be findable even when
+/// npm itself was located outside the app's PATH (nvm, asdf, fnm, volta).
+fn npm_command(npm_path: &Path, args: &[String]) -> Command {
+    let mut cmd = configure_command(npm_path, args);
+    if let Some(bin_dir) = npm_path.parent() {
+        let current = std::env::var_os("PATH").unwrap_or_default();
+        let mut dirs = vec![bin_dir.to_path_buf()];
+        dirs.extend(std::env::split_paths(&current));
+        if let Ok(joined) = std::env::join_paths(dirs) {
+            cmd.env("PATH", joined);
+        }
+    }
+    cmd
+}
+
+async fn run_npm_probe(npm: &Path, args: &[&str], timeout_ms: u64) -> Option<ProbeOutput> {
+    let args: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
+    run_command_probe(npm_command(npm, &args), timeout_ms).await
 }
 
 fn first_meaningful_line(text: &str) -> Option<String> {
@@ -1148,9 +1227,18 @@ async fn probe_claude_auth(bin: &Path) -> AuthInfo {
                 .detail("Claude reported success but the status output could not be read.");
         }
     }
-    if env_non_empty("ANTHROPIC_API_KEY") {
+    if let Some(var) = first_env_auth(&[
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+    ]) {
+        let detail = if env_non_empty("ANTHROPIC_BASE_URL") {
+            format!("Using {var} from the environment (custom base URL)")
+        } else {
+            format!("Using {var} from the environment")
+        };
         return AuthInfo::new("signed_in")
-            .detail("Using ANTHROPIC_API_KEY from the environment")
+            .detail(detail)
             .method("Anthropic API key");
     }
     if let Some(home) = home_dir() {
@@ -1188,6 +1276,11 @@ async fn probe_codex_auth(bin: &Path) -> AuthInfo {
                 .detail("Stored Codex credentials found")
                 .method("ChatGPT / Codex account");
         }
+    }
+    if let Some(var) = first_env_auth(&["OPENAI_API_KEY", "CODEX_API_KEY"]) {
+        return AuthInfo::new("signed_in")
+            .detail(format!("Using {var} from the environment"))
+            .method("OpenAI API key");
     }
     AuthInfo::new("unknown").detail("Could not run `codex login status`.")
 }
@@ -1377,6 +1470,23 @@ async fn probe_codebuddy_auth() -> AuthInfo {
                 .method("CodeBuddy account");
         }
     }
+    // CodeBuddy also runs against standard provider env vars (often through a
+    // proxy or gateway), so a working environment counts as signed in.
+    if let Some(var) = first_env_auth(&[
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "OPENAI_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "OPENROUTER_API_KEY",
+    ]) {
+        let detail = if env_non_empty("HTTPS_PROXY") || env_non_empty("HTTP_PROXY") {
+            format!("Using {var} from the environment (via proxy)")
+        } else {
+            format!("Using {var} from the environment")
+        };
+        return AuthInfo::new("signed_in").detail(detail).method(var);
+    }
     AuthInfo::new("signed_out").detail("Not signed in")
 }
 
@@ -1406,6 +1516,17 @@ async fn probe_cline_auth() -> AuthInfo {
         }
     }
     if names.is_empty() {
+        if let Some(var) = first_env_auth(&[
+            "OPENROUTER_API_KEY",
+            "ANTHROPIC_API_KEY",
+            "OPENAI_API_KEY",
+            "GEMINI_API_KEY",
+            "GOOGLE_API_KEY",
+        ]) {
+            return AuthInfo::new("signed_in")
+                .detail(format!("Using {var} from the environment"))
+                .method(var);
+        }
         AuthInfo::new("signed_out").detail("No provider credentials configured")
     } else {
         let method = names.join(", ");
@@ -1413,6 +1534,40 @@ async fn probe_cline_auth() -> AuthInfo {
             .detail(format!("Configured provider(s): {method}"))
             .method(method)
     }
+}
+
+async fn probe_gemini_auth() -> AuthInfo {
+    for var in ["GEMINI_API_KEY", "GOOGLE_API_KEY"] {
+        if env_non_empty(var) {
+            return AuthInfo::new("signed_in")
+                .detail(format!("Using {var} from the environment"))
+                .method(var);
+        }
+    }
+    if let Some(home) = home_dir() {
+        let creds = home.join(".gemini").join("oauth_creds.json");
+        if json_file_has_secret(&creds) {
+            return AuthInfo::new("signed_in")
+                .detail("Google account credentials found in ~/.gemini/oauth_creds.json")
+                .method("Google account");
+        }
+        if let Ok(text) = std::fs::read_to_string(home.join(".gemini").join("settings.json")) {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
+                let has_api_key = value
+                    .get("apiKey")
+                    .and_then(|v| v.as_str())
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false);
+                if has_api_key {
+                    return AuthInfo::new("signed_in")
+                        .detail("API key configured in ~/.gemini/settings.json")
+                        .method("Gemini API key");
+                }
+            }
+        }
+    }
+    AuthInfo::new("signed_out")
+        .detail("Sign in with `gemini` (Google account) or set GEMINI_API_KEY.")
 }
 
 async fn probe_auth(bin: &Path, provider: &str) -> AuthInfo {
@@ -1424,6 +1579,7 @@ async fn probe_auth(bin: &Path, provider: &str) -> AuthInfo {
         "copilot" => probe_copilot_auth().await,
         "codebuddy" => probe_codebuddy_auth().await,
         "cline" => probe_cline_auth().await,
+        "gemini" => probe_gemini_auth().await,
         _ => AuthInfo::new("unknown"),
     }
 }
@@ -1509,6 +1665,26 @@ async fn probe_capabilities(bin: &Path, provider: &str) -> (CliCapabilities, Str
     )
 }
 
+/// The model aliases documented by Gemini CLI (`gemini --help` also lists
+/// these). Concrete model names can still be typed as custom models.
+fn gemini_model_aliases() -> Vec<CliModelInfo> {
+    [
+        ("auto", "Auto (best available)"),
+        ("pro", "Gemini Pro"),
+        ("flash", "Gemini Flash"),
+        ("flash-lite", "Gemini Flash Lite"),
+    ]
+    .into_iter()
+    .map(|(id, label)| CliModelInfo {
+        id: id.to_string(),
+        label: Some(label.to_string()),
+        effort_levels: Vec::new(),
+        default_effort: None,
+        context_window: None,
+    })
+    .collect()
+}
+
 async fn probe_models(
     bin: &Path,
     provider: &str,
@@ -1520,6 +1696,7 @@ async fn probe_models(
         "codebuddy" => (parse_codebuddy_models(help), None),
         "copilot" => (parse_copilot_models(help), None),
         "cline" => (read_cline_models(), None),
+        "gemini" => (gemini_model_aliases(), None),
         "codex" => match run_probe(bin, &["debug", "models"], 8000).await {
             Some(out) => {
                 let models = parse_codex_models(&out.stdout);
@@ -1648,8 +1825,9 @@ pub async fn detect_cli_tools(
         "copilot",
         "codebuddy",
         "cline",
+        "gemini",
     ];
-    let (a, b, c, d, e, f, g) = tokio::join!(
+    let (a, b, c, d, e, f, g, h) = tokio::join!(
         detect_one(providers[0], map.get(providers[0]).map(String::as_str)),
         detect_one(providers[1], map.get(providers[1]).map(String::as_str)),
         detect_one(providers[2], map.get(providers[2]).map(String::as_str)),
@@ -1657,8 +1835,508 @@ pub async fn detect_cli_tools(
         detect_one(providers[4], map.get(providers[4]).map(String::as_str)),
         detect_one(providers[5], map.get(providers[5]).map(String::as_str)),
         detect_one(providers[6], map.get(providers[6]).map(String::as_str)),
+        detect_one(providers[7], map.get(providers[7]).map(String::as_str)),
     );
-    Ok(vec![a, b, c, d, e, f, g])
+    Ok(vec![a, b, c, d, e, f, g, h])
+}
+
+pub const CLI_INSTALL_PROGRESS_EVENT: &str = "cli-install-progress";
+
+/// How NexusAgent can install a CLI: `npm` runs `npm install -g <package>`
+/// itself, `manual` leaves the vendor's install script to the user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct InstallSpec {
+    method: &'static str,
+    package: Option<&'static str>,
+    command: &'static str,
+}
+
+fn install_spec(provider: &str) -> Result<InstallSpec, String> {
+    let npm = |package: &'static str, command: &'static str| InstallSpec {
+        method: "npm",
+        package: Some(package),
+        command,
+    };
+    match provider {
+        "claude" => Ok(npm(
+            "@anthropic-ai/claude-code",
+            "npm install -g @anthropic-ai/claude-code",
+        )),
+        "codex" => Ok(npm("@openai/codex", "npm install -g @openai/codex")),
+        "opencode" => Ok(npm("opencode-ai", "npm install -g opencode-ai")),
+        "copilot" => Ok(npm("@github/copilot", "npm install -g @github/copilot")),
+        "codebuddy" => Ok(npm(
+            "@tencent-ai/codebuddy-code",
+            "npm install -g @tencent-ai/codebuddy-code",
+        )),
+        "cline" => Ok(npm("cline", "npm install -g cline")),
+        "gemini" => Ok(npm(
+            "@google/gemini-cli",
+            "npm install -g @google/gemini-cli",
+        )),
+        // Antigravity ships as a remote shell script. NexusAgent never pipes a
+        // remote script into a shell on the user's behalf; the command and the
+        // official docs stay one click away instead.
+        "antigravity" => Ok(InstallSpec {
+            method: "manual",
+            package: None,
+            command: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+        }),
+        other => Err(format!("Unsupported CLI provider: {other}")),
+    }
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CliInstallPlan {
+    pub provider: String,
+    /// "npm" when NexusAgent can run the install itself, "manual" otherwise.
+    pub method: String,
+    /// The exact command shown to the user.
+    pub command: String,
+    pub available: bool,
+    pub package_manager: Option<String>,
+    pub package_manager_version: Option<String>,
+    /// Why automatic installation is unavailable, when it is.
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CliInstallResult {
+    pub provider: String,
+    pub install_id: String,
+    pub success: bool,
+    pub exit_code: Option<i32>,
+    pub cancelled: bool,
+    pub timed_out: bool,
+    pub command: String,
+    pub message: String,
+    pub output_tail: Vec<String>,
+    pub duration_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CliInstallProgressPayload {
+    install_id: String,
+    provider: String,
+    /// "stdout" | "stderr"
+    stream: String,
+    line: String,
+}
+
+const INSTALL_TAIL_LINES: usize = 60;
+const INSTALL_MAX_LINE_CHARS: usize = 400;
+const INSTALL_TIMEOUT_SECS: u64 = 600;
+
+/// Parses a Node version directory name such as `v22.22.3` or `20.11.0`.
+#[cfg(any(unix, test))]
+fn parse_node_version(name: &str) -> Option<(u32, u32, u32)> {
+    let clean = name.trim().trim_start_matches('v');
+    let mut parts = clean.split('.');
+    let major = parts.next()?.parse::<u32>().ok()?;
+    let minor = parts
+        .next()
+        .and_then(|p| p.parse::<u32>().ok())
+        .unwrap_or(0);
+    let patch = parts
+        .next()
+        .and_then(|p| p.parse::<u32>().ok())
+        .unwrap_or(0);
+    Some((major, minor, patch))
+}
+
+/// Locates npm, including Node versions managed by nvm/asdf/fnm/volta that a
+/// desktop app launched from a dock or menu does not see on PATH.
+fn resolve_npm() -> Option<PathBuf> {
+    if let Some(path) = resolve_binary("npm", None) {
+        return Some(path);
+    }
+    #[cfg(unix)]
+    {
+        let home = home_dir()?;
+        let version_roots = [
+            home.join(".nvm").join("versions").join("node"),
+            home.join(".asdf").join("installs").join("nodejs"),
+            home.join(".local")
+                .join("share")
+                .join("fnm")
+                .join("node-versions"),
+        ];
+        for root in version_roots {
+            let Ok(entries) = std::fs::read_dir(&root) else {
+                continue;
+            };
+            let mut versions: Vec<((u32, u32, u32), PathBuf)> = entries
+                .flatten()
+                .filter_map(|entry| {
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    Some((parse_node_version(&name)?, entry.path()))
+                })
+                .collect();
+            versions.sort_by_key(|entry| std::cmp::Reverse(entry.0));
+            for (_, dir) in versions {
+                for candidate in [
+                    dir.join("bin").join("npm"),
+                    dir.join("installation").join("bin").join("npm"),
+                ] {
+                    if is_executable_file(&candidate) {
+                        return Some(candidate);
+                    }
+                }
+            }
+        }
+        for candidate in [
+            home.join(".volta").join("bin").join("npm"),
+            home.join(".bun").join("bin").join("npm"),
+        ] {
+            if is_executable_file(&candidate) {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+/// Where `npm install -g` puts shims for a given `npm prefix -g` value.
+fn npm_global_bin_dir(prefix: &str) -> Option<PathBuf> {
+    let trimmed = prefix.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let prefix_path = PathBuf::from(trimmed);
+    if cfg!(windows) {
+        Some(prefix_path)
+    } else {
+        Some(prefix_path.join("bin"))
+    }
+}
+
+async fn probe_npm_version(npm: &Path) -> Option<String> {
+    let out = run_npm_probe(npm, &["--version"], 8000).await?;
+    if !out.success() {
+        return None;
+    }
+    first_meaningful_line(&out.stdout)
+}
+
+async fn register_npm_global_bin_dir(npm: &Path) -> Option<PathBuf> {
+    let out = run_npm_probe(npm, &["prefix", "-g"], 10_000).await?;
+    if !out.success() {
+        return None;
+    }
+    let prefix = first_meaningful_line(&out.stdout)?;
+    let dir = npm_global_bin_dir(&prefix)?;
+    if !dir.is_dir() {
+        return None;
+    }
+    register_search_dir(dir.clone());
+    Some(dir)
+}
+
+/// Reports, per CLI, whether NexusAgent can install it with one click and why
+/// not when it cannot. npm is probed once for all providers.
+#[tauri::command]
+pub async fn plan_cli_installs() -> Result<Vec<CliInstallPlan>, String> {
+    let npm = resolve_npm();
+    let npm_version = match &npm {
+        Some(path) => probe_npm_version(path).await,
+        None => None,
+    };
+    let providers = [
+        "claude",
+        "codex",
+        "antigravity",
+        "opencode",
+        "copilot",
+        "codebuddy",
+        "cline",
+        "gemini",
+    ];
+    let mut plans = Vec::with_capacity(providers.len());
+    for provider in providers {
+        let spec = install_spec(provider)?;
+        let (available, reason) = if spec.method == "npm" {
+            if npm.is_some() {
+                (true, None)
+            } else {
+                (
+                    false,
+                    Some(
+                        "npm was not found on this computer. Node.js 18 or newer (which includes npm) is required for automatic installation — install it, then reopen NexusAgent."
+                            .to_string(),
+                    ),
+                )
+            }
+        } else {
+            (
+                false,
+                Some(
+                    "This CLI installs from a vendor script. Copy the command below and run it in a terminal."
+                        .to_string(),
+                ),
+            )
+        };
+        plans.push(CliInstallPlan {
+            provider: provider.to_string(),
+            method: spec.method.to_string(),
+            command: spec.command.to_string(),
+            available,
+            package_manager: (spec.method == "npm").then(|| "npm".to_string()),
+            package_manager_version: if spec.method == "npm" {
+                npm_version.clone()
+            } else {
+                None
+            },
+            reason,
+        });
+    }
+    Ok(plans)
+}
+
+fn spawn_install_reader<R>(
+    reader: R,
+    stream: &'static str,
+    provider: String,
+    install_id: String,
+    app: AppHandle,
+    tail: Arc<std::sync::Mutex<VecDeque<String>>>,
+) -> tokio::task::JoinHandle<()>
+where
+    R: AsyncRead + Unpin + Send + 'static,
+{
+    tokio::spawn(async move {
+        let mut lines = BufReader::new(reader).lines();
+        while let Ok(Some(raw)) = lines.next_line().await {
+            let line = raw.trim_end();
+            if line.trim().is_empty() {
+                continue;
+            }
+            let text: String = line.chars().take(INSTALL_MAX_LINE_CHARS).collect();
+            if let Ok(mut guard) = tail.lock() {
+                if guard.len() >= INSTALL_TAIL_LINES {
+                    guard.pop_front();
+                }
+                guard.push_back(text.clone());
+            }
+            let _ = app.emit(
+                CLI_INSTALL_PROGRESS_EVENT,
+                CliInstallProgressPayload {
+                    install_id: install_id.clone(),
+                    provider: provider.clone(),
+                    stream: stream.to_string(),
+                    line: text,
+                },
+            );
+        }
+    })
+}
+
+fn install_failure_hint(tail: &[String]) -> Option<String> {
+    let combined = tail.join("\n").to_lowercase();
+    if combined.contains("eacces") || combined.contains("permission denied") {
+        return Some(
+            "npm cannot write to its global folder. Set a user-writable prefix (npm config set prefix ~/.npm-global) or run the command in a terminal with the right permissions."
+                .to_string(),
+        );
+    }
+    if combined.contains("enotfound")
+        || combined.contains("etimedout")
+        || combined.contains("econnreset")
+    {
+        return Some(
+            "npm could not reach the registry. Check your network or proxy settings, then try again."
+                .to_string(),
+        );
+    }
+    None
+}
+
+/// Runs `npm install -g <official package>` for a CLI, streaming output lines to
+/// the frontend and returning the final outcome. The command is chosen from a
+/// fixed table by provider id — the frontend never supplies a command line.
+#[tauri::command]
+pub async fn install_cli_tool(
+    provider: String,
+    install_id: String,
+    app: AppHandle,
+    state: State<'_, CliRunnerState>,
+) -> Result<CliInstallResult, String> {
+    let spec = install_spec(&provider)?;
+    if spec.method != "npm" {
+        return Err(format!(
+            "Automatic installation is not available for this CLI. Run `{}` in a terminal instead.",
+            spec.command
+        ));
+    }
+    let package = spec
+        .package
+        .ok_or_else(|| "No npm package is configured for this CLI.".to_string())?;
+    let npm_path = resolve_npm().ok_or_else(|| {
+        "npm was not found on this computer. Node.js 18 or newer (which includes npm) is required for automatic installation — install it, then reopen NexusAgent."
+            .to_string()
+    })?;
+
+    let args = vec!["install".to_string(), "-g".to_string(), package.to_string()];
+    let mut cmd = npm_command(&npm_path, &args);
+    #[cfg(unix)]
+    cmd.process_group(0);
+    // Run from the home directory, not a workspace: a project-level .npmrc
+    // must not be able to redirect a global install to another registry.
+    let cwd = home_dir().unwrap_or_else(std::env::temp_dir);
+    cmd.current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env("NO_COLOR", "1")
+        .env("npm_config_progress", "false")
+        .env("npm_config_fund", "false")
+        .env("npm_config_audit", "false")
+        .env("npm_config_update_notifier", "false")
+        .kill_on_drop(true);
+
+    let started = Instant::now();
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed to start npm: {e}"))?;
+
+    let (cancel_tx, mut cancel_rx) = watch::channel(false);
+    {
+        let mut map = state.install_cancellers.lock().await;
+        if let Some(prev) = map.insert(install_id.clone(), cancel_tx.clone()) {
+            let _ = prev.send(true);
+        }
+    }
+
+    let tail: Arc<std::sync::Mutex<VecDeque<String>>> =
+        Arc::new(std::sync::Mutex::new(VecDeque::new()));
+    let stdout_task = child.stdout.take().map(|out| {
+        spawn_install_reader(
+            out,
+            "stdout",
+            provider.clone(),
+            install_id.clone(),
+            app.clone(),
+            tail.clone(),
+        )
+    });
+    let stderr_task = child.stderr.take().map(|err| {
+        spawn_install_reader(
+            err,
+            "stderr",
+            provider.clone(),
+            install_id.clone(),
+            app.clone(),
+            tail.clone(),
+        )
+    });
+
+    let cancel_wait = async {
+        loop {
+            match cancel_rx.changed().await {
+                Ok(()) => {
+                    if *cancel_rx.borrow_and_update() {
+                        break;
+                    }
+                }
+                Err(_) => std::future::pending::<()>().await,
+            }
+        }
+    };
+    tokio::pin!(cancel_wait);
+
+    let mut cancelled = false;
+    let mut timed_out = false;
+    let status = tokio::select! {
+        res = child.wait() => res.ok(),
+        _ = &mut cancel_wait => {
+            cancelled = true;
+            kill_process_tree(&mut child).await;
+            None
+        }
+        _ = tokio::time::sleep(Duration::from_secs(INSTALL_TIMEOUT_SECS)) => {
+            timed_out = true;
+            kill_process_tree(&mut child).await;
+            None
+        }
+    };
+
+    if let Some(task) = stdout_task {
+        let _ = tokio::time::timeout(Duration::from_secs(3), task).await;
+    }
+    if let Some(task) = stderr_task {
+        let _ = tokio::time::timeout(Duration::from_secs(3), task).await;
+    }
+
+    {
+        let mut map = state.install_cancellers.lock().await;
+        if map
+            .get(&install_id)
+            .is_some_and(|tx| tx.same_channel(&cancel_tx))
+        {
+            map.remove(&install_id);
+        }
+    }
+
+    let exit_code = status.and_then(|s| s.code());
+    let success = exit_code == Some(0) && !cancelled && !timed_out;
+    let output_tail: Vec<String> = match tail.lock() {
+        Ok(guard) => guard.iter().cloned().collect(),
+        Err(poisoned) => poisoned.into_inner().iter().cloned().collect(),
+    };
+
+    if success {
+        // Remember where npm put the new binary so detection finds it even when
+        // the app's PATH does not include npm's global prefix.
+        register_npm_global_bin_dir(&npm_path).await;
+    }
+
+    let message = if success {
+        format!("Installed {package} with npm.")
+    } else if cancelled {
+        "Installation cancelled.".to_string()
+    } else if timed_out {
+        format!(
+            "npm did not finish within {} minutes and was stopped.",
+            INSTALL_TIMEOUT_SECS / 60
+        )
+    } else if let Some(hint) = install_failure_hint(&output_tail) {
+        match exit_code {
+            Some(code) => format!("npm exited with code {code}. {hint}"),
+            None => format!("npm failed. {hint}"),
+        }
+    } else if let Some(code) = exit_code {
+        format!("npm exited with code {code}.")
+    } else {
+        "npm ended unexpectedly.".to_string()
+    };
+
+    Ok(CliInstallResult {
+        provider,
+        install_id,
+        success,
+        exit_code,
+        cancelled,
+        timed_out,
+        command: spec.command.to_string(),
+        message,
+        output_tail,
+        duration_ms: started.elapsed().as_millis() as u64,
+    })
+}
+
+#[tauri::command]
+pub async fn cancel_cli_install(
+    install_id: String,
+    state: State<'_, CliRunnerState>,
+) -> Result<bool, String> {
+    let tx = state.install_cancellers.lock().await.remove(&install_id);
+    if let Some(tx) = tx {
+        let _ = tx.send(true);
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -2604,6 +3282,17 @@ fn cline_permission_args(mode: &str) -> Vec<String> {
     }
 }
 
+fn gemini_permission_args(mode: &str) -> Vec<String> {
+    let mode = match mode {
+        "plan" => "plan",
+        "ask" => "default",
+        "auto_edit" => "auto_edit",
+        "full_auto" => "yolo",
+        _ => "default",
+    };
+    vec!["--approval-mode".into(), mode.into()]
+}
+
 fn provider_permission_args(provider: &str, mode: &str) -> Vec<String> {
     match provider {
         "claude" => claude_permission_args(mode),
@@ -2613,6 +3302,7 @@ fn provider_permission_args(provider: &str, mode: &str) -> Vec<String> {
         "copilot" => copilot_permission_args(mode),
         "codebuddy" => codebuddy_permission_args(mode),
         "cline" => cline_permission_args(mode),
+        "gemini" => gemini_permission_args(mode),
         _ => Vec::new(),
     }
 }
@@ -2860,6 +3550,31 @@ fn build_default_variants(
                 vec![make_invocation(a1, None), make_invocation(a2, None)]
             }
         }
+        "gemini" => {
+            if use_stdin {
+                let a1 = with_perm(vec![
+                    "--output-format".into(),
+                    "stream-json".into(),
+                    "--skip-trust".into(),
+                ]);
+                let a2 = with_perm(vec!["--skip-trust".into()]);
+                vec![
+                    make_invocation(a1, Some(prompt.to_string())),
+                    make_invocation(a2, Some(prompt.to_string())),
+                ]
+            } else {
+                let mut a1 = with_perm(vec![
+                    "--output-format".into(),
+                    "stream-json".into(),
+                    "--skip-trust".into(),
+                    "-p".into(),
+                ]);
+                a1.push(prompt.to_string());
+                let mut a2 = with_perm(vec!["--skip-trust".into(), "-p".into()]);
+                a2.push(prompt.to_string());
+                vec![make_invocation(a1, None), make_invocation(a2, None)]
+            }
+        }
         _ => Vec::new(),
     }
 }
@@ -2917,6 +3632,21 @@ fn build_cli_arg_variants_with_mode(
                         cleaned.push("-".to_string());
                     }
                     Some(prompt.to_string())
+                }
+            }
+            "gemini" => {
+                if has_placeholder {
+                    None
+                } else if cleaned
+                    .iter()
+                    .any(|a| a == "-p" || a == "--prompt" || a.starts_with("--prompt="))
+                {
+                    // `-p` appends stdin input to the prompt text.
+                    Some(prompt.to_string())
+                } else {
+                    cleaned.push("-p".to_string());
+                    cleaned.push(prompt.to_string());
+                    None
                 }
             }
             _ => {
@@ -2980,6 +3710,7 @@ fn strip_managed_permission_args(
             "--mode",
         ],
         "cline" => &["--auto-approve"],
+        "gemini" => &["--approval-mode"],
         "copilot" => &[
             "--allow-tool",
             "--deny-tool",
@@ -3003,6 +3734,7 @@ fn strip_managed_permission_args(
         ],
         "antigravity" => &["--dangerously-skip-permissions"],
         "cline" => &["--plan", "-p", "--yolo", "-y"],
+        "gemini" => &["--yolo", "-y"],
         "copilot" => &[
             "--plan",
             "--yolo",
@@ -3092,6 +3824,14 @@ fn ensure_noninteractive_shape(provider: &str, mut args: Vec<String>) -> Vec<Str
         }
         "cline" if !args.iter().any(|a| a == "--json") => {
             args.insert(0, "--json".to_string());
+        }
+        "gemini"
+            if !args
+                .iter()
+                .any(|a| a == "--output-format" || a.starts_with("--output-format=")) =>
+        {
+            args.push("--output-format".to_string());
+            args.push("stream-json".to_string());
         }
         _ => {}
     }
@@ -3294,6 +4034,16 @@ fn build_resume_invocation(
                 stdin_prompt: base.stdin_prompt.clone(),
             }
         }
+        "gemini" => {
+            if !args.iter().any(|a| a == "--resume" || a == "-r") {
+                args.push("--resume".to_string());
+                args.push(sid.to_string());
+            }
+            CliInvocation {
+                args,
+                stdin_prompt: base.stdin_prompt.clone(),
+            }
+        }
         "copilot" => {
             if !args
                 .iter()
@@ -3440,7 +4190,7 @@ fn should_retry_without_resume(
 ) -> bool {
     let supports_resume = matches!(
         provider,
-        "claude" | "codex" | "opencode" | "copilot" | "codebuddy" | "antigravity"
+        "claude" | "codex" | "opencode" | "copilot" | "codebuddy" | "antigravity" | "gemini"
     );
     supports_resume
         && has_resume_id
@@ -4238,11 +4988,11 @@ pub async fn run_agent_cli(
         .as_ref()
         .map(|list| list.iter().filter(|s| s.enabled).count())
         .unwrap_or(0);
-    if enabled_mcp_count > 0 && matches!(provider.as_str(), "antigravity" | "cline") {
-        let own_cmd = if provider == "antigravity" {
-            "`agy mcp add`"
-        } else {
-            "`cline mcp`"
+    if enabled_mcp_count > 0 && matches!(provider.as_str(), "antigravity" | "cline" | "gemini") {
+        let own_cmd = match provider.as_str() {
+            "antigravity" => "`agy mcp add`",
+            "cline" => "`cline mcp`",
+            _ => "`gemini mcp add`",
         };
         let _ = app.emit(
             "cli-stream",

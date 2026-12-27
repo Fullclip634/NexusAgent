@@ -1,4 +1,7 @@
 import {
+  History,
+  ListChecks,
+  Loader2,
   Moon,
   PanelLeft,
   PanelRight,
@@ -9,11 +12,13 @@ import {
 import { getCliConnectionState } from '../lib/cliStatus';
 import {
   getConnectionLabel,
+  getConnectionPreset,
   getProvider,
   isCliProvider,
   isOpenAiCompatibleProviderId,
 } from '../providers';
 import { useAppStore } from '../store/useAppStore';
+import type { ApiProviderId } from '../types';
 import { ProviderIcon } from './ProviderIcon';
 
 export function TitleBar() {
@@ -24,7 +29,12 @@ export function TitleBar() {
   const setDrawerOpen = useAppStore((s) => s.setDrawerOpen);
   const setTerminalOpen = useAppStore((s) => s.setTerminalOpen);
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
+  const setCheckpointsOpen = useAppStore((s) => s.setCheckpointsOpen);
+  const setDrawerTab = useAppStore((s) => s.setDrawerTab);
+  const backgroundTasks = useAppStore((s) => s.backgroundTasks);
+  const runningTaskCount = backgroundTasks.filter((task) => task.status === 'running').length;
   const settings = useAppStore((s) => s.settings);
+  const updateSettings = useAppStore((s) => s.updateSettings);
   const toggleTheme = useAppStore((s) => s.toggleTheme);
   const activeThread = useAppStore((s) =>
     s.threads.find((t) => t.id === s.activeThreadId),
@@ -73,6 +83,8 @@ export function TitleBar() {
           onClick={() => setSidebarOpen(!isSidebarOpen)}
           className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
           title={isSidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
+          aria-label={isSidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
+          aria-pressed={isSidebarOpen}
         >
           <PanelLeft className="h-4 w-4" />
         </button>
@@ -112,6 +124,14 @@ export function TitleBar() {
           >
             <ProviderIcon
               providerId={activeThread.providerId}
+              preset={
+                isCliProvider(activeThread.providerId)
+                  ? undefined
+                  : getConnectionPreset(
+                      activeThread.providerId as ApiProviderId,
+                      settings.providers[activeThread.providerId],
+                    )?.key
+              }
               model={activeThread.model}
               size={14}
             />
@@ -134,11 +154,63 @@ export function TitleBar() {
         <button
           id="mode-indicator-btn"
           type="button"
-          onClick={() => setSettingsOpen(true)}
+          onClick={() =>
+            updateSettings({
+              promptMode: settings.promptMode === 'agentic' ? 'chat' : 'agentic',
+            })
+          }
+          aria-label={
+            settings.promptMode === 'agentic'
+              ? 'Prompt mode: Agent. Click to switch to Chat.'
+              : 'Prompt mode: Chat. Click to switch to Agent.'
+          }
           className="hidden sm:inline-flex h-7 items-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-          title="Open Settings to change the prompt mode"
+          title={
+            settings.promptMode === 'agentic'
+              ? 'Agent: reads files, edits the workspace and runs commands (allowed by Permissions). Click to switch to Chat.'
+              : 'Chat: answers without touching files or running commands. Click to switch to Agent.'
+          }
         >
-          {settings.promptMode === 'agentic' ? 'Mode: Agent' : 'Mode: Chat'}
+          {settings.promptMode === 'agentic' ? 'Prompt: Agent' : 'Prompt: Chat'}
+        </button>
+
+        {backgroundTasks.length > 0 && (
+          <button
+            id="background-tasks-btn"
+            type="button"
+            onClick={() => setDrawerTab('tasks')}
+            className="inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+            title={
+              runningTaskCount > 0
+                ? `${runningTaskCount} background task${runningTaskCount === 1 ? '' : 's'} running`
+                : `${backgroundTasks.length} background task${backgroundTasks.length === 1 ? '' : 's'}`
+            }
+            aria-label={
+              runningTaskCount > 0
+                ? `${runningTaskCount} background task${runningTaskCount === 1 ? '' : 's'} running — open tasks`
+                : 'Open background tasks'
+            }
+          >
+            {runningTaskCount > 0 ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" aria-hidden="true" />
+            ) : (
+              <ListChecks className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            <span className="font-mono text-[10.5px]">
+              {runningTaskCount > 0 ? runningTaskCount : backgroundTasks.length}
+            </span>
+          </button>
+        )}
+
+        <button
+          id="checkpoints-btn"
+          type="button"
+          onClick={() => setCheckpointsOpen(true)}
+          className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+          title="Checkpoints & rewind (Ctrl+Shift+H)"
+          aria-label="Checkpoints and rewind"
+        >
+          <History className="h-3.5 w-3.5" />
         </button>
 
         <button
@@ -147,6 +219,7 @@ export function TitleBar() {
           onClick={toggleTheme}
           className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
           title={settings.theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+          aria-label={settings.theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
         >
           {settings.theme === 'dark' ? (
             <Sun className="h-3.5 w-3.5" />
@@ -161,6 +234,7 @@ export function TitleBar() {
           onClick={() => setSettingsOpen(true)}
           className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
           title="Settings"
+          aria-label="Settings"
         >
           <Settings className="h-3.5 w-3.5" />
         </button>
@@ -190,6 +264,8 @@ export function TitleBar() {
               : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
           }`}
           title={isDrawerOpen ? 'Hide right panel' : 'Show right panel'}
+          aria-label={isDrawerOpen ? 'Hide right panel' : 'Show right panel'}
+          aria-pressed={isDrawerOpen}
         >
           <PanelRight className="h-4 w-4" />
         </button>

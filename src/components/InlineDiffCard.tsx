@@ -2,11 +2,13 @@ import { useMemo } from 'react';
 import {
   AlertCircle,
   Check,
+  Eye,
   FileDiff,
   GitCompareArrows,
   X,
 } from 'lucide-react';
 import { computeDiffStats, computeLineDiffPreview } from '../lib/diffUtils';
+import { artifactTypeForPath } from '../lib/preview';
 import { useAppStore } from '../store/useAppStore';
 import type { FileEditStatus } from '../types';
 
@@ -40,8 +42,10 @@ export function InlineDiffCard({
   isDeleted,
 }: InlineDiffCardProps) {
   const openDiffInInspector = useAppStore((s) => s.openDiffInInspector);
+  const openArtifact = useAppStore((s) => s.openArtifact);
   const acceptFileEdit = useAppStore((s) => s.acceptFileEdit);
   const rejectFileEdit = useAppStore((s) => s.rejectFileEdit);
+  const previewType = isDeleted ? null : artifactTypeForPath(path);
 
   const hasExplicitOriginal = originalContent !== undefined;
   const baseOriginal = originalContent ?? '';
@@ -103,6 +107,27 @@ export function InlineDiffCard({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          {previewType && (
+            <button
+              type="button"
+              disabled={isStreaming}
+              onClick={() =>
+                openArtifact({
+                  id: `file-preview:${messageId}:${path}`,
+                  title: path,
+                  type: previewType,
+                  content: proposedContent,
+                  messageId,
+                  createdAt: Date.now(),
+                })
+              }
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-50"
+              title="Open a live preview of this file"
+            >
+              <Eye className="h-3.5 w-3.5" />
+              Preview
+            </button>
+          )}
           <button
             type="button"
             disabled={isStreaming}

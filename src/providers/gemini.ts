@@ -1,7 +1,9 @@
 import { extractHttpError, readSseStream } from './sse';
 import { apiFetchWithRetry } from './retry';
+import type { ModelCatalogEntry } from '../types';
 import type {
   AgentProvider,
+  ModelCatalogResult,
   ModelConfig,
   ProviderMessage,
   StreamChunk,
@@ -235,15 +237,40 @@ export const geminiProvider: AgentProvider = {
   },
 
   async listModels(baseUrl: string, apiKey: string): Promise<string[]> {
-    const cleanBase = normalizeBaseUrl(baseUrl);
-    const res = await apiFetchWithRetry(`${cleanBase}/models`, {
-      method: 'GET',
-      headers: { 'x-goog-api-key': apiKey.trim() },
-    }, { maxRetries: 1 });
-    if (!res.ok) throw new Error(await extractHttpError(res));
-    const json = (await res.json()) as { models?: Array<{ name?: string }> };
-    return (json.models ?? [])
-      .map((m) => (m.name ?? '').replace(/^models\//, ''))
-      .filter((n) => Boolean(n));
+    return (await fetchGeminiModelCatalog(baseUrl, apiKey)).ids;
   },
+
+  listModelCatalog: fetchGeminiModelCatalog,
 };
+
+export interface GeminiModelPayload {
+  models?: Array<{ name?: string; inputTokenLimit?: number }>;
+}
+
+/** Gemini's model list includes `inputTokenLimit`, which is the context window. */
+export function parseGeminiModelCatalog(json: GeminiModelPayload): ModelCatalogResult {
+  const ids: string[] = [];
+  const entries: Record<string, ModelCatalogEntry> = {};
+  for (const model of json.models ?? []) {
+    const id = (model.name ?? '').replace(/^models\//, '').trim();
+    if (!id) continue;
+    ids.push(id);
+    if (typeof model.inputTokenLimit === 'number' && model.inputTokenLimit > 0) {
+      entries[id] = { contextLength: Math.round(model.inputTokenLimit) };
+    }
+  }
+  return { ids, entries };
+}
+
+async function fetchGeminiModelCatalog(
+  baseUrl: string,
+  apiKey: string,
+): Promise<ModelCatalogResult> {
+  const cleanBase = normalizeBaseUrl(baseUrl);
+  const res = await apiFetchWithRetry(`${cleanBase}/models`, {
+    method: 'GET',
+    headers: { 'x-goog-api-key': apiKey.trim() },
+  }, { maxRetries: 1 });
+  if (!res.ok) throw new Error(await extractHttpError(res));
+  return parseGeminiModelCatalog((await res.json()) as GeminiModelPayload);
+}

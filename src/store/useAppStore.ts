@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core';
 import { create } from 'zustand';
 import { createStarterThread } from '../lib/starter';
 import { createId, detectLanguageFromPath } from '../lib/diffUtils';
@@ -47,7 +48,18 @@ import {
   resolveInitialApiKey,
   sanitizeSettingsForPersistence,
 } from '../lib/keychain';
-import { listMcpTools } from '../lib/mcpBridge';
+import { artifactTypeForPath } from '../lib/preview';
+import { listMcpTools, type McpServerToolsReport } from '../lib/mcpBridge';
+import {
+  budgetState,
+  budgetStateLabel,
+  estimateCostUsd,
+  getModelPricing,
+  monthlySpendUsd,
+} from '../lib/cost';
+import { notifyTurnEnd } from '../lib/notifications';
+import { stripControlTags } from '../lib/controlTags';
+import { gitFileDiff } from '../lib/tauriBridge';
 import {
   buildCliApprovalRequest,
   resolveCliApproval,
@@ -74,6 +86,7 @@ import {
 import {
   buildEffectiveSystemPrompt,
   cancelAgentCli,
+  cancelCliInstall as cancelCliInstallRequest,
   CLI_AGENTIC_SYSTEM_PROMPT,
   CLI_PROVIDER_BY_TOOL,
   CLI_TOOL_KEYS,
@@ -86,12 +99,16 @@ import {
   getConnectionPreset,
   getEffortOptions,
   getProvider,
+  installCliTool,
   isCliProvider,
   isConnectionConfigured,
   launchCliLogin,
+  listenCliInstallProgress,
   NATIVE_TOOLS_SYSTEM_PROMPT,
+  planCliInstalls,
   splitCustomArgs,
 } from '../providers';
+import { CLI_TOOL_LABELS } from '../lib/cliStatus';
 import type {
   ActivityItem,
   ActivityKind,
@@ -99,10 +116,14 @@ import type {
   AppSettings,
   ArtifactItem,
   AttachedFile,
+  BackgroundTask,
   ChatMessage,
+  CliInstallPlan,
+  CliInstallState,
   CliProviderSettings,
   CliStatus,
   CliUsageSnapshot,
+  ConnectionCheck,
   LocalFileInput,
   CliToolKey,
   DrawerTab,
@@ -193,6 +214,22 @@ interface ActiveRun {
   startedAt: number;
 }
 const activeRuns = new Map<string, ActiveRun>();
+
+/**
+ * In-memory cache of MCP tool discovery. The Rust side keeps stdio/HTTP
+ * sessions alive, so a second turn reuses both the sessions and this registry
+ * instead of re-running `npx` or re-printing "Connecting…".
+ */
+let mcpToolsCache: { key: string; reports: McpServerToolsReport[] } | null = null;
+
+function mcpCacheKeyFor(
+  workspacePath: string | null,
+  servers: { id: string; name: string; transport?: string; command: string; args: string[]; url?: string }[],
+): string {
+  return `${workspacePath ?? ''}::${JSON.stringify(
+    servers.map((s) => [s.id, s.name, s.transport ?? 'stdio', s.command, s.args, s.url ?? '']),
+  )}`;
+}
 const cliSessionToThread = new Map<string, string>();
 
 interface PendingApprovalEntry {
@@ -232,6 +269,16 @@ function resolveCliFlag(
   }
   if (rawHelpAvailable) return detected ?? '';
   return null;
+}
+
+/**
+ * API providers report the prompt token count of the latest request, which is
+ * the real size of the context window in use. CLIs report contextTokens
+ * directly; for the rest we treat inputTokens as that figure.
+ */
+function withReportedContext(usage: TokenUsageInfo): TokenUsageInfo {
+  if (usage.contextTokens !== undefined || usage.inputTokens === undefined) return usage;
+  return { ...usage, contextTokens: usage.inputTokens };
 }
 
 function mergeTokenUsage(
@@ -424,9 +471,23 @@ function applyThemeClass(theme: ThemeMode) {
   document.documentElement.classList.toggle('light', theme === 'light');
 }
 
-function deriveThreadTitle(prompt: string): string {
-  const clean = prompt.replace(/\s+/g, ' ').trim();
+const SLASH_THREAD_TITLES: Record<string, string> = {
+  plan: 'Plan mode',
+  help: 'Commands & help',
+  review: 'Code review',
+  explain: 'Code explanation',
+  test: 'Tests',
+  fix: 'Fix issue',
+};
+
+export function deriveThreadTitle(prompt: string): string {
+  let clean = prompt.replace(/\s+/g, ' ').trim();
   if (!clean) return 'New Thread';
+  // Title slash-command threads by what the user asked for, not by the command.
+  const slash = parseSlashCommand(clean);
+  if (slash?.kind === 'builtin') {
+    clean = slash.args || SLASH_THREAD_TITLES[slash.name] || `/${slash.name}`;
+  }
   return clean.length > 42 ? `${clean.slice(0, 42)}…` : clean;
 }
 
@@ -489,11 +550,19 @@ interface AppState {
 
   cliStatuses: CliStatus[];
   isDetectingClis: boolean;
+  /** Per-CLI one-click install plans reported by the desktop backend. */
+  cliInstallPlans: Partial<Record<CliToolKey, CliInstallPlan>>;
+  /** The running (or most recently finished) CLI install, if any. */
+  cliInstall: CliInstallState | null;
   /** Context windows reported at runtime by CLI streams, keyed `${providerId}::${model}`. */
   cliContextWindows: Record<string, string>;
   /** Last known account rate-limit snapshots per CLI tool. */
   cliUsage: Partial<Record<CliToolKey, CliUsageSnapshot>>;
   cliUsageLoading: Partial<Record<CliToolKey, boolean>>;
+  /** Result of the last live connection check / model fetch per API provider. */
+  connectionChecks: Record<string, ConnectionCheck>;
+  /** MCP tool discovery summary for the active workspace (null when none enabled). */
+  mcpStatus: { total: number; connected: number; tools: number; errors: string[] } | null;
 
   isSidebarOpen: boolean;
   isDrawerOpen: boolean;
@@ -501,7 +570,13 @@ interface AppState {
   isTerminalOpen: boolean;
   activeArtifact: ArtifactItem | null;
   inspector: InspectorState | null;
+  /** Background editor tabs kept open next to the active inspector file. */
+  editorTabs: InspectorState[];
   isSettingsOpen: boolean;
+  /** Checkpoints & rewind dialog (per-turn file snapshots). */
+  isCheckpointsOpen: boolean;
+  /** Command palette / quick-open / search overlay mode (null when closed). */
+  paletteMode: 'files' | 'commands' | 'threads' | 'search' | null;
   /** Threads with an active run (each thread runs independently). */
   runningThreadIds: string[];
   runStates: Record<string, ThreadRunState>;
@@ -512,6 +587,8 @@ interface AppState {
   toasts: ToastItem[];
   /** In-memory stack of undone file edits that can be redone (most recent last). */
   redoStack: RedoEntry[];
+  /** Background shell tasks started by the agent (runtime only). */
+  backgroundTasks: BackgroundTask[];
 
   hydrate: () => Promise<void>;
   setTheme: (theme: ThemeMode) => void;
@@ -529,9 +606,18 @@ interface AppState {
     partial: Partial<CliProviderSettings>,
   ) => void;
   setSettingsOpen: (open: boolean) => void;
+  setCheckpointsOpen: (open: boolean) => void;
+  /** Opens a read-only diff of a checkpoint file: current disk state → restore target. */
+  previewCheckpointDiff: (messageId: string, relativePath: string) => Promise<void>;
 
   detectClis: () => Promise<void>;
   launchLogin: (tool: CliToolKey) => Promise<void>;
+  /** Refreshes which CLIs can be installed automatically (probes npm once). */
+  loadCliInstallPlans: () => Promise<void>;
+  /** Runs the official install command for a CLI, then re-detects it. */
+  startCliInstall: (tool: CliToolKey) => Promise<void>;
+  cancelCliInstall: () => Promise<void>;
+  clearCliInstall: () => void;
   recordCliContextWindow: (
     providerId: ProviderId,
     model: string,
@@ -562,6 +648,15 @@ interface AppState {
   attachLocalFiles: (files: LocalFileInput[]) => Promise<void>;
 
   openFileInInspector: (node: WorkspaceNode) => Promise<void>;
+  /** Opens a workspace file directly in the Preview tab (HTML/SVG/Markdown). */
+  previewWorkspaceFile: (node: WorkspaceNode) => Promise<void>;
+  /** Opens a read-only diff of a workspace file against HEAD (Git panel). */
+  openGitDiff: (relativePath: string, staged?: boolean) => Promise<void>;
+  /** Opens a workspace file and reveals a specific 1-based line. */
+  openFileAtLine: (relativePath: string, line: number) => Promise<void>;
+  setPaletteMode: (mode: 'files' | 'commands' | 'threads' | 'search' | null) => void;
+  switchEditorTab: (relativePath: string) => void;
+  closeEditorTab: (relativePath: string) => Promise<void>;
   openDiffInInspector: (params: {
     messageId: string;
     editId: string;
@@ -576,6 +671,7 @@ interface AppState {
   createThread: () => Promise<void>;
   selectThread: (threadId: string) => Promise<void>;
   renameThread: (threadId: string, title: string) => void;
+  toggleThreadMuted: (threadId: string) => void;
   deleteThread: (threadId: string) => Promise<void>;
   setThreadModel: (
     providerId: ProviderId,
@@ -584,11 +680,37 @@ interface AppState {
   ) => void;
   setThreadEffort: (effort: string | undefined) => void;
   refreshProviderModels: (providerId: ApiProviderId, silent?: boolean) => Promise<string[]>;
+  /** Fetches models without toasting; returns the error so callers can show it inline. */
+  probeProviderModels: (
+    providerId: ApiProviderId,
+  ) => Promise<{ ok: boolean; ids: string[]; error?: string }>;
+  /** Runs an authenticated, token-free request and records latency/model count. */
+  testConnection: (providerId: ApiProviderId) => Promise<ConnectionCheck>;
 
   sendMessage: (text: string) => Promise<void>;
   /** Removes a failed reply and re-runs the user message that produced it. */
   retryMessage: (messageId: string) => Promise<void>;
   stopStreaming: (threadId?: string) => void;
+  registerBackgroundTask: (task: {
+    id: string;
+    threadId: string;
+    command: string;
+    runId: string;
+  }) => void;
+  finishBackgroundTask: (
+    taskId: string,
+    result: {
+      exitCode: number | null;
+      stdout: string;
+      stderr: string;
+      timedOut: boolean;
+      cancelled?: boolean;
+      durationMs?: number;
+    },
+  ) => void;
+  failBackgroundTask: (taskId: string, error: string) => void;
+  stopBackgroundTask: (taskId: string) => Promise<void>;
+  clearFinishedBackgroundTasks: () => void;
   removeQueuedMessage: (threadId: string, queueId: string) => void;
   resolveApproval: (choice: ApprovalChoice) => void;
   /** Queues a local CLI permission prompt coming from the desktop runtime. */
@@ -617,6 +739,16 @@ interface AppState {
     action?: { label: string; run: () => void },
   ) => void;
   dismissToast: (id: string) => void;
+}
+
+/** Keeps the previous inspector as a background tab, de-duplicating by path. */
+function pushEditorTab(tabs: InspectorState[], previous: InspectorState | null): InspectorState[] {
+  if (!previous) return tabs;
+  return [...tabs.filter((tab) => tab.relativePath !== previous.relativePath), previous];
+}
+
+function removeEditorTab(tabs: InspectorState[], relativePath: string): InspectorState[] {
+  return tabs.filter((tab) => tab.relativePath !== relativePath);
 }
 
 const initialStarter = createStarterThread();
@@ -703,7 +835,7 @@ export const useAppStore = create<AppState>((set, get) => {
     set({ pendingApproval: head ? head.request : null });
   };
 
-  const appendLocalMessage = (threadId: string, content: string) => {
+  const appendLocalMessage = (threadId: string, content: string, title?: string) => {
     const state = get();
     const thread = state.threads.find((t) => t.id === threadId);
     if (!thread) return;
@@ -718,7 +850,12 @@ export const useAppStore = create<AppState>((set, get) => {
     };
     const next = state.threads.map((t) =>
       t.id === threadId
-        ? { ...t, messages: [...t.messages, msg], updatedAt: Date.now() }
+        ? {
+            ...t,
+            title: title && t.title === 'New Thread' ? title : t.title,
+            messages: [...t.messages, msg],
+            updatedAt: Date.now(),
+          }
         : t,
     );
     set({ threads: next });
@@ -920,6 +1057,7 @@ export const useAppStore = create<AppState>((set, get) => {
         appendLocalMessage(
           threadId,
           'Switched permission mode to **Plan (read-only)** for built-in and MCP tools. Send a prompt (or use `/plan <task>`) to explore safely before editing.',
+          'Plan mode',
         );
         return;
       }
@@ -939,6 +1077,7 @@ export const useAppStore = create<AppState>((set, get) => {
           '- `/skill-name [args]` — run an installed skill (`.agents/skills`, `.codex/skills`, `.claude/skills`, `.nexus/skills`, `.gemini/skills`)',
           '- `@filename` or `@"path with spaces"` — attach matching workspace files inline',
         ].join('\n'),
+        'Commands & help',
       );
       return;
     }
@@ -1243,10 +1382,33 @@ export const useAppStore = create<AppState>((set, get) => {
         }
         const threadTitle = get().threads.find((t) => t.id === threadId)?.title;
         const enriched = threadTitle ? { ...req, threadLabel: threadTitle } : req;
+        const approvalStartedAt = Date.now();
         const entry: PendingApprovalEntry = {
           request: enriched,
           threadId,
           resolve: (choice) => {
+            // Attribute the time spent waiting on this prompt to the running
+            // step so its duration reflects work, not the user's thinking time.
+            const waited = Date.now() - approvalStartedAt;
+            if (waited > 0) {
+              updateAssistant((m) => {
+                const activities = m.activities ?? [];
+                let idx = -1;
+                for (let i = activities.length - 1; i >= 0; i -= 1) {
+                  if (activities[i].status === 'running') {
+                    idx = i;
+                    break;
+                  }
+                }
+                if (idx < 0) return m;
+                const next = [...activities];
+                next[idx] = {
+                  ...next[idx],
+                  approvalWaitMs: (next[idx].approvalWaitMs ?? 0) + waited,
+                };
+                return { ...m, activities: next };
+              });
+            }
             resolve(choice);
             set((state) => {
               const prev = state.runStates[threadId];
@@ -1453,9 +1615,10 @@ export const useAppStore = create<AppState>((set, get) => {
               flushBuffered();
               updateAssistant((m) => ({ ...m, error: chunk.error }));
             } else if (chunk.type === 'usage' && chunk.usage) {
+              const usage = withReportedContext(chunk.usage);
               updateAssistant((m) => ({
                 ...m,
-                tokenUsage: mergeTokenUsage(m.tokenUsage, chunk.usage!),
+                tokenUsage: mergeTokenUsage(m.tokenUsage, usage),
               }));
             } else if (chunk.type === 'context_window' && chunk.contextWindow) {
               const thread = get().threads.find((t) => t.id === threadId);
@@ -1558,20 +1721,38 @@ export const useAppStore = create<AppState>((set, get) => {
             : [];
         let mcpRegistry = buildMcpToolRegistry([]);
 
+        const mcpCacheKey = mcpCacheKeyFor(workspacePath, enabledMcpServers);
         if (enabledMcpServers.length > 0) {
-          updateAssistant((m) => ({
-            ...m,
-            thinking: `${m.thinking ?? ''}[MCP] Connecting to ${enabledMcpServers.length} enabled MCP server(s)…\n`,
-          }));
-          const reports = await listMcpTools(enabledMcpServers, workspacePath);
+          let reports: McpServerToolsReport[];
+          if (mcpToolsCache?.key === mcpCacheKey) {
+            // Sessions and tools are already live from an earlier turn.
+            reports = mcpToolsCache.reports;
+          } else {
+            updateAssistant((m) => ({
+              ...m,
+              thinking: `${m.thinking ?? ''}[MCP] Connecting to ${enabledMcpServers.length} enabled MCP server(s)…\n`,
+            }));
+            reports = await listMcpTools(enabledMcpServers, workspacePath);
+            mcpToolsCache = { key: mcpCacheKey, reports };
+            for (const r of reports) {
+              const line = r.error
+                ? `[MCP] ${r.serverName}: failed (${r.error})\n`
+                : `[MCP] ${r.serverName}: ${r.tools.length} tool(s) ready\n`;
+              updateAssistant((m) => ({ ...m, thinking: (m.thinking ?? '') + line }));
+            }
+          }
           const allTools = reports.flatMap((r) => r.tools);
           mcpRegistry = buildMcpToolRegistry(allTools);
-          for (const r of reports) {
-            const line = r.error
-              ? `[MCP] ${r.serverName}: failed (${r.error})\n`
-              : `[MCP] ${r.serverName}: ${r.tools.length} tool(s) ready\n`;
-            updateAssistant((m) => ({ ...m, thinking: (m.thinking ?? '') + line }));
-          }
+          set({
+            mcpStatus: {
+              total: reports.length,
+              connected: reports.filter((r) => !r.error).length,
+              tools: allTools.length,
+              errors: reports
+                .filter((r) => r.error)
+                .map((r) => `${r.serverName}: ${r.error}`),
+            },
+          });
         }
 
         const advertisedMcpTools =
@@ -1613,6 +1794,28 @@ export const useAppStore = create<AppState>((set, get) => {
           lookupMcpTool: mcpRegistry.lookup,
           allowedToolNames: new Set(toolDefs.map((t) => t.name)),
           signal: controller.signal,
+          threadId,
+          registerBackgroundTask: (task: {
+            id: string;
+            threadId: string;
+            command: string;
+            runId: string;
+          }) => get().registerBackgroundTask(task),
+          finishBackgroundTask: (
+            taskId: string,
+            result: {
+              exitCode: number | null;
+              stdout: string;
+              stderr: string;
+              timedOut: boolean;
+              cancelled?: boolean;
+              durationMs?: number;
+            },
+          ) => get().finishBackgroundTask(taskId, result),
+          failBackgroundTask: (taskId: string, error: string) =>
+            get().failBackgroundTask(taskId, error),
+          getBackgroundTask: (taskId: string) =>
+            get().backgroundTasks.find((task) => task.id === taskId),
         };
 
         const maxToolRounds = Math.min(
@@ -1678,7 +1881,7 @@ export const useAppStore = create<AppState>((set, get) => {
                   roundErrorMessage = chunk.error;
                   updateAssistant((m) => ({ ...m, error: chunk.error }));
                 } else if (chunk.type === 'usage' && chunk.usage) {
-                  roundUsage = mergeTokenUsage(roundUsage, chunk.usage);
+                  roundUsage = mergeTokenUsage(roundUsage, withReportedContext(chunk.usage));
                 } else if (chunk.type === 'activity' && chunk.activity) {
                   applyActivity(chunk.activity);
                 } else if (chunk.type === 'done') {
@@ -1831,7 +2034,28 @@ export const useAppStore = create<AppState>((set, get) => {
               detail: toolDetail,
               status: 'running',
             });
-            const out = await executeAgentTool(call.name, call.arguments, toolCtx);
+            let out = await executeAgentTool(call.name, call.arguments, toolCtx);
+            if (
+              out.isError &&
+              mcpRegistry.lookup(call.name) &&
+              /not connected|not running|connection (closed|lost)|broken pipe/i.test(out.content)
+            ) {
+              // The cached session died (for example `npx` crashed). Reconnect
+              // once and retry the call transparently.
+              mcpToolsCache = null;
+              try {
+                const refreshed = await listMcpTools(enabledMcpServers, workspacePath);
+                mcpToolsCache = { key: mcpCacheKey, reports: refreshed };
+                mcpRegistry = buildMcpToolRegistry(refreshed.flatMap((r) => r.tools));
+                toolCtx.lookupMcpTool = mcpRegistry.lookup;
+                toolCtx.allowedToolNames = new Set(
+                  [...builtinDefs, ...mcpRegistry.tools].map((t) => t.name),
+                );
+                out = await executeAgentTool(call.name, call.arguments, toolCtx);
+              } catch {
+                // Keep the original error if reconnecting fails.
+              }
+            }
             applyActivity({
               id: activityId,
               kind: toolKind,
@@ -1934,6 +2158,12 @@ export const useAppStore = create<AppState>((set, get) => {
         }
       }
 
+      // Strip provider control tags before the reply is saved to history.
+      updateAssistant((m) => {
+        const clean = stripControlTags(m.content);
+        return clean === m.content ? m : { ...m, content: clean };
+      });
+
       const wasAborted = controller.signal.aborted;
       updateAssistant((m) => ({
         ...m,
@@ -1971,6 +2201,47 @@ export const useAppStore = create<AppState>((set, get) => {
       }
     } finally {
       flushBuffered();
+      // Estimate this turn's cost from catalog pricing × reported tokens.
+      const costThread = get().threads.find((t) => t.id === threadId);
+      const costMessage = costThread?.messages.find((m) => m.id === assistantMsgId);
+      if (costThread && costMessage?.tokenUsage) {
+        const pricing = getModelPricing(
+          get().settings,
+          costThread.providerId,
+          costThread.model,
+        );
+        const cost = estimateCostUsd(costMessage.tokenUsage, pricing);
+        if (cost !== undefined) {
+          const spendBefore = monthlySpendUsd(get().threads);
+          set((state) => ({
+            threads: state.threads.map((t) =>
+              t.id === threadId
+                ? {
+                    ...t,
+                    messages: t.messages.map((m) =>
+                      m.id === assistantMsgId ? { ...m, costUsd: cost } : m,
+                    ),
+                  }
+                : t,
+            ),
+          }));
+          const budget = get().settings.monthlyBudgetUsd;
+          const before = budgetState(spendBefore, budget);
+          const after = budgetState(spendBefore + cost, budget);
+          if (after !== before) {
+            const label = budgetStateLabel(after, budget);
+            if (label) get().pushToast(after === 'over' ? 'error' : 'info', label);
+          }
+        }
+      }
+      // Notify when a reply finishes while the user is in another window.
+      if (costThread && costMessage) {
+        void notifyTurnEnd({
+          settings: get().settings,
+          thread: costThread,
+          message: costMessage,
+        });
+      }
       activeRuns.delete(threadId);
       if (sessionId) cliSessionToThread.delete(sessionId);
       denyApprovalsForThread(threadId);
@@ -2024,7 +2295,9 @@ export const useAppStore = create<AppState>((set, get) => {
           ? 'opencode auth login'
           : key === 'cline'
             ? 'cline auth'
-            : key === 'antigravity'
+            : key === 'gemini'
+              ? 'gemini'
+              : key === 'antigravity'
               ? 'agy login'
               : key === 'codebuddy'
                 ? 'codebuddy'
@@ -2050,7 +2323,11 @@ export const useAppStore = create<AppState>((set, get) => {
     checkedAt: 0,
   })),
   isDetectingClis: false,
+  cliInstallPlans: {},
+  cliInstall: null,
+  mcpStatus: null,
   cliContextWindows: {},
+  connectionChecks: {},
   cliUsage: {},
   cliUsageLoading: {},
 
@@ -2060,7 +2337,11 @@ export const useAppStore = create<AppState>((set, get) => {
   isTerminalOpen: false,
   activeArtifact: initialArtifact,
   inspector: null,
+  editorTabs: [],
   isSettingsOpen: false,
+  isCheckpointsOpen: false,
+  paletteMode: null,
+  backgroundTasks: [],
   runningThreadIds: [],
   runStates: {},
   threadQueues: {},
@@ -2222,7 +2503,11 @@ export const useAppStore = create<AppState>((set, get) => {
     }
     set({ settings: next });
     persistSettings(next);
-    if (partial.mcpServers !== undefined) syncProviderOrigins(next);
+    if (partial.mcpServers !== undefined) {
+      mcpToolsCache = null;
+      set({ mcpStatus: null });
+      syncProviderOrigins(next);
+    }
   },
 
   updateProviderSettings: (providerId, partial) => {
@@ -2330,6 +2615,57 @@ export const useAppStore = create<AppState>((set, get) => {
   },
 
   setSettingsOpen: (open) => set({ isSettingsOpen: open }),
+  setCheckpointsOpen: (open) => set({ isCheckpointsOpen: open }),
+
+  previewCheckpointDiff: async (messageId, relativePath) => {
+    const ownerThread = get().threads.find((t) =>
+      t.messages.some((m) => m.id === messageId),
+    );
+    const message = ownerThread?.messages.find((m) => m.id === messageId);
+    const file = message?.detectedFiles?.find((f) => f.relativePath === relativePath);
+    if (!ownerThread || !file) return;
+    if (file.originalBase64 || file.currentBase64) {
+      get().pushToast(
+        'info',
+        `${relativePath} is a binary file — no text diff to preview.`,
+      );
+      return;
+    }
+    const workspaceRoot = ownerThread.workspacePath ?? get().workspacePath;
+    if (!workspaceRoot) {
+      get().pushToast('info', 'Open a workspace folder to preview checkpoint files.');
+      return;
+    }
+    let current = '';
+    if (!file.isDeleted) {
+      const disk = await readWorkspaceFileByRelative(workspaceRoot, relativePath).catch(
+        () => null,
+      );
+      current = disk ?? '';
+    }
+    const target = file.isNew ? '' : (file.originalContent ?? '');
+    const state = get();
+    set({
+      inspector: {
+        mode: 'diff',
+        path: `${workspaceRoot.replace(/[\\/]+$/, '')}/${relativePath.replace(/^\/+/, '')}`,
+        relativePath,
+        language: detectLanguageFromPath(relativePath),
+        originalContent: current,
+        modifiedContent: target,
+        isDirty: false,
+        diffLabel: file.isNew
+          ? 'Checkpoint preview — restore deletes this new file'
+          : 'Checkpoint preview — left is now, right is after restore',
+      },
+      editorTabs: removeEditorTab(
+        pushEditorTab(state.editorTabs, state.inspector),
+        relativePath,
+      ),
+      drawerTab: 'inspector',
+      isDrawerOpen: true,
+    });
+  },
 
   detectClis: async () => {
     set({ isDetectingClis: true });
@@ -2382,6 +2718,140 @@ export const useAppStore = create<AppState>((set, get) => {
       );
     }
   },
+
+  loadCliInstallPlans: async () => {
+    try {
+      const plans = await planCliInstalls();
+      const next: Partial<Record<CliToolKey, CliInstallPlan>> = {};
+      for (const plan of plans) next[plan.provider] = plan;
+      set({ cliInstallPlans: next });
+    } catch {
+      // Install planning is advisory (it probes npm); keep the last known plans.
+    }
+  },
+
+  startCliInstall: async (tool) => {
+    if (get().cliInstall?.phase === 'running') return;
+    const installId = createId('cli-install');
+    const label = CLI_TOOL_LABELS[tool];
+    set({
+      cliInstall: {
+        provider: tool,
+        installId,
+        phase: 'running',
+        lines: [],
+        message: null,
+      },
+    });
+    let unlisten: (() => void) | null = null;
+    try {
+      unlisten = await listenCliInstallProgress((event) => {
+        if (event.installId !== installId) return;
+        set((state) => {
+          const current = state.cliInstall;
+          if (!current || current.installId !== installId) return {};
+          return {
+            cliInstall: {
+              ...current,
+              lines: [...current.lines, event.line].slice(-120),
+            },
+          };
+        });
+      });
+      const result = await installCliTool(tool, installId);
+      if (result.success) {
+        set((state) =>
+          state.cliInstall?.installId === installId
+            ? {
+                cliInstall: {
+                  ...state.cliInstall,
+                  phase: 'done',
+                  message: 'Installed. Checking the connection…',
+                },
+              }
+            : {},
+        );
+        await get().detectClis();
+        const detected = get().cliStatuses.find((item) => item.provider === tool)?.installed;
+        if (detected) {
+          set({ cliInstall: null });
+          get().pushToast('success', `${label} installed and detected.`);
+        } else {
+          set((state) =>
+            state.cliInstall?.installId === installId
+              ? {
+                  cliInstall: {
+                    ...state.cliInstall,
+                    phase: 'done',
+                    message:
+                      'npm finished, but NexusAgent still cannot find this CLI. Check the log, or set its program path under Advanced.',
+                  },
+                }
+              : {},
+          );
+          get().pushToast(
+            'info',
+            `${label} was installed, but it is not detected yet. Check its program path in Settings.`,
+          );
+        }
+      } else if (result.cancelled) {
+        set((state) =>
+          state.cliInstall?.installId === installId
+            ? {
+                cliInstall: {
+                  ...state.cliInstall,
+                  phase: 'cancelled',
+                  message: result.message,
+                },
+              }
+            : {},
+        );
+        get().pushToast('info', `${label} installation cancelled.`);
+      } else {
+        set((state) =>
+          state.cliInstall?.installId === installId
+            ? {
+                cliInstall: {
+                  ...state.cliInstall,
+                  phase: 'failed',
+                  message: result.message,
+                  lines:
+                    result.outputTail.length > 0
+                      ? result.outputTail.slice(-120)
+                      : state.cliInstall.lines,
+                },
+              }
+            : {},
+        );
+        get().pushToast('error', `${label} was not installed. ${result.message}`);
+      }
+    } catch (err) {
+      const message = toErrorMessage(err, `Unable to install ${label}.`);
+      set((state) =>
+        state.cliInstall?.installId === installId
+          ? { cliInstall: { ...state.cliInstall, phase: 'failed', message } }
+          : {},
+      );
+      get().pushToast('error', message);
+      // npm may be missing or was just installed; refresh the plan so the card
+      // shows the right guidance.
+      void get().loadCliInstallPlans();
+    } finally {
+      unlisten?.();
+    }
+  },
+
+  cancelCliInstall: async () => {
+    const current = get().cliInstall;
+    if (!current || current.phase !== 'running') return;
+    try {
+      await cancelCliInstallRequest(current.installId);
+    } catch (err) {
+      get().pushToast('error', toErrorMessage(err, 'Unable to cancel the installation.'));
+    }
+  },
+
+  clearCliInstall: () => set({ cliInstall: null }),
 
   recordCliContextWindow: (providerId, model, contextWindow) => {
     const clean = contextWindow.trim();
@@ -2834,33 +3304,28 @@ export const useAppStore = create<AppState>((set, get) => {
 
   openFileInInspector: async (node) => {
     if (node.isDir) return;
-    const prevInspector = get().inspector;
-    if (prevInspector?.isDirty) {
-      const ok = await get().requestConfirm({
-        title: 'Discard unsaved edits?',
-        message:
-          'You have unsaved edits in the inspector. Discard them and open another file?',
-        confirmLabel: 'Discard & Open',
-        danger: true,
-      });
-      if (!ok) return;
-    }
     try {
       const content = await readWorkspaceFileByRelative(
         get().workspacePath ?? '',
         node.relativePath,
       );
       if (content === null) throw new Error(`Could not read ${node.name} (not found or binary).`);
+      const state = get();
+      const nextInspector: InspectorState = {
+        mode: 'file',
+        path: node.path,
+        relativePath: node.relativePath,
+        language: detectLanguageFromPath(node.relativePath),
+        originalContent: content,
+        modifiedContent: content,
+        isDirty: false,
+      };
       set({
-        inspector: {
-          mode: 'file',
-          path: node.path,
-          relativePath: node.relativePath,
-          language: detectLanguageFromPath(node.relativePath),
-          originalContent: content,
-          modifiedContent: content,
-          isDirty: false,
-        },
+        inspector: nextInspector,
+        editorTabs: removeEditorTab(
+          pushEditorTab(state.editorTabs, state.inspector),
+          node.relativePath,
+        ),
         drawerTab: 'inspector',
         isDrawerOpen: true,
       });
@@ -2868,6 +3333,140 @@ export const useAppStore = create<AppState>((set, get) => {
       get().pushToast(
         'error',
         toErrorMessage(err, `Unable to open ${node.name}.`),
+      );
+    }
+  },
+
+  previewWorkspaceFile: async (node) => {
+    if (node.isDir) return;
+    const workspaceRoot = get().workspacePath;
+    if (!workspaceRoot) {
+      get().pushToast('info', 'Open a workspace folder to preview files.');
+      return;
+    }
+    const type = artifactTypeForPath(node.relativePath);
+    if (!type) {
+      get().pushToast('info', `${node.name} has no visual preview — opening it in the editor.`);
+      void get().openFileInInspector(node);
+      return;
+    }
+    try {
+      const content = await readWorkspaceFileByRelative(workspaceRoot, node.relativePath);
+      if (content === null) throw new Error(`Could not read ${node.name}.`);
+      get().openArtifact({
+        id: `workspace-preview:${node.path}`,
+        title: node.name,
+        type,
+        content,
+        messageId: 'workspace-file',
+        createdAt: Date.now(),
+      });
+    } catch (err) {
+      get().pushToast('error', toErrorMessage(err, `Unable to preview ${node.name}.`));
+    }
+  },
+
+  switchEditorTab: (relativePath) => {
+    const state = get();
+    if (state.inspector?.relativePath === relativePath) return;
+    const target = state.editorTabs.find((tab) => tab.relativePath === relativePath);
+    if (!target) return;
+    const tabs = removeEditorTab(pushEditorTab(state.editorTabs, state.inspector), relativePath);
+    set({
+      inspector: target,
+      editorTabs: tabs,
+      drawerTab: 'inspector',
+      isDrawerOpen: true,
+    });
+  },
+
+  closeEditorTab: async (relativePath) => {
+    const state = get();
+    const closingActive = state.inspector?.relativePath === relativePath;
+    if (closingActive && state.inspector?.isDirty) {
+      const ok = await get().requestConfirm({
+        title: 'Close without saving?',
+        message: `${relativePath} has unsaved edits. Closing the tab will discard them.`,
+        confirmLabel: 'Discard & close',
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    if (!closingActive) {
+      set({ editorTabs: removeEditorTab(state.editorTabs, relativePath) });
+      return;
+    }
+    const remaining = [...state.editorTabs];
+    const next = remaining.pop() ?? null;
+    set({ inspector: next, editorTabs: remaining });
+  },
+
+  openFileAtLine: async (relativePath, line) => {
+    const workspaceRoot = get().workspacePath;
+    if (!workspaceRoot) return;
+    try {
+      const content = await readWorkspaceFileByRelative(workspaceRoot, relativePath);
+      if (content === null) throw new Error(`Could not read ${relativePath}.`);
+      const state = get();
+      set({
+        inspector: {
+          mode: 'file',
+          path: `${workspaceRoot.replace(/[\\/]+$/, '')}/${relativePath.replace(/^\/+/, '')}`,
+          relativePath,
+          language: detectLanguageFromPath(relativePath),
+          originalContent: content,
+          modifiedContent: content,
+          isDirty: false,
+          revealLine: line,
+        },
+        editorTabs: removeEditorTab(
+          pushEditorTab(state.editorTabs, state.inspector),
+          relativePath,
+        ),
+        drawerTab: 'inspector',
+        isDrawerOpen: true,
+      });
+    } catch (err) {
+      get().pushToast('error', toErrorMessage(err, `Could not open ${relativePath}.`));
+    }
+  },
+
+  setPaletteMode: (mode) => set({ paletteMode: mode }),
+
+  openGitDiff: async (relativePath, staged = false) => {
+    const workspaceRoot = get().workspacePath;
+    if (!workspaceRoot) {
+      get().pushToast('info', 'Open a workspace folder to view Git changes.');
+      return;
+    }
+    try {
+      const diff = await gitFileDiff(workspaceRoot, relativePath, staged);
+      if (diff.isBinary) {
+        get().pushToast('info', `${relativePath} is a binary file — no text diff to show.`);
+        return;
+      }
+      const state = get();
+      set({
+        inspector: {
+          mode: 'diff',
+          path: `${workspaceRoot.replace(/[\\/]+$/, '')}/${relativePath.replace(/^\/+/, '')}`,
+          relativePath,
+          language: detectLanguageFromPath(relativePath),
+          originalContent: diff.original,
+          modifiedContent: diff.modified,
+          isDirty: false,
+        },
+        editorTabs: removeEditorTab(
+          pushEditorTab(state.editorTabs, state.inspector),
+          relativePath,
+        ),
+        drawerTab: 'inspector',
+        isDrawerOpen: true,
+      });
+    } catch (err) {
+      get().pushToast(
+        'error',
+        toErrorMessage(err, `Could not load the diff for ${relativePath}.`),
       );
     }
   },
@@ -2904,6 +3503,7 @@ export const useAppStore = create<AppState>((set, get) => {
       }
     }
 
+    const state = get();
     set({
       inspector: {
         mode: 'diff',
@@ -2918,6 +3518,10 @@ export const useAppStore = create<AppState>((set, get) => {
         proposedBaseline: proposedContent,
         editStatus: storedStatus?.status ?? 'pending',
       },
+      editorTabs: removeEditorTab(
+        pushEditorTab(state.editorTabs, state.inspector),
+        relativePath,
+      ),
       drawerTab: 'inspector',
       isDrawerOpen: true,
     });
@@ -3100,6 +3704,107 @@ export const useAppStore = create<AppState>((set, get) => {
     persistThreads(nextThreads, get().activeThreadId);
   },
 
+  toggleThreadMuted: (threadId) => {
+    const nextThreads = get().threads.map((t) =>
+      t.id === threadId ? { ...t, muted: !t.muted } : t,
+    );
+    set({ threads: nextThreads });
+    persistThreads(nextThreads, get().activeThreadId);
+    const target = nextThreads.find((t) => t.id === threadId);
+    get().pushToast(
+      'info',
+      target?.muted
+        ? 'Desktop notifications muted for this thread.'
+        : 'Desktop notifications on for this thread.',
+    );
+  },
+
+  registerBackgroundTask: (task) => {
+    const entry: BackgroundTask = {
+      ...task,
+      status: 'running',
+      startedAt: Date.now(),
+    };
+    set((state) => ({
+      backgroundTasks: [...state.backgroundTasks.slice(-19), entry],
+    }));
+  },
+
+  finishBackgroundTask: (taskId, result) => {
+    const command = get().backgroundTasks.find((task) => task.id === taskId)?.command ?? '';
+    const status: BackgroundTask['status'] = result.cancelled
+      ? 'cancelled'
+      : result.timedOut || (result.exitCode !== null && result.exitCode !== 0)
+        ? 'error'
+        : 'done';
+    const combined = [result.stdout.trim(), result.stderr.trim()]
+      .filter(Boolean)
+      .join('\n');
+    const output = combined.length > 12_000 ? combined.slice(-12_000) : combined;
+    set((state) => ({
+      backgroundTasks: state.backgroundTasks.map((task) =>
+        task.id === taskId
+          ? {
+              ...task,
+              status,
+              exitCode: result.exitCode,
+              output,
+              finishedAt: Date.now(),
+            }
+          : task,
+      ),
+    }));
+    const label = command.slice(0, 60);
+    if (status === 'done') {
+      get().pushToast('success', `Background task finished: ${label}`);
+    } else if (status === 'error') {
+      get().pushToast(
+        'error',
+        `Background task failed: ${label}${
+          result.exitCode !== null ? ` (exit ${result.exitCode})` : ''
+        }`,
+      );
+    }
+  },
+
+  failBackgroundTask: (taskId, error) => {
+    set((state) => ({
+      backgroundTasks: state.backgroundTasks.map((task) =>
+        task.id === taskId
+          ? { ...task, status: 'error', error, finishedAt: Date.now() }
+          : task,
+      ),
+    }));
+    get().pushToast('error', `Background task failed: ${error}`);
+  },
+
+  stopBackgroundTask: async (taskId) => {
+    const task = get().backgroundTasks.find((t) => t.id === taskId);
+    if (!task || task.status !== 'running') return;
+    try {
+      const cancelled = await invoke<boolean>('cancel_agent_shell', { runId: task.runId });
+      if (cancelled) {
+        set((state) => ({
+          backgroundTasks: state.backgroundTasks.map((t) =>
+            t.id === taskId && t.status === 'running'
+              ? { ...t, status: 'cancelled', finishedAt: Date.now() }
+              : t,
+          ),
+        }));
+      } else {
+        get().pushToast('info', 'That background task already finished.');
+      }
+    } catch (err) {
+      get().pushToast('error', toErrorMessage(err, 'Could not stop the background task.'));
+    }
+  },
+
+  clearFinishedBackgroundTasks: () => {
+    set((state) => ({
+      backgroundTasks: state.backgroundTasks.filter((task) => task.status === 'running'),
+    }));
+  },
+
   deleteThread: async (threadId) => {
     if (get().isCompacting && compactThreadId === threadId) {
       get().pushToast('info', 'Wait for compaction to finish before deleting this thread.');
@@ -3237,47 +3942,94 @@ export const useAppStore = create<AppState>((set, get) => {
     persistThreads(nextThreads, activeThreadId);
   },
 
-  refreshProviderModels: async (providerId, silent = false) => {
+  probeProviderModels: async (providerId) => {
     const state = get();
     const cfg = state.settings.providers[providerId];
-    if (!cfg) return [];
+    if (!cfg) return { ok: false, ids: [], error: 'This connection is not configured.' };
     const adapter = getProvider(providerId);
-    if (!adapter.listModels) return [];
+    if (!adapter.listModels && !adapter.listModelCatalog) {
+      return { ok: false, ids: [], error: 'This provider does not support model listing.' };
+    }
+    const startedAt = Date.now();
+    const recordCheck = (check: ConnectionCheck) => {
+      set({ connectionChecks: { ...get().connectionChecks, [providerId]: check } });
+    };
     try {
-      const ids = await adapter.listModels(cfg.baseUrl, cfg.apiKey);
-      const clean = [...new Set(ids.map((id) => id.trim()).filter(Boolean))].slice(
+      const catalog = adapter.listModelCatalog
+        ? await adapter.listModelCatalog(cfg.baseUrl, cfg.apiKey)
+        : { ids: (await adapter.listModels?.(cfg.baseUrl, cfg.apiKey)) ?? [], entries: {} };
+      const clean = [...new Set(catalog.ids.map((id) => id.trim()).filter(Boolean))].slice(
         0,
         500,
       );
+      const allowed = new Set(clean);
+      const entries: NonNullable<ProviderSettings['modelCatalog']> = {};
+      for (const [id, entry] of Object.entries(catalog.entries)) {
+        if (allowed.has(id)) entries[id] = entry;
+      }
       const latest = get();
       const latestCfg = latest.settings.providers[providerId];
-      if (!latestCfg) return clean;
-      const nextSettings: AppSettings = {
-        ...latest.settings,
-        providers: {
-          ...latest.settings.providers,
-          [providerId]: {
-            ...latestCfg,
-            models: clean,
-            modelsFetchedAt: Date.now(),
+      if (latestCfg) {
+        const nextSettings: AppSettings = {
+          ...latest.settings,
+          providers: {
+            ...latest.settings.providers,
+            [providerId]: {
+              ...latestCfg,
+              models: clean,
+              modelCatalog: entries,
+              modelsFetchedAt: Date.now(),
+            },
           },
-        },
-      };
-      set({ settings: nextSettings });
-      persistSettings(nextSettings);
+        };
+        set({ settings: nextSettings });
+        persistSettings(nextSettings);
+      }
+      recordCheck({
+        state: 'ok',
+        checkedAt: Date.now(),
+        latencyMs: Date.now() - startedAt,
+        modelCount: clean.length,
+      });
+      return { ok: true, ids: clean };
+    } catch (err) {
+      const detail = toErrorMessage(err, 'Could not reach the provider.');
+      recordCheck({
+        state: 'error',
+        checkedAt: Date.now(),
+        latencyMs: Date.now() - startedAt,
+        detail,
+      });
+      return { ok: false, ids: [], error: detail };
+    }
+  },
+
+  refreshProviderModels: async (providerId, silent = false) => {
+    const result = await get().probeProviderModels(providerId);
+    if (result.ok) {
       if (!silent) {
         get().pushToast(
           'success',
-          `Found ${clean.length} model${clean.length === 1 ? '' : 's'} from the provider.`,
+          `Found ${result.ids.length} model${result.ids.length === 1 ? '' : 's'} from the provider.`,
         );
       }
-      return clean;
-    } catch (err) {
-      if (!silent) {
-        get().pushToast('error', `Could not fetch models: ${toErrorMessage(err)}`);
-      }
-      return [];
+    } else if (!silent) {
+      get().pushToast('error', `Could not fetch models: ${result.error}`);
     }
+    return result.ids;
+  },
+
+  testConnection: async (providerId) => {
+    // Model listing is an authenticated call that spends no tokens, so it
+    // proves the key and base URL work before the user sends a message.
+    await get().probeProviderModels(providerId);
+    return (
+      get().connectionChecks[providerId] ?? {
+        state: 'error',
+        checkedAt: Date.now(),
+        detail: 'Connection test did not run.',
+      }
+    );
   },
 
   sendMessage: async (text) => {

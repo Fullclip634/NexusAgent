@@ -78,6 +78,18 @@ describe('dynamic provider choices', () => {
     expect(getCliConnectionState(cliStatus({ auth: 'error' })).key).toBe('error');
   });
 
+  it('keeps last-known CLI states while a background refresh runs', () => {
+    const placeholder = cliStatus({ installed: false, checkedAt: 0 });
+    expect(getCliConnectionState(placeholder, false).key).toBe('checking');
+    const known = cliStatus({ auth: 'signed_in', checkedAt: 123 });
+    expect(getCliConnectionState(known, true)).toMatchObject({
+      key: 'connected',
+      label: 'Connected',
+    });
+    const missing = cliStatus({ installed: false, checkedAt: 123 });
+    expect(getCliConnectionState(missing, true).label).toBe('Not installed');
+  });
+
   it('builds CLI model choices from discovered models and user entries only', () => {
     const statuses = [
       cliStatus({

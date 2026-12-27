@@ -70,6 +70,18 @@ export function CenterPane() {
     }
   }, [activeThread?.id]);
 
+  // Opening or closing the terminal resizes the message viewport; keep a
+  // reader pinned to the bottom there instead of leaving the last line clipped.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: terminal toggle is the resize trigger
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      if (nearBottomRef.current) {
+        scrollEndRef.current?.scrollIntoView({ block: 'end' });
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [isTerminalOpen]);
+
   // biome-ignore lint/correctness/useExhaustiveDependencies: lastContentLen intentionally re-triggers auto-scroll while a message streams
   useEffect(() => {
     const grew = messages.length !== prevCountRef.current;

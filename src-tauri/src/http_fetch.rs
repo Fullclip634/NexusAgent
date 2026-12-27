@@ -178,6 +178,21 @@ fn normalize_origin_list(origins: Vec<String>) -> Result<HashSet<String>, String
     Ok(next)
 }
 
+/// Flattens reqwest's error chain so TLS and proxy causes (unknown issuer,
+/// proxy handshake, DNS) reach the UI instead of a generic send error.
+fn describe_request_error(err: &reqwest::Error) -> String {
+    let mut parts = vec![format!("HTTP request failed: {err}")];
+    let mut source = std::error::Error::source(err);
+    while let Some(cause) = source {
+        let text = cause.to_string();
+        if !parts.iter().any(|part| part.contains(&text)) {
+            parts.push(text);
+        }
+        source = cause.source();
+    }
+    parts.join(" — ")
+}
+
 fn http_client(connect_timeout_ms: u64) -> Result<reqwest::Client, String> {
     static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
     // Default shared client (30s connect timeout); custom connect timeouts get a
@@ -321,7 +336,7 @@ where
 
     let response = tokio::select! {
         r = req.send() => r.map_err(|e| {
-            let msg = format!("HTTP request failed: {e}");
+            let msg = describe_request_error(&e);
             let _ = emit(&ApiFetchEvent::Error { message: msg.clone() });
             msg
         })?,

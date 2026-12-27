@@ -1,0 +1,264 @@
+import { describe, expect, it } from 'vitest';
+import { parseGeminiModelCatalog } from '../providers/gemini';
+import { parseCompatibleModelCatalog } from '../providers/openai';
+import {
+  formatContextWindowSize,
+  getApiModelOptions,
+  resolveContextWindow,
+} from '../providers/registry';
+import {
+  filterModelOptions,
+  isFreeModel,
+  isGroupCollapsed,
+  matchesModelQuery,
+  sortApiProviderIds,
+} from '../lib/modelPicker';
+import { describeContextUsage } from '../lib/slashCommands';
+import type { ProviderSettings, ProviderSettingsMap } from '../types';
+
+const emptyCli = {
+  claude: { binaryPath: '', customArgs: '' },
+  codex: { binaryPath: '', customArgs: '' },
+  antigravity: { binaryPath: '', customArgs: '' },
+  opencode: { binaryPath: '', customArgs: '' },
+  copilot: { binaryPath: '', customArgs: '' },
+  codebuddy: { binaryPath: '', customArgs: '' },
+  cline: { binaryPath: '', customArgs: '' },
+};
+
+function provider(overrides: Partial<ProviderSettings> = {}): ProviderSettings {
+  return {
+    apiKey: 'sk-test',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    customModel: 'openrouter/free',
+    preset: 'openrouter',
+    ...overrides,
+  };
+}
+
+function settingsWith(providers: ProviderSettingsMap) {
+  return { providers, cliProviders: emptyCli } as unknown as Parameters<
+    typeof resolveContextWindow
+  >[2];
+}
+
+describe('model catalog parsing', () => {
+  it('reads context_length, context_window and zero-price models from OpenAI-compatible payloads', () => {
+    const catalog = parseCompatibleModelCatalog({
+      data: [
+        {
+          id: 'deepseek/deepseek-chat',
+          context_length: 163_840,
+          pricing: { prompt: '0.0000002', completion: '0.0000006' },
+        },
+        {
+          id: 'openrouter/free',
+          context_length: 200_000,
+          pricing: { prompt: '0', completion: '0' },
+        },
+        { id: 'groq/llama-3.3-70b', context_window: 131_072 },
+        { id: 'acme/model:free' },
+        { id: 'no-metadata' },
+      ],
+    });
+
+    expect(catalog.ids).toEqual([
+      'deepseek/deepseek-chat',
+      'openrouter/free',
+      'groq/llama-3.3-70b',
+      'acme/model:free',
+      'no-metadata',
+    ]);
+    expect(catalog.entries['deepseek/deepseek-chat']).toEqual({
+      contextLength: 163_840,
+      free: false,
+      promptPricePerToken: 0.0000002,
+      completionPricePerToken: 0.0000006,
+    });
+    expect(catalog.entries['openrouter/free']).toEqual({
+      contextLength: 200_000,
+      free: true,
+      promptPricePerToken: 0,
+      completionPricePerToken: 0,
+    });
+    expect(catalog.entries['groq/llama-3.3-70b']).toEqual({ contextLength: 131_072 });
+    expect(catalog.entries['acme/model:free']).toEqual({
+      free: true,
+      promptPricePerToken: 0,
+      completionPricePerToken: 0,
+    });
+    expect(catalog.entries['no-metadata']).toBeUndefined();
+  });
+
+  it('does not treat missing or null pricing as free', () => {
+    const catalog = parseCompatibleModelCatalog({
+      data: [{ id: 'paid', pricing: { prompt: null, completion: null } }],
+    });
+    expect(catalog.entries.paid).toBeUndefined();
+  });
+
+  it('reads inputTokenLimit from Gemini model lists', () => {
+    const catalog = parseGeminiModelCatalog({
+      models: [
+        { name: 'models/gemini-2.5-pro', inputTokenLimit: 1_048_576 },
+        { name: 'models/gemini-2.5-flash', inputTokenLimit: 1_048_576 },
+        { name: 'models/no-limit' },
+      ],
+    });
+    expect(catalog.ids).toEqual([
+      'gemini-2.5-pro',
+      'gemini-2.5-flash',
+      'no-limit',
+    ]);
+    expect(catalog.entries['gemini-2.5-pro']).toEqual({ contextLength: 1_048_576 });
+  });
+});
+
+describe('context window resolution uses the catalog', () => {
+  it('prefers catalog context_length over a family name guess', () => {
+    const providers: ProviderSettingsMap = {
+      anthropic: provider({ apiKey: '' }),
+      openai: provider({ apiKey: '' }),
+      gemini: provider({ apiKey: '' }),
+      'openai-compatible:or1': provider({
+        models: ['deepseek/deepseek-chat', 'openrouter/free'],
+        modelCatalog: {
+          'deepseek/deepseek-chat': { contextLength: 163_840 },
+          'openrouter/free': { contextLength: 200_000 },
+        },
+      }),
+    };
+
+    expect(
+      resolveContextWindow(
+        'openai-compatible:or1',
+        'deepseek/deepseek-chat',
+        settingsWith(providers),
+      ),
+    ).toEqual({ value: '164k', source: 'catalog' });
+
+    expect(
+      resolveContextWindow('openai-compatible:or1', 'openrouter/free', settingsWith(providers)),
+    ).toEqual({ value: '200k', source: 'catalog' });
+
+    // Without a catalog entry the family estimate still applies.
+    expect(
+      resolveContextWindow(
+        'openai-compatible:or1',
+        'deepseek/deepseek-r1',
+        settingsWith(providers),
+      ),
+    ).toEqual({ value: '128k', source: 'family' });
+  });
+
+  it('lets an explicit Settings override win over the catalog', () => {
+    const providers: ProviderSettingsMap = {
+      anthropic: provider({ apiKey: '' }),
+      openai: provider({ apiKey: '' }),
+      gemini: provider({ apiKey: '' }),
+      'openai-compatible:or1': provider({
+        contextWindow: '100k',
+        models: ['openrouter/free'],
+        modelCatalog: { 'openrouter/free': { contextLength: 200_000 } },
+      }),
+    };
+    expect(
+      resolveContextWindow('openai-compatible:or1', 'openrouter/free', settingsWith(providers)),
+    ).toEqual({ value: '100k', source: 'settings' });
+  });
+
+  it('formats token counts compactly', () => {
+    expect(formatContextWindowSize(200_000)).toBe('200k');
+    expect(formatContextWindowSize(1_048_576)).toBe('1.05M');
+    expect(formatContextWindowSize(1_000_000)).toBe('1M');
+    expect(formatContextWindowSize(163_840)).toBe('164k');
+    expect(formatContextWindowSize(0)).toBe('');
+  });
+});
+
+describe('model options carry catalog metadata', () => {
+  it('exposes free and context window per model', () => {
+    const providers: ProviderSettingsMap = {
+      anthropic: provider({ apiKey: '' }),
+      openai: provider({ apiKey: '' }),
+      gemini: provider({ apiKey: '' }),
+      'openai-compatible:or1': provider({
+        models: ['openrouter/free', 'deepseek/deepseek-chat'],
+        modelCatalog: {
+          'openrouter/free': { contextLength: 200_000, free: true },
+          'deepseek/deepseek-chat': { contextLength: 163_840, free: false },
+        },
+      }),
+    };
+    const options = getApiModelOptions('openai-compatible:or1', {
+      providers,
+    } as unknown as { providers: ProviderSettingsMap });
+    const free = options.find((o) => o.id === 'openrouter/free');
+    const paid = options.find((o) => o.id === 'deepseek/deepseek-chat');
+    expect(free?.free).toBe(true);
+    expect(free?.contextWindow).toBe('200k');
+    expect(paid?.free).toBe(false);
+    expect(paid?.contextWindow).toBe('164k');
+  });
+});
+
+describe('model picker filters', () => {
+  const options = [
+    { id: 'openrouter/free', label: 'openrouter/free', free: true, contextLength: 200_000 },
+    { id: 'deepseek/deepseek-chat', label: 'deepseek/deepseek-chat', free: false },
+    { id: 'acme/model:free', label: 'acme/model:free' },
+    { id: 'gpt-4o', label: 'gpt-4o' },
+  ];
+
+  it('treats :free ids as free even without catalog pricing', () => {
+    expect(isFreeModel(options[2])).toBe(true);
+    expect(isFreeModel(options[1])).toBe(false);
+  });
+
+  it('searching "free" narrows to free models', () => {
+    const result = filterModelOptions(options, 'free', false);
+    expect(result.map((o) => o.id)).toEqual(['openrouter/free', 'acme/model:free']);
+  });
+
+  it('the free-only toggle hides paid models', () => {
+    const result = filterModelOptions(options, '', true);
+    expect(result.map((o) => o.id)).toEqual(['openrouter/free', 'acme/model:free']);
+  });
+
+  it('matches by id substring and ignores case', () => {
+    expect(filterModelOptions(options, 'DEEPSEEK', false).map((o) => o.id)).toEqual([
+      'deepseek/deepseek-chat',
+    ]);
+    expect(matchesModelQuery(options[3], '  gpt ')).toBe(true);
+    expect(matchesModelQuery(options[3], 'claude')).toBe(false);
+  });
+
+  it('sorts configured API providers first and keeps the rest in order', () => {
+    const providers: ProviderSettingsMap = {
+      anthropic: provider({ apiKey: '' }),
+      openai: provider({ apiKey: 'sk-live' }),
+      gemini: provider({ apiKey: '' }),
+      'openai-compatible:or1': provider({ apiKey: 'sk-or' }),
+    };
+    expect(
+      sortApiProviderIds(['anthropic', 'openai', 'gemini', 'openai-compatible:or1'], providers),
+    ).toEqual(['openai', 'openai-compatible:or1', 'anthropic', 'gemini']);
+  });
+
+  it('groups start collapsed unless they hold the selection', () => {
+    expect(isGroupCollapsed({}, 'api:openai', false)).toBe(true);
+    expect(isGroupCollapsed({}, 'api:openai', true)).toBe(false);
+    expect(isGroupCollapsed({ 'api:openai': false }, 'api:openai', false)).toBe(false);
+    expect(isGroupCollapsed({ 'api:openai': true }, 'api:openai', true)).toBe(true);
+  });
+});
+
+describe('context usage label', () => {
+  it('marks reported prompt tokens as a lower bound', () => {
+    const reported = describeContextUsage(1_938, '200k', true);
+    expect(reported.label).toBe('≥1.9k / 200.0k tokens (1%)');
+
+    const estimated = describeContextUsage(1_938, '200k', false);
+    expect(estimated.label).toBe('≈1.9k / 200.0k tokens (1%)');
+  });
+});

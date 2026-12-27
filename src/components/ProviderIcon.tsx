@@ -52,6 +52,8 @@ const CLI_ICONS: Record<string, ProviderIconKey> = {
   workbuddy: 'codebuddy',
   cline: 'cline',
   'cline-cli': 'cline',
+  gemini: 'gemini',
+  'gemini-cli': 'gemini',
 };
 
 const PRESET_ICONS: Record<string, ProviderIconKey> = {

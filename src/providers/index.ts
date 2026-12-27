@@ -9,6 +9,7 @@ export { opencodeCliProvider } from './opencodeCli';
 export { copilotCliProvider } from './copilotCli';
 export { codebuddyCliProvider } from './codebuddyCli';
 export { clineCliProvider } from './clineCli';
+export { geminiCliProvider } from './geminiCli';
 export { anthropicProvider } from './anthropic';
 export { openaiProvider, customOpenAiProvider } from './openai';
 export { geminiProvider } from './gemini';

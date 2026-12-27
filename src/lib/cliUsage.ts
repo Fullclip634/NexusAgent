@@ -176,7 +176,7 @@ export function contextWindowSourceLabel(
     case 'runtime':
       return cliLabel ? `Reported by ${cliLabel}` : 'Reported by the CLI';
     case 'catalog':
-      return 'From the CLI model catalog';
+      return 'From the model catalog';
     case 'family':
       return 'Estimated for this model family — set an override in Settings';
     default:

@@ -1,6 +1,12 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
-import type { LocalFileInput, WorkspaceNode } from '../types';
+import type {
+  GitBranch,
+  GitDiffContent,
+  GitStatus,
+  LocalFileInput,
+  WorkspaceNode,
+} from '../types';
 import { toErrorMessage } from './errors';
 
 export function isTauriRuntime(): boolean {
@@ -613,4 +619,90 @@ export function flattenTreePaths(nodes: WorkspaceNode[], limit = 160): string[] 
   };
   walk(nodes);
   return result;
+}
+
+
+/** Runs `git status --porcelain -z` in the workspace. */
+export async function gitStatus(workspacePath: string): Promise<GitStatus> {
+  if (!isTauriRuntime()) {
+    return {
+      isRepo: false,
+      branch: null,
+      upstream: null,
+      ahead: 0,
+      behind: 0,
+      files: [],
+      error: 'Git runs in the NexusAgent desktop app.',
+    };
+  }
+  return invoke<GitStatus>('git_status', { workspacePath });
+}
+
+export async function gitFileDiff(
+  workspacePath: string,
+  relativePath: string,
+  staged = false,
+): Promise<GitDiffContent> {
+  if (!isTauriRuntime()) {
+    return {
+      original: '',
+      modified: '',
+      isBinary: false,
+      originalExists: false,
+      modifiedExists: false,
+    };
+  }
+  return invoke<GitDiffContent>('git_file_diff', {
+    workspacePath,
+    relativePath,
+    staged,
+  });
+}
+
+export async function gitStage(workspacePath: string, paths: string[]): Promise<void> {
+  if (!isTauriRuntime() || paths.length === 0) return;
+  await invoke('git_stage', { workspacePath, paths });
+}
+
+export async function gitUnstage(workspacePath: string, paths: string[]): Promise<void> {
+  if (!isTauriRuntime() || paths.length === 0) return;
+  await invoke('git_unstage', { workspacePath, paths });
+}
+
+export async function gitCommit(workspacePath: string, message: string): Promise<string> {
+  if (!isTauriRuntime()) return '';
+  return invoke<string>('git_commit', { workspacePath, message });
+}
+
+export async function gitBranches(workspacePath: string): Promise<GitBranch[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<GitBranch[]>('git_branches', { workspacePath });
+}
+
+export async function gitCheckoutBranch(
+  workspacePath: string,
+  name: string,
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke('git_checkout_branch', { workspacePath, name });
+}
+
+export interface WorkspaceSearchMatch {
+  relativePath: string;
+  lineNumber: number;
+  lineText: string;
+}
+
+/** Searches text files in the workspace for a case-insensitive substring. */
+export async function searchWorkspaceFiles(
+  workspacePath: string,
+  query: string,
+  maxResults = 80,
+): Promise<WorkspaceSearchMatch[]> {
+  if (!isTauriRuntime() || !query.trim()) return [];
+  return invoke<WorkspaceSearchMatch[]>('agent_search_files', {
+    root: workspacePath,
+    query,
+    maxResults,
+  });
 }

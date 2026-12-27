@@ -2,7 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import {
+  AlertCircle,
   Blocks,
+  CheckCircle2,
+  ChevronRight,
   Eye,
   EyeOff,
   FolderOpen,
@@ -43,7 +46,11 @@ import {
   getPermissionModeSummary,
   PERMISSION_MODE_LABELS,
 } from '../lib/permissions';
-import { cliStatusToneClass, getCliConnectionState } from '../lib/cliStatus';
+import {
+  cliStatusToneClass,
+  CLI_TOOL_LABELS,
+  getCliConnectionState,
+} from '../lib/cliStatus';
 import {
   API_CONNECTION_PRESETS,
   API_PROVIDER_ORDER,
@@ -65,6 +72,7 @@ import {
 } from '../providers';
 import { useAppStore } from '../store/useAppStore';
 import { ProviderBadge, ProviderIcon } from './ProviderIcon';
+import { CliInstallBox } from './CliInstallBox';
 import type {
   ApiProviderId,
   CliToolKey,
@@ -111,6 +119,11 @@ const CLI_META: Record<
     title: 'Cline CLI',
     defaultCmd: 'cline --json <permission flags> "{{prompt}}" (prompt appended as the final positional argument)',
     argsHint: '--json (prompt is always appended as the final positional argument or placed at {{prompt}}; Cline does not read prompts from stdin; --plan / --auto-approve managed from mode)',
+  },
+  gemini: {
+    title: 'Gemini CLI',
+    defaultCmd: 'gemini --output-format stream-json --approval-mode <plan|default|auto_edit|yolo> --skip-trust -p "{{prompt}}"',
+    argsHint: '--output-format stream-json -p {{prompt}} (omit {{prompt}} for stdin; --approval-mode is managed from mode)',
   },
 };
 
@@ -199,8 +212,11 @@ export function SettingsModal() {
   const requestConfirm = useAppStore((s) => s.requestConfirm);
   const updateCliSettings = useAppStore((s) => s.updateCliSettings);
   const setThreadModel = useAppStore((s) => s.setThreadModel);
-  const refreshProviderModels = useAppStore((s) => s.refreshProviderModels);
+  const probeProviderModels = useAppStore((s) => s.probeProviderModels);
+  const testConnection = useAppStore((s) => s.testConnection);
+  const connectionChecks = useAppStore((s) => s.connectionChecks) ?? {};
   const detectClis = useAppStore((s) => s.detectClis);
+  const loadCliInstallPlans = useAppStore((s) => s.loadCliInstallPlans);
   const launchLogin = useAppStore((s) => s.launchLogin);
   const pushToast = useAppStore((s) => s.pushToast);
   const activeThreadProviderId = useAppStore(
@@ -210,6 +226,10 @@ export function SettingsModal() {
   const [selectedTab, setSelectedTab] = useState<string>('clis');
   const [showKey, setShowKey] = useState<Record<string, boolean>>({});
   const [loadingModels, setLoadingModels] = useState(false);
+  const [modelsError, setModelsError] = useState<string | null>(null);
+  const [testingConnection, setTestingConnection] = useState(false);
+  const [savedFlash, setSavedFlash] = useState(false);
+  const prevProvidersRef = useRef(settings.providers);
   const [updateState, setUpdateState] = useState<UpdateUiState>({ kind: 'idle' });
   const appUpdateRef = useRef<AppUpdateHandle | null>(null);
   const [discoveredModels, setDiscoveredModels] = useState<string[]>([]);
@@ -230,6 +250,15 @@ export function SettingsModal() {
     setSettingsOpen(false);
   }, [setSettingsOpen]);
   useDialogA11y(dialogRef, closeSettings, isOpen);
+  // Settings persist on every keystroke; flash a short "Saved" confirmation so
+  // the user knows the edit was written instead of guessing.
+  useEffect(() => {
+    if (prevProvidersRef.current === settings.providers) return;
+    prevProvidersRef.current = settings.providers;
+    setSavedFlash(true);
+    const timer = window.setTimeout(() => setSavedFlash(false), 1500);
+    return () => window.clearTimeout(timer);
+  }, [settings.providers]);
 
   const [newPresetKey, setNewPresetKey] = useState('deepseek');
   const [newConnName, setNewConnName] = useState('');
@@ -283,6 +312,13 @@ export function SettingsModal() {
       cancelled = true;
     };
   }, [isOpen]);
+
+  // Which CLIs can be installed with one click depends on npm, which may have
+  // been installed since the last time Settings was open.
+  useEffect(() => {
+    if (!isOpen || !isTauriRuntime()) return;
+    void loadCliInstallPlans();
+  }, [isOpen, loadCliInstallPlans]);
 
   useEffect(() => {
     if (!isOpen || !isTauriRuntime()) return;
@@ -476,11 +512,15 @@ export function SettingsModal() {
         updateSettings({ mcpServers: [...settings.mcpServers, mergedServer] });
       }
       resetMcpForm();
+      const secretCount =
+        (persistedEnv.envKeys?.length ?? 0) + (persistedHeaders.headerKeys?.length ?? 0);
+      const secretNote =
+        secretCount > 0 ? ` Secrets saved in OS keychain (${secretCount}).` : '';
       pushToast(
         existing ? 'success' : 'info',
         existing
-          ? `Updated MCP server "${name}".`
-          : `Added MCP server "${name}". Secrets saved in OS keychain.`,
+          ? `Updated MCP server "${name}".${secretNote}`
+          : `Added MCP server "${name}".${secretNote}`,
       );
     } catch (err) {
       pushToast('error', toErrorMessage(err, 'Failed to save MCP secrets.'));
@@ -669,21 +709,48 @@ export function SettingsModal() {
   const handleFetchModels = async (providerId: ApiProviderId) => {
     const cfg = settings.providers[providerId];
     if (!cfg) {
-      pushToast('error', 'Configure this connection before fetching models.');
+      setModelsError('Configure this connection before fetching models.');
       return;
     }
     const preset = getConnectionPreset(providerId, cfg);
     const baseUrl = cfg.baseUrl.trim() || preset?.baseUrl || '';
     if (!baseUrl) {
-      pushToast('error', 'Enter a base URL before fetching models.');
+      setModelsError('Enter a base URL before fetching models.');
       return;
     }
     setLoadingModels(true);
+    setModelsError(null);
     try {
-      const ids = await refreshProviderModels(providerId);
-      if (ids.length > 0) setDiscoveredModels(ids);
+      const result = await probeProviderModels(providerId);
+      if (result.ok) {
+        setDiscoveredModels(result.ids);
+        pushToast(
+          'success',
+          `Found ${result.ids.length} model${result.ids.length === 1 ? '' : 's'} from the provider.`,
+        );
+      } else {
+        setModelsError(result.error ?? 'Could not fetch models from the provider.');
+      }
     } finally {
       setLoadingModels(false);
+    }
+  };
+
+  const handleTestConnection = async (providerId: ApiProviderId) => {
+    setTestingConnection(true);
+    setModelsError(null);
+    try {
+      const check = await testConnection(providerId);
+      if (check.state === 'ok') {
+        pushToast(
+          'success',
+          `Connection works — ${check.modelCount ?? 0} model${check.modelCount === 1 ? '' : 's'} in ${check.latencyMs ?? 0} ms.`,
+        );
+      } else {
+        pushToast('error', check.detail ?? 'Connection failed.');
+      }
+    } finally {
+      setTestingConnection(false);
     }
   };
 
@@ -806,18 +873,26 @@ export function SettingsModal() {
               Settings
             </h2>
             <p className="text-[12px] text-[var(--text-muted)]">
-              Connect local CLI tools, MCP servers, and API providers. Secrets stay in your OS keychain.
+              Pick an AI provider, connect local apps, and tune behavior. Keys stay in your OS keychain.
             </p>
           </div>
-          <button
-            id="close-settings-btn"
-            type="button"
-            aria-label="Close settings"
-            onClick={() => setSettingsOpen(false)}
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex items-center gap-2">
+            {savedFlash && (
+              <span className="inline-flex items-center gap-1 rounded-md bg-[var(--success-soft)] px-2 py-1 text-[11px] font-medium text-[var(--success)]">
+                <CheckCircle2 className="h-3 w-3" />
+                Saved
+              </span>
+            )}
+            <button
+              id="close-settings-btn"
+              type="button"
+              aria-label="Close settings"
+              onClick={() => setSettingsOpen(false)}
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
         {/* Body */}
@@ -825,11 +900,12 @@ export function SettingsModal() {
           {/* Nav */}
           <nav className="w-52 shrink-0 overflow-y-auto border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] p-2.5">
             <div className="mb-1 px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              Local tools
+              Local apps
             </div>
             <button
               id="settings-tab-clis"
               type="button"
+              aria-current={selectedTab === 'clis' ? 'page' : undefined}
               onClick={() => setSelectedTab('clis')}
               className={`mb-2 flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-[12.5px] font-medium transition-colors ${
                 selectedTab === 'clis'
@@ -839,7 +915,7 @@ export function SettingsModal() {
             >
               <span className="flex items-center gap-1.5">
                 <Terminal className="h-3.5 w-3.5 text-[var(--accent)]" />
-                Local CLIs
+                Local AI apps
               </span>
               <span className="text-[10.5px] text-[var(--text-muted)]">
                 {cliStatuses.filter((s) => s.installed).length}/
@@ -848,11 +924,12 @@ export function SettingsModal() {
             </button>
 
             <div className="mb-1 px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              Tools
+              Connected tools
             </div>
             <button
               id="settings-tab-mcp"
               type="button"
+              aria-current={selectedTab === 'mcp' ? 'page' : undefined}
               onClick={() => setSelectedTab('mcp')}
               className={`mb-2 flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-[12.5px] font-medium transition-colors ${
                 selectedTab === 'mcp'
@@ -872,7 +949,7 @@ export function SettingsModal() {
 
             <div className="mb-1 flex items-center justify-between px-2.5 py-1">
               <span className="text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                API connections
+                AI providers
               </span>
               <button
                 type="button"
@@ -913,12 +990,38 @@ export function SettingsModal() {
                     />
                     <span className="truncate">{label}</span>
                   </span>
-                  <span
-                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                      configured ? 'bg-[var(--success)]' : 'bg-[var(--border-strong)]'
-                    }`}
-                    title={configured ? 'Configured' : 'API key missing'}
-                  />
+                  {(() => {
+                    const check = connectionChecks[id];
+                    const state = !configured
+                      ? 'missing'
+                      : check?.state === 'ok'
+                        ? 'verified'
+                        : check?.state === 'error'
+                          ? 'error'
+                          : 'unverified';
+                    return (
+                      <span
+                        className={`h-2 w-2 shrink-0 rounded-full ${
+                          state === 'verified'
+                            ? 'bg-[var(--success)]'
+                            : state === 'error'
+                              ? 'bg-[var(--danger)]'
+                              : state === 'unverified'
+                                ? 'bg-amber-500'
+                                : 'bg-[var(--border-strong)]'
+                        }`}
+                        title={
+                          state === 'verified'
+                            ? `Verified at ${new Date(check!.checkedAt).toLocaleTimeString()}`
+                            : state === 'error'
+                              ? `Last check failed: ${check?.detail ?? 'unknown error'}`
+                              : state === 'unverified'
+                                ? 'Key saved — not verified yet. Use Test connection.'
+                                : 'API key missing'
+                        }
+                      />
+                    );
+                  })()}
                 </button>
               );
             })}
@@ -938,6 +1041,7 @@ export function SettingsModal() {
             <div className="my-2 border-t border-[var(--border-subtle)]" />
             <button
               type="button"
+              aria-current={selectedTab === 'general' ? 'page' : undefined}
               onClick={() => setSelectedTab('general')}
               className={`flex w-full items-center rounded-lg px-2.5 py-2 text-left text-[12.5px] font-medium transition-colors ${
                 selectedTab === 'general'
@@ -945,7 +1049,7 @@ export function SettingsModal() {
                   : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/60 hover:text-[var(--text-primary)]'
               }`}
             >
-              Agent &amp; General
+              Agent &amp; Behavior
             </button>
           </nav>
 
@@ -965,7 +1069,10 @@ export function SettingsModal() {
                   <button
                     type="button"
                     disabled={isDetectingClis}
-                    onClick={() => void detectClis()}
+                    onClick={() => {
+                      void detectClis();
+                      void loadCliInstallPlans();
+                    }}
                     className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated-hover)] disabled:opacity-50"
                   >
                     <RefreshCw
@@ -1025,6 +1132,25 @@ export function SettingsModal() {
                         ) : null}
                       </div>
 
+                      {!status?.installed && (
+                        <CliInstallBox tool={key} title={meta.title} />
+                      )}
+
+                      {connection.key !== 'connected' && status?.installed && (
+                        <p className="text-[11px] leading-snug text-[var(--text-muted)]">
+                          {connection.detail}
+                        </p>
+                      )}
+
+                      <details className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/40 px-2.5 py-2">
+                        <summary className="flex cursor-pointer select-none items-center gap-1.5 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
+                          <ChevronRight className="h-3 w-3" />
+                          Advanced
+                          <span className="font-normal text-[var(--text-muted)]">
+                            · program path, launch flags, overrides
+                          </span>
+                        </summary>
+                        <div className="mt-2 space-y-2.5">
                       <div className="grid gap-2 sm:grid-cols-2">
                         <div>
                           <div className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
@@ -1068,12 +1194,6 @@ export function SettingsModal() {
                           />
                         </div>
                       </div>
-
-                      {connection.key !== 'connected' && (
-                        <p className="text-[11px] leading-snug text-[var(--text-muted)]">
-                          {connection.detail}
-                        </p>
-                      )}
 
                       <details className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/50 px-2.5 py-2 text-[11px] text-[var(--text-muted)]">
                         <summary className="cursor-pointer select-none font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
@@ -1213,6 +1333,8 @@ export function SettingsModal() {
                           ) : (
                             <>Default: {meta.defaultCmd}</>
                           )}
+                        </div>
+                      </details>
                         </div>
                       </details>
                     </div>
@@ -1468,11 +1590,20 @@ export function SettingsModal() {
               <div className="space-y-5">
                 <div>
                   <div className="mb-1.5 block text-[12.5px] font-medium text-[var(--text-primary)]">
-                    Default Permission Mode (built-in tools, MCP bridge &amp; local CLIs)
+                    Permissions — how much the assistant can do without asking
                   </div>
                   <p className="mb-2 text-[11px] text-[var(--text-muted)]">
-                    Local CLI wrappers also receive this permission mode and map it to each provider’s native flags. With the approval bridge on (below), Claude Code, CodeBuddy, and Codex route their Ask and Auto-edit permission prompts to NexusAgent’s approval dialog through a loopback bridge; other CLIs still run headless (unapproved actions are denied). Custom args keep those flags enforced.
+                    Applies to built-in tools, connected tools and local apps. You can
+                    change it per thread from the composer.
                   </p>
+                  <details className="mb-2 text-[10.5px] leading-relaxed text-[var(--text-muted)]">
+                    <summary className="cursor-pointer select-none hover:text-[var(--text-secondary)]">
+                      How this maps to each local app
+                    </summary>
+                    <p className="mt-1">
+                      Local CLI wrappers also receive this permission mode and map it to each provider’s native flags. With the approval bridge on (below), Claude Code, CodeBuddy, and Codex route their Ask and Auto-edit permission prompts to NexusAgent’s approval dialog through a loopback bridge; other CLIs still run headless (unapproved actions are denied). Custom args keep those flags enforced.
+                    </p>
+                  </details>
                   <div className="grid grid-cols-2 gap-2">
                     {(Object.keys(PERMISSION_MODE_LABELS) as import('../types').PermissionMode[]).map(
                       (mode) => {
@@ -1495,10 +1626,10 @@ export function SettingsModal() {
                               className="w-full text-left"
                             >
                               <div className="text-[12px] font-semibold text-[var(--text-primary)]">
-                                {getPermissionModeLabel(mode, toolKey, claudeBridge)}
+                                {getPermissionModeLabel(mode)}
                               </div>
                               <div className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
-                                {getPermissionModeSummary(mode, toolKey, claudeBridge)}
+                                {getPermissionModeSummary(mode)}
                               </div>
                             </button>
                             <details className="mt-1.5 text-[10.5px] leading-relaxed text-[var(--text-muted)]">
@@ -1506,10 +1637,18 @@ export function SettingsModal() {
                                 Details
                               </summary>
                               <div className="mt-1">
-                                {renderInlineCode(
-                                  getPermissionModeDescription(mode, toolKey, claudeBridge),
-                                )}
+                                {renderInlineCode(getPermissionModeDescription(mode))}
                               </div>
+                              {toolKey ? (
+                                <div className="mt-1.5">
+                                  <span className="font-medium text-[var(--text-secondary)]">
+                                    In {CLI_TOOL_LABELS[toolKey]}:
+                                  </span>{' '}
+                                  {renderInlineCode(
+                                    getPermissionModeDescription(mode, toolKey, claudeBridge),
+                                  )}
+                                </div>
+                              ) : null}
                             </details>
                           </div>
                         );
@@ -1522,15 +1661,24 @@ export function SettingsModal() {
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <div className="text-[12.5px] font-semibold text-[var(--text-primary)]">
-                        Route CLI permission prompts to NexusAgent
+                        Let local apps ask NexusAgent before running tools
                       </div>
                       <div className="mt-0.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
-                        In Ask and Auto-edit modes, Claude Code (MCP permission tool),
-                        CodeBuddy (PreToolUse hook), and Codex (PermissionRequest hook) ask
-                        NexusAgent before running tools that need permission, so they open
-                        the approval dialog instead of being denied headlessly. Takes effect
-                        on the next run. Plan is read-only and Full auto skips prompts.
+                        Claude Code, CodeBuddy and Codex show NexusAgent&apos;s approval
+                        dialog instead of being blocked when they need permission.
                       </div>
+                      <details className="mt-1 text-[10.5px] leading-relaxed text-[var(--text-muted)]">
+                        <summary className="cursor-pointer select-none hover:text-[var(--text-secondary)]">
+                          Technical details
+                        </summary>
+                        <p className="mt-1">
+                          In Ask and Auto-edit modes, Claude Code (MCP permission tool),
+                          CodeBuddy (PreToolUse hook), and Codex (PermissionRequest hook)
+                          route their permission prompts through a loopback bridge. Takes
+                          effect on the next run. Plan is read-only and Full auto skips
+                          prompts.
+                        </p>
+                      </details>
                     </div>
                     <button
                       type="button"
@@ -1555,6 +1703,73 @@ export function SettingsModal() {
                         }`}
                       />
                     </button>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+                        Desktop notifications when a reply finishes
+                      </div>
+                      <div className="mt-0.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                        Get a system notification when a reply ends or fails while
+                        NexusAgent is in the background. Clicking it returns to that
+                        thread. Mute individual threads from the sidebar.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      id="settings-notify-turn-end"
+                      role="switch"
+                      aria-checked={settings.notifyOnTurnEnd !== false}
+                      aria-label="Notify when a reply finishes"
+                      onClick={() =>
+                        updateSettings({
+                          notifyOnTurnEnd: settings.notifyOnTurnEnd === false,
+                        })
+                      }
+                      className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
+                        settings.notifyOnTurnEnd !== false
+                          ? 'bg-[var(--accent)] shadow-[inset_0_0_0_1px_var(--accent)]'
+                          : 'bg-[var(--bg-elevated)] shadow-[inset_0_0_0_1px_var(--border-strong)]'
+                      }`}
+                    >
+                      <span
+                        className={`absolute left-0.5 top-1/2 h-4.5 w-4.5 -translate-y-1/2 rounded-full bg-white transition-transform ${
+                          settings.notifyOnTurnEnd !== false
+                            ? 'translate-x-[calc(100%+0.25rem)]'
+                            : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                  <div className="mt-3 border-t border-[var(--border-subtle)] pt-3">
+                    <label
+                      htmlFor="settings-monthly-budget"
+                      className="mb-1.5 block text-[12.5px] font-medium text-[var(--text-primary)]"
+                    >
+                      Monthly budget warning (USD)
+                    </label>
+                    <input
+                      id="settings-monthly-budget"
+                      type="number"
+                      min={0}
+                      step={1}
+                      value={settings.monthlyBudgetUsd || ''}
+                      placeholder="Off"
+                      onChange={(e) =>
+                        updateSettings({
+                          monthlyBudgetUsd: Math.max(0, Number(e.target.value) || 0),
+                        })
+                      }
+                      className="w-40 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 font-mono text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                    />
+                    <p className="mt-1 text-[10.5px] leading-snug text-[var(--text-muted)]">
+                      Estimated from provider catalog prices × reported tokens. NexusAgent
+                      warns at 80% and 100% of this month&apos;s spend; it never blocks a
+                      request. Leave empty to turn warnings off.
+                    </p>
                   </div>
                 </div>
 
@@ -2067,73 +2282,37 @@ export function SettingsModal() {
                   />
                 </div>
 
-                {(activeProviderId === 'openai' ||
-                  activeProviderId === 'custom' ||
-                  isOpenAiCompatibleProviderId(activeProviderId)) && (
-                  <div>
-                    <div className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
-                      API Protocol
-                    </div>
-                    <select
-                      value={
-                        activeProviderCfg.openAiApiStyle ?? 'chat_completions'
-                      }
-                      onChange={(e) =>
-                        updateProviderSettings(activeProviderId, {
-                          openAiApiStyle: e.target.value as OpenAIApiStyle,
-                        })
-                      }
-                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
-                    >
-                      <option value="chat_completions">
-                        Chat Completions API (/chat/completions)
-                      </option>
-                      <option value="responses">
-                        Responses API (/responses)
-                      </option>
-                    </select>
-                  </div>
-                )}
-
                 <div>
-                  <div className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
-                    Thinking / reasoning parameters
-                  </div>
-                  <select
-                    value={activeProviderCfg.reasoningMode ?? 'auto'}
-                    onChange={(e) =>
-                      updateProviderSettings(activeProviderId, {
-                        reasoningMode: e.target.value as 'auto' | 'on' | 'off',
-                      })
-                    }
-                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
-                  >
-                    <option value="auto">Auto — detect from the model name</option>
-                    <option value="on">On — force reasoning/thinking parameters</option>
-                    <option value="off">Off — plain completion parameters</option>
-                  </select>
-                  <p className="mt-1 text-[10.5px] leading-relaxed text-[var(--text-muted)]">
-                    Use this when a newly released model is not recognized automatically —
-                    no code update needed.
-                  </p>
-                </div>
-
-                <div>
-                  <div className="mb-1.5 flex items-center justify-between">
+                  <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
                     <div className="text-[12px] font-medium text-[var(--text-primary)]">
                       Default Model
                     </div>
-                    <button
-                      type="button"
-                      disabled={loadingModels}
-                      onClick={() => void handleFetchModels(activeProviderId)}
-                      className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[var(--accent-text)] hover:bg-[var(--accent-soft)] disabled:opacity-50"
-                    >
-                      <RefreshCw
-                        className={`h-3 w-3 ${loadingModels ? 'animate-spin' : ''}`}
-                      />
-                      {loadingModels ? 'Fetching…' : 'Fetch Models'}
-                    </button>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={testingConnection}
+                        onClick={() => void handleTestConnection(activeProviderId)}
+                        className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[var(--accent-text)] hover:bg-[var(--accent-soft)] disabled:opacity-50"
+                      >
+                        {testingConnection ? (
+                          <RefreshCw className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <Zap className="h-3 w-3" />
+                        )}
+                        {testingConnection ? 'Testing…' : 'Test connection'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={loadingModels}
+                        onClick={() => void handleFetchModels(activeProviderId)}
+                        className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[var(--accent-text)] hover:bg-[var(--accent-soft)] disabled:opacity-50"
+                      >
+                        <RefreshCw
+                          className={`h-3 w-3 ${loadingModels ? 'animate-spin' : ''}`}
+                        />
+                        {loadingModels ? 'Fetching…' : 'Fetch Models'}
+                      </button>
+                    </div>
                   </div>
                   <input
                     type="text"
@@ -2179,9 +2358,112 @@ export function SettingsModal() {
                       ? new Date(activeProviderCfg.modelsFetchedAt).toLocaleString()
                       : 'never'}
                   </p>
+                  {modelsError && (
+                    <div className="mt-2 flex items-start gap-2 rounded-lg border border-[var(--danger)]/30 bg-[var(--danger-soft)] px-2.5 py-2 text-[11px] text-[var(--danger)]">
+                      <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span className="min-w-0 flex-1 break-words leading-snug [overflow-wrap:anywhere]">
+                        {modelsError}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void handleFetchModels(activeProviderId)}
+                        className="shrink-0 font-medium underline hover:no-underline"
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  )}
+                  {(() => {
+                    const check = connectionChecks[activeProviderId];
+                    if (!check) {
+                      return isConnectionConfigured(
+                        activeProviderId,
+                        settings.providers,
+                      ) ? (
+                        <p className="mt-1.5 text-[10.5px] text-amber-500">
+                          Key saved — not verified yet. Use Test connection to check it.
+                        </p>
+                      ) : null;
+                    }
+                    if (check.state === 'ok') {
+                      return (
+                        <p className="mt-1.5 flex items-center gap-1 text-[10.5px] text-[var(--success)]">
+                          <CheckCircle2 className="h-3 w-3 shrink-0" />
+                          Verified {new Date(check.checkedAt).toLocaleTimeString()} ·{' '}
+                          {check.modelCount ?? 0} model
+                          {(check.modelCount ?? 0) === 1 ? '' : 's'} ·{' '}
+                          {check.latencyMs ?? 0} ms
+                        </p>
+                      );
+                    }
+                    return (
+                      <p className="mt-1.5 flex items-start gap-1 text-[10.5px] text-[var(--danger)]">
+                        <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" />
+                        <span className="break-words">
+                          Last check failed: {check.detail ?? 'unknown error'}
+                        </span>
+                      </p>
+                    );
+                  })()}
                 </div>
 
-                <div className="grid gap-3 sm:grid-cols-3">
+                <details className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/50 px-3 py-2">
+                  <summary className="flex cursor-pointer select-none items-center gap-1.5 text-[11.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
+                    <ChevronRight className="h-3 w-3" />
+                    Advanced settings
+                    <span className="font-normal text-[var(--text-muted)]">
+                      · protocol, reasoning, custom models, context window
+                    </span>
+                  </summary>
+                  <div className="mt-3 space-y-3">
+                    {(activeProviderId === 'openai' ||
+                      activeProviderId === 'custom' ||
+                      isOpenAiCompatibleProviderId(activeProviderId)) && (
+                      <div>
+                        <div className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
+                          API Protocol
+                        </div>
+                        <select
+                          value={activeProviderCfg.openAiApiStyle ?? 'chat_completions'}
+                          onChange={(e) =>
+                            updateProviderSettings(activeProviderId, {
+                              openAiApiStyle: e.target.value as OpenAIApiStyle,
+                            })
+                          }
+                          className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                        >
+                          <option value="chat_completions">
+                            Chat Completions API (/chat/completions)
+                          </option>
+                          <option value="responses">Responses API (/responses)</option>
+                        </select>
+                      </div>
+                    )}
+
+                    <div>
+                      <div className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
+                        Thinking / reasoning parameters
+                      </div>
+                      <select
+                        value={activeProviderCfg.reasoningMode ?? 'auto'}
+                        onChange={(e) =>
+                          updateProviderSettings(activeProviderId, {
+                            reasoningMode: e.target.value as 'auto' | 'on' | 'off',
+                          })
+                        }
+                        className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                      >
+                        <option value="auto">Auto — detect from the model name</option>
+                        <option value="on">On — force reasoning/thinking parameters</option>
+                        <option value="off">Off — plain completion parameters</option>
+                      </select>
+                      <p className="mt-1 text-[10.5px] leading-relaxed text-[var(--text-muted)]">
+                        Use this when a newly released model is not recognized
+                        automatically — no code update needed.
+                      </p>
+                    </div>
+
+                    <div className="grid gap-3 sm:grid-cols-3">
                   <div>
                     <div className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
                       Custom models (comma separated)
@@ -2232,27 +2514,38 @@ export function SettingsModal() {
                       className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
                     />
                   </div>
-                </div>
+                    </div>
+                    <p className="text-[10.5px] leading-relaxed text-[var(--text-muted)]">
+                      Network: requests use your system&apos;s certificate store and honour
+                      HTTPS_PROXY / HTTP_PROXY / NO_PROXY and SSL_CERT_FILE, so corporate
+                      proxies and private certificate authorities work without extra setup.
+                    </p>
+                  </div>
+                </details>
               </div>
             ) : null}
           </div>
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-5 py-2 text-[10.5px] text-[var(--text-muted)]">
-          <span>
-            Runtime: v{runtimeInfo?.version ?? __APP_VERSION__}
-            {runtimeInfo
-              ? ` · ${runtimeInfo.os}/${runtimeInfo.arch} · CLI wrappers ${
-                  runtimeInfo.cliWrappersSupported ? 'supported' : 'unavailable'
-                }`
-              : ''}
-          </span>
-          <span>
-            MCP tool bridge:{' '}
-            {runtimeInfo?.mcpSupported === false
-              ? 'unavailable in this runtime'
-              : 'supported'}
-          </span>
+          <span>Changes are saved automatically to this device.</span>
+          <details className="text-[10.5px] text-[var(--text-muted)]">
+            <summary className="cursor-pointer select-none hover:text-[var(--text-secondary)]">
+              Technical details
+            </summary>
+            <span className="mt-1 block">
+              Runtime: v{runtimeInfo?.version ?? __APP_VERSION__}
+              {runtimeInfo
+                ? ` · ${runtimeInfo.os}/${runtimeInfo.arch} · CLI wrappers ${
+                    runtimeInfo.cliWrappersSupported ? 'supported' : 'unavailable'
+                  }`
+                : ''}
+              {' · '}MCP tool bridge:{' '}
+              {runtimeInfo?.mcpSupported === false
+                ? 'unavailable in this runtime'
+                : 'supported'}
+            </span>
+          </details>
         </div>
       </div>
     </div>
