@@ -17,6 +17,13 @@ import {
   formatResetTime,
   summarizeThreadUsage,
 } from '../lib/cliUsage';
+import {
+  budgetState,
+  budgetStateLabel,
+  formatUsd,
+  threadCostUsd,
+  type ModelPricing,
+} from '../lib/cost';
 
 export interface UsagePanelProps {
   modelLabel?: string;
@@ -27,6 +34,9 @@ export interface UsagePanelProps {
   messages: ChatMessage[];
   cliUsage?: CliUsageSnapshot;
   usageLoading: boolean;
+  pricing?: ModelPricing;
+  monthlySpend?: number;
+  monthlyBudgetUsd?: number;
   onRefresh: () => void;
   onClose: () => void;
 }
@@ -46,10 +56,20 @@ export function UsagePanel({
   messages,
   cliUsage,
   usageLoading,
+  pricing,
+  monthlySpend = 0,
+  monthlyBudgetUsd,
   onRefresh,
   onClose,
 }: UsagePanelProps) {
   const totals = useMemo(() => summarizeThreadUsage(messages), [messages]);
+  const threadCost = useMemo(() => threadCostUsd(messages), [messages]);
+  const budget = budgetState(monthlySpend, monthlyBudgetUsd);
+  const budgetWarning = budgetStateLabel(budget, monthlyBudgetUsd);
+  const budgetPercent =
+    monthlyBudgetUsd && monthlyBudgetUsd > 0
+      ? (monthlySpend / monthlyBudgetUsd) * 100
+      : 0;
   const lastMessage = messages[messages.length - 1];
   const reportedContext =
     lastMessage?.role === 'assistant' ? lastMessage.tokenUsage?.contextTokens : undefined;
@@ -162,6 +182,84 @@ export function UsagePanel({
             <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">
               No token usage recorded in this thread yet.
             </p>
+          )}
+        </section>
+
+        {/* Estimated cost */}
+        <section aria-label="Estimated cost" className="border-t border-[var(--border-subtle)] pt-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+              Cost (estimated)
+            </span>
+            {pricing?.free && (
+              <span className="rounded bg-[var(--success-soft)] px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wide text-[var(--success)]">
+                Free model
+              </span>
+            )}
+          </div>
+          <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1.5">
+              <div className="text-[9.5px] uppercase tracking-wide text-[var(--text-muted)]">
+                This thread
+              </div>
+              <div className="font-mono text-[11.5px] text-[var(--text-primary)]">
+                {threadCost !== undefined
+                  ? formatUsd(threadCost)
+                  : pricing?.free
+                    ? formatUsd(0)
+                    : '—'}
+              </div>
+            </div>
+            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1.5">
+              <div className="text-[9.5px] uppercase tracking-wide text-[var(--text-muted)]">
+                This month
+              </div>
+              <div className="font-mono text-[11.5px] text-[var(--text-primary)]">
+                {formatUsd(monthlySpend)}
+              </div>
+            </div>
+          </div>
+          <p className="mt-1.5 text-[10.5px] leading-snug text-[var(--text-muted)]">
+            {isCli
+              ? 'Local apps bill through your own plan, so no per-token price is applied here.'
+              : pricing
+                ? pricing.free
+                  ? 'The provider lists this model at zero price.'
+                  : 'Estimated from the provider’s catalog price × the tokens reported for each reply.'
+                : 'No catalog price for this model yet. Fetch models in Settings to load the provider’s prices.'}
+          </p>
+          {monthlyBudgetUsd && monthlyBudgetUsd > 0 && (
+            <div className="mt-2">
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="font-medium text-[var(--text-secondary)]">
+                  Monthly budget
+                </span>
+                <span className="font-mono text-[var(--text-primary)]">
+                  {formatUsd(monthlySpend)} / {formatUsd(monthlyBudgetUsd)}
+                </span>
+              </div>
+              <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-[var(--border-subtle)]">
+                <div
+                  className={`h-full rounded-full ${
+                    budget === 'over'
+                      ? 'bg-[var(--danger)]'
+                      : budget === 'near'
+                        ? 'bg-amber-500'
+                        : 'bg-[var(--accent)]'
+                  }`}
+                  style={{ width: `${clampPercent(budgetPercent)}%` }}
+                />
+              </div>
+              {budgetWarning && (
+                <p
+                  className={`mt-1 text-[10.5px] leading-snug ${
+                    budget === 'over' ? 'text-[var(--danger)]' : 'text-amber-500'
+                  }`}
+                >
+                  {budgetWarning}
+                </p>
+              )}
+            </div>
           )}
         </section>
 

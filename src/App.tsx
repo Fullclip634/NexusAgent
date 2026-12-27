@@ -10,6 +10,7 @@ import { ConfirmModal } from './components/ConfirmModal';
 import { TitleBar } from './components/TitleBar';
 import { ToastStack } from './components/ToastStack';
 import { listenCliApprovalRequests } from './lib/cliApprovals';
+import { takeNotificationTarget } from './lib/notifications';
 import { useAppStore } from './store/useAppStore';
 
 /**
@@ -76,6 +77,28 @@ export function App() {
     };
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
+  }, []);
+
+  // Clicking a desktop notification focuses the window; switch to the thread
+  // that produced it when the window regains focus shortly afterwards.
+  useEffect(() => {
+    const onFocus = () => {
+      const target = takeNotificationTarget();
+      if (!target) return;
+      const state = useAppStore.getState();
+      if (state.activeThreadId === target) return;
+      if (!state.threads.some((t) => t.id === target)) return;
+      void state.selectThread(target);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') onFocus();
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, []);
 
   // Panels start open for desktop widths; when the window is narrow they would

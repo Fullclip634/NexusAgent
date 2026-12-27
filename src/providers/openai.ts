@@ -73,10 +73,16 @@ export function parseCompatibleModelCatalog(
     }
     const prompt = parsePrice(model.pricing?.prompt);
     const completion = parsePrice(model.pricing?.completion);
-    if (Number.isFinite(prompt) && Number.isFinite(completion)) {
+    const hasPrompt = Number.isFinite(prompt) && prompt >= 0;
+    const hasCompletion = Number.isFinite(completion) && completion >= 0;
+    if (hasPrompt) entry.promptPricePerToken = prompt;
+    if (hasCompletion) entry.completionPricePerToken = completion;
+    if (hasPrompt && hasCompletion) {
       entry.free = prompt === 0 && completion === 0;
     } else if (id.endsWith(':free')) {
       entry.free = true;
+      entry.promptPricePerToken = 0;
+      entry.completionPricePerToken = 0;
     }
     if (Object.keys(entry).length > 0) entries[id] = entry;
   }

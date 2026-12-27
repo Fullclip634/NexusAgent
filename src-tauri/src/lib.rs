@@ -1067,6 +1067,24 @@ fn revert_workspace_file(
         .map_err(|e| format!("Failed to restore `{relative_path}`: {e}"))
 }
 
+/// Shows a native desktop notification. Called when a turn finishes while the
+/// window is unfocused; the UI handles switching to the thread on window focus.
+#[tauri::command]
+fn notify_desktop(app: tauri::AppHandle, title: String, body: String) -> Result<(), String> {
+    use tauri_plugin_notification::NotificationExt;
+    let title = title.trim();
+    let body = body.trim();
+    if title.is_empty() && body.is_empty() {
+        return Ok(());
+    }
+    app.notification()
+        .builder()
+        .title(if title.is_empty() { "NexusAgent" } else { title })
+        .body(body)
+        .show()
+        .map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let artifact_store = ArtifactStore::default();
@@ -1082,6 +1100,7 @@ pub fn run() {
         .manage(ApiHttpState::default())
         .manage(TerminalState::default())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -1171,6 +1190,7 @@ pub fn run() {
             mcp_disconnect,
             mcp_disconnect_all,
             agent_search_files,
+            notify_desktop,
             agent_run_command,
             cancel_agent_shell,
             list_workspace_skills,

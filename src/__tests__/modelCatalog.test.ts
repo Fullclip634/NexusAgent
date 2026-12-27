@@ -72,13 +72,21 @@ describe('model catalog parsing', () => {
     expect(catalog.entries['deepseek/deepseek-chat']).toEqual({
       contextLength: 163_840,
       free: false,
+      promptPricePerToken: 0.0000002,
+      completionPricePerToken: 0.0000006,
     });
     expect(catalog.entries['openrouter/free']).toEqual({
       contextLength: 200_000,
       free: true,
+      promptPricePerToken: 0,
+      completionPricePerToken: 0,
     });
     expect(catalog.entries['groq/llama-3.3-70b']).toEqual({ contextLength: 131_072 });
-    expect(catalog.entries['acme/model:free']).toEqual({ free: true });
+    expect(catalog.entries['acme/model:free']).toEqual({
+      free: true,
+      promptPricePerToken: 0,
+      completionPricePerToken: 0,
+    });
     expect(catalog.entries['no-metadata']).toBeUndefined();
   });
 

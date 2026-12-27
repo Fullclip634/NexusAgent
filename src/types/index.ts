@@ -196,6 +196,10 @@ export interface ModelCatalogEntry {
   contextLength?: number;
   /** True when the provider lists the model at zero prompt and completion price. */
   free?: boolean;
+  /** Advertised price in USD per input token (OpenRouter reports per-token prices). */
+  promptPricePerToken?: number;
+  /** Advertised price in USD per output token. */
+  completionPricePerToken?: number;
 }
 
 /** Result of the last live check against an API provider (session only). */
@@ -273,6 +277,10 @@ export interface AppSettings {
   permissionMode: PermissionMode;
   /** Route local CLI permission prompts (Claude Code, CodeBuddy, Codex) to the in-app approval dialog (default true). */
   cliApprovalBridge?: boolean;
+  /** Show a desktop notification when a turn finishes while the window is unfocused (default true). */
+  notifyOnTurnEnd?: boolean;
+  /** Monthly spend warning threshold in USD; 0 or unset turns the warning off. */
+  monthlyBudgetUsd?: number;
   mcpServers: McpServerConfig[];
   cliProviders: Record<CliToolKey, CliProviderSettings>;
   providers: ProviderSettingsMap;
@@ -445,6 +453,8 @@ export interface ChatMessage {
   activities?: ActivityItem[];
   /** True when the user stopped this reply before it finished. */
   stopped?: boolean;
+  /** Estimated USD cost of this turn, from catalog pricing × reported tokens. */
+  costUsd?: number;
 }
 
 export interface Thread {
@@ -458,6 +468,8 @@ export interface Thread {
   messages: ChatMessage[];
   workspacePath: string | null;
   cliSessionIds?: Partial<Record<ProviderId, string>>;
+  /** Mute OS notifications for this thread only. */
+  muted?: boolean;
   createdAt: number;
   updatedAt: number;
 }

@@ -48,6 +48,14 @@ import {
   sanitizeSettingsForPersistence,
 } from '../lib/keychain';
 import { listMcpTools, type McpServerToolsReport } from '../lib/mcpBridge';
+import {
+  budgetState,
+  budgetStateLabel,
+  estimateCostUsd,
+  getModelPricing,
+  monthlySpendUsd,
+} from '../lib/cost';
+import { notifyTurnEnd } from '../lib/notifications';
 import { gitFileDiff } from '../lib/tauriBridge';
 import {
   buildCliApprovalRequest,
@@ -633,6 +641,7 @@ interface AppState {
   createThread: () => Promise<void>;
   selectThread: (threadId: string) => Promise<void>;
   renameThread: (threadId: string, title: string) => void;
+  toggleThreadMuted: (threadId: string) => void;
   deleteThread: (threadId: string) => Promise<void>;
   setThreadModel: (
     providerId: ProviderId,
@@ -2114,6 +2123,47 @@ export const useAppStore = create<AppState>((set, get) => {
       }
     } finally {
       flushBuffered();
+      // Estimate this turn's cost from catalog pricing × reported tokens.
+      const costThread = get().threads.find((t) => t.id === threadId);
+      const costMessage = costThread?.messages.find((m) => m.id === assistantMsgId);
+      if (costThread && costMessage?.tokenUsage) {
+        const pricing = getModelPricing(
+          get().settings,
+          costThread.providerId,
+          costThread.model,
+        );
+        const cost = estimateCostUsd(costMessage.tokenUsage, pricing);
+        if (cost !== undefined) {
+          const spendBefore = monthlySpendUsd(get().threads);
+          set((state) => ({
+            threads: state.threads.map((t) =>
+              t.id === threadId
+                ? {
+                    ...t,
+                    messages: t.messages.map((m) =>
+                      m.id === assistantMsgId ? { ...m, costUsd: cost } : m,
+                    ),
+                  }
+                : t,
+            ),
+          }));
+          const budget = get().settings.monthlyBudgetUsd;
+          const before = budgetState(spendBefore, budget);
+          const after = budgetState(spendBefore + cost, budget);
+          if (after !== before) {
+            const label = budgetStateLabel(after, budget);
+            if (label) get().pushToast(after === 'over' ? 'error' : 'info', label);
+          }
+        }
+      }
+      // Notify when a reply finishes while the user is in another window.
+      if (costThread && costMessage) {
+        void notifyTurnEnd({
+          settings: get().settings,
+          thread: costThread,
+          message: costMessage,
+        });
+      }
       activeRuns.delete(threadId);
       if (sessionId) cliSessionToThread.delete(sessionId);
       denyApprovalsForThread(threadId);
@@ -3356,6 +3406,21 @@ export const useAppStore = create<AppState>((set, get) => {
     );
     set({ threads: nextThreads });
     persistThreads(nextThreads, get().activeThreadId);
+  },
+
+  toggleThreadMuted: (threadId) => {
+    const nextThreads = get().threads.map((t) =>
+      t.id === threadId ? { ...t, muted: !t.muted } : t,
+    );
+    set({ threads: nextThreads });
+    persistThreads(nextThreads, get().activeThreadId);
+    const target = nextThreads.find((t) => t.id === threadId);
+    get().pushToast(
+      'info',
+      target?.muted
+        ? 'Desktop notifications muted for this thread.'
+        : 'Desktop notifications on for this thread.',
+    );
   },
 
   deleteThread: async (threadId) => {

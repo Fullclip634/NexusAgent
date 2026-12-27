@@ -1734,6 +1734,73 @@ export function SettingsModal() {
                 </div>
 
                 <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+                        Desktop notifications when a reply finishes
+                      </div>
+                      <div className="mt-0.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                        Get a system notification when a reply ends or fails while
+                        NexusAgent is in the background. Clicking it returns to that
+                        thread. Mute individual threads from the sidebar.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      id="settings-notify-turn-end"
+                      role="switch"
+                      aria-checked={settings.notifyOnTurnEnd !== false}
+                      aria-label="Notify when a reply finishes"
+                      onClick={() =>
+                        updateSettings({
+                          notifyOnTurnEnd: settings.notifyOnTurnEnd === false,
+                        })
+                      }
+                      className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
+                        settings.notifyOnTurnEnd !== false
+                          ? 'bg-[var(--accent)] shadow-[inset_0_0_0_1px_var(--accent)]'
+                          : 'bg-[var(--bg-elevated)] shadow-[inset_0_0_0_1px_var(--border-strong)]'
+                      }`}
+                    >
+                      <span
+                        className={`absolute left-0.5 top-1/2 h-4.5 w-4.5 -translate-y-1/2 rounded-full bg-white transition-transform ${
+                          settings.notifyOnTurnEnd !== false
+                            ? 'translate-x-[calc(100%+0.25rem)]'
+                            : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                  <div className="mt-3 border-t border-[var(--border-subtle)] pt-3">
+                    <label
+                      htmlFor="settings-monthly-budget"
+                      className="mb-1.5 block text-[12.5px] font-medium text-[var(--text-primary)]"
+                    >
+                      Monthly budget warning (USD)
+                    </label>
+                    <input
+                      id="settings-monthly-budget"
+                      type="number"
+                      min={0}
+                      step={1}
+                      value={settings.monthlyBudgetUsd || ''}
+                      placeholder="Off"
+                      onChange={(e) =>
+                        updateSettings({
+                          monthlyBudgetUsd: Math.max(0, Number(e.target.value) || 0),
+                        })
+                      }
+                      className="w-40 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 font-mono text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                    />
+                    <p className="mt-1 text-[10.5px] leading-snug text-[var(--text-muted)]">
+                      Estimated from provider catalog prices × reported tokens. NexusAgent
+                      warns at 80% and 100% of this month&apos;s spend; it never blocks a
+                      request. Leave empty to turn warnings off.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-3">
                   <div className="flex items-center justify-between gap-3">
                     <div className="min-w-0">
                       <div className="text-[12.5px] font-semibold text-[var(--text-primary)]">

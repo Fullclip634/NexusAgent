@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import {
+  Bell,
+  BellOff,
   Check,
   Clock,
   FolderOpen,
@@ -45,6 +47,7 @@ export function LeftSidebar() {
   const createThread = useAppStore((s) => s.createThread);
   const selectThread = useAppStore((s) => s.selectThread);
   const renameThread = useAppStore((s) => s.renameThread);
+  const toggleThreadMuted = useAppStore((s) => s.toggleThreadMuted);
   const deleteThread = useAppStore((s) => s.deleteThread);
   const selectWorkspaceFolder = useAppStore((s) => s.selectWorkspaceFolder);
   const refreshWorkspaceTree = useAppStore((s) => s.refreshWorkspaceTree);
@@ -204,6 +207,12 @@ export function LeftSidebar() {
                           </span>
                           <span>·</span>
                           <span className="shrink-0">{formatRelativeTime(thread.updatedAt)}</span>
+                          {thread.muted && (
+                            <BellOff
+                              className="h-2.5 w-2.5 shrink-0"
+                              aria-label="Desktop notifications muted"
+                            />
+                          )}
                           {runningThreadIds.includes(thread.id) && (
                             <span className="inline-flex shrink-0 items-center gap-1 text-[var(--accent-text)]">
                               <Loader2 className="h-2.5 w-2.5 animate-spin" aria-hidden="true" />
@@ -226,6 +235,31 @@ export function LeftSidebar() {
                       </button>
 
                       <div className="ml-1 flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleThreadMuted(thread.id);
+                          }}
+                          className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                          title={
+                            thread.muted
+                              ? 'Unmute desktop notifications for this thread'
+                              : 'Mute desktop notifications for this thread'
+                          }
+                          aria-label={
+                            thread.muted
+                              ? `Unmute desktop notifications for ${thread.title}`
+                              : `Mute desktop notifications for ${thread.title}`
+                          }
+                          aria-pressed={Boolean(thread.muted)}
+                        >
+                          {thread.muted ? (
+                            <BellOff className="h-3 w-3" />
+                          ) : (
+                            <Bell className="h-3 w-3" />
+                          )}
+                        </button>
                         <button
                           type="button"
                           onClick={(e) => {

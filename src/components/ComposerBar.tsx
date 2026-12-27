@@ -68,6 +68,7 @@ import {
   getCliConnectionState,
 } from '../lib/cliStatus';
 import { USAGE_CAPABLE_CLI_TOOLS } from '../lib/cliUsage';
+import { getModelPricing, monthlySpendUsd } from '../lib/cost';
 import { toErrorMessage } from '../lib/errors';
 import { isTauriRuntime, pickLocalFiles, readLocalFile } from '../lib/tauriBridge';
 import { useAppStore } from '../store/useAppStore';
@@ -128,6 +129,11 @@ export function ComposerBar() {
     s.threads.find((t) => t.id === s.activeThreadId),
   );
   const settings = useAppStore((s) => s.settings);
+  const allThreads = useAppStore((s) => s.threads);
+  const threadPricing = activeThread
+    ? getModelPricing(settings, activeThread.providerId, activeThread.model)
+    : undefined;
+  const monthlySpend = monthlySpendUsd(allThreads);
   const cliStatuses = useAppStore((s) => s.cliStatuses);
   const activeThreadId = useAppStore((s) => s.activeThreadId);
   const isRunning = useAppStore((s) => s.runningThreadIds.includes(s.activeThreadId));
@@ -1718,6 +1724,9 @@ export function ComposerBar() {
                 messages={activeThread?.messages ?? []}
                 cliUsage={activeCliUsage}
                 usageLoading={activeCliUsageLoading}
+                pricing={threadPricing}
+                monthlySpend={monthlySpend}
+                monthlyBudgetUsd={settings.monthlyBudgetUsd}
                 onRefresh={() => {
                   if (currentCliToolKey) void refreshCliUsage(currentCliToolKey);
                 }}

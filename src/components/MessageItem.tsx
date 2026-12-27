@@ -15,6 +15,7 @@ import {
   Sparkles,
   Square,
 } from 'lucide-react';
+import { formatUsd } from '../lib/cost';
 import { parseAssistantContent } from '../lib/parser';
 import { openExternalUrlSafe } from '../lib/tauriBridge';
 import { getConnectionPreset, getPresetLabel, getProvider, isCliProvider } from '../providers';
@@ -508,6 +509,14 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
             {message.tokenUsage.totalTokens ? (
               <span className="font-mono">
                 {formatTokenCount(message.tokenUsage.totalTokens)} total
+              </span>
+            ) : null}
+            {typeof message.costUsd === 'number' ? (
+              <span
+                className="font-mono"
+                title="Estimated cost from the provider's catalog price × reported tokens"
+              >
+                {formatUsd(message.costUsd)}
               </span>
             ) : null}
           </div>
