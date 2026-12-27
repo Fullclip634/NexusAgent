@@ -5,6 +5,12 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.7.2] - 2026-12-27
+
+### Fixed
+
+- Regenerate all platform application icons from `public/nexus-icon.svg` so the Windows, macOS, and Linux installers, taskbar/Dock tiles, Store tiles, and app window use the current "N" brand mark instead of the old "M" mark.
+
 ## [0.7.1] - 2026-12-27
 
 ### Fixed
