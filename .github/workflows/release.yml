@@ -128,7 +128,9 @@ jobs:
   macos:
     name: macOS universal (dmg)
     needs: preflight
-    runs-on: macos-latest
+    # Universal builds install both aarch64 and x86_64 Rust targets, so an
+    # Intel host works and avoids the often-congested arm64 runner pool.
+    runs-on: macos-15-intel
     env:
       VERSION: ${{ needs.preflight.outputs.version }}
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
