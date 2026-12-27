@@ -1,6 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
-import { Code2, FileDiff, FolderOpen, Play } from 'lucide-react';
+import { ArrowDown, Code2, FileDiff, FolderOpen, Play } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import { ComposerBar } from './ComposerBar';
 import { MessageItem } from './MessageItem';
@@ -38,6 +38,8 @@ export function CenterPane() {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const nearBottomRef = useRef(true);
   const prevThreadIdRef = useRef(activeThread?.id);
+  const [showJump, setShowJump] = useState(false);
+  const [newSinceScroll, setNewSinceScroll] = useState(0);
   const messages = activeThread?.messages ?? [];
   const lastContentLen = messages[messages.length - 1]?.content.length ?? 0;
   const prevCountRef = useRef(messages.length);
@@ -48,6 +50,10 @@ export function CenterPane() {
     const onScroll = () => {
       const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
       nearBottomRef.current = distance < 96;
+      if (nearBottomRef.current) {
+        setShowJump(false);
+        setNewSinceScroll(0);
+      }
     };
     el.addEventListener('scroll', onScroll, { passive: true });
     onScroll();
@@ -58,6 +64,8 @@ export function CenterPane() {
     if (prevThreadIdRef.current !== activeThread?.id) {
       prevThreadIdRef.current = activeThread?.id;
       nearBottomRef.current = true;
+      setShowJump(false);
+      setNewSinceScroll(0);
       scrollEndRef.current?.scrollIntoView({ block: 'end' });
     }
   }, [activeThread?.id]);
@@ -65,9 +73,28 @@ export function CenterPane() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: lastContentLen intentionally re-triggers auto-scroll while a message streams
   useEffect(() => {
     const grew = messages.length !== prevCountRef.current;
+    const delta = messages.length - prevCountRef.current;
     prevCountRef.current = messages.length;
-    // Never yank the viewport down while the user is reading earlier messages.
-    if (!nearBottomRef.current) return;
+    const lastMessage = messages[messages.length - 1];
+    // Sending always returns to the bottom.
+    if (grew && lastMessage?.role === 'user') {
+      nearBottomRef.current = true;
+      setShowJump(false);
+      setNewSinceScroll(0);
+      scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+      return;
+    }
+    // Never yank the viewport down while the user is reading earlier messages —
+    // surface a down-arrow button instead so a new reply is never missed.
+    if (!nearBottomRef.current) {
+      if (grew && delta > 0) {
+        setShowJump(true);
+        setNewSinceScroll((count) => count + delta);
+      } else if (lastMessage?.isStreaming) {
+        setShowJump(true);
+      }
+      return;
+    }
     scrollEndRef.current?.scrollIntoView({
       behavior: grew ? 'smooth' : 'auto',
       block: 'end',
@@ -138,6 +165,30 @@ export function CenterPane() {
             ))}
             <div ref={scrollEndRef} />
           </div>
+        )}
+      </div>
+
+      <div className="relative">
+        {showJump && (
+          <button
+            type="button"
+            onClick={() => {
+              nearBottomRef.current = true;
+              setShowJump(false);
+              setNewSinceScroll(0);
+              scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+            }}
+            aria-label={
+              newSinceScroll > 0
+                ? `Jump to latest reply, ${newSinceScroll} new`
+                : 'Jump to latest'
+            }
+            title="Jump to latest"
+            className="absolute -top-11 left-1/2 z-10 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3 py-1.5 text-[12px] font-medium text-[var(--text-primary)] shadow-[var(--shadow-popover)] transition-colors hover:bg-[var(--bg-elevated-hover)]"
+          >
+            <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+            {newSinceScroll > 0 ? `${newSinceScroll} new` : 'Latest'}
+          </button>
         )}
       </div>
 

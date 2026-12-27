@@ -428,4 +428,32 @@ export interface ToastItem {
   id: string;
   kind: 'info' | 'success' | 'error';
   message: string;
+  /** Optional one-click action shown on the toast (for example "Redo"). */
+  actionLabel?: string;
+  onAction?: () => void;
+}
+
+export interface RedoFileEntry {
+  relativePath: string;
+  /** Text to write back; null removes the file (it was created by the turn). */
+  content: string | null;
+  /** Disk state expected right now (after the undo); undefined skips the check. */
+  expected?: string | null;
+}
+
+/** Snapshot of a file undo so it can be redone without re-running the agent. */
+export interface RedoEntry {
+  id: string;
+  threadId: string;
+  messageId: string;
+  /** null when the whole reply was rolled back. */
+  editId: string | null;
+  label: string;
+  files: RedoFileEntry[];
+  /** Status to restore for a single edit. */
+  previousStatus?: FileEditStatus;
+  /** Message-level state to restore for a turn rollback. */
+  previousStatuses?: ChatMessage['fileEditStatuses'];
+  previousRolledBackPaths?: string[];
+  previousTurnRolledBack?: boolean;
 }

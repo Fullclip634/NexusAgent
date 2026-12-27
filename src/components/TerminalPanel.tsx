@@ -21,6 +21,7 @@ import {
   type TerminalInfo,
 } from '../lib/terminal';
 import { openExternalUrlSafe } from '../lib/tauriBridge';
+import { toErrorMessage } from '../lib/errors';
 import { useAppStore } from '../store/useAppStore';
 
 interface TerminalTab {
@@ -221,7 +222,7 @@ function TerminalSessionView({
         fitNow();
       } catch (err) {
         if (disposed) return;
-        const message = err instanceof Error ? err.message : String(err);
+        const message = toErrorMessage(err);
         term?.write(`\x1b[31m${message}\x1b[0m\r\n`);
         callbacksRef.current.onSessionExited(tabKey, null, message);
       }

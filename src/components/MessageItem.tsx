@@ -4,11 +4,14 @@ import rehypeHighlight from 'rehype-highlight';
 import remarkGfm from 'remark-gfm';
 import {
   AlertCircle,
+  Copy,
   ExternalLink,
   FileCode2,
   Layers,
   Paperclip,
+  RefreshCw,
   RotateCcw,
+  Settings,
   Sparkles,
   Square,
 } from 'lucide-react';
@@ -126,6 +129,8 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
   const acceptAllFileEdits = useAppStore((s) => s.acceptAllFileEdits);
   const rejectAllFileEdits = useAppStore((s) => s.rejectAllFileEdits);
   const rollbackTurn = useAppStore((s) => s.rollbackTurn);
+  const retryMessage = useAppStore((s) => s.retryMessage);
+  const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
 
   const segments = useMemo(
     () =>
@@ -367,20 +372,34 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
           </div>
         )}
 
-        {!message.isStreaming && (message.detectedFiles?.length ?? 0) > 0 && (
-          <div className="mt-2 flex items-center justify-end">
-            <button
-              type="button"
-              disabled={message.turnRolledBack}
-              onClick={() => void rollbackTurn(message.id)}
-              className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:border-[var(--danger)]/40 hover:text-[var(--danger)] disabled:opacity-60"
-              title="Undo all file changes made during this reply"
-            >
-              <RotateCcw className="h-2.5 w-2.5" />
-              {message.turnRolledBack ? 'Changes undone' : 'Undo all changes from this reply'}
-            </button>
-          </div>
-        )}
+        {!message.isStreaming &&
+          (message.detectedFiles?.length ?? 0) > 0 &&
+          (() => {
+            const rolled = new Set(message.rolledBackPaths ?? []);
+            const remaining = (message.detectedFiles ?? []).filter(
+              (f) => !rolled.has(f.relativePath),
+            ).length;
+            return (
+              <div className="mt-2 flex items-center justify-end">
+                {remaining > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => void rollbackTurn(message.id)}
+                    className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:border-[var(--danger)]/40 hover:text-[var(--danger)]"
+                    title="Undo all file changes made during this reply"
+                  >
+                    <RotateCcw className="h-2.5 w-2.5" />
+                    Undo all changes from this reply
+                  </button>
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
+                    <RotateCcw className="h-2.5 w-2.5" />
+                    Changes undone
+                  </span>
+                )}
+              </div>
+            );
+          })()}
 
         {message.isStreaming &&
           !message.content &&
@@ -417,7 +436,47 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
         {message.error && (
           <div className="mt-2 flex items-start gap-2 rounded-lg border border-[var(--danger)]/30 bg-[var(--danger-soft)] px-3.5 py-2.5 text-[12.5px] text-[var(--danger)]">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-            <span className="leading-snug">{message.error}</span>
+            <div className="min-w-0 flex-1">
+              <span className="block break-words leading-snug [overflow-wrap:anywhere]">
+                {message.error}
+              </span>
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11.5px]">
+                <button
+                  type="button"
+                  onClick={() => void retryMessage(message.id)}
+                  className="inline-flex items-center gap-1 rounded-md border border-[var(--danger)]/40 px-2 py-0.5 font-medium transition-colors hover:bg-[var(--danger)]/10"
+                >
+                  <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                  Retry
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(true)}
+                  className="inline-flex items-center gap-1 rounded-md border border-[var(--danger)]/40 px-2 py-0.5 font-medium transition-colors hover:bg-[var(--danger)]/10"
+                >
+                  <Settings className="h-3 w-3" aria-hidden="true" />
+                  Open Settings
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const text = message.error ?? '';
+                    void navigator.clipboard
+                      ?.writeText(text)
+                      .then(() =>
+                        useAppStore
+                          .getState()
+                          .pushToast('info', 'Copied error details.'),
+                      )
+                      .catch(() => undefined);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md border border-[var(--danger)]/40 px-2 py-0.5 font-medium transition-colors hover:bg-[var(--danger)]/10"
+                >
+                  <Copy className="h-3 w-3" aria-hidden="true" />
+                  Copy details
+                </button>
+              </div>
+            </div>
           </div>
         )}
 

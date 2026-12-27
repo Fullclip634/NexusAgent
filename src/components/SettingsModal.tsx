@@ -483,7 +483,7 @@ export function SettingsModal() {
           : `Added MCP server "${name}". Secrets saved in OS keychain.`,
       );
     } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : 'Failed to save MCP secrets.');
+      pushToast('error', toErrorMessage(err, 'Failed to save MCP secrets.'));
     }
   };
 
@@ -635,7 +635,7 @@ export function SettingsModal() {
         ...prev,
         [serverId]: {
           toolNames: [],
-          error: err instanceof Error ? err.message : 'MCP connection failed.',
+          error: toErrorMessage(err, 'MCP connection failed.'),
         },
       }));
     } finally {
@@ -661,7 +661,7 @@ export function SettingsModal() {
     } catch (err) {
       pushToast(
         'error',
-        err instanceof Error ? err.message : 'Unable to pick executable path.',
+        toErrorMessage(err, 'Unable to pick executable path.'),
       );
     }
   };

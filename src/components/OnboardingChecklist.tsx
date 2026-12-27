@@ -181,7 +181,9 @@ export function OnboardingChecklist() {
             {isDetectingClis ? 'Detecting…' : 'Detect local CLIs'}
           </button>
         </StepRow>
+      </ol>
 
+      <ul className="mt-3 border-t border-[var(--border-subtle)] pt-3">
         <StepRow
           done={false}
           title="Then send your first message"
@@ -199,7 +201,7 @@ export function OnboardingChecklist() {
             Focus composer
           </button>
         </StepRow>
-      </ol>
+      </ul>
     </section>
   );
 }
