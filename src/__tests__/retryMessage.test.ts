@@ -74,6 +74,17 @@ describe('retryMessage', () => {
       isCompacting: false,
       attachedFiles: [],
       pendingImages: [],
+      cliStatuses: useAppStore.getState().cliStatuses.map((status) =>
+        status.provider === 'claude'
+          ? {
+              ...status,
+              installed: true,
+              resolvedPath: '/usr/bin/claude',
+              auth: 'signed_in' as const,
+              checkedAt: Date.now(),
+            }
+          : status,
+      ),
     });
 
     await useAppStore.getState().retryMessage('a1');

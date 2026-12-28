@@ -56,12 +56,14 @@ export async function killTerminal(id: string): Promise<void> {
 export function listenTerminalOutput(
   callback: (event: TerminalOutputEvent) => void,
 ): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return Promise.resolve(() => {});
   return listen<TerminalOutputEvent>(TERMINAL_OUTPUT_EVENT, (event) => callback(event.payload));
 }
 
 export function listenTerminalExit(
   callback: (event: TerminalExitEvent) => void,
 ): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return Promise.resolve(() => {});
   return listen<TerminalExitEvent>(TERMINAL_EXIT_EVENT, (event) => callback(event.payload));
 }
 

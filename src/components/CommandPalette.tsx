@@ -23,6 +23,7 @@ import {
   type SearchGroup,
 } from '../lib/palette';
 import { searchWorkspaceFiles } from '../lib/tauriBridge';
+import { modKeyLabel } from '../lib/platform';
 import { useAppStore } from '../store/useAppStore';
 import type { WorkspaceNode } from '../types';
 
@@ -68,6 +69,28 @@ export function CommandPalette() {
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const paletteOpen = mode !== null;
+
+  // Remember what had focus before the palette opened and hand it back on
+  // close. Keyed on open/closed (not mode) so switching palette modes keeps
+  // the original trigger instead of the palette's own search input.
+  useEffect(() => {
+    if (!paletteOpen) return;
+    const previous = document.activeElement;
+    previousFocusRef.current =
+      previous instanceof HTMLElement && previous !== document.body ? previous : null;
+    return () => {
+      const target = previousFocusRef.current;
+      previousFocusRef.current = null;
+      if (!target || !target.isConnected) return;
+      // If an action opened another dialog (e.g. Settings), let that dialog
+      // keep focus instead of pulling it back to the old trigger.
+      const active = document.activeElement;
+      if (active && active !== document.body) return;
+      target.focus({ preventScroll: true });
+    };
+  }, [paletteOpen]);
 
   useEffect(() => {
     if (!mode) return;
@@ -336,6 +359,14 @@ export function CommandPalette() {
             : 'Open a workspace folder to search files'
           : 'Type a file name…';
 
+  const activeOptionId =
+    itemCount === 0
+      ? undefined
+      : mode === 'search'
+        ? `palette-option-${clampedIndex}`
+        : `palette-option-${items[clampedIndex]?.id}`;
+  const modKey = modKeyLabel();
+
   return (
     <div
       className="fixed inset-0 z-[80] flex items-start justify-center bg-black/45 px-4 pt-[10vh]"
@@ -381,6 +412,11 @@ export function CommandPalette() {
             }}
             placeholder={placeholder}
             aria-label={placeholder}
+            role="combobox"
+            aria-expanded={itemCount > 0}
+            aria-controls={itemCount > 0 ? 'palette-listbox' : undefined}
+            aria-activedescendant={activeOptionId}
+            aria-autocomplete="list"
             className="min-w-0 flex-1 bg-transparent text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
           />
           <span className="shrink-0 rounded border border-[var(--border-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
@@ -422,50 +458,68 @@ export function CommandPalette() {
                     {searchResultCount} hit{searchResultCount === 1 ? '' : 's'} in{' '}
                     {searchGroups.length} file{searchGroups.length === 1 ? '' : 's'}
                   </div>
-                  {searchGroups.map((group) => (
-                    <div key={group.relativePath} className="mb-1.5">
-                      <div className="flex items-center justify-between gap-2 px-2.5 py-1">
-                        <span className="truncate font-mono text-[11.5px] font-medium text-[var(--text-primary)]">
-                          {group.relativePath}
-                        </span>
-                        <span className="shrink-0 rounded bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[10px] text-[var(--text-muted)]">
-                          {group.matches.length}
-                        </span>
+                  <div
+                    id="palette-listbox"
+                    role="listbox"
+                    aria-label={title}
+                    tabIndex={-1}
+                  >
+                    {searchGroups.map((group) => (
+                      <div
+                        key={group.relativePath}
+                        role="group"
+                        aria-label={`${group.relativePath}, ${group.matches.length} ${
+                          group.matches.length === 1 ? 'match' : 'matches'
+                        }`}
+                        className="mb-1.5"
+                      >
+                        <div
+                          className="flex items-center justify-between gap-2 px-2.5 py-1"
+                          aria-hidden="true"
+                        >
+                          <span className="truncate font-mono text-[11.5px] font-medium text-[var(--text-primary)]">
+                            {group.relativePath}
+                          </span>
+                          <span className="shrink-0 rounded bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[10px] text-[var(--text-muted)]">
+                            {group.matches.length}
+                          </span>
+                        </div>
+                        {group.matches.map((match) => {
+                          const flatIndex = searchMatches.findIndex(
+                            (m) =>
+                              m.relativePath === match.relativePath &&
+                              m.lineNumber === match.lineNumber,
+                          );
+                          return (
+                            <button
+                              key={`${match.relativePath}:${match.lineNumber}`}
+                              id={`palette-option-${flatIndex}`}
+                              type="button"
+                              role="option"
+                              aria-selected={flatIndex === clampedIndex}
+                              onMouseEnter={() => setIndex(flatIndex)}
+                              onClick={() => {
+                                void openFileAtLine(match.relativePath, match.lineNumber);
+                                close();
+                              }}
+                              className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1 text-left text-[11.5px] ${
+                                flatIndex === clampedIndex
+                                  ? 'bg-[var(--bg-canvas)] text-[var(--text-primary)]'
+                                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-canvas)]'
+                              }`}
+                            >
+                              <span className="w-10 shrink-0 text-right font-mono text-[10.5px] text-[var(--text-muted)]">
+                                {match.lineNumber}
+                              </span>
+                              <span className="min-w-0 flex-1 truncate font-mono">
+                                {match.lineText.trim() || ' '}
+                              </span>
+                            </button>
+                          );
+                        })}
                       </div>
-                      {group.matches.map((match) => {
-                        const flatIndex = searchMatches.findIndex(
-                          (m) =>
-                            m.relativePath === match.relativePath &&
-                            m.lineNumber === match.lineNumber,
-                        );
-                        return (
-                          <button
-                            key={`${match.relativePath}:${match.lineNumber}`}
-                            type="button"
-                            role="option"
-                            aria-selected={flatIndex === clampedIndex}
-                            onMouseEnter={() => setIndex(flatIndex)}
-                            onClick={() => {
-                              void openFileAtLine(match.relativePath, match.lineNumber);
-                              close();
-                            }}
-                            className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1 text-left text-[11.5px] ${
-                              flatIndex === clampedIndex
-                                ? 'bg-[var(--bg-canvas)] text-[var(--text-primary)]'
-                                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-canvas)]'
-                            }`}
-                          >
-                            <span className="w-10 shrink-0 text-right font-mono text-[10.5px] text-[var(--text-muted)]">
-                              {match.lineNumber}
-                            </span>
-                            <span className="min-w-0 flex-1 truncate font-mono">
-                              {match.lineText.trim() || ' '}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  ))}
+                    ))}
+                  </div>
                 </>
               )}
             </>
@@ -476,47 +530,57 @@ export function CommandPalette() {
                 : `No results for “${query.trim()}”.`}
             </p>
           ) : (
-            items.map((item, itemIndex) => (
-              <button
-                key={item.id}
-                type="button"
-                role="option"
-                aria-selected={itemIndex === clampedIndex}
-                onMouseEnter={() => setIndex(itemIndex)}
-                onClick={() => {
-                  item.run();
-                  if (
-                    item.id !== 'cmd-search-workspace' &&
-                    item.id !== 'cmd-search-threads' &&
-                    item.id !== 'cmd-quick-open'
-                  ) {
-                    close();
-                  }
-                }}
-                className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12.5px] ${
-                  itemIndex === clampedIndex
-                    ? 'bg-[var(--bg-canvas)] text-[var(--text-primary)]'
-                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-canvas)]'
-                }`}
-              >
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[var(--bg-canvas)] text-[var(--accent)]">
-                  {item.icon}
-                </span>
-                <span className="min-w-0 flex-1 truncate font-medium">{item.label}</span>
-                {item.hint && (
-                  <span className="hidden max-w-[45%] shrink-0 truncate text-[11px] text-[var(--text-muted)] sm:inline">
-                    {item.hint}
+            <div
+              id="palette-listbox"
+              role="listbox"
+              aria-label={title}
+              tabIndex={-1}
+            >
+              {items.map((item, itemIndex) => (
+                <button
+                  key={item.id}
+                  id={`palette-option-${item.id}`}
+                  type="button"
+                  role="option"
+                  aria-selected={itemIndex === clampedIndex}
+                  onMouseEnter={() => setIndex(itemIndex)}
+                  onClick={() => {
+                    item.run();
+                    if (
+                      item.id !== 'cmd-search-workspace' &&
+                      item.id !== 'cmd-search-threads' &&
+                      item.id !== 'cmd-quick-open'
+                    ) {
+                      close();
+                    }
+                  }}
+                  className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12.5px] ${
+                    itemIndex === clampedIndex
+                      ? 'bg-[var(--bg-canvas)] text-[var(--text-primary)]'
+                      : 'text-[var(--text-secondary)] hover:bg-[var(--bg-canvas)]'
+                  }`}
+                >
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[var(--bg-canvas)] text-[var(--accent)]">
+                    {item.icon}
                   </span>
-                )}
-                <ArrowRight className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
-              </button>
-            ))
+                  <span className="min-w-0 flex-1 truncate font-medium">{item.label}</span>
+                  {item.hint && (
+                    <span className="hidden max-w-[45%] shrink-0 truncate text-[11px] text-[var(--text-muted)] sm:inline">
+                      {item.hint}
+                    </span>
+                  )}
+                  <ArrowRight className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+                </button>
+              ))}
+            </div>
           )}
         </div>
 
         <div className="flex shrink-0 items-center justify-between gap-2 border-t border-[var(--border-subtle)] px-3.5 py-2 text-[10.5px] text-[var(--text-muted)]">
           <span>↑↓ navigate · Enter open · Esc close</span>
-          <span className="font-mono">Ctrl+P files · Ctrl+Shift+P commands · Ctrl+Shift+F search</span>
+          <span className="font-mono">
+            {modKey}+P files · {modKey}+Shift+P commands · {modKey}+Shift+F search
+          </span>
         </div>
       </div>
     </div>

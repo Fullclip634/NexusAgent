@@ -77,4 +77,27 @@ describe('parseAssistantContent', () => {
     const raw = '```xml\n<artifact title="Unclosed" type="html">\n<div>wip</div>';
     expect(extractArtifacts(raw, 'm4')).toEqual([]);
   });
+
+  it('parses leaked <|thinking|> tags into a thinking segment plus the reply', () => {
+    const raw =
+      '<|thinking|> We need to answer with NEXUS_OK. </|thinking|>\nNEXUS_OK';
+    const segments = parseAssistantContent(raw, 'm5', false);
+    expect(segments).toHaveLength(2);
+    expect(segments[0]).toMatchObject({
+      type: 'thinking',
+      content: 'We need to answer with NEXUS_OK.',
+      isOpen: false,
+    });
+    expect(segments[1]).toMatchObject({ type: 'markdown', content: '\nNEXUS_OK' });
+  });
+
+  it('marks a leaked <|thinking|> block as open while it is still streaming', () => {
+    const segments = parseAssistantContent('<|thinking|> working on it', 'm6', true);
+    expect(segments).toHaveLength(1);
+    expect(segments[0]).toMatchObject({
+      type: 'thinking',
+      content: 'working on it',
+      isOpen: true,
+    });
+  });
 });

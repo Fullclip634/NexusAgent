@@ -78,7 +78,11 @@ function StepRow({
  * a model (local CLI or API key), and sends their first message. Dismissible;
  * the dismissal is remembered locally.
  */
-export function OnboardingChecklist() {
+export function OnboardingChecklist({
+  onDismiss,
+}: {
+  onDismiss?: () => void;
+}) {
   const workspacePath = useAppStore((s) => s.workspacePath);
   const cliStatuses = useAppStore((s) => s.cliStatuses);
   const providers = useAppStore((s) => s.settings.providers);
@@ -92,8 +96,11 @@ export function OnboardingChecklist() {
   // Once the user has sent a message anywhere, the checklist has served its
   // purpose and should not return on future empty threads.
   useEffect(() => {
-    if (hasAnyMessage && !isOnboardingDismissed()) dismissOnboarding();
-  }, [hasAnyMessage]);
+    if (hasAnyMessage && !isOnboardingDismissed()) {
+      dismissOnboarding();
+      onDismiss?.();
+    }
+  }, [hasAnyMessage, onDismiss]);
 
   if (dismissed || hasAnyMessage) return null;
 
@@ -132,6 +139,7 @@ export function OnboardingChecklist() {
           onClick={() => {
             dismissOnboarding();
             setDismissed(true);
+            onDismiss?.();
           }}
           aria-label="Dismiss getting started checklist"
           title="Dismiss"
@@ -155,7 +163,7 @@ export function OnboardingChecklist() {
               className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
             >
               <FolderOpen className="h-3 w-3 text-[var(--accent)]" />
-              Open folder
+              Open project folder
             </button>
           )}
         </StepRow>
@@ -183,25 +191,27 @@ export function OnboardingChecklist() {
         </StepRow>
       </ol>
 
-      <ul className="mt-3 border-t border-[var(--border-subtle)] pt-3">
-        <StepRow
-          done={false}
-          title="Then send your first message"
-          detail="Pick a provider in the composer and describe what you need."
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3">
+        <div className="min-w-0">
+          <p className="text-[12px] font-medium text-[var(--text-primary)]">
+            Then send your first message
+          </p>
+          <p className="mt-0.5 break-words text-[11px] leading-relaxed text-[var(--text-muted)]">
+            Pick a provider in the composer and describe what you need.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            const input = document.getElementById('composer-input');
+            if (input instanceof HTMLTextAreaElement) input.focus();
+          }}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
         >
-          <button
-            type="button"
-            onClick={() => {
-              const input = document.getElementById('composer-input');
-              if (input instanceof HTMLTextAreaElement) input.focus();
-            }}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-          >
-            <Send className="h-3 w-3 text-[var(--accent)]" />
-            Focus composer
-          </button>
-        </StepRow>
-      </ul>
+          <Send className="h-3 w-3 text-[var(--accent)]" />
+          Focus composer
+        </button>
+      </div>
     </section>
   );
 }

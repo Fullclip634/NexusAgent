@@ -1,5 +1,6 @@
 import { Suspense, lazy } from 'react';
 import { Code2, Eye, GitBranch, ListChecks, X } from 'lucide-react';
+import { modKeyLabel } from '../lib/platform';
 import { useAppStore } from '../store/useAppStore';
 import { ArtifactPreview } from './ArtifactPreview';
 import { BackgroundTasksPanel } from './BackgroundTasksPanel';
@@ -10,6 +11,7 @@ const CodeDiffInspector = lazy(() =>
 );
 
 export function RightDrawer() {
+  const modKey = modKeyLabel();
   const drawerTab = useAppStore((s) => s.drawerTab);
   const setDrawerTab = useAppStore((s) => s.setDrawerTab);
   const setDrawerOpen = useAppStore((s) => s.setDrawerOpen);
@@ -117,7 +119,7 @@ export function RightDrawer() {
           type="button"
           onClick={() => setDrawerOpen(false)}
           aria-label="Close panel"
-          title="Close panel (Ctrl+Shift+C)"
+          title={`Close panel (${modKey}+Shift+C)`}
           className="ml-auto inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
         >
           <X className="h-3.5 w-3.5" aria-hidden="true" />

@@ -37,7 +37,9 @@ import {
 import {
   describeContextUsage,
   estimateTextTokens,
+  parseSlashCommand,
 } from '../lib/slashCommands';
+import { isProviderUsable } from '../lib/providerReadiness';
 import {
   filterModelOptions,
   isFreeModel,
@@ -171,6 +173,21 @@ export function ComposerBar() {
   const mcpStatus = useAppStore((s) => s.mcpStatus);
   const redoStack = useAppStore((s) => s.redoStack);
   const redoLastUndo = useAppStore((s) => s.redoLastUndo);
+  const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
+
+  const currentProviderId: ProviderId = activeThread?.providerId ?? 'claude-cli';
+  const currentProvider = getProvider(currentProviderId);
+  const currentIsCli = isCliProvider(currentProviderId);
+  const currentCliToolKey = currentIsCli
+    ? currentProvider.capabilities.cliToolKey
+    : undefined;
+  const currentCliStatus = currentIsCli
+    ? cliStatuses.find((item) => item.provider === currentCliToolKey)
+    : undefined;
+  const providerUsable = isProviderUsable(currentProviderId, settings, cliStatuses);
+  const providerChecking =
+    currentIsCli && (isDetectingClis || !currentCliStatus?.checkedAt);
+  const needsProviderSetup = !providerUsable && !providerChecking;
 
   const allFiles = useMemo(() => flattenFiles(fileTree), [fileTree]);
   const filteredFiles = useMemo(() => {
@@ -257,8 +274,16 @@ export function ComposerBar() {
     setMentionIndex(0);
   }, []);
 
+  const slashPreview = parseSlashCommand(draft.trim());
+  const isLocalSlashCommand =
+    slashPreview?.kind === 'builtin' &&
+    (slashPreview.name === 'clear' ||
+      slashPreview.name === 'help' ||
+      (slashPreview.name === 'plan' && !slashPreview.args));
+  const canSend = providerUsable || isLocalSlashCommand;
+
   const handleSubmit = () => {
-    if (!draft.trim()) return;
+    if (!draft.trim() || !canSend) return;
     const text = draft;
     updateDraft('');
     void sendMessage(text);
@@ -374,18 +399,9 @@ export function ComposerBar() {
   };
 
 
-  const currentProviderId: ProviderId = activeThread?.providerId ?? 'claude-cli';
   const currentModel = activeThread?.model ?? '';
-  const currentProvider = getProvider(currentProviderId);
-  const currentIsCli = isCliProvider(currentProviderId);
-  const currentCliToolKey = currentIsCli
-    ? currentProvider.capabilities.cliToolKey
-    : undefined;
   const currentCliConnection = currentIsCli
-    ? getCliConnectionState(
-        cliStatuses.find((item) => item.provider === currentCliToolKey),
-        isDetectingClis,
-      )
+    ? getCliConnectionState(currentCliStatus, isDetectingClis)
     : null;
   const handleImageFiles = (files: FileList | null) => {
     if (!files) return;
@@ -529,8 +545,13 @@ export function ComposerBar() {
       ? `${currentProvider.shortName} · ${currentModelLabel}`
       : currentProvider.shortName
     : currentIsConnection
-      ? `${currentConnectionLabel} · ${currentModelLabel || 'Default model'}`
+      ? modelForLabel
+        ? currentModelLabel
+        : `${currentConnectionLabel} · Default model`
       : currentModelLabel || currentProvider.shortName;
+  const modelButtonLabel = needsProviderSetup
+    ? `${currentLabel} · Not set up`
+    : currentLabel;
 
   const apiProviderIds = useMemo<ApiProviderId[]>(() => {
     const dynamicIds = Object.keys(settings.providers).filter(
@@ -810,6 +831,32 @@ export function ComposerBar() {
             </div>
           )}
 
+          {needsProviderSetup && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3.5 py-2 text-[11.5px] leading-snug">
+              <span className="flex min-w-0 items-center gap-1.5 text-[var(--text-secondary)]">
+                <Plug
+                  className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+                  aria-hidden="true"
+                />
+                <span className="min-w-0">
+                  <span className="font-medium text-[var(--text-primary)]">
+                    {currentProvider.shortName}
+                  </span>
+                  {currentIsCli
+                    ? ' isn’t installed or signed in yet.'
+                    : ' isn’t connected yet.'}
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(true)}
+                className="shrink-0 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+              >
+                Set up in Settings
+              </button>
+            </div>
+          )}
+
           {slashSuggestions.length > 0 && (
             <div
               role="listbox"
@@ -995,12 +1042,12 @@ export function ComposerBar() {
                   type="button"
                   aria-haspopup="menu"
                   aria-expanded={attachMenuOpen}
+                  aria-label="Attach files"
                   onClick={() => setAttachMenuOpen((v) => !v)}
-                  className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-transparent px-2.5 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-subtle)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-transparent text-[var(--text-secondary)] transition-colors hover:border-[var(--border-subtle)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
                   title="Attach workspace files to prompt"
                 >
-                  <Paperclip className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Attach files</span>
+                  <Paperclip className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
 
                 {attachMenuOpen && (
@@ -1177,10 +1224,14 @@ export function ComposerBar() {
                   id="model-switcher-btn"
                   ref={modelButtonRef}
                   type="button"
-                  aria-haspopup="listbox"
+                  aria-haspopup="dialog"
                   aria-expanded={modelMenuOpen}
                   onClick={() => setModelMenuOpen((v) => !v)}
-                  title={currentLabel}
+                  title={
+                    needsProviderSetup
+                      ? `${currentLabel} — not set up yet. Pick a connected model or finish setup.`
+                      : currentLabel
+                  }
                   className="flex h-8 w-full min-w-0 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)]"
                 >
                   <ProviderIcon
@@ -1189,17 +1240,17 @@ export function ComposerBar() {
                     model={currentModel}
                     size={15}
                   />
-                  <span className="min-w-0 flex-1 truncate text-left">{currentLabel}</span>
+                  <span className="min-w-0 flex-1 truncate text-left">{modelButtonLabel}</span>
                   <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
                 </button>
 
                 {modelMenuOpen && (
                   <div
                     id="model-switcher-menu"
-                    role="listbox"
+                    role="dialog"
                     aria-label="Select model"
                     tabIndex={-1}
-                    onKeyDown={(e) => handleMenuArrowNav(e, '[role="option"]')}
+                    onKeyDown={(e) => handleMenuArrowNav(e, '[data-model-option]')}
                     className="absolute bottom-10 left-0 z-40 flex max-h-[min(70vh,560px)] w-[340px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-xl bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in focus:outline-none"
                   >
                     <div className="border-b border-[var(--border-subtle)] p-2">
@@ -1293,8 +1344,8 @@ export function ComposerBar() {
                             <div key={providerId} className="mb-0.5">
                               <button
                                 type="button"
-                                role="option"
-                                aria-selected={selected}
+                                data-model-option="true"
+                                aria-pressed={selected}
                                 onClick={() => {
                                   if (!selected) setThreadModel(providerId, '');
                                 }}
@@ -1333,8 +1384,8 @@ export function ComposerBar() {
                                       <button
                                         key={option.id || 'default'}
                                         type="button"
-                                        role="option"
-                                        aria-selected={modelSelected}
+                                        data-model-option="true"
+                                        aria-current={modelSelected ? 'true' : undefined}
                                         onClick={() => {
                                           setThreadModel(providerId, option.id);
                                           setModelMenuOpen(false);
@@ -1505,8 +1556,8 @@ export function ComposerBar() {
                                     <button
                                       key={`${providerId}-${option.id}`}
                                       type="button"
-                                      role="option"
-                                      aria-selected={selected}
+                                      data-model-option="true"
+                                      aria-current={selected ? 'true' : undefined}
                                       onClick={() => {
                                         setThreadModel(
                                           providerId,
@@ -1596,6 +1647,11 @@ export function ComposerBar() {
                               ? currentProvider.shortName
                               : (currentConnectionLabel ?? currentProvider.shortName)
                           }…`}
+                          aria-label={
+                            currentIsCli
+                              ? `Add a custom model ID for ${currentProvider.shortName}`
+                              : `Add a custom model ID for ${currentConnectionLabel ?? currentProvider.shortName}`
+                          }
                           title={
                             currentIsCli
                               ? `Add a custom model ID for ${currentProvider.shortName}`
@@ -1670,13 +1726,17 @@ export function ComposerBar() {
               <button
                 id="send-message-btn"
                 type="button"
-                disabled={!draft.trim()}
+                disabled={!draft.trim() || !canSend}
                 onClick={handleSubmit}
                 className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--accent)] text-white transition-colors hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:bg-[var(--bg-elevated)] disabled:text-[var(--text-muted)]"
                 title={
-                  isRunning
-                    ? 'Queue message (runs after the current turn finishes)'
-                    : 'Send message (Enter)'
+                  !canSend
+                    ? providerChecking
+                      ? 'Checking local CLIs…'
+                      : 'Connect a model to send messages'
+                    : isRunning
+                      ? 'Queue message (runs after the current turn finishes)'
+                      : 'Send message (Enter)'
                 }
               >
                 <ArrowUp className="h-4 w-4" />
@@ -1693,7 +1753,7 @@ export function ComposerBar() {
               id="context-meter-btn"
               onClick={() => setUsagePanelOpen((open) => !open)}
               aria-expanded={usagePanelOpen}
-              aria-haspopup="dialog"
+              aria-controls={usagePanelOpen ? 'usage-panel' : undefined}
               className="inline-flex items-center gap-1.5 rounded-md px-1 py-0.5 text-left transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-secondary)]"
               title="Show context window usage, thread token totals, and CLI account limits"
             >

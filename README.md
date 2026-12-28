@@ -2,7 +2,7 @@
 
 A desktop app for working with AI coding assistants. It runs on Windows, macOS, and Linux (Tauri v2) and connects either to local CLI subscriptions you already have — Claude Code, Codex, GitHub Copilot, OpenCode, Kilo Code, CodeBuddy, Cline, Gemini, Pi, Hermes Agent, and Google Antigravity — or to direct API providers and local OpenAI-compatible servers.
 
-Version: 0.10.0 · License: MIT ([LICENSE](LICENSE)) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
+Version: 0.11.6 · License: MIT ([LICENSE](LICENSE)) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
 
 ## Screenshots
 
@@ -20,6 +20,7 @@ Screenshots show a sample workspace and conversation.
 
 - Chat in threads with streaming replies, Markdown, code blocks, file and image attachments, and a context-window meter. Attach files from your computer with the attach menu, drag and drop, or paste: text files are inlined, images are sent as vision input, and video/audio/PDF files are passed to local CLI agents by path.
 - Run threads independently: start a task in one thread, switch to another and keep working, or send follow-up messages while the current turn is still running. Follow-ups are queued (and can be removed before they run); **Stop** cancels the active turn and clears its queue.
+- Run a thread in its own Git worktree: the branch button next to **New Thread** creates a linked worktree (and branch) next to the repository so parallel threads edit separate folders. The thread list and title bar show the worktree branch, and deleting the thread removes the worktree when it is clean while always keeping the branch.
 - Pick a model or CLI from a switcher that shows each provider's official mark — Claude, Claude Code, OpenAI/Codex, Gemini, DeepSeek, Antigravity, OpenCode, Kilo Code, Copilot, CodeBuddy, Cline, Pi, Hermes Agent, Groq, OpenRouter, Ollama, LM Studio, and more. The same icons carry through Settings, the sidebar CLI panel, message headers, and the thread list.
 - See what the agent is doing: each reply shows a live activity timeline of tools, commands, file edits, searches, MCP calls, and task updates, with running/done/error states and durations. Approvals show which thread they belong to.
 - Monitor token usage and limits: the composer gauge opens a usage panel with the context-window limit and current usage (and whether it came from Settings, the CLI model catalog, a runtime report, or a family estimate), per-thread input/output/cached totals, and account limit windows for Claude Code, Codex, and Antigravity CLI — updated live during replies and refreshable on demand.
@@ -32,6 +33,7 @@ Screenshots show a sample workspace and conversation.
 - Open a Preview panel on the right for live HTML/Markdown artifacts and a code/diff viewer for workspace files and proposed edits.
 - Open a built-in terminal at the bottom of the chat with the title-bar button or `Ctrl+Backquote`: a real PTY shell in the project folder (PowerShell on Windows, `$SHELL` on macOS/Linux) with tabs, restart, clickable links, and copy.
 - Add MCP servers — local stdio processes or remote Streamable HTTP / legacy SSE endpoints — to give Direct API chats and the Claude Code, CodeBuddy, GitHub Copilot, Codex, and OpenCode CLIs extra tools; Gemini, Kilo, Pi, Hermes, Antigravity, and Cline keep their own MCP configuration. Servers you name after a known service (GitHub, Slack, Notion, PostgreSQL, Playwright, …) show that service's mark in Settings and in the activity timeline, with a generic plug for anything unrecognized.
+- Add a browser in one click: Settings → MCP Servers → **Browser automation** adds **Playwright Browser** or **Chrome DevTools** (both open source, run locally through `npx`) so the assistant can open pages, click, take screenshots, and read console logs under the normal approval prompt. The MCP client starts them in the active thread's workspace, including worktree threads.
 - Store API keys in the OS keychain (Windows Credential Manager, macOS Keychain, Linux libsecret) rather than the app's JSON state or localStorage.
 - Start from a first-run checklist on an empty thread: open a project folder, connect a local CLI or API key, then send the first message. An installed CLI only counts as ready once its sign-in state is not reported as signed out or failed.
 - Update in-app from Settings → Check for updates on Windows, macOS, and Linux: NexusAgent checks the latest release, downloads the signed package for your platform, verifies its signature, installs it, and restarts.

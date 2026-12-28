@@ -45,11 +45,22 @@ function stripLeadingNewline(text: string): string {
 }
 
 const OPEN_TAG_REGEX = /^<(file_edit|artifact|thinking|think)\b([^>]*)>/i;
+/** Some reasoning models (e.g. Nemotron) leak `<|thinking|>…</|thinking|>` into the reply text. */
+const PIPE_THINKING_OPEN = '<|thinking|>';
+
+interface FoundTag {
+  index: number;
+  tagName: string;
+  attrs: string;
+  length: number;
+  /** True for `<|thinking|>` tags, whose inner text is space-delimited. */
+  pipe?: boolean;
+}
 
 function findNextTagOutsideCode(
   raw: string,
   start: number,
-): { index: number; match: RegExpExecArray } | null {
+): FoundTag | null {
   let i = start;
   let atLineStart = start === 0 || raw[start - 1] === '\n';
   let activeFence: { char: string; len: number } | null = null;
@@ -122,9 +133,23 @@ function findNextTagOutsideCode(
     }
 
     if (ch === '<') {
+      if (raw.startsWith(PIPE_THINKING_OPEN, i)) {
+        return {
+          index: i,
+          tagName: 'thinking',
+          attrs: '',
+          length: PIPE_THINKING_OPEN.length,
+          pipe: true,
+        };
+      }
       const match = OPEN_TAG_REGEX.exec(raw.slice(i));
       if (match) {
-        return { index: i, match };
+        return {
+          index: i,
+          tagName: match[1].toLowerCase(),
+          attrs: match[2] ?? '',
+          length: match[0].length,
+        };
       }
     }
 
@@ -146,7 +171,10 @@ function findClosingTag(
   tagName: string,
   innerStart: number,
 ): { index: number; length: number } | null {
-  const closeRe = new RegExp(`</${tagName}\\s*>`, 'gi');
+  const closeRe =
+    tagName === 'thinking'
+      ? /<\/thinking\s*>|<\/\|thinking\|>/gi
+      : new RegExp(`</${tagName}\\s*>`, 'gi');
   let activeFence: { char: string; len: number } | null = null;
   let i = innerStart;
   let atLineStart = innerStart === 0 || raw[innerStart - 1] === '\n';
@@ -221,7 +249,7 @@ export function parseAssistantContent(
       break;
     }
 
-    const { index: matchStart, match } = found;
+    const { index: matchStart, tagName, attrs, length, pipe } = found;
     if (matchStart > cursor) {
       const before = raw.slice(cursor, matchStart);
       if (before.trim().length > 0) {
@@ -229,9 +257,7 @@ export function parseAssistantContent(
       }
     }
 
-    const tagName = match[1].toLowerCase();
-    const attrs = match[2] ?? '';
-    const innerStart = matchStart + match[0].length;
+    const innerStart = matchStart + length;
     const closeInfo = findClosingTag(raw, tagName, innerStart);
 
     if (!closeInfo && !isStreaming) {
@@ -244,7 +270,9 @@ export function parseAssistantContent(
 
     const isOpen = !closeInfo;
     const innerEnd = closeInfo ? closeInfo.index : raw.length;
-    const body = stripLeadingNewline(raw.slice(innerStart, innerEnd));
+    const body = pipe
+      ? raw.slice(innerStart, innerEnd).trim()
+      : stripLeadingNewline(raw.slice(innerStart, innerEnd));
 
     if (tagName === 'thinking' || tagName === 'think') {
       segments.push({

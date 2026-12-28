@@ -1,4 +1,5 @@
 import {
+  GitBranch,
   History,
   ListChecks,
   Loader2,
@@ -10,6 +11,7 @@ import {
   TerminalSquare,
 } from 'lucide-react';
 import { getCliConnectionState } from '../lib/cliStatus';
+import { modKeyLabel } from '../lib/platform';
 import {
   getConnectionLabel,
   getConnectionPreset,
@@ -22,6 +24,7 @@ import type { ApiProviderId } from '../types';
 import { ProviderIcon } from './ProviderIcon';
 
 export function TitleBar() {
+  const modKey = modKeyLabel();
   const isSidebarOpen = useAppStore((s) => s.isSidebarOpen);
   const isDrawerOpen = useAppStore((s) => s.isDrawerOpen);
   const isTerminalOpen = useAppStore((s) => s.isTerminalOpen);
@@ -110,6 +113,16 @@ export function TitleBar() {
             {folderName}
           </span>
         )}
+
+        {activeThread?.worktreeBranch && (
+          <span
+            className="hidden items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent-text)] sm:inline-flex"
+            title={`Git worktree: ${activeThread.worktreePath ?? ''}`}
+          >
+            <GitBranch className="h-3 w-3" />
+            {activeThread.worktreeBranch}
+          </span>
+        )}
       </div>
 
       <div className="flex items-center gap-1">
@@ -161,8 +174,8 @@ export function TitleBar() {
           }
           aria-label={
             settings.promptMode === 'agentic'
-              ? 'Prompt mode: Agent. Click to switch to Chat.'
-              : 'Prompt mode: Chat. Click to switch to Agent.'
+              ? 'Mode: Agent. Click to switch to Chat.'
+              : 'Mode: Chat. Click to switch to Agent.'
           }
           className="hidden sm:inline-flex h-7 items-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
           title={
@@ -171,7 +184,7 @@ export function TitleBar() {
               : 'Chat: answers without touching files or running commands. Click to switch to Agent.'
           }
         >
-          {settings.promptMode === 'agentic' ? 'Prompt: Agent' : 'Prompt: Chat'}
+          {settings.promptMode === 'agentic' ? 'Mode: Agent' : 'Mode: Chat'}
         </button>
 
         {backgroundTasks.length > 0 && (
@@ -207,7 +220,7 @@ export function TitleBar() {
           type="button"
           onClick={() => setCheckpointsOpen(true)}
           className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
-          title="Checkpoints & rewind (Ctrl+Shift+H)"
+          title={`Checkpoints & rewind (${modKey}+Shift+H)`}
           aria-label="Checkpoints and rewind"
         >
           <History className="h-3.5 w-3.5" />
@@ -248,7 +261,11 @@ export function TitleBar() {
               ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
               : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
           }`}
-          title={isTerminalOpen ? 'Hide terminal (Ctrl+`)' : 'Show terminal (Ctrl+`)'}
+          title={
+            isTerminalOpen
+              ? `Hide terminal (${modKey}+\`)`
+              : `Show terminal (${modKey}+\`)`
+          }
           aria-label={isTerminalOpen ? 'Hide terminal' : 'Show terminal'}
         >
           <TerminalSquare className="h-4 w-4" />

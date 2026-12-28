@@ -21,6 +21,7 @@ import {
   type TerminalInfo,
 } from '../lib/terminal';
 import { openExternalUrlSafe } from '../lib/tauriBridge';
+import { modKeyLabel } from '../lib/platform';
 import { toErrorMessage } from '../lib/errors';
 import { useAppStore } from '../store/useAppStore';
 
@@ -264,6 +265,7 @@ function TerminalSessionView({
 }
 
 export function TerminalPanel() {
+  const modKey = modKeyLabel();
   const workspacePath = useAppStore((s) => s.workspacePath);
   const isTerminalOpen = useAppStore((s) => s.isTerminalOpen);
   const setTerminalOpen = useAppStore((s) => s.setTerminalOpen);
@@ -570,7 +572,7 @@ export function TerminalPanel() {
           <button
             type="button"
             aria-label="Hide terminal panel"
-            title="Hide terminal panel (Ctrl+`)"
+            title={`Hide terminal panel (${modKey}+\`)`}
             onClick={() => setTerminalOpen(false)}
             className="ml-1 inline-flex h-6 items-center gap-1 rounded-md border-l border-[var(--border-subtle)] pl-2 pr-1.5 text-[11px] font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
           >

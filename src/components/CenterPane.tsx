@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { ArrowDown, Code2, FileDiff, FolderOpen, Play } from 'lucide-react';
 import { createBadgeState, updateBadgeState } from '../lib/newMessageBadge';
+import { isOnboardingDismissed } from '../lib/onboarding';
 import { useAppStore } from '../store/useAppStore';
 import { ComposerBar } from './ComposerBar';
 import { MessageItem } from './MessageItem';
@@ -39,6 +40,14 @@ export function CenterPane() {
   const selectWorkspaceFolder = useAppStore((s) => s.selectWorkspaceFolder);
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
   const isTerminalOpen = useAppStore((s) => s.isTerminalOpen);
+  const hasAnyMessage = useAppStore((s) => s.threads.some((t) => t.messages.length > 0));
+  const [onboardingDismissed, setOnboardingDismissed] = useState(() =>
+    isOnboardingDismissed(),
+  );
+  const handleOnboardingDismissed = useCallback(
+    () => setOnboardingDismissed(true),
+    [],
+  );
 
   const scrollEndRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -133,7 +142,7 @@ export function CenterPane() {
               Open a project folder, pick a model, and describe what you need.
             </p>
 
-            <OnboardingChecklist />
+            <OnboardingChecklist onDismiss={handleOnboardingDismissed} />
 
             <div className="mt-6 grid w-full gap-2.5 @lg:grid-cols-3">
               {STARTER_PROMPTS.map((item) => {
@@ -154,23 +163,25 @@ export function CenterPane() {
               })}
             </div>
 
-            <div className="mt-6 flex flex-wrap items-center justify-center gap-3 text-[12px]">
-              <button
-                type="button"
-                onClick={() => void selectWorkspaceFolder()}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-              >
-                <FolderOpen className="h-3.5 w-3.5 text-[var(--accent)]" />
-                Open workspace folder
-              </button>
-              <button
-                type="button"
-                onClick={() => setSettingsOpen(true)}
-                className="rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-              >
-                Configure providers &amp; keys
-              </button>
-            </div>
+            {(onboardingDismissed || hasAnyMessage) && (
+              <div className="mt-6 flex flex-wrap items-center justify-center gap-3 text-[12px]">
+                <button
+                  type="button"
+                  onClick={() => void selectWorkspaceFolder()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                >
+                  <FolderOpen className="h-3.5 w-3.5 text-[var(--accent)]" />
+                  Open project folder
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(true)}
+                  className="rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                >
+                  Configure providers &amp; keys
+                </button>
+              </div>
+            )}
           </div>
         ) : (
           <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 pb-4">

@@ -9,6 +9,7 @@ import {
   Eye,
   EyeOff,
   FolderOpen,
+  Globe,
   LogIn,
   Plus,
   RefreshCw,
@@ -28,6 +29,12 @@ import { createId } from '../lib/diffUtils';
 import { toErrorMessage } from '../lib/errors';
 import { useDialogA11y } from '../hooks/useDialogA11y';
 import { disconnectMcpServer, testMcpServer } from '../lib/mcpBridge';
+import {
+  BROWSER_MCP_PRESETS,
+  buildBrowserMcpPresetServer,
+  isBrowserMcpPresetInstalled,
+  type BrowserMcpPreset,
+} from '../lib/mcpPresets';
 import { mcpServerHealth } from '../lib/mcpStatus';
 import {
   deleteMcpServerEnvSecrets,
@@ -567,6 +574,16 @@ export function SettingsModal() {
     } catch (err) {
       pushToast('error', toErrorMessage(err, 'Failed to save MCP secrets.'));
     }
+  };
+
+  const handleAddBrowserMcpPreset = (preset: BrowserMcpPreset) => {
+    if (isBrowserMcpPresetInstalled(settings.mcpServers, preset)) return;
+    const server = buildBrowserMcpPresetServer(preset, createId('mcp'));
+    updateSettings({ mcpServers: [...settings.mcpServers, server] });
+    pushToast(
+      'info',
+      `Added ${preset.name} MCP server. Click “Test & List Tools” to start it.`,
+    );
   };
 
   const handleStartEditMcp = async (serverId: string) => {
@@ -1397,6 +1414,47 @@ export function SettingsModal() {
                     Antigravity (`agy mcp add`) and Cline (`cline mcp`) keep their own MCP
                     settings.
                   </p>
+                </div>
+
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5">
+                  <div className="flex items-center gap-2">
+                    <Globe className="h-4 w-4 text-[var(--accent)]" />
+                    <span className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+                      Browser automation
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[11.5px] leading-relaxed text-[var(--text-muted)]">
+                    Give the assistant a real browser to open pages, click, type, and read
+                    console errors. Requires Node.js (<code>npx</code>) on this computer;
+                    Playwright downloads its own browser on first run. Browser tools use the
+                    same approval prompt as other MCP tools.
+                  </p>
+                  <div className="mt-2.5 flex flex-wrap gap-2">
+                    {BROWSER_MCP_PRESETS.map((preset) => {
+                      const installed = isBrowserMcpPresetInstalled(
+                        settings.mcpServers,
+                        preset,
+                      );
+                      return (
+                        <button
+                          key={preset.key}
+                          id={`mcp-preset-${preset.key}`}
+                          type="button"
+                          disabled={installed}
+                          title={
+                            installed
+                              ? `${preset.name} is already configured`
+                              : preset.description
+                          }
+                          onClick={() => handleAddBrowserMcpPreset(preset)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] disabled:cursor-default disabled:opacity-60 disabled:hover:border-[var(--border-strong)]"
+                        >
+                          <Plus className="h-3 w-3" />
+                          {installed ? `${preset.name} added` : `Add ${preset.name}`}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 {settings.mcpServers.length === 0 && (

@@ -180,7 +180,7 @@ describe('new thread target', () => {
       workspacePath: '/ws',
       createdAt: 0,
       updatedAt: 0,
-      messages: [],
+      messages: [{ id: 'u1', role: 'user', content: 'old message', createdAt: 0 }],
     };
     useAppStore.setState({
       threads: [cliThread],
@@ -195,6 +195,31 @@ describe('new thread target', () => {
     const created = state.threads.find((t) => t.id === state.activeThreadId);
     expect(created?.providerId).toBe('openai-compatible:or1');
     expect(created?.model).toBe('openrouter/free');
+  });
+
+  it('reuses an already-empty active thread instead of creating another', async () => {
+    const emptyThread: Thread = {
+      id: 'empty',
+      title: 'New Thread',
+      providerId: 'openai-compatible:or1',
+      model: 'openrouter/free',
+      workspacePath: '/ws',
+      createdAt: 0,
+      updatedAt: 0,
+      messages: [],
+    };
+    useAppStore.setState({
+      threads: [emptyThread],
+      activeThreadId: emptyThread.id,
+      workspacePath: '/ws',
+      settings,
+      cliStatuses: [],
+      inspector: null,
+    });
+    await useAppStore.getState().createThread();
+    const state = useAppStore.getState();
+    expect(state.threads).toHaveLength(1);
+    expect(state.activeThreadId).toBe(emptyThread.id);
   });
 });
 
