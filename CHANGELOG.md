@@ -5,6 +5,14 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.12.1] - 2026-12-29
+
+### Fixed
+
+- **Secret-file warning stays visible in approvals.** When a `write_file` request for a secret or credential file opens the diff view, the warning that it bypasses Auto-edit, session grants, and Full auto now appears above the diff instead of being hidden behind it.
+- **Interrupted turns are their own state.** A turn that was still running when the app closed is marked **Interrupted** without also being treated as user-stopped, so blank-reply handling and completion notifications stay correct.
+- **Post-edit syntax warning grammar.** The patch syntax check now says "the file above" or "the files above" instead of "file(s)".
+
 ## [0.12.0] - 2026-12-29
 
 ### Added
