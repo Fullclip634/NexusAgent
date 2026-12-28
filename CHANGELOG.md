@@ -5,6 +5,13 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.11.3] - 2026-12-28
+
+### Fixed
+
+- **Accurate "new messages" badge in live threads.** The badge no longer appears for a reply to a message you just sent, for streaming placeholders, or for saved replies loaded from disk; it counts only completed assistant replies that arrive while you are reading earlier messages.
+- **Clearer provider and keychain errors.** HTTP status codes are preserved when extracting provider error bodies, so OpenRouter's `401 User not found.` is shown as an API-key problem instead of a generic error. OS keychain failures now give keychain-specific guidance instead of mentioning CLI paths.
+
 ## [0.11.2] - 2026-12-28
 
 ### Fixed

@@ -101,6 +101,9 @@ export function friendlyErrorMessage(raw: string): string {
   ) {
     return 'The provider rejected this request. Try a shorter prompt, or check your model and reasoning settings.';
   }
+  if (/os keychain|secret-tool|libsecret|keyring/.test(text)) {
+    return 'Could not access the OS keychain. Install libsecret-tools (Linux) or check keychain permissions, then try again.';
+  }
   if (/os error \d+|enoent|eacces|spawn .*failed|no such file or directory/.test(text)) {
     return 'A local command or file could not be accessed. Check the CLI path and workspace folder in Settings.';
   }

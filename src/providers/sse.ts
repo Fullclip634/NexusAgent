@@ -79,9 +79,9 @@ export async function extractHttpError(response: Response): Promise<string> {
         error?: { message?: string } | string;
         message?: string;
       };
-      if (typeof json.error === 'string') return json.error;
-      if (json.error?.message) return json.error.message;
-      if (json.message) return json.message;
+      if (typeof json.error === 'string') return `HTTP ${response.status}: ${json.error}`;
+      if (json.error?.message) return `HTTP ${response.status}: ${json.error.message}`;
+      if (json.message) return `HTTP ${response.status}: ${json.message}`;
     } catch {
       // Plain text error body
     }

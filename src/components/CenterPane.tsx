@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { ArrowDown, Code2, FileDiff, FolderOpen, Play } from 'lucide-react';
+import { createBadgeState, updateBadgeState } from '../lib/newMessageBadge';
 import { useAppStore } from '../store/useAppStore';
 import { ComposerBar } from './ComposerBar';
 import { MessageItem } from './MessageItem';
@@ -25,6 +26,11 @@ const STARTER_PROMPTS = [
   },
 ];
 
+function isNearBottom(el: HTMLElement | null): boolean {
+  if (!el) return true;
+  return el.scrollHeight - el.scrollTop - el.clientHeight < 96;
+}
+
 export function CenterPane() {
   const activeThread = useAppStore((s) =>
     s.threads.find((t) => t.id === s.activeThreadId),
@@ -42,19 +48,14 @@ export function CenterPane() {
   const [newSinceScroll, setNewSinceScroll] = useState(0);
   const messages = activeThread?.messages ?? [];
   const lastContentLen = messages[messages.length - 1]?.content.length ?? 0;
-  const replyCount = messages.filter((m) => m.role === 'assistant' && !m.localOnly).length;
-  const prevCountRef = useRef(messages.length);
-  const prevReplyCountRef = useRef(replyCount);
-  // Retry/undo removes a message before adding a fresh assistant placeholder;
-  // that replacement must not be counted as a new incoming reply.
-  const suppressNextReplyRef = useRef(false);
+  const prevMessagesRef = useRef(messages);
+  const badgeRef = useRef(createBadgeState(messages));
 
   useEffect(() => {
     const el = scrollContainerRef.current;
     if (!el) return;
     const onScroll = () => {
-      const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
-      nearBottomRef.current = distance < 96;
+      nearBottomRef.current = isNearBottom(el);
       if (nearBottomRef.current) {
         setShowJump(false);
         setNewSinceScroll(0);
@@ -70,11 +71,10 @@ export function CenterPane() {
     if (prevThreadIdRef.current !== activeThread?.id) {
       prevThreadIdRef.current = activeThread?.id;
       nearBottomRef.current = true;
+      prevMessagesRef.current = messages;
+      updateBadgeState(badgeRef.current, { messages, prevMessages: messages, atBottom: true, threadChanged: true });
       setShowJump(false);
       setNewSinceScroll(0);
-      prevCountRef.current = messages.length;
-      prevReplyCountRef.current = replyCount;
-      suppressNextReplyRef.current = false;
       scrollEndRef.current?.scrollIntoView({ block: 'end' });
     }
   }, [activeThread?.id]);
@@ -84,7 +84,7 @@ export function CenterPane() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: terminal toggle is the resize trigger
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
-      if (nearBottomRef.current) {
+      if (nearBottomRef.current || isNearBottom(scrollContainerRef.current)) {
         scrollEndRef.current?.scrollIntoView({ block: 'end' });
       }
     });
@@ -93,53 +93,26 @@ export function CenterPane() {
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: lastContentLen intentionally re-triggers auto-scroll while a message streams
   useEffect(() => {
-    const grew = messages.length !== prevCountRef.current;
-    const delta = messages.length - prevCountRef.current;
-    const replyDelta = replyCount - prevReplyCountRef.current;
-    prevCountRef.current = messages.length;
-    prevReplyCountRef.current = replyCount;
-    const lastMessage = messages[messages.length - 1];
-    // Sending always returns to the bottom.
-    if (grew && lastMessage?.role === 'user') {
+    // Measure the live DOM as well as the scroll listener's cached value so a
+    // short thread (no scrollbar) is never mistaken for "scrolled away".
+    if (nearBottomRef.current || isNearBottom(scrollContainerRef.current)) {
       nearBottomRef.current = true;
-      setShowJump(false);
-      setNewSinceScroll(0);
-      suppressNextReplyRef.current = false;
-      scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-      return;
     }
-    // Never yank the viewport down while the user is reading earlier messages —
-    // surface a down-arrow button instead so a new reply is never missed.
-    if (!nearBottomRef.current) {
-      if (delta < 0) {
-        // A retry, undo, or clear removed older messages. Reset the badge and
-        // ignore the replacement assistant placeholder about to be appended.
-        setNewSinceScroll(0);
-        suppressNextReplyRef.current = true;
-        if (lastMessage?.isStreaming) setShowJump(true);
-        return;
-      }
-      if (replyDelta > 0) {
-        if (suppressNextReplyRef.current) {
-          suppressNextReplyRef.current = false;
-        } else {
-          setNewSinceScroll((count) => count + replyDelta);
-        }
-        setShowJump(true);
-        return;
-      }
-      if (lastMessage?.isStreaming) {
-        setShowJump(true);
-      }
-      return;
-    }
-    suppressNextReplyRef.current = false;
-    setShowJump(false);
-    setNewSinceScroll(0);
-    scrollEndRef.current?.scrollIntoView({
-      behavior: grew ? 'smooth' : 'auto',
-      block: 'end',
+    const { scrollToBottom } = updateBadgeState(badgeRef.current, {
+      messages,
+      prevMessages: prevMessagesRef.current,
+      atBottom: nearBottomRef.current,
     });
+    const grew = messages.length > prevMessagesRef.current.length;
+    prevMessagesRef.current = messages;
+    setShowJump(badgeRef.current.showJump);
+    setNewSinceScroll(badgeRef.current.newSinceScroll);
+    if (scrollToBottom) {
+      scrollEndRef.current?.scrollIntoView({
+        behavior: grew ? 'smooth' : 'auto',
+        block: 'end',
+      });
+    }
   }, [messages.length, lastContentLen]);
 
   return (
