@@ -84,7 +84,7 @@ export function ApprovalModal() {
             type="button"
             data-autofocus
             onClick={() => resolveApproval('allow')}
-            className="order-3 shrink-0 rounded-lg bg-[var(--accent)] px-3.5 py-1.5 text-[13px] font-semibold text-white hover:bg-[var(--accent-hover)]"
+            className="order-3 shrink-0 rounded-lg bg-[var(--accent-solid)] px-3.5 py-1.5 text-[13px] font-semibold text-white hover:bg-[var(--accent-hover)]"
           >
             Allow once
           </button>

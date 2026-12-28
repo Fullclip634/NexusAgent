@@ -87,6 +87,7 @@ export function LeftSidebar() {
   return (
     <aside
       id="left-sidebar"
+      aria-label="Threads and workspace"
       className="@container flex h-full w-full flex-col bg-[var(--bg-sidebar)] text-[var(--text-primary)]"
     >
       {/* Primary action */}
@@ -126,13 +127,24 @@ export function LeftSidebar() {
         <div
           role="tablist"
           aria-label="Sidebar sections"
+          onKeyDown={(e) => {
+            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+            e.preventDefault();
+            const next = activeSection === 'threads' ? 'workspace' : 'threads';
+            setActiveSection(next);
+            document
+              .getElementById(`sidebar-tab-${next}`)
+              ?.focus();
+          }}
           className="grid grid-cols-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 text-[12px]"
         >
           <button
             id="sidebar-tab-threads"
             type="button"
             role="tab"
+            tabIndex={activeSection === 'threads' ? 0 : -1}
             aria-selected={activeSection === 'threads'}
+            aria-controls="sidebar-panel-threads"
             onClick={() => setActiveSection('threads')}
             className={`rounded-md py-1 font-medium transition-colors ${
               activeSection === 'threads'
@@ -146,7 +158,9 @@ export function LeftSidebar() {
             id="sidebar-tab-workspace"
             type="button"
             role="tab"
+            tabIndex={activeSection === 'workspace' ? 0 : -1}
             aria-selected={activeSection === 'workspace'}
+            aria-controls="sidebar-panel-workspace"
             onClick={() => setActiveSection('workspace')}
             className={`rounded-md py-1 font-medium transition-colors ${
               activeSection === 'workspace'
@@ -162,7 +176,12 @@ export function LeftSidebar() {
       {/* Main scroll area */}
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
         {activeSection === 'threads' ? (
-          <div className="space-y-0.5">
+          <div
+            id="sidebar-panel-threads"
+            role="tabpanel"
+            aria-labelledby="sidebar-tab-threads"
+            className="space-y-0.5"
+          >
             {threads.map((thread) => {
               const isActive = thread.id === activeThreadId;
               const isEditing = editingId === thread.id;
@@ -181,6 +200,7 @@ export function LeftSidebar() {
                       <input
                         // biome-ignore lint/a11y/noAutofocus: inline rename input is revealed by an explicit user action
                         autoFocus
+                        aria-label="Thread title"
                         value={draftTitle}
                         onChange={(e) => setDraftTitle(e.target.value)}
                         onKeyDown={(e) => {
@@ -310,6 +330,7 @@ export function LeftSidebar() {
                           }}
                           className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                           title="Rename thread"
+                          aria-label={`Rename ${thread.title}`}
                         >
                           <Pencil className="h-3.5 w-3.5" />
                         </button>
@@ -358,6 +379,7 @@ export function LeftSidebar() {
                               );
                             }}
                             className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-40"
+                            aria-label={`Delete ${thread.title}`}
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -370,7 +392,12 @@ export function LeftSidebar() {
             })}
           </div>
         ) : (
-          <div className="flex flex-col">
+          <div
+            id="sidebar-panel-workspace"
+            role="tabpanel"
+            aria-labelledby="sidebar-tab-workspace"
+            className="flex flex-col"
+          >
             <div className="flex items-center gap-1.5 px-0.5 pb-2">
               <button
                 id="pick-workspace-btn"

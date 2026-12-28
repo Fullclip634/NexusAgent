@@ -5,6 +5,7 @@ import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import {
   AlertCircle,
   Blocks,
+  Check,
   CheckCircle2,
   ChevronRight,
   CircleHelp,
@@ -59,7 +60,7 @@ import {
 } from '../lib/permissions';
 import { isProviderUsable } from '../lib/providerReadiness';
 import {
-  cliStatusToneClass,
+  cliStatusDotClass,
   CLI_TOOL_LABELS,
   getCliConnectionState,
 } from '../lib/cliStatus';
@@ -972,6 +973,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
         aria-modal="true"
         aria-labelledby="settings-modal-title"
         tabIndex={-1}
+        data-autofocus
         className="flex h-[calc(100vh-2rem)] max-h-[680px] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in"
       >
         {/* Header */}
@@ -992,8 +994,12 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
           </div>
           <div className="flex items-center gap-2">
             {savedFlash && (
-              <span className="inline-flex items-center gap-1 rounded-md bg-[var(--success-soft)] px-2 py-1 text-[11px] font-medium text-[var(--success)]">
-                <CheckCircle2 className="h-3 w-3" />
+              <span
+                role="status"
+                aria-live="polite"
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--success)]"
+              >
+                <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
                 Saved
               </span>
             )}
@@ -1024,56 +1030,51 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
         {/* Body */}
         <div className="flex min-h-0 flex-1 max-sm:flex-col">
           {/* Nav */}
-          <nav className="w-52 shrink-0 overflow-y-auto border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] p-2.5 max-sm:h-36 max-sm:w-full max-sm:border-r-0 max-sm:border-b">
-            <div className="mb-1 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              Local apps
-            </div>
+          <nav
+            aria-label="Settings sections"
+            className="w-52 shrink-0 overflow-y-auto border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] p-2.5 max-sm:h-36 max-sm:w-full max-sm:border-r-0 max-sm:border-b"
+          >
             <button
               id="settings-tab-clis"
               type="button"
               aria-current={selectedTab === 'clis' ? 'page' : undefined}
               onClick={() => selectTab('clis')}
-              className={`mb-2 flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-[13px] font-medium transition-colors ${
+              className={`settings-nav-item mb-0.5 flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-[13px] font-medium transition-colors ${
                 selectedTab === 'clis'
-                  ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
-                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/60 hover:text-[var(--text-primary)]'
+                  ? 'bg-[var(--bg-elevated)]/70 text-[var(--text-primary)]'
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/40 hover:text-[var(--text-primary)]'
               }`}
             >
-              <span className="flex items-center gap-1.5">
-                <Terminal className="h-3.5 w-3.5 text-[var(--accent)]" />
+              <span className="flex items-center gap-2">
+                <Terminal className="h-3.5 w-3.5 text-[var(--text-muted)]" aria-hidden="true" />
                 Local AI apps
               </span>
-              <span className="text-[11px] text-[var(--text-muted)]">
-                {cliStatuses.filter((s) => s.installed).length}/
-                {CLI_TOOL_KEYS.length}
+              <span className="text-[11px] tabular-nums text-[var(--text-muted)]">
+                {cliStatuses.filter((s) => s.installed).length}/{CLI_TOOL_KEYS.length}
               </span>
             </button>
 
-            <div className="mb-1 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              Connected tools
-            </div>
             <button
               id="settings-tab-mcp"
               type="button"
               aria-current={selectedTab === 'mcp' ? 'page' : undefined}
               onClick={() => selectTab('mcp')}
-              className={`mb-2 flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-[13px] font-medium transition-colors ${
+              className={`settings-nav-item mb-2 flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-[13px] font-medium transition-colors ${
                 selectedTab === 'mcp'
-                  ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
-                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/60 hover:text-[var(--text-primary)]'
+                  ? 'bg-[var(--bg-elevated)]/70 text-[var(--text-primary)]'
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/40 hover:text-[var(--text-primary)]'
               }`}
             >
-              <span className="flex items-center gap-1.5">
-                <Blocks className="h-3.5 w-3.5 text-[var(--accent)]" />
+              <span className="flex items-center gap-2">
+                <Blocks className="h-3.5 w-3.5 text-[var(--text-muted)]" aria-hidden="true" />
                 MCP Servers
               </span>
-              <span className="text-[11px] text-[var(--text-muted)]">
-                {settings.mcpServers.filter((s) => s.enabled).length}/
-                {settings.mcpServers.length}
+              <span className="text-[11px] tabular-nums text-[var(--text-muted)]">
+                {settings.mcpServers.filter((s) => s.enabled).length}/{settings.mcpServers.length}
               </span>
             </button>
 
-            <div className="mb-1 flex items-center justify-between px-2.5 py-1">
+            <div className="mb-1 flex items-center justify-between px-3 py-1">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                 AI providers
               </span>
@@ -1084,7 +1085,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                 aria-label="Add OpenAI-compatible connection"
                 className="flex h-5 w-5 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
               >
-                <Plus className="h-3.5 w-3.5" />
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
             </div>
             {apiTabIds.map((id) => {
@@ -1094,18 +1095,38 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                 id === 'anthropic' || id === 'openai' || id === 'gemini'
                   ? getProvider(id).shortName
                   : getConnectionLabel(id, settings.providers);
+              const check = connectionChecks[id];
+              const state = keyError
+                ? 'error'
+                : !configured
+                  ? 'missing'
+                  : check?.state === 'ok'
+                    ? 'verified'
+                    : check?.state === 'error'
+                      ? 'error'
+                      : 'unverified';
+              const statusLabel = keyError
+                ? `Key not saved to the OS keychain: ${keyError}`
+                : state === 'verified'
+                  ? `Verified at ${new Date(check!.checkedAt).toLocaleTimeString()}`
+                  : state === 'error'
+                    ? `Last check failed: ${check?.detail ?? 'unknown error'}`
+                    : state === 'unverified'
+                      ? 'Key saved — not verified yet. Use Test connection.'
+                      : 'API key missing';
               return (
                 <button
                   key={id}
                   type="button"
+                  aria-current={selectedTab === id ? 'page' : undefined}
                   onClick={() => {
                     selectTab(id);
                     setDiscoveredModels([]);
                   }}
-                  className={`mb-0.5 flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium transition-colors ${
+                  className={`settings-nav-item mb-0.5 flex w-full items-center justify-between gap-2 rounded-md px-3 py-2 text-left text-[13px] font-medium transition-colors ${
                     selectedTab === id
-                      ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
-                      : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/60 hover:text-[var(--text-primary)]'
+                      ? 'bg-[var(--bg-elevated)]/70 text-[var(--text-primary)]'
+                      : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/40 hover:text-[var(--text-primary)]'
                   }`}
                 >
                   <span className="flex min-w-0 items-center gap-2">
@@ -1117,55 +1138,34 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                     />
                     <span className="truncate">{label}</span>
                   </span>
-                  {(() => {
-                    const check = connectionChecks[id];
-                    const state = keyError
-                      ? 'error'
-                      : !configured
-                        ? 'missing'
-                        : check?.state === 'ok'
-                          ? 'verified'
-                          : check?.state === 'error'
-                            ? 'error'
-                            : 'unverified';
-                    return (
-                      <span
-                        className={`h-2 w-2 shrink-0 rounded-full ${
-                          state === 'verified'
-                            ? 'bg-[var(--success)]'
-                            : state === 'error'
-                              ? 'bg-[var(--danger)]'
-                              : state === 'unverified'
-                                ? 'bg-amber-500'
-                                : 'bg-[var(--border-strong)]'
-                        }`}
-                        title={
-                          keyError
-                            ? `Key not saved to the OS keychain: ${keyError}`
-                            : state === 'verified'
-                              ? `Verified at ${new Date(check!.checkedAt).toLocaleTimeString()}`
-                              : state === 'error'
-                                ? `Last check failed: ${check?.detail ?? 'unknown error'}`
-                                : state === 'unverified'
-                                  ? 'Key saved — not verified yet. Use Test connection.'
-                                  : 'API key missing'
-                        }
-                      />
-                    );
-                  })()}
+                  <span
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                      state === 'verified'
+                        ? 'bg-[var(--success)]'
+                        : state === 'error'
+                          ? 'bg-[var(--danger)]'
+                          : state === 'unverified'
+                            ? 'bg-amber-500'
+                            : 'bg-[var(--border-strong)]'
+                    }`}
+                    role="img"
+                    aria-label={statusLabel}
+                    title={statusLabel}
+                  />
                 </button>
               );
             })}
             <button
               type="button"
+              aria-current={selectedTab === '__new__' ? 'page' : undefined}
               onClick={handleOpenNewConnection}
-              className={`mb-0.5 flex w-full items-center gap-1.5 rounded-lg px-2.5 py-2 text-left text-[12px] font-medium transition-colors ${
+              className={`settings-nav-item mb-0.5 flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-[12px] font-medium transition-colors ${
                 selectedTab === '__new__'
-                  ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
-                  : 'text-[var(--text-muted)] hover:bg-[var(--bg-elevated)]/60 hover:text-[var(--text-primary)]'
+                  ? 'bg-[var(--bg-elevated)]/70 text-[var(--text-primary)]'
+                  : 'text-[var(--text-muted)] hover:bg-[var(--bg-elevated)]/40 hover:text-[var(--text-primary)]'
               }`}
             >
-              <Plus className="h-3.5 w-3.5" />
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Add connection…</span>
             </button>
 
@@ -1174,10 +1174,10 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
               type="button"
               aria-current={selectedTab === 'general' ? 'page' : undefined}
               onClick={() => selectTab('general')}
-              className={`flex w-full items-center rounded-lg px-2.5 py-2 text-left text-[13px] font-medium transition-colors ${
+              className={`settings-nav-item flex w-full items-center rounded-md px-3 py-2 text-left text-[13px] font-medium transition-colors ${
                 selectedTab === 'general'
-                  ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
-                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/60 hover:text-[var(--text-primary)]'
+                  ? 'bg-[var(--bg-elevated)]/70 text-[var(--text-primary)]'
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/40 hover:text-[var(--text-primary)]'
               }`}
             >
               Agent &amp; Behavior
@@ -1295,9 +1295,13 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                             {meta.title}
                           </span>
                           <span
-                            className={`rounded-md border px-1.5 py-0.5 text-[11px] font-semibold ${cliStatusToneClass(connection.tone)}`}
+                            className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-secondary)]"
                             title={connection.detail}
                           >
+                            <span
+                              className={`h-1.5 w-1.5 shrink-0 rounded-full ${cliStatusDotClass(connection.tone)}`}
+                              aria-hidden="true"
+                            />
                             {connection.label}
                           </span>
                           {status?.version && (
@@ -1353,6 +1357,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                           </div>
                           <div className="flex items-center gap-1.5">
                             <input
+                              aria-label="Program path (optional)"
                               type="text"
                               value={cfg.binaryPath}
                               onChange={(e) =>
@@ -1378,6 +1383,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                             Extra launch options (optional)
                           </div>
                           <input
+                            aria-label="Extra launch options (optional)"
                             type="text"
                             value={cfg.customArgs}
                             onChange={(e) =>
@@ -1400,6 +1406,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                               Custom models (comma separated)
                             </div>
                             <input
+                              aria-label="Custom models (comma separated)"
                               type="text"
                               value={cfg.customModels ?? ''}
                               onChange={(e) =>
@@ -1414,6 +1421,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                               Effort levels override
                             </div>
                             <input
+                              aria-label="Effort levels override"
                               type="text"
                               value={cfg.effortValues ?? ''}
                               onChange={(e) =>
@@ -1432,6 +1440,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                               Run timeout (minutes, 0 = no limit)
                             </div>
                             <input
+                              aria-label="Run timeout in minutes"
                               type="number"
                               min={0}
                               value={cfg.timeoutMinutes ?? 0}
@@ -1448,6 +1457,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                               Model flag override
                             </div>
                             <input
+                              aria-label="Model flag override"
                               type="text"
                               value={cfg.modelFlag ?? ''}
                               onChange={(e) =>
@@ -1466,6 +1476,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                               Effort flag override
                             </div>
                             <input
+                              aria-label="Effort flag override"
                               type="text"
                               value={cfg.effortFlag ?? ''}
                               onChange={(e) =>
@@ -1484,6 +1495,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                               Context window hint
                             </div>
                             <input
+                              aria-label="Context window hint"
                               type="text"
                               value={cfg.contextWindow ?? ''}
                               onChange={(e) =>
@@ -1583,7 +1595,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                               : preset.description
                           }
                           onClick={() => handleAddBrowserMcpPreset(preset)}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] disabled:cursor-default disabled:opacity-60 disabled:hover:border-[var(--border-strong)]"
+                          className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated-hover)] hover:text-[var(--text-primary)] disabled:cursor-default disabled:opacity-55"
                         >
                           <Plus className="h-3 w-3" />
                           {installed ? `${preset.name} added` : `Add ${preset.name}`}
@@ -1622,7 +1634,9 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                             {server.name}
                           </span>
                           <span
-                            className={`h-2 w-2 shrink-0 rounded-full ${health.dotClass}`}
+                            className={`h-1.5 w-1.5 shrink-0 rounded-full ${health.dotClass}`}
+                            role="img"
+                            aria-label={health.title}
                             title={health.title}
                           />
                         </div>
@@ -1646,7 +1660,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                                 ),
                               });
                             }}
-                            className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                            className="rounded-md px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated-hover)] hover:text-[var(--text-primary)]"
                           >
                             {server.enabled ? 'Disable' : 'Enable'}
                           </button>
@@ -1654,7 +1668,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                             type="button"
                             disabled={isTesting}
                             onClick={() => void handleTestMcpServer(server.id)}
-                            className="inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-1 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--accent)] disabled:opacity-50"
+                            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-[var(--accent-text)] hover:bg-[var(--accent-soft)] disabled:opacity-50"
                           >
                             <RefreshCw
                               className={`h-3 w-3 ${isTesting ? 'animate-spin' : ''}`}
@@ -1666,7 +1680,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                             aria-label={`Edit ${server.name}`}
                             title="Edit server"
                             onClick={() => void handleStartEditMcp(server.id)}
-                            className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                            className="rounded-md px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated-hover)] hover:text-[var(--text-primary)]"
                           >
                             Edit
                           </button>
@@ -1710,14 +1724,9 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                                 Connected · {result.toolNames.length} tool(s)
                               </div>
                               {result.toolNames.length > 0 && (
-                                <div className="flex max-h-24 flex-wrap gap-1 overflow-y-auto">
+                                <div className="flex max-h-24 flex-wrap gap-x-2.5 gap-y-0.5 overflow-y-auto font-mono text-[11px] text-[var(--text-secondary)]">
                                   {result.toolNames.slice(0, 50).map((name) => (
-                                    <span
-                                      key={name}
-                                      className="rounded-md bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--text-secondary)]"
-                                    >
-                                      {name}
-                                    </span>
+                                    <span key={name}>{name}</span>
                                   ))}
                                 </div>
                               )}
@@ -1747,6 +1756,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                   </div>
                   <div className="grid gap-2 sm:grid-cols-2">
                     <input
+                      aria-label="Server name"
                       type="text"
                       value={mcpName}
                       onChange={(e) => setMcpName(e.target.value)}
@@ -1767,6 +1777,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                   {mcpTransport === 'stdio' ? (
                     <>
                       <input
+                        aria-label="Command"
                         type="text"
                         value={mcpCommand}
                         onChange={(e) => setMcpCommand(e.target.value)}
@@ -1774,6 +1785,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                         className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                       />
                       <input
+                        aria-label="Arguments"
                         type="text"
                         value={mcpArgs}
                         onChange={(e) => setMcpArgs(e.target.value)}
@@ -1781,6 +1793,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                         className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                       />
                       <textarea
+                        aria-label="Environment secrets"
                         value={mcpEnvText}
                         onChange={(e) => setMcpEnvText(e.target.value)}
                         rows={2}
@@ -1797,6 +1810,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                   ) : (
                     <>
                       <input
+                        aria-label="Server URL"
                         type="text"
                         value={mcpUrl}
                         onChange={(e) => setMcpUrl(e.target.value)}
@@ -1808,6 +1822,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                         className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                       />
                       <textarea
+                        aria-label="HTTP headers"
                         value={mcpHeadersText}
                         onChange={(e) => setMcpHeadersText(e.target.value)}
                         rows={2}
@@ -1826,7 +1841,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                     <button
                       type="button"
                       onClick={() => void handleAddMcpServer()}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[var(--accent-hover)]"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-solid)] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[var(--accent-hover)]"
                     >
                       <Plus className="h-3.5 w-3.5" />
                       {editingMcpId ? 'Save Changes' : 'Add Server'}
@@ -1895,6 +1910,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                           >
                             <button
                               type="button"
+                              aria-pressed={settings.permissionMode === mode}
                               onClick={() => updateSettings({ permissionMode: mode })}
                               className="w-full text-left"
                             >
@@ -1964,7 +1980,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                       }
                       className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
                         settings.cliApprovalBridge !== false
-                          ? 'bg-[var(--accent)] shadow-[inset_0_0_0_1px_var(--accent)]'
+                          ? 'bg-[var(--accent-solid)] shadow-[inset_0_0_0_1px_var(--accent-solid)]'
                           : 'bg-[var(--bg-elevated)] shadow-[inset_0_0_0_1px_var(--border-strong)]'
                       }`}
                     >
@@ -2004,7 +2020,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                       }
                       className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
                         settings.notifyOnTurnEnd !== false
-                          ? 'bg-[var(--accent)] shadow-[inset_0_0_0_1px_var(--accent)]'
+                          ? 'bg-[var(--accent-solid)] shadow-[inset_0_0_0_1px_var(--accent-solid)]'
                           : 'bg-[var(--bg-elevated)] shadow-[inset_0_0_0_1px_var(--border-strong)]'
                       }`}
                     >
@@ -2063,7 +2079,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                           onClick={() => {
                             if (updateState.url) void handleOpenReleasePage(updateState.url);
                           }}
-                          className="shrink-0 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[var(--accent-hover)]"
+                          className="shrink-0 rounded-lg bg-[var(--accent-solid)] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[var(--accent-hover)]"
                         >
                           Download v{updateState.version}
                         </button>
@@ -2071,7 +2087,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                         <button
                           type="button"
                           onClick={() => void handleInstallUpdate()}
-                          className="shrink-0 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[var(--accent-hover)]"
+                          className="shrink-0 rounded-lg bg-[var(--accent-solid)] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[var(--accent-hover)]"
                         >
                           Download &amp; install v{updateState.version}
                         </button>
@@ -2093,7 +2109,15 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                     )}
                   </div>
                   {updateState.kind === 'downloading' && (
-                    <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-elevated)]">
+                    <div
+                      className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-elevated)]"
+                      role="progressbar"
+                      tabIndex={0}
+                      aria-label="Update download progress"
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={updateState.percent ?? undefined}
+                    >
                       <div
                         className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-200"
                         style={{ width: `${updateState.percent ?? 10}%` }}
@@ -2117,6 +2141,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
+                      aria-pressed={settings.promptMode === 'agentic'}
                       onClick={() => updateSettings({ promptMode: 'agentic' })}
                       className={`rounded-xl border p-3 text-left transition-colors ${
                         settings.promptMode === 'agentic'
@@ -2135,6 +2160,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                     </button>
                     <button
                       type="button"
+                      aria-pressed={settings.promptMode === 'chat'}
                       onClick={() => updateSettings({ promptMode: 'chat' })}
                       className={`rounded-xl border p-3 text-left transition-colors ${
                         settings.promptMode === 'chat'
@@ -2159,6 +2185,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                       Temperature ({settings.temperature.toFixed(1)})
                     </div>
                     <input
+                      aria-label="Temperature"
                       type="range"
                       min={0}
                       max={1}
@@ -2179,6 +2206,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                       Max Output Tokens
                     </div>
                     <input
+                      aria-label="Max output tokens"
                       type="number"
                       min={256}
                       max={131072}
@@ -2204,6 +2232,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                       Default Reasoning Effort (threads can override per model)
                     </div>
                     <select
+                      aria-label="Default reasoning effort"
                       value={settings.reasoningEffort ?? ''}
                       onChange={(e) =>
                         updateSettings({
@@ -2229,6 +2258,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                       Max Tool Rounds per Turn
                     </div>
                     <input
+                      aria-label="Max tool rounds per turn"
                       type="number"
                       min={1}
                       max={60}
@@ -2255,6 +2285,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                     Additional System Instructions
                   </div>
                   <textarea
+                    aria-label="Additional system instructions"
                     rows={3}
                     value={settings.customSystemPrompt}
                     onChange={(e) =>
@@ -2283,26 +2314,24 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                 </div>
 
                 <div>
-                  <div className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
+                  <label
+                    htmlFor="new-connection-preset"
+                    className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]"
+                  >
                     Preset
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
+                  </label>
+                  <select
+                    id="new-connection-preset"
+                    value={newPresetKey}
+                    onChange={(e) => handleNewPresetChange(e.target.value)}
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-[13px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                  >
                     {API_CONNECTION_PRESETS.map((preset) => (
-                      <button
-                        key={preset.key}
-                        type="button"
-                        onClick={() => handleNewPresetChange(preset.key)}
-                        className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[12px] font-medium transition-colors ${
-                          newPresetKey === preset.key
-                            ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
-                            : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]'
-                        }`}
-                      >
-                        <ProviderIcon providerId={preset.key} preset={preset.key} size={13} />
+                      <option key={preset.key} value={preset.key}>
                         {preset.label}
-                      </button>
+                      </option>
                     ))}
-                  </div>
+                  </select>
                   <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">
                     Presets fill in the base URL and a typical model — you can change both
                     below.
@@ -2315,6 +2344,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                       Connection Name
                     </div>
                     <input
+                      aria-label="Connection name"
                       type="text"
                       value={newConnName}
                       onChange={(e) => setNewConnName(e.target.value)}
@@ -2329,6 +2359,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                       API Key
                     </div>
                     <input
+                      aria-label="API key"
                       type="password"
                       value={newConnKey}
                       onChange={(e) => setNewConnKey(e.target.value)}
@@ -2346,6 +2377,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                     Base URL
                   </div>
                   <input
+                    aria-label="Base URL"
                     type="text"
                     value={newConnBaseUrl}
                     onChange={(e) => setNewConnBaseUrl(e.target.value)}
@@ -2360,6 +2392,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                       Default Model
                     </div>
                     <input
+                      aria-label="Default model"
                       type="text"
                       value={newConnModel}
                       onChange={(e) => setNewConnModel(e.target.value)}
@@ -2372,6 +2405,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                       API Protocol
                     </div>
                     <select
+                      aria-label="API protocol"
                       value={newConnStyle}
                       onChange={(e) =>
                         setNewConnStyle(e.target.value as OpenAIApiStyle)
@@ -2390,7 +2424,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                   <button
                     type="button"
                     onClick={() => void handleCreateConnection()}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[var(--accent-hover)]"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-solid)] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[var(--accent-hover)]"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     Add Connection
@@ -2433,7 +2467,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                       <button
                         type="button"
                         onClick={() => void handleDeleteConnection(activeProviderId)}
-                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 py-1 text-[12px] font-medium text-[var(--danger)] hover:bg-[var(--danger-soft)]"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[12px] font-medium text-[var(--danger)] hover:bg-[var(--danger-soft)]"
                       >
                         <Trash2 className="h-3 w-3" />
                         Remove
@@ -2448,6 +2482,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                         Connection Name
                       </div>
                       <input
+                        aria-label="Connection name"
                         type="text"
                         value={activeProviderCfg.name ?? ''}
                         onChange={(e) =>
@@ -2460,31 +2495,29 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                       />
                     </div>
                     <div>
-                      <div className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
+                      <label
+                        htmlFor="active-connection-preset"
+                        className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]"
+                      >
                         Preset
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {API_CONNECTION_PRESETS.map((preset) => {
-                          const active = activePreset?.key === preset.key;
-                          return (
-                            <button
-                              key={preset.key}
-                              type="button"
-                              onClick={() =>
-                                handleApplyPreset(activeProviderId, preset.key)
-                              }
-                              className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[12px] font-medium transition-colors ${
-                                active
-                                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
-                                  : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]'
-                              }`}
-                            >
-                              <ProviderIcon providerId={preset.key} preset={preset.key} size={13} />
-                              {preset.label}
-                            </button>
-                          );
-                        })}
-                      </div>
+                      </label>
+                      <select
+                        id="active-connection-preset"
+                        value={activePreset?.key ?? ''}
+                        onChange={(e) => {
+                          if (e.target.value) {
+                            handleApplyPreset(activeProviderId, e.target.value);
+                          }
+                        }}
+                        className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-[13px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                      >
+                        {!activePreset && <option value="">Choose a preset…</option>}
+                        {API_CONNECTION_PRESETS.map((preset) => (
+                          <option key={preset.key} value={preset.key}>
+                            {preset.label}
+                          </option>
+                        ))}
+                      </select>
                     </div>
                   </>
                 )}
@@ -2517,6 +2550,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                   </div>
                   <div className="relative flex items-center">
                     <input
+                      aria-label="API key"
                       type={showKey[selectedTab] ? 'text' : 'password'}
                       value={activeProviderCfg.apiKey}
                       onChange={(e) =>
@@ -2557,6 +2591,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                       }
                       className="absolute right-2 rounded-md p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                       title={showKey[selectedTab] ? 'Hide key' : 'Show key'}
+                      aria-label={showKey[selectedTab] ? 'Hide API key' : 'Show API key'}
                     >
                       {showKey[selectedTab] ? (
                         <EyeOff className="h-3.5 w-3.5" />
@@ -2572,6 +2607,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                     Base URL
                   </div>
                   <input
+                    aria-label="Base URL"
                     type="text"
                     value={activeProviderCfg.baseUrl}
                     onChange={(e) =>
@@ -2616,6 +2652,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                     </div>
                   </div>
                   <input
+                    aria-label="Default model ID"
                     type="text"
                     value={activeProviderCfg.customModel}
                     onChange={(e) =>
@@ -2672,27 +2709,41 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                             No models match “{modelFilter.trim()}”.
                           </p>
                         ) : (
-                          <div className="flex max-h-44 flex-wrap gap-1.5 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-1.5">
-                            {visible.map((modelId) => (
-                              <button
-                                key={modelId}
-                                type="button"
-                                onClick={() => {
-                                  updateProviderSettings(activeProviderId, {
-                                    customModel: modelId,
-                                  });
-                                  applyModelToActiveThread(activeProviderId, modelId);
-                                }}
-                                className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-0.5 font-mono text-[11px] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]"
-                              >
-                                {modelId}
-                              </button>
-                            ))}
+                          <div className="max-h-44 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-1">
+                            {visible.map((modelId) => {
+                              const active = activeProviderCfg.customModel === modelId;
+                              return (
+                                <button
+                                  key={modelId}
+                                  type="button"
+                                  aria-current={active ? 'true' : undefined}
+                                  onClick={() => {
+                                    updateProviderSettings(activeProviderId, {
+                                      customModel: modelId,
+                                    });
+                                    applyModelToActiveThread(activeProviderId, modelId);
+                                  }}
+                                  className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1 text-left font-mono text-[11px] transition-colors ${
+                                    active
+                                      ? 'bg-[var(--accent-soft)] text-[var(--text-primary)]'
+                                      : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
+                                  }`}
+                                >
+                                  <span className="truncate">{modelId}</span>
+                                  {active && (
+                                    <Check
+                                      className="h-3 w-3 shrink-0 text-[var(--accent)]"
+                                      aria-hidden="true"
+                                    />
+                                  )}
+                                </button>
+                              );
+                            })}
                             {visible.length < filtered.length && (
                               <button
                                 type="button"
                                 onClick={() => setShowAllModels(true)}
-                                className="rounded-md px-2 py-0.5 text-[11px] font-medium text-[var(--accent-text)] hover:bg-[var(--accent-soft)]"
+                                className="flex w-full items-center rounded-md px-2.5 py-1 text-left text-[11px] font-medium text-[var(--accent-text)] hover:bg-[var(--accent-soft)]"
                               >
                                 Show all {filtered.length}
                               </button>
@@ -2805,6 +2856,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                           API Protocol
                         </div>
                         <select
+                          aria-label="API protocol"
                           value={activeProviderCfg.openAiApiStyle ?? 'chat_completions'}
                           onChange={(e) =>
                             updateProviderSettings(activeProviderId, {
@@ -2826,6 +2878,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                         Thinking / reasoning parameters
                       </div>
                       <select
+                        aria-label="Thinking and reasoning parameters"
                         value={activeProviderCfg.reasoningMode ?? 'auto'}
                         onChange={(e) =>
                           updateProviderSettings(activeProviderId, {
@@ -2850,6 +2903,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                       Custom models (comma separated)
                     </div>
                     <input
+                      aria-label="Custom models (comma separated)"
                       type="text"
                       value={customModelsText}
                       onChange={(e) => setCustomModelsText(e.target.value)}
@@ -2867,6 +2921,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                       Effort levels override (comma separated)
                     </div>
                     <input
+                      aria-label="Effort levels override (comma separated)"
                       type="text"
                       value={effortLevelsText}
                       onChange={(e) => setEffortLevelsText(e.target.value)}
@@ -2892,6 +2947,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                       Context window (optional)
                     </div>
                     <input
+                      aria-label="Context window"
                       type="text"
                       value={activeProviderCfg.contextWindow ?? ''}
                       onChange={(e) =>

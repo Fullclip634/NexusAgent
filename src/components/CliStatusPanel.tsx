@@ -6,7 +6,7 @@ import {
   RefreshCw,
   Terminal,
 } from 'lucide-react';
-import { CLI_TOOL_LABELS, cliStatusToneClass, getCliConnectionState } from '../lib/cliStatus';
+import { CLI_TOOL_LABELS, cliStatusDotClass, getCliConnectionState } from '../lib/cliStatus';
 import { useAppStore } from '../store/useAppStore';
 import { ProviderBadge } from './ProviderIcon';
 
@@ -47,13 +47,13 @@ export function CliStatusPanel() {
           )}
           <Terminal className="h-3 w-3 shrink-0 text-[var(--accent)]" aria-hidden="true" />
           <span className="truncate whitespace-nowrap">Local CLIs</span>
-          <span
-            className={`ml-auto hidden shrink-0 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] font-semibold normal-case tracking-normal @[240px]:inline-flex ${
-              connectedCount > 0
-                ? 'bg-[var(--success)]/10 text-[var(--success)]'
-                : 'bg-[var(--bg-elevated)] text-[var(--text-muted)]'
-            }`}
-          >
+          <span className="ml-auto hidden shrink-0 items-center gap-1 whitespace-nowrap text-[10px] font-medium normal-case tracking-normal text-[var(--text-muted)] @[240px]:inline-flex">
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                connectedCount > 0 ? 'bg-[var(--success)]' : 'bg-[var(--text-muted)]'
+              }`}
+              aria-hidden="true"
+            />
             {connectedCount} connected
           </span>
         </button>
@@ -97,9 +97,11 @@ export function CliStatusPanel() {
                         {CLI_TOOL_LABELS[item.provider] ?? item.provider}
                       </div>
                       <div className="mt-0.5 flex items-center gap-1.5">
-                        <span
-                          className={`rounded-md border px-1 py-0.5 text-[10px] font-semibold leading-none ${cliStatusToneClass(connection.tone)}`}
-                        >
+                        <span className="inline-flex items-center gap-1.5 text-[10px] font-medium leading-none text-[var(--text-secondary)]">
+                          <span
+                            className={`h-1.5 w-1.5 shrink-0 rounded-full ${cliStatusDotClass(connection.tone)}`}
+                            aria-hidden="true"
+                          />
                           {connection.label}
                         </span>
                         {item.version && (

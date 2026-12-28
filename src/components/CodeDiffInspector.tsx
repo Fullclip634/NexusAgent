@@ -241,7 +241,7 @@ export function CodeDiffInspector() {
                     inspector.modifiedContent,
                   )
                 }
-                className="inline-flex items-center gap-1 rounded-md bg-[var(--accent)] px-2.5 py-1 text-[12px] font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
+                className="inline-flex items-center gap-1 rounded-md bg-[var(--accent-solid)] px-2.5 py-1 text-[12px] font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
               >
                 <Check className="h-3 w-3" />
                 {isCliDiff ? 'Keep' : 'Apply'}

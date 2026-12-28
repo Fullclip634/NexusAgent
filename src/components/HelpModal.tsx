@@ -65,7 +65,13 @@ export function HelpModal() {
           </button>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+        <div
+          role="region"
+          aria-label="Help content"
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable guide must be keyboard-scrollable
+          tabIndex={0}
+          className="min-h-0 flex-1 overflow-y-auto px-5 py-4 focus-visible:outline-none"
+        >
           <div className="mb-4 flex items-start gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2.5">
             <MessageCircleQuestion
               className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent)]"

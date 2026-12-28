@@ -35,7 +35,7 @@ function StepRow({
       <span
         className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ${
           done
-            ? 'bg-[var(--accent)] text-white'
+            ? 'bg-[var(--accent-solid)] text-white'
             : 'border border-[var(--border-strong)] text-[var(--text-muted)]'
         }`}
         aria-hidden="true"
@@ -162,7 +162,7 @@ export function OnboardingChecklist({
             <button
               type="button"
               onClick={() => void selectWorkspaceFolder()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+              className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-[11px] font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)] disabled:cursor-not-allowed disabled:opacity-50"
             >
               <FolderOpen className="h-3 w-3 text-[var(--accent)]" />
               Open project folder
@@ -175,7 +175,7 @@ export function OnboardingChecklist({
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+              className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-[11px] font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)] disabled:cursor-not-allowed disabled:opacity-50"
             >
               <KeyRound className="h-3 w-3 text-[var(--accent)]" />
               Add a key or CLI
@@ -185,7 +185,7 @@ export function OnboardingChecklist({
             type="button"
             disabled={isDetectingClis}
             onClick={() => void detectClis()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-[11px] font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)] disabled:cursor-not-allowed disabled:opacity-50"
           >
             <RefreshCw className={`h-3 w-3 ${isDetectingClis ? 'animate-spin' : ''}`} />
             {isDetectingClis ? 'Detecting…' : 'Detect local CLIs'}
@@ -206,7 +206,7 @@ export function OnboardingChecklist({
           <button
             type="button"
             onClick={() => setHelpOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+            className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-[11px] font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)] disabled:cursor-not-allowed disabled:opacity-50"
           >
             <CircleHelp className="h-3 w-3 text-[var(--accent)]" aria-hidden="true" />
             Help
@@ -217,7 +217,7 @@ export function OnboardingChecklist({
               const input = document.getElementById('composer-input');
               if (input instanceof HTMLTextAreaElement) input.focus();
             }}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+            className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-[11px] font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)] disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Send className="h-3 w-3 text-[var(--accent)]" />
             Focus composer

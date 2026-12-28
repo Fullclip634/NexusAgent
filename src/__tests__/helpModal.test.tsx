@@ -37,6 +37,9 @@ describe('help dialog', () => {
       expect(html).toContain(section.title.replace(/&/g, '&amp;'));
     }
     expect(html).toContain('Read the full README on GitHub');
+    // The scrollable guide is reachable by keyboard as a labelled region.
+    expect(html).toContain('aria-label="Help content"');
+    expect(html).toContain('tabindex="0"');
   });
 
   it('renders nothing while closed', () => {

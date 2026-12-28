@@ -166,16 +166,16 @@ export function getCliConnectionState(
   };
 }
 
-/** Tailwind classes for the status pill, shared by the sidebar, settings and composer. */
-export function cliStatusToneClass(tone: CliConnectionState['tone']): string {
+/** Solid dot colour paired with a plain-text status label (no pill chrome). */
+export function cliStatusDotClass(tone: CliConnectionState['tone']): string {
   switch (tone) {
     case 'success':
-      return 'border-[var(--success)]/30 bg-[var(--success)]/10 text-[var(--success)]';
+      return 'bg-[var(--success)]';
     case 'warning':
-      return 'border-amber-500/30 bg-amber-500/10 text-amber-500';
+      return 'bg-amber-500';
     case 'danger':
-      return 'border-[var(--danger)]/30 bg-[var(--danger-soft)] text-[var(--danger)]';
+      return 'bg-[var(--danger)]';
     default:
-      return 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-muted)]';
+      return 'bg-[var(--text-muted)]';
   }
 }

@@ -47,6 +47,15 @@ export function App() {
   const activeThreadTitle = useAppStore(
     (s) => s.threads.find((t) => t.id === s.activeThreadId)?.title ?? '',
   );
+  const modalOpen = useAppStore(
+    (s) =>
+      s.isSettingsOpen ||
+      s.isHelpOpen ||
+      s.isCheckpointsOpen ||
+      s.paletteMode !== null ||
+      Boolean(s.pendingApproval) ||
+      Boolean(s.pendingConfirm),
+  );
   const narrow = useNarrowViewport();
 
   useEffect(() => {
@@ -56,8 +65,9 @@ export function App() {
   // The app keeps native window decorations (so OS snap, resize and window
   // controls work everywhere); mirror the active thread in the native title.
   useEffect(() => {
-    if (!isTauriRuntime()) return;
     const title = activeThreadTitle ? `${activeThreadTitle} — NexusAgent` : 'NexusAgent';
+    document.title = title;
+    if (!isTauriRuntime()) return;
     void getCurrentWindow()
       .setTitle(title)
       .catch(() => undefined);
@@ -230,6 +240,10 @@ export function App() {
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+      <div
+        aria-hidden={modalOpen || undefined}
+        className="flex min-h-0 flex-1 flex-col"
+      >
       <TitleBar />
 
       {narrow ? (
@@ -309,6 +323,7 @@ export function App() {
           </PanelGroup>
         </div>
       )}
+      </div>
 
       <SettingsModal />
       <HelpModal />

@@ -22,18 +22,36 @@ export function RightDrawer() {
     (s) => s.backgroundTasks.filter((task) => task.status === 'running').length,
   );
   const hasTasks = useAppStore((s) => s.backgroundTasks.length > 0);
+  const tabOrder = ['preview', 'inspector', 'git', 'tasks'] as const;
+  const activeTabId = `drawer-tab-${drawerTab}`;
 
   return (
     <aside
       id="right-drawer"
+      aria-label="Workspace tools"
       className="flex h-full w-full min-w-0 flex-col bg-[var(--bg-drawer)]"
     >
+      <h2 className="sr-only">Workspace tools</h2>
       <div className="flex h-10 shrink-0 items-center gap-1 border-b border-[var(--border-subtle)] px-2">
-        <div role="tablist" aria-label="Right panel views" className="tab-scroll-fade flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
+        <div
+          role="tablist"
+          aria-label="Right panel views"
+          onKeyDown={(e) => {
+            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+            e.preventDefault();
+            const index = tabOrder.indexOf(drawerTab);
+            const delta = e.key === 'ArrowRight' ? 1 : -1;
+            const next = tabOrder[(index + delta + tabOrder.length) % tabOrder.length];
+            setDrawerTab(next);
+            document.getElementById(`drawer-tab-${next}`)?.focus();
+          }}
+          className="tab-scroll-fade flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]"
+        >
         <button
           id="drawer-tab-preview"
           type="button"
           role="tab"
+          tabIndex={drawerTab === 'preview' ? 0 : -1}
           aria-selected={drawerTab === 'preview'}
           aria-controls="right-drawer-body"
           onClick={() => setDrawerTab('preview')}
@@ -54,6 +72,7 @@ export function RightDrawer() {
           id="drawer-tab-inspector"
           type="button"
           role="tab"
+          tabIndex={drawerTab === 'inspector' ? 0 : -1}
           aria-selected={drawerTab === 'inspector'}
           aria-controls="right-drawer-body"
           onClick={() => setDrawerTab('inspector')}
@@ -74,6 +93,7 @@ export function RightDrawer() {
           id="drawer-tab-git"
           type="button"
           role="tab"
+          tabIndex={drawerTab === 'git' ? 0 : -1}
           aria-selected={drawerTab === 'git'}
           aria-controls="right-drawer-body"
           onClick={() => setDrawerTab('git')}
@@ -94,6 +114,7 @@ export function RightDrawer() {
           id="drawer-tab-tasks"
           type="button"
           role="tab"
+          tabIndex={drawerTab === 'tasks' ? 0 : -1}
           aria-selected={drawerTab === 'tasks'}
           aria-controls="right-drawer-body"
           onClick={() => setDrawerTab('tasks')}
@@ -106,8 +127,9 @@ export function RightDrawer() {
           <ListChecks className="h-3.5 w-3.5" />
           Tasks
           {runningTasks > 0 ? (
-            <span className="rounded-full bg-[var(--accent)] px-1.5 text-[10px] font-semibold text-white">
+            <span className="text-[10px] font-semibold tabular-nums text-[var(--accent-text)]">
               {runningTasks}
+              <span className="sr-only"> running</span>
             </span>
           ) : hasTasks ? (
             <span className="h-1.5 w-1.5 rounded-full bg-[var(--text-muted)]" aria-hidden="true" />
@@ -126,7 +148,12 @@ export function RightDrawer() {
         </button>
       </div>
 
-      <div id="right-drawer-body" role="tabpanel" className="min-h-0 flex-1">
+      <div
+        id="right-drawer-body"
+        role="tabpanel"
+        aria-labelledby={activeTabId}
+        className="min-h-0 flex-1"
+      >
         {drawerTab === 'preview' ? (
           <ArtifactPreview />
         ) : drawerTab === 'git' ? (

@@ -111,6 +111,24 @@ describe('settings screen smoke test', () => {
     }
   });
 
+  it('exposes labelled navigation, fields, and status indicators for assistive tech', () => {
+    const html = renderToStaticMarkup(<SettingsModal initialTab="general" />);
+    expect(html).toContain('aria-label="Settings sections"');
+    expect(html).toContain('aria-current="page"');
+    expect(html).toContain('aria-label="Temperature"');
+    expect(html).toContain('aria-label="Max output tokens"');
+    expect(html).toContain('aria-label="Default reasoning effort"');
+    expect(html).toContain('aria-label="Max tool rounds per turn"');
+    expect(html).toContain('aria-label="Additional system instructions"');
+    expect(html).toContain('role="switch"');
+    expect(html).toContain('aria-checked="true"');
+    const providerHtml = renderToStaticMarkup(<SettingsModal initialTab="openai" />);
+    expect(providerHtml).toContain('aria-label="API key"');
+    expect(providerHtml).toContain('aria-label="Base URL"');
+    expect(providerHtml).toContain('aria-label="Default model ID"');
+    expect(providerHtml).toContain('aria-label="Show API key"');
+  });
+
   it('explains the jargon fields in Agent & Behavior', () => {
     const html = renderToStaticMarkup(<SettingsModal initialTab="general" />);
     expect(html).toContain('response style, notifications, and updates');
