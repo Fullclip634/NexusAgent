@@ -3,6 +3,7 @@ import { create } from 'zustand';
 import { createStarterThread } from '../lib/starter';
 import { createId, detectLanguageFromPath } from '../lib/diffUtils';
 import { friendlyErrorMessage, toErrorMessage } from '../lib/errors';
+import { EMPTY_REPLY_MESSAGE, isBlankAssistantReply } from '../lib/replyStatus';
 import { extractArtifacts, extractFileEdits } from '../lib/parser';
 import {
   buildMcpToolRegistry,
@@ -2161,17 +2162,20 @@ export const useAppStore = create<AppState>((set, get) => {
       }
 
       // Strip provider control tags before the reply is saved to history.
+      const wasAborted = controller.signal.aborted;
       updateAssistant((m) => {
         const clean = stripControlTags(m.content);
-        return clean === m.content ? m : { ...m, content: clean };
+        return {
+          ...m,
+          content: clean,
+          isStreaming: false,
+          ...(wasAborted ? { stopped: true } : {}),
+          ...(!wasAborted &&
+          isBlankAssistantReply({ ...m, content: clean, isStreaming: false })
+            ? { error: EMPTY_REPLY_MESSAGE }
+            : {}),
+        };
       });
-
-      const wasAborted = controller.signal.aborted;
-      updateAssistant((m) => ({
-        ...m,
-        isStreaming: false,
-        ...(wasAborted ? { stopped: true } : {}),
-      }));
 
       const finishedThread = get().threads.find((t) => t.id === threadId);
       const finishedMsg = finishedThread?.messages.find((m) => m.id === assistantMsgId);

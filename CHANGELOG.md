@@ -5,6 +5,12 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.11.2] - 2026-12-28
+
+### Fixed
+
+- **Empty model replies are explained, not blank.** When a provider finishes with no text, tools, or file changes, the reply now shows a clear notice with **Try again** and **Choose another model** actions, and the empty turn is excluded from provider history.
+
 ## [0.11.1] - 2026-12-28
 
 ### Fixed

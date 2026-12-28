@@ -19,6 +19,7 @@ import { stripControlTags } from '../lib/controlTags';
 import { formatUsd } from '../lib/cost';
 import { friendlyErrorMessage } from '../lib/errors';
 import { parseAssistantContent } from '../lib/parser';
+import { EMPTY_REPLY_MESSAGE, isBlankAssistantReply } from '../lib/replyStatus';
 import { openExternalUrlSafe } from '../lib/tauriBridge';
 import { getConnectionPreset, getPresetLabel, getProvider, isCliProvider } from '../providers';
 import { useAppStore } from '../store/useAppStore';
@@ -446,6 +447,35 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
           </div>
         )}
 
+        {isBlankAssistantReply(message) && (
+          <div className="mt-2 flex items-start gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-[12.5px] text-[var(--text-secondary)]">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--text-muted)]" />
+            <div className="min-w-0 flex-1">
+              <span className="block break-words leading-snug">
+                {EMPTY_REPLY_MESSAGE}
+              </span>
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11.5px]">
+                <button
+                  type="button"
+                  onClick={() => void retryMessage(message.id)}
+                  className="inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] px-2 py-0.5 font-medium transition-colors hover:border-[var(--accent)]"
+                >
+                  <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                  Try again
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(true)}
+                  className="inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] px-2 py-0.5 font-medium transition-colors hover:border-[var(--accent)]"
+                >
+                  <Settings className="h-3 w-3" aria-hidden="true" />
+                  Choose another model
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {message.error && (
           <div className="mt-2 flex items-start gap-2 rounded-lg border border-[var(--danger)]/30 bg-[var(--danger-soft)] px-3.5 py-2.5 text-[12.5px] text-[var(--danger)]">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -470,24 +500,26 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
                   <Settings className="h-3 w-3" aria-hidden="true" />
                   Open Settings
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const text = message.error ?? '';
-                    void navigator.clipboard
-                      ?.writeText(text)
-                      .then(() =>
-                        useAppStore
-                          .getState()
-                          .pushToast('info', 'Copied error details.'),
-                      )
-                      .catch(() => undefined);
-                  }}
-                  className="inline-flex items-center gap-1 rounded-md border border-[var(--danger)]/40 px-2 py-0.5 font-medium transition-colors hover:bg-[var(--danger)]/10"
-                >
-                  <Copy className="h-3 w-3" aria-hidden="true" />
-                  Copy details
-                </button>
+                {message.error !== EMPTY_REPLY_MESSAGE && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const text = message.error ?? '';
+                      void navigator.clipboard
+                        ?.writeText(text)
+                        .then(() =>
+                          useAppStore
+                            .getState()
+                            .pushToast('info', 'Copied error details.'),
+                        )
+                        .catch(() => undefined);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-md border border-[var(--danger)]/40 px-2 py-0.5 font-medium transition-colors hover:bg-[var(--danger)]/10"
+                  >
+                    <Copy className="h-3 w-3" aria-hidden="true" />
+                    Copy details
+                  </button>
+                )}
               </div>
             </div>
           </div>
