@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { create } from 'zustand';
 import { createStarterThread } from '../lib/starter';
 import { createId, detectLanguageFromPath } from '../lib/diffUtils';
-import { toErrorMessage } from '../lib/errors';
+import { friendlyErrorMessage, toErrorMessage } from '../lib/errors';
 import { extractArtifacts, extractFileEdits } from '../lib/parser';
 import {
   buildMcpToolRegistry,
@@ -4985,7 +4985,7 @@ export const useAppStore = create<AppState>((set, get) => {
         {
           id,
           kind,
-          message,
+          message: kind === 'error' ? friendlyErrorMessage(message) : message,
           actionLabel: action?.label,
           onAction: action?.run,
         },

@@ -58,6 +58,22 @@ function statusLabel(status: string): string {
   }
 }
 
+export function unstagedStatusLabel(status: string): string {
+  switch (status) {
+    case 'D':
+      return 'deleted';
+    case 'A':
+    case '?':
+      return 'new';
+    case 'R':
+      return 'renamed';
+    case 'C':
+      return 'copied';
+    default:
+      return 'modified';
+  }
+}
+
 export function GitPanel() {
   const workspacePath = useAppStore((s) => s.workspacePath);
   const openGitDiff = useAppStore((s) => s.openGitDiff);
@@ -329,7 +345,7 @@ export function GitPanel() {
                         )}
                         {unstaged && (
                           <span className="rounded bg-[var(--bg-canvas)] px-1 py-0.5 text-[var(--text-muted)]">
-                            modified
+                            {unstagedStatusLabel(file.status)}
                           </span>
                         )}
                       </span>

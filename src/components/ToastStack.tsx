@@ -1,6 +1,9 @@
 import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 
+export const TOAST_CONTAINER_CLASS =
+  'pointer-events-none fixed top-14 right-4 z-50 flex flex-col gap-2';
+
 export function ToastStack() {
   const toasts = useAppStore((s) => s.toasts);
   const dismissToast = useAppStore((s) => s.dismissToast);
@@ -9,7 +12,7 @@ export function ToastStack() {
 
   return (
     <div
-      className="pointer-events-none fixed bottom-4 right-4 z-50 flex flex-col gap-2"
+      className={TOAST_CONTAINER_CLASS}
       role="region"
       aria-label="Notifications"
     >

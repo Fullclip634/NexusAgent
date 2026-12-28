@@ -16,6 +16,7 @@ vi.mock('@tauri-apps/plugin-process', () => ({ relaunch: vi.fn() }));
 
 import { App } from '../App';
 import { CenterPane } from '../components/CenterPane';
+import { TOAST_CONTAINER_CLASS } from '../components/ToastStack';
 import { useAppStore } from '../store/useAppStore';
 
 describe('main screen smoke tests', () => {
@@ -25,6 +26,7 @@ describe('main screen smoke tests', () => {
       isSidebarOpen: true,
       isDrawerOpen: false,
       isTerminalOpen: false,
+      toasts: [],
     });
   });
 
@@ -59,5 +61,11 @@ describe('main screen smoke tests', () => {
     expect(useAppStore.getState().isTerminalOpen).toBe(true);
     useAppStore.getState().setTerminalOpen(false);
     expect(useAppStore.getState().isTerminalOpen).toBe(false);
+  });
+
+  it('places toasts below the title bar so they never cover the composer stop button', () => {
+    expect(TOAST_CONTAINER_CLASS).toContain('top-14');
+    expect(TOAST_CONTAINER_CLASS).not.toContain('bottom-4');
+    expect(TOAST_CONTAINER_CLASS).toContain('right-4');
   });
 });

@@ -10,6 +10,11 @@ the GitHub Release body are extracted from the matching section below.
 ### Fixed
 
 - **Retry no longer duplicates the user message.** Each retry previously appended another copy of the preceding user prompt to the thread; retries now replace the failed assistant reply while keeping the original user message intact.
+- **Deleted files are labeled "deleted", not "modified".** The Git panel's unstaged status pill now reflects the actual change (deleted, new, renamed, copied, or modified).
+- **Plain-language error messages.** Network, authentication, rate-limit, quota, and provider errors now show clear next steps instead of raw HTTP/IPC details; the exact technical text remains available via "Copy details".
+- **Honest MCP status indicator.** An enabled MCP server no longer shows a green dot just because it is enabled — broken connections show red and unverified servers show amber until a test succeeds.
+- **Accurate "new messages" badge.** The jump-to-latest counter no longer counts retry placeholders, local notices, or stale counts after messages are removed.
+- **Notifications no longer cover the Stop button.** Toasts now appear below the title bar instead of over the composer's bottom-right controls.
 
 ## [0.11.0] - 2026-12-28
 

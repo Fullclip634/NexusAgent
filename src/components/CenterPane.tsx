@@ -42,7 +42,12 @@ export function CenterPane() {
   const [newSinceScroll, setNewSinceScroll] = useState(0);
   const messages = activeThread?.messages ?? [];
   const lastContentLen = messages[messages.length - 1]?.content.length ?? 0;
+  const replyCount = messages.filter((m) => m.role === 'assistant' && !m.localOnly).length;
   const prevCountRef = useRef(messages.length);
+  const prevReplyCountRef = useRef(replyCount);
+  // Retry/undo removes a message before adding a fresh assistant placeholder;
+  // that replacement must not be counted as a new incoming reply.
+  const suppressNextReplyRef = useRef(false);
 
   useEffect(() => {
     const el = scrollContainerRef.current;
@@ -60,12 +65,16 @@ export function CenterPane() {
     return () => el.removeEventListener('scroll', onScroll);
   }, []);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset counters to the newly selected thread's size only on thread change
   useEffect(() => {
     if (prevThreadIdRef.current !== activeThread?.id) {
       prevThreadIdRef.current = activeThread?.id;
       nearBottomRef.current = true;
       setShowJump(false);
       setNewSinceScroll(0);
+      prevCountRef.current = messages.length;
+      prevReplyCountRef.current = replyCount;
+      suppressNextReplyRef.current = false;
       scrollEndRef.current?.scrollIntoView({ block: 'end' });
     }
   }, [activeThread?.id]);
@@ -86,27 +95,47 @@ export function CenterPane() {
   useEffect(() => {
     const grew = messages.length !== prevCountRef.current;
     const delta = messages.length - prevCountRef.current;
+    const replyDelta = replyCount - prevReplyCountRef.current;
     prevCountRef.current = messages.length;
+    prevReplyCountRef.current = replyCount;
     const lastMessage = messages[messages.length - 1];
     // Sending always returns to the bottom.
     if (grew && lastMessage?.role === 'user') {
       nearBottomRef.current = true;
       setShowJump(false);
       setNewSinceScroll(0);
+      suppressNextReplyRef.current = false;
       scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
       return;
     }
     // Never yank the viewport down while the user is reading earlier messages —
     // surface a down-arrow button instead so a new reply is never missed.
     if (!nearBottomRef.current) {
-      if (grew && delta > 0) {
+      if (delta < 0) {
+        // A retry, undo, or clear removed older messages. Reset the badge and
+        // ignore the replacement assistant placeholder about to be appended.
+        setNewSinceScroll(0);
+        suppressNextReplyRef.current = true;
+        if (lastMessage?.isStreaming) setShowJump(true);
+        return;
+      }
+      if (replyDelta > 0) {
+        if (suppressNextReplyRef.current) {
+          suppressNextReplyRef.current = false;
+        } else {
+          setNewSinceScroll((count) => count + replyDelta);
+        }
         setShowJump(true);
-        setNewSinceScroll((count) => count + delta);
-      } else if (lastMessage?.isStreaming) {
+        return;
+      }
+      if (lastMessage?.isStreaming) {
         setShowJump(true);
       }
       return;
     }
+    suppressNextReplyRef.current = false;
+    setShowJump(false);
+    setNewSinceScroll(0);
     scrollEndRef.current?.scrollIntoView({
       behavior: grew ? 'smooth' : 'auto',
       block: 'end',
