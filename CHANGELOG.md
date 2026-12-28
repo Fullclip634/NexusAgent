@@ -5,6 +5,13 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.11.9] - 2026-12-28
+
+### Fixed
+
+- **Setup banner stays on the CLI setup path.** The setup banner no longer appears on API provider forms, while the start-a-new-thread view drops a duplicate heading.
+- **Plain-language help copy.** The getting-started and provider guidance is shorter and easier to understand.
+
 ## [0.11.8] - 2026-12-28
 
 ### Added
