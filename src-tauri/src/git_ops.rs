@@ -1026,7 +1026,11 @@ mod tests {
             .unwrap();
         assert_eq!(added.branch.as_deref(), Some("feature/login"));
         assert!(!added.is_main);
-        assert_eq!(added.repo_root, repo.to_string_lossy().replace('\\', "/"));
+        // Git reports the long path on Windows while temp_dir() may be an 8.3 short path.
+        assert_eq!(
+            normalize_path_key(Path::new(&added.repo_root)),
+            normalize_path_key(&repo)
+        );
         let wt_path = PathBuf::from(&added.path);
         assert!(wt_path.is_dir());
         assert!(wt_path.join("README.md").is_file());
