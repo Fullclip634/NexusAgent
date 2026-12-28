@@ -429,7 +429,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
     (Object.keys(settings.providers) as ApiProviderId[]).some((id) =>
       isProviderUsable(id, settings, cliStatuses),
     );
-  const showStartHere = !hasUsableModel && (selectedTab === 'clis' || isApiTab);
+  const showStartHere = !hasUsableModel && selectedTab === 'clis';
   const activeProviderCfg = activeProviderId
     ? settings.providers[activeProviderId] ?? null
     : null;

@@ -212,9 +212,6 @@ export function CenterPane() {
             <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-[var(--bg-elevated)] ring-1 ring-[var(--border-strong)]">
               <img src="/nexus-icon.svg" alt="" className="h-8 w-8 rounded-md" />
             </div>
-            <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--accent-text)]">
-              New thread
-            </p>
             <h2 className="text-[24px] font-semibold tracking-tight text-[var(--text-primary)]">
               Start a new thread
             </h2>

@@ -20,11 +20,11 @@ export const APP_HELP_SECTIONS: HelpSection[] = [
   {
     id: 'getting-started',
     title: 'Getting started',
-    summary: 'Two steps before the composer can send a message.',
+    summary: 'Two steps before you can send a message.',
     points: [
-      'Open a project folder — NexusAgent only reads and edits files inside the folder you choose.',
-      'Connect a model — use a local CLI you are already signed in to, or add an API key in Settings (Ctrl/Cmd + ,).',
-      'Until a model is connected the composer shows "Not set up" and send is disabled; the banner links to Settings, and "Detect local CLIs" refreshes the list of installed CLIs.',
+      'Open your project folder. NexusAgent only reads and changes files inside it.',
+      'Connect an AI model. Sign in to an AI app on your computer, or paste an API key in Settings (Ctrl/Cmd + ,).',
+      'Until then, the message box shows "Not set up" and you cannot send. Click "Set up in Settings" to fix it.',
       'The getting-started checklist and starter prompts disappear after your first message.',
     ],
   },
@@ -44,7 +44,7 @@ export const APP_HELP_SECTIONS: HelpSection[] = [
   {
     id: 'providers',
     title: 'API providers and local CLIs',
-    summary: 'Both give you a model; they differ in who runs the agent loop.',
+    summary: 'Two ways to get an AI model. You only need one.',
     points: [
       'API providers: DeepSeek, OpenRouter, Groq, Ollama (local), LM Studio (local), and any custom OpenAI-compatible endpoint. On desktop, keys are stored in your OS keychain; browser preview uses local storage.',
       'Local CLIs: Claude Code, OpenAI Codex, Antigravity, OpenCode, GitHub Copilot, CodeBuddy / WorkBuddy, Cline, Gemini, Kilo Code, Pi, and Hermes Agent. NexusAgent detects them and shows whether each is installed, signed in, or needs a sign-in.',
