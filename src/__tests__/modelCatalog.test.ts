@@ -4,6 +4,7 @@ import { parseCompatibleModelCatalog } from '../providers/openai';
 import {
   formatContextWindowSize,
   getApiModelOptions,
+  getEffortOptions,
   resolveContextWindow,
 } from '../providers/registry';
 import {
@@ -24,6 +25,10 @@ const emptyCli = {
   copilot: { binaryPath: '', customArgs: '' },
   codebuddy: { binaryPath: '', customArgs: '' },
   cline: { binaryPath: '', customArgs: '' },
+  gemini: { binaryPath: '', customArgs: '' },
+  kilo: { binaryPath: '', customArgs: '' },
+  pi: { binaryPath: '', customArgs: '' },
+  hermes: { binaryPath: '', customArgs: '' },
 };
 
 function provider(overrides: Partial<ProviderSettings> = {}): ProviderSettings {
@@ -95,6 +100,30 @@ describe('model catalog parsing', () => {
       data: [{ id: 'paid', pricing: { prompt: null, completion: null } }],
     });
     expect(catalog.entries.paid).toBeUndefined();
+  });
+
+  it('reads reasoning effort tiers advertised by the catalog', () => {
+    const catalog = parseCompatibleModelCatalog({
+      data: [
+        {
+          id: 'anthropic/claude-opus-5.6',
+          reasoning: {
+            supported_efforts: ['max', 'high', 'low', 'high', ' ', 7],
+            default_effort: 'high',
+          },
+        },
+        { id: 'openai/gpt-6.2-cyber', reasoning: { mandatory: false } },
+        { id: 'weird', reasoning: { supported_efforts: 'high', default_effort: 3 } },
+        { id: 'only-default', reasoning: { default_effort: 'medium' } },
+      ],
+    });
+    expect(catalog.entries['anthropic/claude-opus-5.6']).toEqual({
+      effortLevels: ['max', 'high', 'low'],
+      defaultEffort: 'high',
+    });
+    expect(catalog.entries['openai/gpt-6.2-cyber']).toBeUndefined();
+    expect(catalog.entries.weird).toBeUndefined();
+    expect(catalog.entries['only-default']).toEqual({ defaultEffort: 'medium' });
   });
 
   it('reads inputTokenLimit from Gemini model lists', () => {
@@ -199,6 +228,110 @@ describe('model options carry catalog metadata', () => {
     expect(free?.contextWindow).toBe('200k');
     expect(paid?.free).toBe(false);
     expect(paid?.contextWindow).toBe('164k');
+  });
+
+  it('passes advertised effort tiers and default onto model options', () => {
+    const providers: ProviderSettingsMap = {
+      anthropic: provider({ apiKey: '' }),
+      openai: provider({ apiKey: '' }),
+      gemini: provider({ apiKey: '' }),
+      'openai-compatible:or1': provider({
+        models: ['anthropic/claude-opus-5.6', 'openai/gpt-6.2-cyber'],
+        modelCatalog: {
+          'anthropic/claude-opus-5.6': {
+            effortLevels: ['max', 'high', 'low'],
+            defaultEffort: 'high',
+          },
+        },
+      }),
+    };
+    const options = getApiModelOptions('openai-compatible:or1', {
+      providers,
+    } as unknown as { providers: ProviderSettingsMap });
+    const tiered = options.find((o) => o.id === 'anthropic/claude-opus-5.6');
+    const plain = options.find((o) => o.id === 'openai/gpt-6.2-cyber');
+    expect(tiered?.effortLevels).toEqual(['max', 'high', 'low']);
+    expect(tiered?.defaultEffort).toBe('high');
+    expect(plain?.effortLevels).toBeUndefined();
+    expect(plain?.defaultEffort).toBeUndefined();
+  });
+});
+
+describe('effort level precedence', () => {
+  const settingsFor = (
+    cfg: Partial<ProviderSettings>,
+    openaiCfg: Partial<ProviderSettings> = {},
+  ) =>
+    ({
+      providers: {
+        anthropic: provider({ apiKey: '' }),
+        openai: provider({ apiKey: '', ...openaiCfg }),
+        gemini: provider({ apiKey: '' }),
+        'openai-compatible:or1': provider(cfg),
+      },
+      cliProviders: emptyCli,
+    }) as unknown as Parameters<typeof getEffortOptions>[2];
+
+  it('falls back to family defaults without catalog metadata', () => {
+    const settings = settingsFor({ models: ['acme/plain'] });
+    expect(getEffortOptions('openai-compatible:or1', 'acme/plain', settings, [])).toEqual([
+      'low',
+      'medium',
+      'high',
+    ]);
+    expect(getEffortOptions('openai', 'gpt-4o', settings, [])).toEqual([
+      'none',
+      'minimal',
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+      'max',
+    ]);
+  });
+
+  it('prefers catalog tiers over family defaults for the selected model', () => {
+    const settings = settingsFor({
+      models: ['anthropic/claude-opus-5.6', 'acme/plain'],
+      modelCatalog: {
+        'anthropic/claude-opus-5.6': {
+          effortLevels: ['max', 'high', 'low'],
+          defaultEffort: 'high',
+        },
+      },
+    });
+    expect(
+      getEffortOptions('openai-compatible:or1', 'anthropic/claude-opus-5.6', settings, []),
+    ).toEqual(['max', 'high', 'low']);
+    expect(getEffortOptions('openai-compatible:or1', 'acme/plain', settings, [])).toEqual([
+      'low',
+      'medium',
+      'high',
+    ]);
+  });
+
+  it('applies catalog tiers to native providers too', () => {
+    const settings = settingsFor({}, {
+      models: ['gpt-x'],
+      modelCatalog: { 'gpt-x': { effortLevels: ['low', 'high'] } },
+    });
+    expect(getEffortOptions('openai', 'gpt-x', settings, [])).toEqual(['low', 'high']);
+  });
+
+  it('lets the Settings override win over catalog tiers', () => {
+    const settings = settingsFor({
+      models: ['anthropic/claude-opus-5.6'],
+      effortLevels: ['high', 'xhigh'],
+      modelCatalog: {
+        'anthropic/claude-opus-5.6': {
+          effortLevels: ['max', 'high', 'low'],
+          defaultEffort: 'high',
+        },
+      },
+    });
+    expect(
+      getEffortOptions('openai-compatible:or1', 'anthropic/claude-opus-5.6', settings, []),
+    ).toEqual(['high', 'xhigh']);
   });
 });
 

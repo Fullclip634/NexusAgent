@@ -4,7 +4,7 @@
 
 NexusAgent displays the official marks of the AI providers and CLIs it can connect to. These marks are **trademarks of their respective owners** and are used only to identify the service a thread or connection talks to. Their use does not imply affiliation with, sponsorship by, or endorsement from those owners.
 
-The glyph geometry and colors are bundled as inline SVG in `src/components/icons/brandPaths.ts` and `src/components/ProviderIcon.tsx`. No icon is loaded from the network at runtime.
+The glyph geometry and colors are bundled inline in `src/components/icons/brandPaths.ts` and `src/components/ProviderIcon.tsx` (SVG paths, except the Hermes Agent mark, a 48 px PNG data URI). No icon is loaded from the network at runtime.
 
 | Mark | Used for | Source | License / terms |
 | --- | --- | --- | --- |
@@ -27,5 +27,8 @@ The glyph geometry and colors are bundled as inline SVG in `src/components/icons
 | Mistral AI | Mistral models on custom endpoints | [Simple Icons](https://simpleicons.org/) | CC0 1.0 |
 | Meta | Llama models on custom endpoints | [Simple Icons](https://simpleicons.org/) | CC0 1.0 |
 | Moonshot AI | Kimi / Moonshot models on custom endpoints | [Simple Icons](https://simpleicons.org/) | CC0 1.0 |
+| Kilo Code | Kilo Code CLI | [kilocode.ai](https://kilocode.ai) official square logo | Trademark of Kilo Code |
+| Pi | Pi CLI | [pi.dev/favicon.svg](https://pi.dev/favicon.svg) | Trademark of Earendil Works |
+| Hermes Agent | Hermes Agent CLI | [NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent) desktop `mono.png` | Trademark of Nous Research |
 
 Simple Icons files are released under CC0 1.0; the trademarks themselves remain the property of their owners. If you are a rights holder and want a mark changed or removed, please open an issue.

@@ -279,6 +279,24 @@ const CLI_PERMISSION_LABELS: Record<CliToolKey, Record<PermissionMode, string>> 
     auto_edit: 'Auto-edit (--approval-mode auto_edit; shell prompts denied)',
     full_auto: 'Full auto (--approval-mode yolo)',
   },
+  kilo: {
+    plan: 'Plan (--agent plan)',
+    ask: 'No approvals (--agent ask; shell prompts auto-denied)',
+    auto_edit: 'Auto-edit (default agent; shell prompts auto-denied)',
+    full_auto: 'Full auto (--auto)',
+  },
+  pi: {
+    plan: 'Unrestricted (Pi has no permission system)',
+    ask: 'Unrestricted (Pi has no permission system)',
+    auto_edit: 'Unrestricted (Pi has no permission system)',
+    full_auto: 'Unrestricted (Pi has no permission system)',
+  },
+  hermes: {
+    plan: 'No approvals (no plan mode; dangerous commands denied headless)',
+    ask: 'No approvals (dangerous commands denied headless)',
+    auto_edit: 'Auto-edit (edits apply; dangerous commands denied headless)',
+    full_auto: 'Full auto (--yolo)',
+  },
 };
 
 const CLI_PERMISSION_DESCRIPTIONS: Record<CliToolKey, Record<PermissionMode, string>> = {
@@ -330,6 +348,24 @@ const CLI_PERMISSION_DESCRIPTIONS: Record<CliToolKey, Record<PermissionMode, str
     auto_edit: 'Runs Gemini headless with `--approval-mode auto_edit`. File edits apply automatically and appear as diff cards; shell commands that need approval are denied.',
     full_auto: 'Runs Gemini headless with `--approval-mode yolo`. All tool calls are auto-approved without prompts.',
   },
+  kilo: {
+    plan: 'Runs `kilo run --agent plan`, Kilo\'s built-in plan agent: edit/write are denied (plan markdown files aside) and bash is restricted to read-only commands.',
+    ask: 'Runs `kilo run --agent ask`: write/edit are denied and shell commands that need approval are auto-denied in headless runs.',
+    auto_edit: 'Runs Kilo\'s default `code` agent: file edits apply automatically and appear as diff cards; shell commands that need approval are auto-denied headless.',
+    full_auto: 'Passes `--auto`, which auto-approves every Kilo permission that is not explicitly denied (dangerous!).',
+  },
+  pi: {
+    plan: 'Pi has no permission system or plan mode: tools run with your user permissions. Custom args such as `--tools read,grep,find,ls` can restrict tools manually.',
+    ask: 'Pi has no permission system: every mode runs tools with your user permissions; there is no approval prompt to deny.',
+    auto_edit: 'Pi has no permission system: file edits apply automatically and shell commands run without prompting.',
+    full_auto: 'Pi has no permission system; tools run with your user permissions (the same as every other mode).',
+  },
+  hermes: {
+    plan: 'Hermes has no read-only/plan mode. The run sets HERMES_INTERACTIVE=1 so dangerous-command approval prompts fail closed (denied) instead of auto-approving; file edits still apply.',
+    ask: 'Hermes has no approval prompt in headless mode. HERMES_INTERACTIVE=1 makes dangerous shell commands fail closed (denied); file edits still apply.',
+    auto_edit: 'File edits apply automatically; dangerous shell commands are denied because no approval prompt can be answered (HERMES_INTERACTIVE=1).',
+    full_auto: 'Passes `--yolo`, bypassing Hermes\' dangerous-command approval prompts.',
+  },
 };
 
 const CLI_PERMISSION_SUMMARIES: Record<CliToolKey, Record<PermissionMode, string>> = {
@@ -380,6 +416,24 @@ const CLI_PERMISSION_SUMMARIES: Record<CliToolKey, Record<PermissionMode, string
     ask: 'No approvals: Gemini runs headless, so actions that need approval are denied.',
     auto_edit: 'Gemini edits files automatically; shell commands that need approval are denied.',
     full_auto: 'Gemini runs without permission prompts.',
+  },
+  kilo: {
+    plan: 'Kilo runs in plan mode: edits and shell writes are blocked.',
+    ask: 'No approvals: Kilo runs headless with edits and shell commands denied.',
+    auto_edit: 'Kilo edits files automatically; shell commands that need approval are denied.',
+    full_auto: 'Kilo can edit files and run shell commands without prompts.',
+  },
+  pi: {
+    plan: 'Pi has no permission system: tools run with your user permissions.',
+    ask: 'Pi has no permission system: tools run with your user permissions.',
+    auto_edit: 'Pi has no permission system: tools run with your user permissions.',
+    full_auto: 'Pi has no permission system: tools run with your user permissions.',
+  },
+  hermes: {
+    plan: 'Hermes has no plan mode: file edits still apply, but dangerous shell commands are denied.',
+    ask: 'No approvals: dangerous shell commands are denied headless; file edits still apply.',
+    auto_edit: 'Hermes edits files automatically; dangerous shell commands are denied.',
+    full_auto: 'Hermes runs without dangerous-command approval prompts.',
   },
 };
 

@@ -258,6 +258,10 @@ fn cli_permission_flags_present_on_every_variant_for_all_providers() {
         "copilot",
         "codebuddy",
         "cline",
+        "gemini",
+        "kilo",
+        "pi",
+        "hermes",
     ];
     for provider in providers {
         for mode in ["plan", "ask", "auto_edit", "full_auto"] {
@@ -273,6 +277,18 @@ fn cli_permission_flags_present_on_every_variant_for_all_providers() {
                     // relies on the CLI's standard headless review behavior.
                     continue;
                 }
+                if provider == "kilo" && mode == "auto_edit" {
+                    // Kilo's default agent is auto-edit; only plan/ask/full_auto need flags.
+                    continue;
+                }
+                if provider == "pi" {
+                    // Pi has no permission system: every mode runs with the same flags.
+                    continue;
+                }
+                if provider == "hermes" && mode != "full_auto" {
+                    // Hermes fails closed headlessly; only full_auto passes --yolo.
+                    continue;
+                }
                 assert!(
                     variant
                         .args
@@ -280,6 +296,8 @@ fn cli_permission_flags_present_on_every_variant_for_all_providers() {
                         .any(|a| a.starts_with("--permission-mode")
                             || a == "-s"
                             || a.starts_with("--mode")
+                            || a.starts_with("--approval-mode")
+                            || a == "--agent"
                             || a == "--auto"
                             || a == "--no-ask-user"
                             || a.starts_with("--allow")
@@ -287,6 +305,7 @@ fn cli_permission_flags_present_on_every_variant_for_all_providers() {
                             || a.starts_with("--auto-approve")
                             || a == "-y"
                             || a == "--plan"
+                            || a == "--yolo"
                             || a == "--dangerously-skip-permissions"),
                     "missing permission flag for {provider}/{mode}: {:?}",
                     variant.args
@@ -419,6 +438,42 @@ fn new_cli_providers_build_expected_invocations() {
         vec!["--json", "--auto-approve", "true", CLINE_STDIN_HEADER]
     );
     assert_eq!(cline_full[0].stdin_prompt.as_deref(), Some("hello"));
+
+    let kilo_plan = build_cli_arg_variants_with_mode("kilo", "hello", None, true, Some("plan"));
+    assert_eq!(
+        kilo_plan[0].args,
+        vec!["run", "--format", "json", "--agent", "plan"]
+    );
+    assert_eq!(kilo_plan[0].stdin_prompt.as_deref(), Some("hello"));
+    let kilo_edit =
+        build_cli_arg_variants_with_mode("kilo", "hello", None, true, Some("auto_edit"));
+    assert_eq!(kilo_edit[0].args, vec!["run", "--format", "json"]);
+    let kilo_full =
+        build_cli_arg_variants_with_mode("kilo", "hello", None, true, Some("full_auto"));
+    assert!(kilo_full[0].args.contains(&"--auto".to_string()));
+
+    let pi_plan = build_cli_arg_variants_with_mode("pi", "hello", None, true, Some("plan"));
+    assert_eq!(pi_plan[0].args, vec!["-p", "--mode", "json", "--"]);
+    assert_eq!(pi_plan[0].stdin_prompt.as_deref(), Some("hello"));
+    let pi_full = build_cli_arg_variants_with_mode("pi", "hello", None, true, Some("full_auto"));
+    assert_eq!(pi_full[0].args, pi_plan[0].args);
+
+    let hermes_plan = build_cli_arg_variants_with_mode("hermes", "hello", None, true, Some("plan"));
+    assert_eq!(
+        hermes_plan[0].args,
+        vec!["chat", "--format", "stream-json", "--query-file", "-"]
+    );
+    assert_eq!(hermes_plan[0].stdin_prompt.as_deref(), Some("hello"));
+    let hermes_full =
+        build_cli_arg_variants_with_mode("hermes", "hello", None, true, Some("full_auto"));
+    assert!(hermes_full[0].args.contains(&"--yolo".to_string()));
+    // Older Hermes builds lack --format/--query-file: the fallback variant keeps -Q -q <prompt>.
+    assert!(hermes_plan
+        .iter()
+        .any(|v| v.args.first().map(String::as_str) == Some("chat")
+            && v.args.contains(&"-Q".to_string())
+            && v.args.contains(&"-q".to_string())
+            && v.stdin_prompt.is_none()));
 }
 
 #[test]
@@ -426,6 +481,9 @@ fn looks_like_flag_error_matches_verbose_and_unknown_flags() {
     assert!(looks_like_flag_error("error: unknown option '--foo'"));
     assert!(looks_like_flag_error(
         "Error: --print with stream-json requires --verbose"
+    ));
+    assert!(looks_like_flag_error(
+        "hermes: error: unrecognized arguments: --format stream-json --query-file -"
     ));
     assert!(!looks_like_flag_error(
         "Authentication failed: please login"
@@ -1131,6 +1189,11 @@ fn effort_values_are_extracted_from_different_cli_help_formats() {
         extract_effort_values(cline, "--thinking"),
         vec!["none", "low", "medium", "high", "xhigh"]
     );
+    let pi = "--thinking <level>             Set thinking level: off, minimal, low, medium, high, xhigh, max\n";
+    assert_eq!(
+        extract_effort_values(pi, "--thinking"),
+        vec!["off", "minimal", "low", "medium", "high", "xhigh", "max"]
+    );
 }
 
 #[test]
@@ -1324,6 +1387,116 @@ async fn kill_process_tree_terminates_child_and_grandchild() {
 }
 
 #[test]
+fn gemini_models_parser_reads_json_array_object_and_text_fallback() {
+    let array = r#"[
+      {"modelId":"gemini-3.5-flash","displayName":"Gemini 3.5 Flash","contextLimits":{"inputTokens":1048576}},
+      {"id":"gemini-2.5-pro","displayName":"Gemini 2.5 Pro"},
+      {"name":"gemini-2.5-flash"},
+      {"modelId":"gemini-3.5-flash"}
+    ]"#;
+    let models = parse_gemini_models(array);
+    assert_eq!(
+        models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+        vec!["gemini-3.5-flash", "gemini-2.5-pro", "gemini-2.5-flash"]
+    );
+    assert_eq!(models[0].label.as_deref(), Some("Gemini 3.5 Flash"));
+    assert_eq!(models[0].context_window.as_deref(), Some("1.05M"));
+    assert_eq!(models[1].label.as_deref(), Some("Gemini 2.5 Pro"));
+    assert_eq!(models[1].context_window, None);
+    assert_eq!(models[2].label, None);
+
+    // `gemini --list-models -o json` may wrap the catalog in an object.
+    let wrapped = parse_gemini_models(r#"{"models":[{"modelId":"gemini-x","displayName":"X"}]}"#);
+    assert_eq!(wrapped.len(), 1);
+    assert_eq!(wrapped[0].id, "gemini-x");
+    assert_eq!(wrapped[0].label.as_deref(), Some("X"));
+
+    // A credentials notice on stderr / leading log line must not break parsing.
+    let noisy = format!("Loaded cached credentials.\n{array}");
+    assert_eq!(parse_gemini_models(&noisy).len(), 3);
+
+    // Older builds print a table instead of JSON.
+    let table = "Available Gemini Models:\n\ngemini-2.5-pro (Gemini 2.5 Pro)\n  Description:   Pro model\n  Context limit: 1,048,576 input tokens\n\ngemini-2.5-flash (Gemini 2.5 Flash)\n  Context limit: 1,048,576 input tokens / 65,536 output tokens\n\n";
+    let text = parse_gemini_text_models(table);
+    assert_eq!(text.len(), 2);
+    assert_eq!(text[0].id, "gemini-2.5-pro");
+    assert_eq!(text[0].label.as_deref(), Some("Gemini 2.5 Pro"));
+    assert_eq!(text[0].context_window.as_deref(), Some("1.05M"));
+    assert_eq!(text[1].id, "gemini-2.5-flash");
+
+    // Garbage and empty output degrade to no models (caller falls back to aliases).
+    assert!(parse_gemini_models("not json at all").is_empty());
+    assert!(parse_gemini_models("").is_empty());
+    assert!(parse_gemini_text_models("Available Gemini Models:\n").is_empty());
+}
+
+#[test]
+fn pi_models_table_parser_reads_ids_and_context() {
+    let output = "Provider   Model   Context   Max out   Thinking   Images\n\
+anthropic  claude-sonnet-4  200K  64K  yes  yes\n\
+openrouter  deepseek/deepseek-chat  128k  8k  no  no\n\
+\n\
+No models available.\n";
+    let models = parse_pi_models(output);
+    assert_eq!(
+        models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+        vec![
+            "anthropic/claude-sonnet-4",
+            "openrouter/deepseek/deepseek-chat"
+        ]
+    );
+    assert_eq!(models[0].context_window.as_deref(), Some("200k"));
+    assert_eq!(models[1].context_window.as_deref(), Some("128k"));
+
+    // Output without the table header yields nothing instead of guessing.
+    assert!(parse_pi_models("No models available. Use /login.\n").is_empty());
+}
+
+#[test]
+fn kilo_models_verbose_parser_reads_names_variants_and_context() {
+    let output = r#"kilo/~anthropic/claude-fable-latest
+{
+  "id": "~anthropic/claude-fable-latest",
+  "providerID": "kilo",
+  "name": "Anthropic: Claude Fable Latest ($$$$)",
+  "variants": {
+    "low": { "reasoning": { "enabled": true, "effort": "low" } },
+    "high": { "reasoning": { "enabled": true, "effort": "high" } }
+  },
+  "limit": { "context": 1000000, "output": 128000 }
+}
+"#;
+    let models = parse_opencode_models(output);
+    assert_eq!(models.len(), 1);
+    assert_eq!(models[0].id, "kilo/~anthropic/claude-fable-latest");
+    assert_eq!(
+        models[0].label.as_deref(),
+        Some("Anthropic: Claude Fable Latest ($$$$)")
+    );
+    assert_eq!(
+        models[0].effort_levels,
+        vec!["low".to_string(), "high".to_string()]
+    );
+    assert_eq!(models[0].context_window.as_deref(), Some("1000000"));
+}
+
+#[test]
+fn new_cli_provider_specs_and_auth_hints_are_present() {
+    for (provider, bin) in [("kilo", "kilo"), ("pi", "pi"), ("hermes", "hermes")] {
+        let spec = provider_spec(provider).unwrap();
+        assert_eq!(spec.id, provider);
+        assert_eq!(spec.default_bin, bin);
+        assert!(!spec.auth_hint.is_empty(), "{provider} auth hint");
+    }
+    assert_eq!(
+        provider_spec("kilo").unwrap().login_args,
+        &["auth", "login"]
+    );
+    assert!(provider_spec("pi").unwrap().login_args.is_empty());
+    assert_eq!(provider_spec("hermes").unwrap().login_args, &["auth"]);
+}
+
+#[test]
 fn install_specs_cover_every_cli_with_official_commands() {
     let expected = [
         (
@@ -1368,6 +1541,24 @@ fn install_specs_cover_every_cli_with_official_commands() {
             "npm",
             Some("@google/gemini-cli"),
             "npm install -g @google/gemini-cli",
+        ),
+        (
+            "kilo",
+            "npm",
+            Some("@kilocode/cli"),
+            "npm install -g @kilocode/cli",
+        ),
+        (
+            "pi",
+            "npm",
+            Some("@earendil-works/pi-coding-agent"),
+            "npm install -g @earendil-works/pi-coding-agent",
+        ),
+        (
+            "hermes",
+            "manual",
+            None,
+            "curl -fsSL https://hermesagent.com/install.sh | bash",
         ),
     ];
     for (provider, method, package, command) in expected {

@@ -38,6 +38,7 @@ export interface CompatibleModelPayload {
     context_length?: number;
     context_window?: number;
     pricing?: { prompt?: unknown; completion?: unknown };
+    reasoning?: { mandatory?: unknown; supported_efforts?: unknown; default_effort?: unknown };
   }>;
 }
 
@@ -49,8 +50,9 @@ function parsePrice(value: unknown): number {
 
 /**
  * Extracts model ids plus the metadata OpenAI-compatible catalogs advertise:
- * `context_length` (OpenRouter), `context_window` (Groq), and per-token
- * pricing (OpenRouter), from which zero-cost models are derived.
+ * `context_length` (OpenRouter), `context_window` (Groq), per-token pricing
+ * (OpenRouter), from which zero-cost models are derived, and reasoning effort
+ * tiers (`reasoning.supported_efforts` / `reasoning.default_effort`, OpenRouter).
  */
 export function parseCompatibleModelCatalog(
   json: CompatibleModelPayload,
@@ -84,6 +86,17 @@ export function parseCompatibleModelCatalog(
       entry.promptPricePerToken = 0;
       entry.completionPricePerToken = 0;
     }
+    const supportedEfforts = Array.isArray(model.reasoning?.supported_efforts)
+      ? model.reasoning.supported_efforts
+          .map((value) => (typeof value === 'string' ? value.trim() : ''))
+          .filter((value, index, all) => value !== '' && all.indexOf(value) === index)
+      : [];
+    if (supportedEfforts.length > 0) entry.effortLevels = supportedEfforts;
+    const defaultEffort =
+      typeof model.reasoning?.default_effort === 'string'
+        ? model.reasoning.default_effort.trim()
+        : '';
+    if (defaultEffort) entry.defaultEffort = defaultEffort;
     if (Object.keys(entry).length > 0) entries[id] = entry;
   }
   return { ids, entries };

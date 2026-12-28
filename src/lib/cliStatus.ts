@@ -14,6 +14,9 @@ export const CLI_TOOL_LABELS: Record<CliToolKey, string> = {
   codebuddy: 'CodeBuddy / WorkBuddy CLI',
   cline: 'Cline CLI',
   gemini: 'Gemini CLI',
+  kilo: 'Kilo Code CLI',
+  pi: 'Pi CLI',
+  hermes: 'Hermes Agent CLI',
 };
 
 /**
@@ -52,6 +55,18 @@ export const CLI_INSTALL_INFO: Record<CliToolKey, { command: string; url: string
   gemini: {
     command: 'npm install -g @google/gemini-cli',
     url: 'https://github.com/google-gemini/gemini-cli',
+  },
+  kilo: {
+    command: 'npm install -g @kilocode/cli',
+    url: 'https://kilocode.ai/docs',
+  },
+  pi: {
+    command: 'npm install -g @earendil-works/pi-coding-agent',
+    url: 'https://pi.dev/docs/latest',
+  },
+  hermes: {
+    command: 'curl -fsSL https://hermesagent.com/install.sh | bash',
+    url: 'https://hermesagent.com/docs/',
   },
 };
 

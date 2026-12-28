@@ -5,6 +5,7 @@ import {
   ANTIGRAVITY_DEFS,
   ANTIGRAVITY_GLYPH,
   BRAND_PATHS,
+  HERMES_ICON_DATA_URI,
 } from './icons/brandPaths';
 
 /**
@@ -29,6 +30,9 @@ export type ProviderIconKey =
   | 'antigravity'
   | 'codebuddy'
   | 'cline'
+  | 'kilo'
+  | 'pi'
+  | 'hermes'
   | 'qwen'
   | 'mistral'
   | 'meta'
@@ -54,6 +58,12 @@ const CLI_ICONS: Record<string, ProviderIconKey> = {
   'cline-cli': 'cline',
   gemini: 'gemini',
   'gemini-cli': 'gemini',
+  kilo: 'kilo',
+  'kilo-cli': 'kilo',
+  pi: 'pi',
+  'pi-cli': 'pi',
+  hermes: 'hermes',
+  'hermes-cli': 'hermes',
 };
 
 const PRESET_ICONS: Record<string, ProviderIconKey> = {
@@ -270,6 +280,30 @@ function Glyph({ icon, size, title, className }: GlyphProps) {
         <Svg size={size} title={title} className={className} viewBox="0 0 24 24">
           <path fill="currentColor" d={BRAND_PATHS.cline} />
         </Svg>
+      );
+    case 'kilo':
+      return (
+        <Svg size={size} title={title} className={className} viewBox="0 0 100 100">
+          <path fill="currentColor" d={BRAND_PATHS.kilo} />
+        </Svg>
+      );
+    case 'pi':
+      return (
+        <Svg size={size} title={title} className={className} viewBox="0 0 560 560">
+          <path fill="currentColor" d={BRAND_PATHS.pi} />
+        </Svg>
+      );
+    case 'hermes':
+      return (
+        <img
+          src={HERMES_ICON_DATA_URI}
+          width={size}
+          height={size}
+          alt={title ?? ''}
+          aria-hidden={title ? undefined : true}
+          draggable={false}
+          className={`block shrink-0 select-none ${className ?? ''}`}
+        />
       );
     case 'qwen':
       return (

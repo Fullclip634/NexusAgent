@@ -2297,11 +2297,17 @@ export const useAppStore = create<AppState>((set, get) => {
             ? 'cline auth'
             : key === 'gemini'
               ? 'gemini'
-              : key === 'antigravity'
-              ? 'agy login'
-              : key === 'codebuddy'
-                ? 'codebuddy'
-                : `${key} login`,
+              : key === 'kilo'
+                ? 'kilo auth login'
+                : key === 'pi'
+                  ? 'pi'
+                  : key === 'hermes'
+                    ? 'hermes auth'
+                    : key === 'antigravity'
+                      ? 'agy login'
+                      : key === 'codebuddy'
+                        ? 'codebuddy'
+                        : `${key} login`,
     authHint:
       key === 'codebuddy'
         ? 'Run `codebuddy`, then use `/login` (or set CODEBUDDY_API_KEY / CODEBUDDY_AUTH_TOKEN).'

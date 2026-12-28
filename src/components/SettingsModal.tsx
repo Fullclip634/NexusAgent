@@ -125,6 +125,21 @@ const CLI_META: Record<
     defaultCmd: 'gemini --output-format stream-json --approval-mode <plan|default|auto_edit|yolo> --skip-trust -p "{{prompt}}"',
     argsHint: '--output-format stream-json -p {{prompt}} (omit {{prompt}} for stdin; --approval-mode is managed from mode)',
   },
+  kilo: {
+    title: 'Kilo Code CLI',
+    defaultCmd: 'kilo run --format json [--auto | --agent plan|ask] (prompt via stdin)',
+    argsHint: 'run --format json (omit {{prompt}} for stdin; --agent plan/ask or --auto is managed from mode; -m provider/model optional)',
+  },
+  pi: {
+    title: 'Pi CLI',
+    defaultCmd: 'pi -p --mode json -- "{{prompt}}" (prompt via stdin for large messages)',
+    argsHint: '-p --mode json -- (prompt is appended after -- or sent via stdin; --thinking is managed from the effort picker)',
+  },
+  hermes: {
+    title: 'Hermes Agent CLI',
+    defaultCmd: 'hermes chat --format stream-json -q "{{prompt}}" (older builds fall back to -Q plain output)',
+    argsHint: 'chat --format stream-json -q {{prompt}} (omit {{prompt}} for stdin via --query-file -; --yolo is managed from mode)',
+  },
 };
 
 interface CliPreview {
@@ -391,6 +406,25 @@ export function SettingsModal() {
         ]),
       ]
     : [];
+  // Levels the provider would offer with no override, so the empty input can
+  // show exactly what "provider defaults" means for this connection.
+  const effortDefaults = (() => {
+    if (!activeProviderId) return [];
+    const cfg = settings.providers[activeProviderId];
+    if (!cfg) return [];
+    return getEffortOptions(
+      activeProviderId,
+      cfg?.customModel ?? '',
+      {
+        ...settings,
+        providers: {
+          ...settings.providers,
+          [activeProviderId]: { ...cfg, effortLevels: [] },
+        },
+      },
+      cliStatuses,
+    );
+  })();
   const globalEffortOptions = (() => {
     const levels = new Set<string>();
     for (const providerId of [...CLI_PROVIDER_ORDER, ...apiTabIds]) {
@@ -2494,9 +2528,17 @@ export function SettingsModal() {
                           effortLevels: parseCustomList(effortLevelsText),
                         })
                       }
-                      placeholder="Empty = provider defaults"
+                      placeholder={
+                        effortDefaults.length > 0
+                          ? `Empty = ${effortDefaults.join(', ')}`
+                          : 'Empty = provider defaults'
+                      }
                       className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
                     />
+                    <p className="mt-1.5 text-[10.5px] leading-snug text-[var(--text-muted)]">
+                      Replaces the built-in list for this provider — include every level you
+                      want to keep. Leave empty to use the defaults shown in the placeholder.
+                    </p>
                   </div>
                   <div>
                     <div className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">

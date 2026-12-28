@@ -19,6 +19,9 @@ import { codebuddyCliProvider } from './codebuddyCli';
 import { codexCliProvider } from './codexCli';
 import { copilotCliProvider } from './copilotCli';
 import { geminiCliProvider } from './geminiCli';
+import { hermesCliProvider } from './hermesCli';
+import { kiloCliProvider } from './kiloCli';
+import { piCliProvider } from './piCli';
 import { geminiProvider } from './gemini';
 import { opencodeCliProvider } from './opencodeCli';
 import { createOpenAICompatibleProvider, customOpenAiProvider, openaiProvider } from './openai';
@@ -42,6 +45,9 @@ export const CLI_PROVIDER_BY_TOOL: Record<CliToolKey, CliProviderId> = {
   codebuddy: 'codebuddy-cli',
   cline: 'cline-cli',
   gemini: 'gemini-cli',
+  kilo: 'kilo-cli',
+  pi: 'pi-cli',
+  hermes: 'hermes-cli',
 };
 
 export const CLI_TOOL_BY_PROVIDER: Record<CliProviderId, CliToolKey> = {
@@ -53,6 +59,9 @@ export const CLI_TOOL_BY_PROVIDER: Record<CliProviderId, CliToolKey> = {
   'codebuddy-cli': 'codebuddy',
   'cline-cli': 'cline',
   'gemini-cli': 'gemini',
+  'kilo-cli': 'kilo',
+  'pi-cli': 'pi',
+  'hermes-cli': 'hermes',
 };
 
 const CLI_PROVIDERS: Record<string, AgentProvider> = {
@@ -64,6 +73,9 @@ const CLI_PROVIDERS: Record<string, AgentProvider> = {
   'codebuddy-cli': codebuddyCliProvider,
   'cline-cli': clineCliProvider,
   'gemini-cli': geminiCliProvider,
+  'kilo-cli': kiloCliProvider,
+  'pi-cli': piCliProvider,
+  'hermes-cli': hermesCliProvider,
 };
 
 export const PROVIDER_REGISTRY: Record<string, AgentProvider> = {
@@ -83,6 +95,9 @@ export const CLI_TOOL_KEYS: CliToolKey[] = [
   'codebuddy',
   'cline',
   'gemini',
+  'kilo',
+  'pi',
+  'hermes',
 ];
 
 export const CLI_PROVIDER_ORDER: ProviderId[] = [
@@ -94,6 +109,9 @@ export const CLI_PROVIDER_ORDER: ProviderId[] = [
   'codebuddy-cli',
   'cline-cli',
   'gemini-cli',
+  'kilo-cli',
+  'pi-cli',
+  'hermes-cli',
 ];
 
 export const API_PROVIDER_ORDER: StaticApiProviderId[] = [
@@ -111,6 +129,9 @@ export const DEFAULT_CLI_SETTINGS: Record<CliToolKey, CliProviderSettings> = {
   codebuddy: { binaryPath: '', customArgs: '' },
   cline: { binaryPath: '', customArgs: '' },
   gemini: { binaryPath: '', customArgs: '' },
+  kilo: { binaryPath: '', customArgs: '' },
+  pi: { binaryPath: '', customArgs: '' },
+  hermes: { binaryPath: '', customArgs: '' },
 };
 
 export interface ApiConnectionPreset {
@@ -410,6 +431,8 @@ export function getApiModelOptions(
     }
     if (entry?.free !== undefined) option.free = entry.free;
     else if (id.endsWith(':free')) option.free = true;
+    if (entry?.effortLevels?.length) option.effortLevels = entry.effortLevels;
+    if (entry?.defaultEffort) option.defaultEffort = entry.defaultEffort;
     return option;
   });
 }
@@ -475,6 +498,8 @@ export function getEffortOptions(
   }
   const cfg = settings.providers[providerId as ApiProviderId];
   if (cfg?.effortLevels?.length) return cfg.effortLevels;
+  const catalogLevels = model ? cfg?.modelCatalog?.[model]?.effortLevels : undefined;
+  if (catalogLevels?.length) return catalogLevels;
   if (providerId === 'anthropic') return API_EFFORT_DEFAULTS.anthropic;
   if (providerId === 'openai') return API_EFFORT_DEFAULTS.openai;
   if (providerId === 'gemini') return API_EFFORT_DEFAULTS.gemini;

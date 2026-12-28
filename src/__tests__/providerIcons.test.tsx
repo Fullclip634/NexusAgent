@@ -16,6 +16,10 @@ describe('provider icon resolution', () => {
       'copilot-cli': 'copilot',
       'codebuddy-cli': 'codebuddy',
       'cline-cli': 'cline',
+      'gemini-cli': 'gemini',
+      'kilo-cli': 'kilo',
+      'pi-cli': 'pi',
+      'hermes-cli': 'hermes',
     } as const;
     for (const [id, icon] of Object.entries(expected)) {
       expect(resolveProviderIcon(id)).toBe(icon);
@@ -119,6 +123,23 @@ describe('provider icon rendering', () => {
     const html = renderToStaticMarkup(<ProviderIcon providerId="antigravity-cli" />);
     expect(html).toContain('<img');
     expect(html).toContain('src="data:image/svg+xml;charset=utf-8,');
+    expect(html).toContain('aria-hidden="true"');
+  });
+
+  it('renders the Kilo and Pi marks as inline currentColor paths', () => {
+    for (const providerId of ['kilo-cli', 'pi-cli']) {
+      const html = renderToStaticMarkup(<ProviderIcon providerId={providerId} />);
+      expect(html).toContain('<svg');
+      expect(html).toContain('fill="currentColor"');
+      expect(html).not.toContain('src="http');
+      expect(html).not.toContain('href="http');
+    }
+  });
+
+  it('renders the Hermes mark as an inline data image', () => {
+    const html = renderToStaticMarkup(<ProviderIcon providerId="hermes-cli" />);
+    expect(html).toContain('<img');
+    expect(html).toContain('src="data:image/png;base64,');
     expect(html).toContain('aria-hidden="true"');
   });
 

@@ -279,6 +279,24 @@ fn provider_spec(provider: &str) -> Result<ProviderSpec, String> {
             login_args: &[],
             auth_hint: "Run `gemini` and choose a Google account, or set GEMINI_API_KEY.",
         }),
+        "kilo" => Ok(ProviderSpec {
+            id: "kilo",
+            default_bin: "kilo",
+            login_args: &["auth", "login"],
+            auth_hint: "Run `kilo auth login` to connect your Kilo Code provider account.",
+        }),
+        "pi" => Ok(ProviderSpec {
+            id: "pi",
+            default_bin: "pi",
+            login_args: &[],
+            auth_hint: "Run `pi` and use `/login`, or `pi auth login <provider>` to connect a provider.",
+        }),
+        "hermes" => Ok(ProviderSpec {
+            id: "hermes",
+            default_bin: "hermes",
+            login_args: &["auth"],
+            auth_hint: "Run `hermes setup` or `hermes model` to connect a provider and choose a model.",
+        }),
         other => Err(format!("Unsupported CLI provider: {other}")),
     }
 }
@@ -778,6 +796,28 @@ fn extract_effort_values(help: &str, flag: &str) -> Vec<String> {
             }
         }
     }
+    // "Set thinking level: off, minimal, low, ..." style descriptions (Pi).
+    if out.is_empty() {
+        for line in section.lines() {
+            let Some(pos) = line.find(':') else {
+                continue;
+            };
+            let tokens: Vec<String> = line[pos + 1..]
+                .split(',')
+                .map(|part| {
+                    part.trim()
+                        .trim_matches(|c| c == '`' || c == '"' || c == '\'')
+                        .trim_end_matches('.')
+                        .to_lowercase()
+                })
+                .filter(|part| !part.is_empty())
+                .collect();
+            if tokens.len() >= 2 && tokens.iter().all(|token| is_effort_token(token)) {
+                out = tokens;
+                break;
+            }
+        }
+    }
     let mut deduped: Vec<String> = Vec::new();
     for value in out {
         if !deduped.contains(&value) {
@@ -964,9 +1004,10 @@ fn is_valid_opencode_model_token(token: &str) -> bool {
         && !token.contains(char::is_whitespace)
         && !token.starts_with("Error")
         && !token.starts_with("Fetching")
-        && token
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | ':' | '@'))
+        && token.chars().all(|c| {
+            // Kilo prefixes alias ids with `~` (e.g. `kilo/~anthropic/claude-sonnet-latest`).
+            c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | ':' | '@' | '~')
+        })
 }
 
 fn opencode_model_from_json(id: String, obj: &serde_json::Value) -> CliModelInfo {
@@ -976,11 +1017,12 @@ fn opencode_model_from_json(id: String, obj: &serde_json::Value) -> CliModelInfo
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(String::from);
-    let effort_levels = obj
+    let mut effort_levels = obj
         .get("variants")
         .and_then(|v| v.as_object())
         .map(|map| map.keys().cloned().collect::<Vec<String>>())
         .unwrap_or_default();
+    sort_effort_levels(&mut effort_levels);
     let context_window = obj
         .get("limit")
         .and_then(|v| v.get("context"))
@@ -995,9 +1037,278 @@ fn opencode_model_from_json(id: String, obj: &serde_json::Value) -> CliModelInfo
     }
 }
 
+/// Canonical effort ordering so catalogs built from JSON objects (Kilo/OpenCode
+/// variants) display low → high regardless of key order.
+fn sort_effort_levels(levels: &mut [String]) {
+    let rank = |level: &str| -> usize {
+        match level.to_lowercase().as_str() {
+            "off" | "none" => 0,
+            "minimal" => 1,
+            "low" => 2,
+            "medium" => 3,
+            "high" => 4,
+            "xhigh" | "extra-high" => 5,
+            "max" => 6,
+            "ultra" => 7,
+            _ => 100,
+        }
+    };
+    levels.sort_by(|a, b| rank(a).cmp(&rank(b)).then_with(|| a.cmp(b)));
+}
+
+/// Formats a token count like the frontend's `formatContextWindowSize` ("1M", "200k").
+fn format_context_tokens(tokens: u64) -> String {
+    if tokens >= 1_000_000 {
+        let millions = (tokens as f64 / 1_000_000.0 * 100.0).round() / 100.0;
+        let text = if (millions.fract()).abs() < f64::EPSILON {
+            format!("{}", millions as u64)
+        } else {
+            let raw = format!("{millions:.2}");
+            raw.trim_end_matches('0').trim_end_matches('.').to_string()
+        };
+        format!("{text}M")
+    } else if tokens >= 1_000 {
+        format!("{}k", (tokens as f64 / 1_000.0).round() as u64)
+    } else {
+        tokens.to_string()
+    }
+}
+
+fn gemini_model_from_json(obj: &serde_json::Value) -> Option<CliModelInfo> {
+    let id = obj
+        .get("modelId")
+        .and_then(|v| v.as_str())
+        .or_else(|| obj.get("id").and_then(|v| v.as_str()))
+        .or_else(|| obj.get("name").and_then(|v| v.as_str()))?
+        .trim();
+    if id.is_empty() {
+        return None;
+    }
+    let label = obj
+        .get("displayName")
+        .and_then(|v| v.as_str())
+        .or_else(|| obj.get("name").and_then(|v| v.as_str()))
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != id)
+        .map(String::from);
+    let context_window = obj
+        .get("contextLimits")
+        .and_then(|v| v.get("inputTokens"))
+        .and_then(|v| v.as_u64())
+        .filter(|n| *n > 0)
+        .map(format_context_tokens);
+    Some(CliModelInfo {
+        id: id.to_string(),
+        label,
+        effort_levels: Vec::new(),
+        default_effort: None,
+        context_window,
+    })
+}
+
+/// Parses `gemini --list-models -o json` (an array of model objects, or an
+/// object with a `models` array). Returns empty when the output is not JSON.
+fn parse_gemini_models(output: &str) -> Vec<CliModelInfo> {
+    let trimmed = output.trim();
+    let Some(start) = trimmed.find(['[', '{']) else {
+        return Vec::new();
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&trimmed[start..]) else {
+        return Vec::new();
+    };
+    let items: Vec<&serde_json::Value> = match &value {
+        serde_json::Value::Array(arr) => arr.iter().collect(),
+        serde_json::Value::Object(map) => map
+            .get("models")
+            .and_then(|v| v.as_array())
+            .map(|arr| arr.iter().collect())
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    let mut models: Vec<CliModelInfo> = Vec::new();
+    for item in items {
+        if let Some(model) = gemini_model_from_json(item) {
+            if !models.iter().any(|m| m.id == model.id) {
+                models.push(model);
+            }
+        }
+        if models.len() >= 300 {
+            break;
+        }
+    }
+    models
+}
+
+/// Fallback for older Gemini builds without `-o json`: parses the plain
+/// `Available Gemini Models:` table (`id (label)` + `Context limit: N input tokens`).
+fn parse_gemini_text_models(output: &str) -> Vec<CliModelInfo> {
+    let mut models: Vec<CliModelInfo> = Vec::new();
+    let mut current: Option<CliModelInfo> = None;
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            if let Some(model) = current.take() {
+                models.push(model);
+            }
+            continue;
+        }
+        if line.starts_with(' ') || line.starts_with('\t') {
+            if let (Some(model), Some(rest)) =
+                (current.as_mut(), trimmed.strip_prefix("Context limit:"))
+            {
+                if model.context_window.is_none() {
+                    if let Some(number) = rest.split_whitespace().next() {
+                        let digits: String =
+                            number.chars().filter(|c| c.is_ascii_digit()).collect();
+                        if let Ok(tokens) = digits.parse::<u64>() {
+                            if tokens > 0 {
+                                model.context_window = Some(format_context_tokens(tokens));
+                            }
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+        if let Some(model) = current.take() {
+            models.push(model);
+        }
+        if let Some(open) = trimmed.find('(') {
+            if trimmed.ends_with(')') {
+                let id = trimmed[..open].trim();
+                let label = trimmed[open + 1..trimmed.len() - 1].trim();
+                if !id.is_empty() && !id.contains(char::is_whitespace) {
+                    current = Some(CliModelInfo {
+                        id: id.to_string(),
+                        label: if label.is_empty() || label == id {
+                            None
+                        } else {
+                            Some(label.to_string())
+                        },
+                        effort_levels: Vec::new(),
+                        default_effort: None,
+                        context_window: None,
+                    });
+                    continue;
+                }
+            }
+        }
+        current = None;
+    }
+    if let Some(model) = current.take() {
+        models.push(model);
+    }
+    models.truncate(300);
+    models
+}
+
+/// Normalizes Pi's context column ("1.0M", "200K", "128K") to the UI's format.
+fn normalize_context_text(raw: &str) -> Option<String> {
+    let value = raw.trim();
+    if value.is_empty() || value == "-" || value.eq_ignore_ascii_case("n/a") {
+        return None;
+    }
+    let lower = value.to_lowercase();
+    let trim_number = |n: f64, decimals: f64| -> Option<String> {
+        if !n.is_finite() || n <= 0.0 {
+            return None;
+        }
+        let rounded = (n * decimals).round() / decimals;
+        if (rounded.fract()).abs() < f64::EPSILON {
+            Some(format!("{}", rounded as u64))
+        } else {
+            Some(format!("{rounded}"))
+        }
+    };
+    if let Some(num) = lower.strip_suffix('m') {
+        return trim_number(num.parse().ok()?, 100.0).map(|n| format!("{n}M"));
+    }
+    if let Some(num) = lower.strip_suffix('k') {
+        return trim_number(num.parse().ok()?, 10.0).map(|n| format!("{n}k"));
+    }
+    if lower.chars().all(|c| c.is_ascii_digit()) {
+        return lower.parse::<u64>().ok().map(format_context_tokens);
+    }
+    None
+}
+
+/// Splits a fixed-width CLI table row on runs of two or more spaces.
+fn split_table_columns(line: &str) -> Vec<String> {
+    let mut cols: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut spaces = 0usize;
+    for ch in line.chars() {
+        if ch == ' ' || ch == '\t' {
+            spaces += 1;
+            continue;
+        }
+        if spaces >= 2 && !current.is_empty() {
+            cols.push(current.trim().to_string());
+            current.clear();
+        } else if spaces == 1 && !current.is_empty() {
+            current.push(' ');
+        }
+        spaces = 0;
+        current.push(ch);
+    }
+    if !current.trim().is_empty() {
+        cols.push(current.trim().to_string());
+    }
+    cols
+}
+
+/// Parses the table printed by `pi --list-models`:
+/// `provider  model  context  max-out  thinking  images`.
+fn parse_pi_models(output: &str) -> Vec<CliModelInfo> {
+    let mut models: Vec<CliModelInfo> = Vec::new();
+    let mut saw_header = false;
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let cols = split_table_columns(line.trim_end());
+        if cols.len() >= 4
+            && cols[0].eq_ignore_ascii_case("provider")
+            && cols[1].eq_ignore_ascii_case("model")
+        {
+            saw_header = true;
+            continue;
+        }
+        if !saw_header || cols.len() < 4 {
+            continue;
+        }
+        let provider = cols[0].trim();
+        let model = cols[1].trim();
+        if provider.is_empty()
+            || model.is_empty()
+            || provider.contains(char::is_whitespace)
+            || model.contains(char::is_whitespace)
+        {
+            continue;
+        }
+        let id = format!("{provider}/{model}");
+        if models.iter().any(|m| m.id == id) {
+            continue;
+        }
+        models.push(CliModelInfo {
+            id,
+            label: None,
+            effort_levels: Vec::new(),
+            default_effort: None,
+            context_window: normalize_context_text(&cols[2]),
+        });
+        if models.len() >= 500 {
+            break;
+        }
+    }
+    models
+}
+
 /// Parses both `opencode models` (plain `provider/model` lines) and
 /// `opencode models --verbose` (a header line followed by a pretty JSON object
-/// with the display name, reasoning variants, and context limit).
+/// with the display name, reasoning variants, and context limit). Kilo Code's
+/// `kilo models --verbose` emits the same shape.
 fn push_unique_opencode_model(models: &mut Vec<CliModelInfo>, model: CliModelInfo) {
     if models.len() < 500 && !models.iter().any(|m| m.id == model.id) {
         models.push(model);
@@ -1570,6 +1881,155 @@ async fn probe_gemini_auth() -> AuthInfo {
         .detail("Sign in with `gemini` (Google account) or set GEMINI_API_KEY.")
 }
 
+/// True when a dotenv-style file defines at least one non-empty API key/token.
+fn env_file_has_secret(path: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key
+            .trim()
+            .trim_start_matches("export ")
+            .trim()
+            .to_uppercase();
+        let value = value.trim().trim_matches(|c| c == '"' || c == '\'').trim();
+        if value.len() < 4 {
+            continue;
+        }
+        let looks_secret = key.contains("API_KEY")
+            || key.contains("TOKEN")
+            || key.contains("SECRET")
+            || key.ends_with("_KEY");
+        if looks_secret {
+            return true;
+        }
+    }
+    false
+}
+
+async fn probe_kilo_auth(bin: &Path) -> AuthInfo {
+    if let Some(out) = run_probe(bin, &["auth", "list"], 6000).await {
+        let (count, providers) = parse_opencode_auth_output(&out.combined());
+        match count {
+            Some(0) => {
+                if let Some(var) = first_env_auth(&[
+                    "OPENROUTER_API_KEY",
+                    "ANTHROPIC_API_KEY",
+                    "OPENAI_API_KEY",
+                    "GEMINI_API_KEY",
+                    "GOOGLE_API_KEY",
+                    "KILO_API_KEY",
+                ]) {
+                    return AuthInfo::new("signed_in")
+                        .detail(format!("Using {var} from the environment"))
+                        .method(var);
+                }
+                return AuthInfo::new("signed_out").detail("No Kilo credentials configured");
+            }
+            Some(n) => {
+                let detail = if providers.is_empty() {
+                    format!("{n} provider credential(s) configured")
+                } else {
+                    format!("Connected providers: {}", providers.join(", "))
+                };
+                return AuthInfo::new("signed_in")
+                    .detail(detail)
+                    .method("Kilo provider credentials");
+            }
+            None => {
+                return AuthInfo::new("unknown").detail("Could not read `kilo auth list` output.");
+            }
+        }
+    }
+    AuthInfo::new("unknown").detail("Could not run `kilo auth list`.")
+}
+
+fn pi_agent_dir() -> Option<PathBuf> {
+    if let Ok(raw) = std::env::var("PI_CODING_AGENT_DIR") {
+        let trimmed = raw.trim().trim_matches('"');
+        if !trimmed.is_empty() {
+            return Some(PathBuf::from(trimmed));
+        }
+    }
+    home_dir().map(|home| home.join(".pi").join("agent"))
+}
+
+async fn probe_pi_auth(_bin: &Path) -> AuthInfo {
+    if let Some(dir) = pi_agent_dir() {
+        let auth = dir.join("auth.json");
+        if json_file_has_secret(&auth) {
+            return AuthInfo::new("signed_in")
+                .detail(format!("Stored Pi credentials found at {}", auth.display()))
+                .method("Pi provider credentials");
+        }
+    }
+    if let Some(var) = first_env_auth(&[
+        "ANTHROPIC_API_KEY",
+        "OPENAI_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "OPENROUTER_API_KEY",
+        "GROQ_API_KEY",
+        "MISTRAL_API_KEY",
+        "XAI_API_KEY",
+        "DEEPSEEK_API_KEY",
+    ]) {
+        return AuthInfo::new("signed_in")
+            .detail(format!("Using {var} from the environment"))
+            .method(var);
+    }
+    AuthInfo::new("signed_out")
+        .detail("No Pi provider credentials configured. Run `pi auth login <provider>`.")
+}
+
+fn hermes_home_dir() -> Option<PathBuf> {
+    if let Ok(raw) = std::env::var("HERMES_HOME") {
+        let trimmed = raw.trim().trim_matches('"');
+        if !trimmed.is_empty() {
+            return Some(PathBuf::from(trimmed));
+        }
+    }
+    home_dir().map(|home| home.join(".hermes"))
+}
+
+async fn probe_hermes_auth() -> AuthInfo {
+    if let Some(dir) = hermes_home_dir() {
+        let auth = dir.join("auth.json");
+        if json_file_has_secret(&auth) {
+            return AuthInfo::new("signed_in")
+                .detail(format!("Credentials found at {}", auth.display()))
+                .method("Hermes credentials");
+        }
+        if env_file_has_secret(&dir.join(".env")) {
+            return AuthInfo::new("signed_in")
+                .detail("API keys configured in the Hermes .env file")
+                .method("Hermes .env");
+        }
+    }
+    if let Some(var) = first_env_auth(&[
+        "OPENROUTER_API_KEY",
+        "NOUS_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "OPENAI_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "XAI_API_KEY",
+    ]) {
+        return AuthInfo::new("signed_in")
+            .detail(format!("Using {var} from the environment"))
+            .method(var);
+    }
+    AuthInfo::new("signed_out").detail("No Hermes credentials configured. Run `hermes setup`.")
+}
+
 async fn probe_auth(bin: &Path, provider: &str) -> AuthInfo {
     match provider {
         "claude" => probe_claude_auth(bin).await,
@@ -1580,6 +2040,9 @@ async fn probe_auth(bin: &Path, provider: &str) -> AuthInfo {
         "codebuddy" => probe_codebuddy_auth().await,
         "cline" => probe_cline_auth().await,
         "gemini" => probe_gemini_auth().await,
+        "kilo" => probe_kilo_auth(bin).await,
+        "pi" => probe_pi_auth(bin).await,
+        "hermes" => probe_hermes_auth().await,
         _ => AuthInfo::new("unknown"),
     }
 }
@@ -1587,7 +2050,8 @@ async fn probe_auth(bin: &Path, provider: &str) -> AuthInfo {
 async fn probe_capabilities(bin: &Path, provider: &str) -> (CliCapabilities, String) {
     let args: &[&str] = match provider {
         "codex" => &["exec", "--help"],
-        "opencode" => &["run", "--help"],
+        "opencode" | "kilo" => &["run", "--help"],
+        "hermes" => &["chat", "--help"],
         _ => &["--help"],
     };
     let help = match run_probe(bin, args, 5000).await {
@@ -1623,9 +2087,16 @@ async fn probe_capabilities(bin: &Path, provider: &str) -> (CliCapabilities, Str
                 None
             }
         }
-        "opencode" => {
+        "opencode" | "kilo" => {
             if help.contains("--variant") {
                 Some("--variant".to_string())
+            } else {
+                None
+            }
+        }
+        "pi" => {
+            if help.contains("--thinking") {
+                Some("--thinking".to_string())
             } else {
                 None
             }
@@ -1651,7 +2122,10 @@ async fn probe_capabilities(bin: &Path, provider: &str) -> (CliCapabilities, Str
         .map(|flag| extract_effort_values(&help, flag))
         .unwrap_or_default();
     let supports_stream_json = help.contains("stream-json") || help.contains("--json");
-    let supports_model_listing = matches!(provider, "codex" | "opencode" | "antigravity" | "cline");
+    let supports_model_listing = matches!(
+        provider,
+        "codex" | "opencode" | "antigravity" | "cline" | "gemini" | "kilo" | "pi"
+    );
     (
         CliCapabilities {
             model_flag,
@@ -1696,7 +2170,29 @@ async fn probe_models(
         "codebuddy" => (parse_codebuddy_models(help), None),
         "copilot" => (parse_copilot_models(help), None),
         "cline" => (read_cline_models(), None),
-        "gemini" => (gemini_model_aliases(), None),
+        "gemini" => match run_probe(bin, &["--list-models", "-o", "json"], 8000).await {
+            Some(out) => {
+                let mut models = parse_gemini_models(&out.stdout);
+                if models.is_empty() {
+                    models = parse_gemini_text_models(&out.stdout);
+                }
+                if models.is_empty() {
+                    (
+                        gemini_model_aliases(),
+                        Some(
+                            "`gemini --list-models` returned no models; showing built-in aliases."
+                                .to_string(),
+                        ),
+                    )
+                } else {
+                    (models, None)
+                }
+            }
+            None => (
+                gemini_model_aliases(),
+                Some("Could not run `gemini --list-models`; showing built-in aliases.".to_string()),
+            ),
+        },
         "codex" => match run_probe(bin, &["debug", "models"], 8000).await {
             Some(out) => {
                 let models = parse_codex_models(&out.stdout);
@@ -1731,6 +2227,46 @@ async fn probe_models(
                 Some("Could not run `opencode models --verbose`.".to_string()),
             ),
         },
+        "kilo" => match run_probe(bin, &["models", "--verbose"], 15000).await {
+            Some(out) => {
+                let models = parse_opencode_models(&out.stdout);
+                if models.is_empty() {
+                    (
+                        models,
+                        Some("`kilo models` returned no models.".to_string()),
+                    )
+                } else {
+                    (models, None)
+                }
+            }
+            None => (
+                Vec::new(),
+                Some("Could not run `kilo models --verbose`.".to_string()),
+            ),
+        },
+        "pi" => match run_probe(bin, &["--list-models"], 12000).await {
+            Some(out) => {
+                let models = parse_pi_models(&out.stdout);
+                if models.is_empty() {
+                    (
+                        models,
+                        Some(
+                            "`pi --list-models` returned no models. Run `pi auth login <provider>` or set a provider API key."
+                                .to_string(),
+                        ),
+                    )
+                } else {
+                    (models, None)
+                }
+            }
+            None => (
+                Vec::new(),
+                Some("Could not run `pi --list-models`.".to_string()),
+            ),
+        },
+        // Hermes has no model-list command: it uses the model configured with
+        // `hermes model`, and `--model` overrides it per run.
+        "hermes" => (Vec::new(), None),
         "antigravity" => {
             if auth_state != "signed_in" {
                 return (
@@ -1826,8 +2362,11 @@ pub async fn detect_cli_tools(
         "codebuddy",
         "cline",
         "gemini",
+        "kilo",
+        "pi",
+        "hermes",
     ];
-    let (a, b, c, d, e, f, g, h) = tokio::join!(
+    let (a, b, c, d, e, f, g, h, i, j, k) = tokio::join!(
         detect_one(providers[0], map.get(providers[0]).map(String::as_str)),
         detect_one(providers[1], map.get(providers[1]).map(String::as_str)),
         detect_one(providers[2], map.get(providers[2]).map(String::as_str)),
@@ -1836,8 +2375,11 @@ pub async fn detect_cli_tools(
         detect_one(providers[5], map.get(providers[5]).map(String::as_str)),
         detect_one(providers[6], map.get(providers[6]).map(String::as_str)),
         detect_one(providers[7], map.get(providers[7]).map(String::as_str)),
+        detect_one(providers[8], map.get(providers[8]).map(String::as_str)),
+        detect_one(providers[9], map.get(providers[9]).map(String::as_str)),
+        detect_one(providers[10], map.get(providers[10]).map(String::as_str)),
     );
-    Ok(vec![a, b, c, d, e, f, g, h])
+    Ok(vec![a, b, c, d, e, f, g, h, i, j, k])
 }
 
 pub const CLI_INSTALL_PROGRESS_EVENT: &str = "cli-install-progress";
@@ -1874,6 +2416,18 @@ fn install_spec(provider: &str) -> Result<InstallSpec, String> {
             "@google/gemini-cli",
             "npm install -g @google/gemini-cli",
         )),
+        "kilo" => Ok(npm("@kilocode/cli", "npm install -g @kilocode/cli")),
+        "pi" => Ok(npm(
+            "@earendil-works/pi-coding-agent",
+            "npm install -g @earendil-works/pi-coding-agent",
+        )),
+        // Hermes ships a vendor install script that provisions Python/Node and
+        // its own toolchain; NexusAgent never pipes a remote script into a shell.
+        "hermes" => Ok(InstallSpec {
+            method: "manual",
+            package: None,
+            command: "curl -fsSL https://hermesagent.com/install.sh | bash",
+        }),
         // Antigravity ships as a remote shell script. NexusAgent never pipes a
         // remote script into a shell on the user's behalf; the command and the
         // official docs stay one click away instead.
@@ -3293,6 +3847,28 @@ fn gemini_permission_args(mode: &str) -> Vec<String> {
     vec!["--approval-mode".into(), mode.into()]
 }
 
+/// Kilo Code ships built-in `plan` / `ask` primary agents whose permission
+/// rules block edits and shell writes; the default agent behaves like
+/// auto-edit. `--auto` auto-approves everything not explicitly denied.
+fn kilo_permission_args(mode: &str) -> Vec<String> {
+    match mode {
+        "plan" => vec!["--agent".into(), "plan".into()],
+        "ask" => vec!["--agent".into(), "ask".into()],
+        "full_auto" => vec!["--auto".into()],
+        _ => Vec::new(),
+    }
+}
+
+/// Hermes has no plan/ask flag: non-interactive runs fail closed (dangerous
+/// commands are denied without a TTY), so only Full auto passes `--yolo`.
+fn hermes_permission_args(mode: &str) -> Vec<String> {
+    if mode == "full_auto" {
+        vec!["--yolo".into()]
+    } else {
+        Vec::new()
+    }
+}
+
 fn provider_permission_args(provider: &str, mode: &str) -> Vec<String> {
     match provider {
         "claude" => claude_permission_args(mode),
@@ -3303,6 +3879,8 @@ fn provider_permission_args(provider: &str, mode: &str) -> Vec<String> {
         "codebuddy" => codebuddy_permission_args(mode),
         "cline" => cline_permission_args(mode),
         "gemini" => gemini_permission_args(mode),
+        "kilo" => kilo_permission_args(mode),
+        "hermes" => hermes_permission_args(mode),
         _ => Vec::new(),
     }
 }
@@ -3575,6 +4153,85 @@ fn build_default_variants(
                 vec![make_invocation(a1, None), make_invocation(a2, None)]
             }
         }
+        "kilo" => {
+            if use_stdin {
+                let a1 = with_perm(vec!["run".into(), "--format".into(), "json".into()]);
+                let a2 = with_perm(vec!["run".into()]);
+                vec![
+                    make_invocation(a1, Some(prompt.to_string())),
+                    make_invocation(a2, Some(prompt.to_string())),
+                ]
+            } else {
+                let mut a1 = with_perm(vec!["run".into(), "--format".into(), "json".into()]);
+                a1.push(prompt.to_string());
+                let mut a2 = with_perm(vec!["run".into()]);
+                a2.push(prompt.to_string());
+                vec![make_invocation(a1, None), make_invocation(a2, None)]
+            }
+        }
+        "pi" => {
+            if use_stdin {
+                let a1 = with_perm(vec![
+                    "-p".into(),
+                    "--mode".into(),
+                    "json".into(),
+                    "--".into(),
+                ]);
+                let a2 = with_perm(vec!["-p".into(), "--".into()]);
+                vec![
+                    make_invocation(a1, Some(prompt.to_string())),
+                    make_invocation(a2, Some(prompt.to_string())),
+                ]
+            } else {
+                let mut a1 = with_perm(vec![
+                    "-p".into(),
+                    "--mode".into(),
+                    "json".into(),
+                    "--".into(),
+                ]);
+                a1.push(prompt.to_string());
+                let mut a2 = with_perm(vec!["-p".into(), "--".into()]);
+                a2.push(prompt.to_string());
+                vec![make_invocation(a1, None), make_invocation(a2, None)]
+            }
+        }
+        "hermes" => {
+            if use_stdin {
+                // Newer builds read the prompt verbatim from stdin; the last
+                // variant keeps older builds (0.19) working via `-q <prompt>`.
+                let a1 = with_perm(vec![
+                    "chat".into(),
+                    "--format".into(),
+                    "stream-json".into(),
+                    "--query-file".into(),
+                    "-".into(),
+                ]);
+                let a2 = with_perm(vec![
+                    "chat".into(),
+                    "-Q".into(),
+                    "--query-file".into(),
+                    "-".into(),
+                ]);
+                let mut a3 = with_perm(vec!["chat".into(), "-Q".into(), "-q".into()]);
+                a3.push(prompt.to_string());
+                vec![
+                    make_invocation(a1, Some(prompt.to_string())),
+                    make_invocation(a2, Some(prompt.to_string())),
+                    make_invocation(a3, None),
+                ]
+            } else {
+                let mut a1 = with_perm(vec![
+                    "chat".into(),
+                    "--format".into(),
+                    "stream-json".into(),
+                    "-q".into(),
+                ]);
+                a1.push(prompt.to_string());
+                let mut a2 = with_perm(vec!["chat".into(), "-Q".into(), "-q".into()]);
+                a2.push(prompt.to_string());
+                vec![make_invocation(a1, None), make_invocation(a2, None)]
+            }
+        }
         _ => Vec::new(),
     }
 }
@@ -3720,6 +4377,7 @@ fn strip_managed_permission_args(
             "--prompt",
         ],
         "opencode" => &[],
+        "kilo" => &["--agent"],
         _ => &[],
     };
     let bool_flags: &[&str] = match provider {
@@ -3744,6 +4402,8 @@ fn strip_managed_permission_args(
             "--no-ask-user",
         ],
         "opencode" => &["--auto"],
+        "kilo" => &["--auto"],
+        "hermes" => &["--yolo"],
         _ => &[],
     };
 
@@ -3833,6 +4493,52 @@ fn ensure_noninteractive_shape(provider: &str, mut args: Vec<String>) -> Vec<Str
             args.push("--output-format".to_string());
             args.push("stream-json".to_string());
         }
+        "kilo" => {
+            if args.first().map(String::as_str) != Some("run") {
+                args.insert(0, "run".to_string());
+            }
+            if !args
+                .iter()
+                .any(|a| a == "--format" || a.starts_with("--format="))
+            {
+                args.push("--format".to_string());
+                args.push("json".to_string());
+            }
+        }
+        "pi" => {
+            if !args.iter().any(|a| a == "-p" || a == "--print") {
+                args.insert(0, "-p".to_string());
+            }
+            if !args
+                .iter()
+                .any(|a| a == "--mode" || a.starts_with("--mode="))
+            {
+                args.push("--mode".to_string());
+                args.push("json".to_string());
+            }
+        }
+        "hermes" => {
+            if args.first().map(String::as_str) != Some("chat") {
+                args.insert(0, "chat".to_string());
+            }
+            if !args
+                .iter()
+                .any(|a| a == "--format" || a.starts_with("--format="))
+            {
+                args.push("--format".to_string());
+                args.push("stream-json".to_string());
+            }
+            if !args.iter().any(|a| {
+                a == "-q"
+                    || a == "--query"
+                    || a == "--query-file"
+                    || a.starts_with("--query=")
+                    || a.starts_with("--query-file=")
+            }) {
+                args.push("--query-file".to_string());
+                args.push("-".to_string());
+            }
+        }
         _ => {}
     }
     args
@@ -3840,7 +4546,7 @@ fn ensure_noninteractive_shape(provider: &str, mut args: Vec<String>) -> Vec<Str
 
 fn default_model_flag(provider: &str) -> &'static str {
     match provider {
-        "codex" | "opencode" | "cline" => "-m",
+        "codex" | "opencode" | "cline" | "kilo" | "hermes" => "-m",
         _ => "--model",
     }
 }
@@ -3848,8 +4554,11 @@ fn default_model_flag(provider: &str) -> &'static str {
 fn default_effort_flag(provider: &str) -> &'static str {
     match provider {
         "copilot" => "--reasoning-effort",
-        "opencode" => "--variant",
+        "opencode" | "kilo" => "--variant",
         "cline" => "--thinking",
+        "pi" => "--thinking",
+        // Hermes has no per-run effort flag (configured in ~/.hermes/config.yaml).
+        "hermes" => "",
         _ => "--effort",
     }
 }
@@ -3895,7 +4604,14 @@ fn build_managed_args(
         let flag = match effort_flag {
             Some("") => None,
             Some(flag) => Some(flag.to_string()),
-            None => Some(default_effort_flag(provider).to_string()),
+            None => {
+                let default = default_effort_flag(provider);
+                if default.is_empty() {
+                    None
+                } else {
+                    Some(default.to_string())
+                }
+            }
         };
         if let Some(flag) = flag {
             effort_args.push(flag);
@@ -3932,6 +4648,20 @@ fn insert_managed_args(provider: &str, args: &mut Vec<String>, managed: &[String
             .unwrap_or(0),
         "opencode" => {
             if args.first().map(String::as_str) == Some("run") {
+                1
+            } else {
+                0
+            }
+        }
+        "kilo" => {
+            if args.first().map(String::as_str) == Some("run") {
+                1
+            } else {
+                0
+            }
+        }
+        "hermes" => {
+            if args.first().map(String::as_str) == Some("chat") {
                 1
             } else {
                 0
@@ -4044,6 +4774,39 @@ fn build_resume_invocation(
                 stdin_prompt: base.stdin_prompt.clone(),
             }
         }
+        "kilo" => {
+            if !args.iter().any(|a| a == "-s" || a == "--session") {
+                args.push("-s".to_string());
+                args.push(sid.to_string());
+            }
+            CliInvocation {
+                args,
+                stdin_prompt: base.stdin_prompt.clone(),
+            }
+        }
+        "pi" => {
+            if !args
+                .iter()
+                .any(|a| a == "--session-id" || a.starts_with("--session-id="))
+            {
+                args.push("--session-id".to_string());
+                args.push(sid.to_string());
+            }
+            CliInvocation {
+                args,
+                stdin_prompt: base.stdin_prompt.clone(),
+            }
+        }
+        "hermes" => {
+            if !args.iter().any(|a| a == "--resume" || a == "-r") {
+                args.push("--resume".to_string());
+                args.push(sid.to_string());
+            }
+            CliInvocation {
+                args,
+                stdin_prompt: base.stdin_prompt.clone(),
+            }
+        }
         "copilot" => {
             if !args
                 .iter()
@@ -4113,6 +4876,8 @@ fn looks_like_flag_error(stderr: &str) -> bool {
     let lowered = stderr.to_lowercase();
     lowered.contains("unknown option")
         || lowered.contains("unrecognized option")
+        // Python argparse (Hermes, older builds): "error: unrecognized arguments: --format ..."
+        || lowered.contains("unrecognized argument")
         || lowered.contains("unexpected argument")
         || lowered.contains("unknown flag")
         || lowered.contains("invalid option")
@@ -4988,10 +5753,18 @@ pub async fn run_agent_cli(
         .as_ref()
         .map(|list| list.iter().filter(|s| s.enabled).count())
         .unwrap_or(0);
-    if enabled_mcp_count > 0 && matches!(provider.as_str(), "antigravity" | "cline" | "gemini") {
+    if enabled_mcp_count > 0
+        && matches!(
+            provider.as_str(),
+            "antigravity" | "cline" | "gemini" | "kilo" | "pi" | "hermes"
+        )
+    {
         let own_cmd = match provider.as_str() {
             "antigravity" => "`agy mcp add`",
             "cline" => "`cline mcp`",
+            "kilo" => "`kilo mcp`",
+            "pi" => "`pi mcp`",
+            "hermes" => "`hermes mcp`",
             _ => "`gemini mcp add`",
         };
         let _ = app.emit(
@@ -5140,6 +5913,12 @@ pub async fn run_agent_cli(
                 opencode_config_env(effective_mode, mcp_servers.as_deref());
             cmd.env("OPENCODE_CONFIG_CONTENT", config_content);
             cmd.env("OPENCODE_PERMISSION", permission);
+        } else if provider == "hermes" {
+            // Hermes' dangerous-command approval path fails OPEN when it sees no
+            // interactive user (it auto-approves with a warning). Marking the run
+            // interactive makes headless approval prompts fail closed (deny)
+            // instead; Full auto still bypasses them via `--yolo`.
+            cmd.env("HERMES_INTERACTIVE", "1");
         }
         #[cfg(unix)]
         {

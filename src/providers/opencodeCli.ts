@@ -2,6 +2,7 @@ import { createId } from '../lib/diffUtils';
 import { buildCliPrompt, cliModelRunOptions, executeCliStream } from './cliBridge';
 import { createChunkErrorGuard, extractErrorText } from './streamErrors';
 import { countCompletedTasks, tasksFromOpenCodeTodos } from '../lib/tasks';
+import type { CliToolKey } from '../types';
 import type {
   AgentProvider,
   ModelConfig,
@@ -227,98 +228,122 @@ export function handleOpenCodeStreamLine(
   return;
 }
 
-export const opencodeCliProvider: AgentProvider = {
+export interface OpenCodeFamilyProviderOptions {
+  id: AgentProvider['id'];
+  displayName: string;
+  shortName: string;
+  cliKey: CliToolKey;
+  sessionPrefix: string;
+}
+
+/**
+ * Builds an adapter for OpenCode and its forks (Kilo Code CLI). They share the
+ * `run --format json` event stream, session flags and model catalog format.
+ */
+export function createOpenCodeFamilyProvider(
+  options: OpenCodeFamilyProviderOptions,
+): AgentProvider {
+  return {
+    id: options.id,
+    displayName: options.displayName,
+    shortName: options.shortName,
+    capabilities: {
+      streaming: true,
+      nativeThinking: true,
+      supportsCustomBaseUrl: false,
+      transport: 'cli',
+      cliToolKey: options.cliKey,
+    },
+
+    async sendMessage(
+      messages: ProviderMessage[],
+      modelConfig: ModelConfig,
+      workspaceContext: WorkspaceContext,
+      onChunk: (chunk: StreamChunk) => void,
+    ) {
+      const isResume = Boolean(modelConfig.cliSessionId?.trim());
+      const prompt = buildCliPrompt(
+        messages,
+        workspaceContext,
+        modelConfig.systemPrompt,
+        { isResume },
+      );
+      const sessionId = modelConfig.sessionId ?? createId(options.sessionPrefix);
+      const state = createOpenCodeStreamState();
+      let lineBuffer = '';
+      const guard = createChunkErrorGuard(onChunk);
+
+      const processLine = (line: string) => {
+        handleOpenCodeStreamLine(line, state, guard.emit);
+      };
+
+      const flushLineBuffer = () => {
+        if (!lineBuffer.trim()) {
+          lineBuffer = '';
+          return;
+        }
+        const trailing = lineBuffer;
+        lineBuffer = '';
+        processLine(trailing);
+      };
+
+      const result = await executeCliStream({
+        cliKey: options.cliKey,
+        prompt,
+        workspacePath: workspaceContext.workspacePath,
+        sessionId,
+        customBinary: modelConfig.cliBinaryPath,
+        argsOverride: modelConfig.cliArgsOverride,
+        permissionMode: modelConfig.permissionMode,
+        mcpServers: modelConfig.mcpServers,
+        cliResumeId: modelConfig.cliSessionId,
+        ...cliModelRunOptions(modelConfig),
+        signal: workspaceContext.signal,
+        getParsedError: () => state.lastError,
+        hasEmittedError: guard.hasError,
+        flushStdout: flushLineBuffer,
+        onStdout: (chunk) => {
+          lineBuffer += chunk;
+          const lines = lineBuffer.split(/\r?\n/);
+          lineBuffer = lines.pop() ?? '';
+          for (const l of lines) processLine(l);
+        },
+        onStderr: (chunk) => {
+          guard.emit({ type: 'thinking', delta: chunk });
+        },
+        onInfo: (chunk) => {
+          guard.emit({ type: 'thinking', delta: chunk });
+        },
+        onChunk: guard.emit,
+      });
+
+      flushLineBuffer();
+
+      if (
+        !state.sawText &&
+        !state.sawError &&
+        !guard.hasError() &&
+        !result.cancelled &&
+        result.exitCode === 0 &&
+        !result.timedOut
+      ) {
+        guard.emit({
+          type: 'text',
+          delta: 'No reply received. Check the tool activity for details.',
+        });
+      }
+      if (result.shouldEmitDone) {
+        guard.emit({ type: 'done' });
+      }
+      return result;
+    },
+  };
+}
+
+export const opencodeCliProvider: AgentProvider = createOpenCodeFamilyProvider({
   id: 'opencode-cli',
   displayName: 'OpenCode',
   shortName: 'OpenCode CLI',
-  capabilities: {
-    streaming: true,
-    nativeThinking: true,
-    supportsCustomBaseUrl: false,
-    transport: 'cli',
-    cliToolKey: 'opencode',
-  },
-
-  async sendMessage(
-    messages: ProviderMessage[],
-    modelConfig: ModelConfig,
-    workspaceContext: WorkspaceContext,
-    onChunk: (chunk: StreamChunk) => void,
-  ) {
-    const isResume = Boolean(modelConfig.cliSessionId?.trim());
-    const prompt = buildCliPrompt(
-      messages,
-      workspaceContext,
-      modelConfig.systemPrompt,
-      { isResume },
-    );
-    const sessionId = modelConfig.sessionId ?? createId('cli-opencode');
-    const state = createOpenCodeStreamState();
-    let lineBuffer = '';
-    const guard = createChunkErrorGuard(onChunk);
-
-    const processLine = (line: string) => {
-      handleOpenCodeStreamLine(line, state, guard.emit);
-    };
-
-    const flushLineBuffer = () => {
-      if (!lineBuffer.trim()) {
-        lineBuffer = '';
-        return;
-      }
-      const trailing = lineBuffer;
-      lineBuffer = '';
-      processLine(trailing);
-    };
-
-    const result = await executeCliStream({
-      cliKey: 'opencode',
-      prompt,
-      workspacePath: workspaceContext.workspacePath,
-      sessionId,
-      customBinary: modelConfig.cliBinaryPath,
-      argsOverride: modelConfig.cliArgsOverride,
-      permissionMode: modelConfig.permissionMode,
-      mcpServers: modelConfig.mcpServers,
-      cliResumeId: modelConfig.cliSessionId,
-      ...cliModelRunOptions(modelConfig),
-      signal: workspaceContext.signal,
-      getParsedError: () => state.lastError,
-      hasEmittedError: guard.hasError,
-      flushStdout: flushLineBuffer,
-      onStdout: (chunk) => {
-        lineBuffer += chunk;
-        const lines = lineBuffer.split(/\r?\n/);
-        lineBuffer = lines.pop() ?? '';
-        for (const l of lines) processLine(l);
-      },
-      onStderr: (chunk) => {
-        guard.emit({ type: 'thinking', delta: chunk });
-      },
-      onInfo: (chunk) => {
-        guard.emit({ type: 'thinking', delta: chunk });
-      },
-      onChunk: guard.emit,
-    });
-
-    flushLineBuffer();
-
-    if (
-      !state.sawText &&
-      !state.sawError &&
-      !guard.hasError() &&
-      !result.cancelled &&
-      result.exitCode === 0 &&
-      !result.timedOut
-    ) {
-      guard.emit({
-        type: 'text',
-        delta: 'No reply received. Check the tool activity for details.',
-      });
-    }
-    if (result.shouldEmitDone) {
-      guard.emit({ type: 'done' });
-    }
-    return result;
-  },
-};
+  cliKey: 'opencode',
+  sessionPrefix: 'cli-opencode',
+});
