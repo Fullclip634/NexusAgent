@@ -28,6 +28,7 @@ import { createId } from '../lib/diffUtils';
 import { toErrorMessage } from '../lib/errors';
 import { useDialogA11y } from '../hooks/useDialogA11y';
 import { disconnectMcpServer, testMcpServer } from '../lib/mcpBridge';
+import { mcpServerHealth } from '../lib/mcpStatus';
 import {
   deleteMcpServerEnvSecrets,
   deleteMcpServerHeaderSecrets,
@@ -235,6 +236,7 @@ export function SettingsModal() {
   const loadCliInstallPlans = useAppStore((s) => s.loadCliInstallPlans);
   const launchLogin = useAppStore((s) => s.launchLogin);
   const pushToast = useAppStore((s) => s.pushToast);
+  const mcpStatus = useAppStore((s) => s.mcpStatus);
   const activeThreadProviderId = useAppStore(
     (s) => s.threads.find((t) => t.id === s.activeThreadId)?.providerId,
   );
@@ -537,6 +539,11 @@ export function SettingsModal() {
         ...persistedHeaders,
       };
       void disconnectMcpServer(draft.id);
+      setMcpResults((prev) => {
+        const next = { ...prev };
+        delete next[draft.id];
+        return next;
+      });
       if (existing) {
         updateSettings({
           mcpServers: settings.mcpServers.map((s) =>
@@ -1403,6 +1410,12 @@ export function SettingsModal() {
                 {settings.mcpServers.map((server) => {
                   const result = mcpResults[server.id];
                   const isTesting = testingMcpId === server.id;
+                  const health = mcpServerHealth({
+                    name: server.name,
+                    enabled: server.enabled,
+                    testResult: result,
+                    statusErrors: mcpStatus?.errors ?? [],
+                  });
                   return (
                     <div
                       key={server.id}
@@ -1415,10 +1428,8 @@ export function SettingsModal() {
                             {server.name}
                           </span>
                           <span
-                            className={`h-2 w-2 shrink-0 rounded-full ${
-                              server.enabled ? 'bg-[var(--success)]' : 'bg-[var(--text-muted)]/50'
-                            }`}
-                            title={server.enabled ? 'Enabled' : 'Disabled'}
+                            className={`h-2 w-2 shrink-0 rounded-full ${health.dotClass}`}
+                            title={health.title}
                           />
                         </div>
                         <div className="flex items-center gap-1.5">
@@ -1428,6 +1439,11 @@ export function SettingsModal() {
                               if (server.enabled) {
                                 void disconnectMcpServer(server.id);
                               }
+                              setMcpResults((prev) => {
+                                const next = { ...prev };
+                                delete next[server.id];
+                                return next;
+                              });
                               updateSettings({
                                 mcpServers: settings.mcpServers.map((s) =>
                                   s.id === server.id
@@ -1468,6 +1484,11 @@ export function SettingsModal() {
                               void disconnectMcpServer(server.id);
                               void deleteMcpServerEnvSecrets(server).catch(() => undefined);
                               void deleteMcpServerHeaderSecrets(server).catch(() => undefined);
+                              setMcpResults((prev) => {
+                                const next = { ...prev };
+                                delete next[server.id];
+                                return next;
+                              });
                               updateSettings({
                                 mcpServers: settings.mcpServers.filter(
                                   (s) => s.id !== server.id,

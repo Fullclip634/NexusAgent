@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { stripControlTags } from '../lib/controlTags';
 import { formatUsd } from '../lib/cost';
+import { friendlyErrorMessage } from '../lib/errors';
 import { parseAssistantContent } from '../lib/parser';
 import { openExternalUrlSafe } from '../lib/tauriBridge';
 import { getConnectionPreset, getPresetLabel, getProvider, isCliProvider } from '../providers';
@@ -450,7 +451,7 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
             <div className="min-w-0 flex-1">
               <span className="block break-words leading-snug [overflow-wrap:anywhere]">
-                {message.error}
+                {friendlyErrorMessage(message.error)}
               </span>
               <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11.5px]">
                 <button
