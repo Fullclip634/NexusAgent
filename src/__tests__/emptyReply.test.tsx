@@ -1,3 +1,4 @@
+import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../lib/tauriBridge', () => ({
@@ -15,6 +16,7 @@ vi.mock('../lib/tauriBridge', () => ({
 
 import { friendlyErrorMessage } from '../lib/errors';
 import { EMPTY_REPLY_MESSAGE, isBlankAssistantReply } from '../lib/replyStatus';
+import { MessageItem } from '../components/MessageItem';
 import { getProvider } from '../providers';
 import { useAppStore } from '../store/useAppStore';
 import type { ChatMessage, Thread } from '../types';
@@ -106,5 +108,13 @@ describe('empty assistant replies', () => {
     expect(messages.map((m) => m.role)).toEqual(['user', 'assistant']);
     expect(messages[1].isStreaming).toBe(false);
     expect(messages[1].error).toBe(EMPTY_REPLY_MESSAGE);
+  });
+
+  it('renders the empty-reply notice with Try again and Choose another model actions', () => {
+    // Legacy blank replies saved before this fix get the same guidance.
+    const html = renderToStaticMarkup(<MessageItem message={base} />);
+    expect(html).toContain(EMPTY_REPLY_MESSAGE);
+    expect(html).toContain('Try again');
+    expect(html).toContain('Choose another model');
   });
 });
