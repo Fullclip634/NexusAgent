@@ -112,10 +112,11 @@ npm run build
 cd src-tauri && cargo fmt --all -- --check && cargo clippy --all-targets --locked -- -D warnings && cargo test --locked
 ```
 
-CI runs lint, tests, and the production build on Linux, plus the Rust checks on Linux and Windows.
+CI runs lint, tests (including the accessibility smoke test), the production build, and a bundle smoke check on Linux, plus formatting, Clippy, and tests on Linux and Windows. The build also runs `node .github/scripts/verify-frontend-build.mjs` locally to check that `dist/index.html` still points at a real bundle.
 
 ## Releasing
 
-1. Update the version in `package.json`, `src-tauri/Cargo.toml`, and `src-tauri/tauri.conf.json`, and add the matching `## [x.y.z]` section to `CHANGELOG.md`.
+1. Update the version in `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, and `src-tauri/Cargo.lock`, and add the matching `## [x.y.z]` section to `CHANGELOG.md`.
 2. Commit, then push a tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
-3. The **Build & Release** workflow builds the Windows NSIS installer, the macOS universal dmg, and the Linux AppImage/deb, merges their updater fragments into `latest.json`, and publishes the GitHub Release. The tag must match the version in `package.json`.
+3. The **Build & Release** workflow builds the Windows NSIS installer, the macOS universal dmg, and the Linux AppImage/deb, smoke-checks each package, merges their updater fragments into `latest.json`, and publishes the GitHub Release. The tag must match the version in `package.json`.
+4. Signing is optional and driven by repository secrets. Windows Authenticode uses `WINDOWS_CERTIFICATE_BASE64` and `WINDOWS_CERTIFICATE_PASSWORD`; macOS Developer ID signing and notarization use `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`, and `APPLE_TEAM_ID`. Without them the workflow builds unsigned installers and prints a warning explaining what users will see.

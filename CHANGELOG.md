@@ -5,6 +5,37 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.12.0] - 2026-12-29
+
+### Added
+
+- **Post-edit syntax checks.** After `write_file` or `apply_patch` changes a JavaScript, TypeScript, JSON, JSONC, or Python file, NexusAgent parses the result and warns in the tool result and activity timeline when the file no longer parses. Files that were already broken before the edit are not blamed on the model.
+- **Approval requests show the actual change.** `write_file` approvals now include the old/new diff, a **New** or **Overwrite** badge, and the file size, so you can judge an edit before allowing it.
+- **Real connection checks.** **Test connection** now makes an authenticated request instead of trusting a reachable `/models` list. OpenRouter is checked through `GET /key`; Anthropic, Gemini, and OpenAI-compatible endpoints verify the key against their models endpoint or a one-token completion. A rejected key shows `Key rejected (401)` instead of "Verified", and the model catalog is only refreshed after the key passes.
+- **Per-thread permission modes.** Agent / Plan / Auto-edit / Full auto is stored on each thread and new threads start from your Settings default. Switching to **Full auto** asks for confirmation once and explains that edits and shell commands will run without approval; the permission menu describes what each mode does.
+- **Rate-limit recovery.** Rate-limit errors keep the provider's model-specific detail and add a **Try another free model** action.
+- **Interrupted turns survive a restart.** The user prompt and assistant placeholder are saved when a turn starts. If the app closes mid-turn, the thread reopens with the turn marked **Interrupted**, its diff cards and Undo intact, and **Retry** available.
+- **Settings model list matches the composer.** The model picker in Settings now shows Free/price/context badges and a **Free only** filter.
+- **CI and release hardening.** CI runs an accessibility smoke test and a production-bundle smoke check after the build. Release builds smoke-check each installer before upload (PE header and updater signature on Windows, `hdiutil imageinfo` and updater signature on macOS, `dpkg-deb --info` and AppImage size on Linux). The macOS job signs and notarizes the universal app and dmg when Developer ID secrets are configured, and warns only when they are not.
+- **MCP stdio round-trip test.** The Rust suite now starts a real local stdio MCP server and exercises `initialize`, `tools/list`, and `tools/call` end to end.
+
+### Changed
+
+- **Errors keep their meaning.** Local and git failures pass through their first meaningful line instead of a generic 220-character fallback. Common git errors are mapped to a fix — for example "Author identity unknown" tells you to set your Git name and email — and rate-limit messages keep the model detail.
+- **Usage wording is precise.** The usage panel separates **Context now (last request)** from **Turn total (N requests)**, attributes numbers to the provider instead of the CLI, and explains `≥` (reported) versus `≈` (estimated) in the token meter.
+- **Denied tools are neutral.** A tool you decline is labeled **Denied by you** with a neutral style instead of a red failure; plan-mode refusals are labeled as blocked by the permission mode.
+- **Artifacts instead of a dead-end Preview.** The right drawer's Preview tab is now **Artifacts**; when there is no artifact yet it offers to open the Code panel instead of saying "No active artifact".
+- **Diff viewer keeps line numbers aligned.** Word wrap is off in the diff viewer, so wrapped lines no longer drift away from their line numbers.
+- **Fresh installs start neutral.** NexusAgent no longer preselects an uninstalled Claude CLI; the composer asks you to choose a model or connect a provider, and the title bar follows the same state.
+- **Model switch during a running turn.** Changing the model while a reply streams now says the change applies to your next message; the running turn keeps its model.
+- **Smaller polish.** Visible mode chip in the composer, touch-friendly "…" menu on thread rows, `:focus-visible` rings on workspace controls, correct singular/plural file counts, shorter session-grant label ("Allow edits for this session"), connection status next to the Test/Save buttons, tool failures surfaced in collapsed activity summaries, a tooltip on **Compact**, consistent effort-label casing, a clearer `@` mention hint, and a state-aware new-thread subtitle.
+
+### Fixed
+
+- **Malformed patches are rejected.** An unprefixed non-empty line inside a patch hunk now fails with `Patch line N is missing a +/- prefix` and is returned to the model for a retry, instead of silently dropping the line. Explanatory prose after a completed patch body is still accepted.
+- **Undo all reports the real count.** The confirmation count matches the files actually reverted, and "1 file(s)" is gone.
+- **Tool result details are preserved.** Failed tool calls keep their first meaningful error line in the collapsed activity summary.
+
 ## [0.11.9] - 2026-12-28
 
 ### Fixed
