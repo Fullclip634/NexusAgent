@@ -29,7 +29,7 @@ export function RightDrawer() {
       className="flex h-full w-full min-w-0 flex-col bg-[var(--bg-drawer)]"
     >
       <div className="flex h-10 shrink-0 items-center gap-1 border-b border-[var(--border-subtle)] px-2">
-        <div role="tablist" aria-label="Right panel views" className="flex items-center gap-1">
+        <div role="tablist" aria-label="Right panel views" className="tab-scroll-fade flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
         <button
           id="drawer-tab-preview"
           type="button"
@@ -37,7 +37,7 @@ export function RightDrawer() {
           aria-selected={drawerTab === 'preview'}
           aria-controls="right-drawer-body"
           onClick={() => setDrawerTab('preview')}
-          className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors ${
+          className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors ${
             drawerTab === 'preview'
               ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
               : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
@@ -57,7 +57,7 @@ export function RightDrawer() {
           aria-selected={drawerTab === 'inspector'}
           aria-controls="right-drawer-body"
           onClick={() => setDrawerTab('inspector')}
-          className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors ${
+          className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors ${
             drawerTab === 'inspector'
               ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
               : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
@@ -77,7 +77,7 @@ export function RightDrawer() {
           aria-selected={drawerTab === 'git'}
           aria-controls="right-drawer-body"
           onClick={() => setDrawerTab('git')}
-          className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors ${
+          className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors ${
             drawerTab === 'git'
               ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
               : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
@@ -97,7 +97,7 @@ export function RightDrawer() {
           aria-selected={drawerTab === 'tasks'}
           aria-controls="right-drawer-body"
           onClick={() => setDrawerTab('tasks')}
-          className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[12px] font-medium transition-colors ${
+          className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1 text-[12px] font-medium transition-colors ${
             drawerTab === 'tasks'
               ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
               : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
@@ -106,7 +106,7 @@ export function RightDrawer() {
           <ListChecks className="h-3.5 w-3.5" />
           Tasks
           {runningTasks > 0 ? (
-            <span className="rounded-full bg-[var(--accent)] px-1.5 text-[9.5px] font-semibold text-white">
+            <span className="rounded-full bg-[var(--accent)] px-1.5 text-[10px] font-semibold text-white">
               {runningTasks}
             </span>
           ) : hasTasks ? (

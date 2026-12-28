@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ModalBackdrop } from './ModalBackdrop';
 import {
   ArrowRight,
   Command,
@@ -368,8 +369,9 @@ export function CommandPalette() {
   const modKey = modKeyLabel();
 
   return (
-    <div
-      className="fixed inset-0 z-[80] flex items-start justify-center bg-black/45 px-4 pt-[10vh]"
+    <ModalBackdrop
+      layer="palette"
+      align="start"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) close();
       }}
@@ -378,7 +380,7 @@ export function CommandPalette() {
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="flex max-h-[70vh] w-[620px] max-w-full flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in"
+        className="flex max-h-[70vh] w-[620px] max-w-full flex-col overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in"
       >
         <div className="flex shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] px-3.5 py-2.5">
           <Search className="h-4 w-4 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
@@ -419,7 +421,7 @@ export function CommandPalette() {
             aria-autocomplete="list"
             className="min-w-0 flex-1 bg-transparent text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
           />
-          <span className="shrink-0 rounded border border-[var(--border-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
+          <span className="shrink-0 rounded-md border border-[var(--border-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
             {title}
           </span>
         </div>
@@ -454,7 +456,7 @@ export function CommandPalette() {
               )}
               {searchGroups.length > 0 && (
                 <>
-                  <div className="px-2.5 pb-1 pt-1 text-[10.5px] text-[var(--text-muted)]">
+                  <div className="px-2.5 pb-1 pt-1 text-[11px] text-[var(--text-muted)]">
                     {searchResultCount} hit{searchResultCount === 1 ? '' : 's'} in{' '}
                     {searchGroups.length} file{searchGroups.length === 1 ? '' : 's'}
                   </div>
@@ -477,10 +479,10 @@ export function CommandPalette() {
                           className="flex items-center justify-between gap-2 px-2.5 py-1"
                           aria-hidden="true"
                         >
-                          <span className="truncate font-mono text-[11.5px] font-medium text-[var(--text-primary)]">
+                          <span className="truncate font-mono text-[12px] font-medium text-[var(--text-primary)]">
                             {group.relativePath}
                           </span>
-                          <span className="shrink-0 rounded bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[10px] text-[var(--text-muted)]">
+                          <span className="shrink-0 rounded-md bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[10px] text-[var(--text-muted)]">
                             {group.matches.length}
                           </span>
                         </div>
@@ -502,13 +504,13 @@ export function CommandPalette() {
                                 void openFileAtLine(match.relativePath, match.lineNumber);
                                 close();
                               }}
-                              className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1 text-left text-[11.5px] ${
+                              className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1 text-left text-[12px] ${
                                 flatIndex === clampedIndex
                                   ? 'bg-[var(--bg-canvas)] text-[var(--text-primary)]'
                                   : 'text-[var(--text-secondary)] hover:bg-[var(--bg-canvas)]'
                               }`}
                             >
-                              <span className="w-10 shrink-0 text-right font-mono text-[10.5px] text-[var(--text-muted)]">
+                              <span className="w-10 shrink-0 text-right font-mono text-[11px] text-[var(--text-muted)]">
                                 {match.lineNumber}
                               </span>
                               <span className="min-w-0 flex-1 truncate font-mono">
@@ -554,7 +556,7 @@ export function CommandPalette() {
                       close();
                     }
                   }}
-                  className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12.5px] ${
+                  className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] ${
                     itemIndex === clampedIndex
                       ? 'bg-[var(--bg-canvas)] text-[var(--text-primary)]'
                       : 'text-[var(--text-secondary)] hover:bg-[var(--bg-canvas)]'
@@ -576,13 +578,13 @@ export function CommandPalette() {
           )}
         </div>
 
-        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-[var(--border-subtle)] px-3.5 py-2 text-[10.5px] text-[var(--text-muted)]">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-[var(--border-subtle)] px-3.5 py-2 text-[11px] text-[var(--text-muted)]">
           <span>↑↓ navigate · Enter open · Esc close</span>
           <span className="font-mono">
             {modKey}+P files · {modKey}+Shift+P commands · {modKey}+Shift+F search
           </span>
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }

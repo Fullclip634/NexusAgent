@@ -5,6 +5,28 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.11.7] - 2026-12-28
+
+### Fixed
+
+- **A failed keychain save no longer reports success.** Adding a connection now awaits the keychain write before showing the success toast. If the OS keychain is unavailable, the provider stays marked with an error state (red dot in Settings navigation) and offers an inline **Retry save** instead of leaving a blank key behind after restart.
+- **Failed turns no longer leak into the next request.** A failed prompt with no reply is dropped from provider history, and a failed turn that produced partial text is kept as an assistant message. The next message now sends only its own prompt, so a 429 no longer poisons the following turn.
+- **The composer no longer overlaps the conversation at 1024 px.** Composer controls wrap and condense via container queries at narrow widths, and the title bar hides or truncates chips instead of colliding with the window controls. The documented minimum width with the right drawer open is now usable.
+- **The approval footer stays on one row.** Deny, session grant, and Allow once no longer wrap or clip when the grant label is long; the label truncates with a tooltip.
+- **Chat stays pinned to the newest step during tool loops.** Tool results and diffs scroll into view as they arrive; only scrolling up unpins the transcript.
+- **Narrow layouts no longer clip controls.** Settings navigation stacks above content below 640 px, right-drawer tabs scroll instead of disappearing, and the drawer becomes a full-screen sheet on phones.
+- **Toasts fit the window.** Long paths wrap inside the toast, which is constrained to the viewport and sits below the title bar.
+- **Slash commands run with one Enter.** An exact command such as `/help` executes immediately, while partial input still completes with Tab.
+- **MCP tool activity uses readable names.** The timeline shows `Server/tool` instead of the internal `mcp__mcp_<id>__tool` identifier.
+- **Settings no longer flashes "Saved" on open.** The badge appears only after the user edits something.
+- **Smaller fixes.** Worktree branch input selects its text on focus, truncated thread titles and workspace names have tooltips, title-bar targets are about 32 px, and thread-row actions are 28 px.
+
+### Changed
+
+- **Searchable model picker.** The model dialog and the Settings model list now have a filter input, grouped results, free-tier badges, and secondary metadata on a consistent 11 px scale.
+- **A consistent visual system.** Shared `ModalBackdrop` with a named z-index scale (toasts below modals), a six-step type scale, three corner radii, a 12 px minimum icon size with 14 px body glyphs, tokenized terminal/preview colors, and the decorative `Sparkles` icon removed.
+- **Documentation.** `README.md` and `SECURITY.md` now describe the conditional keychain copy and the current test counts.
+
 ## [0.11.6] - 2026-12-28
 
 ### Added

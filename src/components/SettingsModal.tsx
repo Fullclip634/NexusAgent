@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { ModalBackdrop } from './ModalBackdrop';
 import { invoke } from '@tauri-apps/api/core';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import {
@@ -13,6 +14,7 @@ import {
   LogIn,
   Plus,
   RefreshCw,
+  Search,
   ShieldCheck,
   Terminal,
   Trash2,
@@ -88,7 +90,17 @@ import type {
   McpServerConfig,
   McpTransport,
   OpenAIApiStyle,
+  ProviderSettingsMap,
 } from '../types';
+
+/** Provider config fields a person edits; cached model catalogs are refreshed in the background. */
+function providerEditSignature(providers: ProviderSettingsMap): string {
+  return JSON.stringify(providers, (key, value) =>
+    key === 'models' || key === 'modelCatalog' || key === 'modelsFetchedAt'
+      ? undefined
+      : value,
+  );
+}
 
 const CLI_META: Record<
   CliToolKey,
@@ -211,7 +223,7 @@ function renderInlineCode(text: string) {
     part.startsWith('`') && part.endsWith('`') && part.length > 2 ? (
       <code
         key={index}
-        className="rounded bg-[var(--bg-elevated)] px-1 py-0.5 font-mono text-[10.5px] text-[var(--text-primary)]"
+        className="rounded-md bg-[var(--bg-elevated)] px-1 py-0.5 font-mono text-[11px] text-[var(--text-primary)]"
       >
         {part.slice(1, -1)}
       </code>
@@ -223,15 +235,18 @@ function renderInlineCode(text: string) {
 
 export function SettingsModal() {
   const isOpen = useAppStore((s) => s.isSettingsOpen);
+  const hydrated = useAppStore((s) => s.hydrated);
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
   const settings = useAppStore((s) => s.settings);
   const keychainBackend = useAppStore((s) => s.keychainBackend);
   const keychainAvailable = useAppStore((s) => s.keychainAvailable);
+  const apiKeyErrors = useAppStore((s) => s.apiKeyErrors);
   const workspacePath = useAppStore((s) => s.workspacePath);
   const cliStatuses = useAppStore((s) => s.cliStatuses);
   const isDetectingClis = useAppStore((s) => s.isDetectingClis);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const updateProviderSettings = useAppStore((s) => s.updateProviderSettings);
+  const persistApiKeyNow = useAppStore((s) => s.persistApiKeyNow);
   const removeApiConnection = useAppStore((s) => s.removeApiConnection);
   const requestConfirm = useAppStore((s) => s.requestConfirm);
   const updateCliSettings = useAppStore((s) => s.updateCliSettings);
@@ -254,11 +269,19 @@ export function SettingsModal() {
   const [modelsError, setModelsError] = useState<string | null>(null);
   const [testingConnection, setTestingConnection] = useState(false);
   const [savedFlash, setSavedFlash] = useState(false);
-  const prevProvidersRef = useRef(settings.providers);
+  const prevProvidersRef = useRef(providerEditSignature(settings.providers));
+  const prevHydratedRef = useRef(hydrated);
   const [updateState, setUpdateState] = useState<UpdateUiState>({ kind: 'idle' });
   const appUpdateRef = useRef<AppUpdateHandle | null>(null);
   const [discoveredModels, setDiscoveredModels] = useState<string[]>([]);
+  const [modelFilter, setModelFilter] = useState('');
+  const [showAllModels, setShowAllModels] = useState(false);
   const [customModelsText, setCustomModelsText] = useState('');
+  const selectTab = useCallback((tab: string) => {
+    setSelectedTab(tab);
+    setModelFilter('');
+    setShowAllModels(false);
+  }, []);
   const [effortLevelsText, setEffortLevelsText] = useState('');
   const [cliPreviews, setCliPreviews] = useState<Partial<Record<CliToolKey, CliPreview>>>({});
   const [runtimeInfo, setRuntimeInfo] = useState<{
@@ -278,12 +301,21 @@ export function SettingsModal() {
   // Settings persist on every keystroke; flash a short "Saved" confirmation so
   // the user knows the edit was written instead of guessing.
   useEffect(() => {
-    if (prevProvidersRef.current === settings.providers) return;
-    prevProvidersRef.current = settings.providers;
+    const wasHydrated = prevHydratedRef.current;
+    prevHydratedRef.current = hydrated;
+    // Hydration replaces the provider map with what was on disk; that is not a
+    // user edit, so never flash "Saved" just because the modal opened early.
+    if (!hydrated || !wasHydrated) {
+      prevProvidersRef.current = providerEditSignature(settings.providers);
+      return;
+    }
+    const signature = providerEditSignature(settings.providers);
+    if (prevProvidersRef.current === signature) return;
+    prevProvidersRef.current = signature;
     setSavedFlash(true);
     const timer = window.setTimeout(() => setSavedFlash(false), 1500);
     return () => window.clearTimeout(timer);
-  }, [settings.providers]);
+  }, [settings.providers, hydrated]);
 
   const [newPresetKey, setNewPresetKey] = useState('deepseek');
   const [newConnName, setNewConnName] = useState('');
@@ -838,7 +870,7 @@ export function SettingsModal() {
     setNewConnStyle(preset?.apiStyle ?? 'chat_completions');
     setNewConnKey('');
     setDiscoveredModels([]);
-    setSelectedTab('__new__');
+    selectTab('__new__');
   };
 
   const handleNewPresetChange = (presetKey: string) => {
@@ -850,7 +882,7 @@ export function SettingsModal() {
     setNewConnStyle(preset.apiStyle);
   };
 
-  const handleCreateConnection = () => {
+  const handleCreateConnection = async () => {
     const preset =
       getApiConnectionPreset(newPresetKey) ??
       API_CONNECTION_PRESETS[API_CONNECTION_PRESETS.length - 1];
@@ -863,15 +895,26 @@ export function SettingsModal() {
     }
     const id = `${OPENAI_COMPATIBLE_PREFIX}${createId('connection')}` as ApiProviderId;
     const draft = createConnectionSettings(preset, name);
+    const apiKey = newConnKey.trim();
     updateProviderSettings(id, {
       ...draft,
-      apiKey: newConnKey.trim(),
+      apiKey,
       baseUrl,
       customModel: model,
       openAiApiStyle: newConnStyle,
     });
-    setSelectedTab(id);
+    selectTab(id);
     setDiscoveredModels([]);
+    if (apiKey) {
+      const saved = await persistApiKeyNow(id, apiKey);
+      if (!saved.ok) {
+        pushToast(
+          'error',
+          `Connection "${name}" was added, but its API key could not be saved to the OS keychain: ${saved.error ?? 'unknown error'}`,
+        );
+        return;
+      }
+    }
     pushToast('success', `Added API connection "${name}".`);
   };
 
@@ -899,16 +942,14 @@ export function SettingsModal() {
     if (!ok) return;
     await removeApiConnection(providerId);
     if (selectedTab === providerId) {
-      setSelectedTab(DEFAULT_DEEPSEEK_CONNECTION_ID);
+      selectTab(DEFAULT_DEEPSEEK_CONNECTION_ID);
     }
   };
 
   return (
-    // biome-ignore lint/a11y/useKeyWithClickEvents: Escape-to-close is handled by useDialogA11y; this only closes on backdrop click
-    <div
+    <ModalBackdrop
       id="settings-modal-backdrop"
-      role="presentation"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]"
+      layer="modal"
       onClick={(e) => {
         if (e.target === e.currentTarget) setSettingsOpen(false);
       }}
@@ -920,7 +961,7 @@ export function SettingsModal() {
         aria-modal="true"
         aria-labelledby="settings-modal-title"
         tabIndex={-1}
-        className="flex h-[calc(100vh-2rem)] max-h-[680px] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in"
+        className="flex h-[calc(100vh-2rem)] max-h-[680px] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in"
       >
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-5 py-3.5">
@@ -932,7 +973,10 @@ export function SettingsModal() {
               Settings
             </h2>
             <p className="text-[12px] text-[var(--text-muted)]">
-              Pick an AI provider, connect local apps, and tune behavior. Keys stay in your OS keychain.
+              Pick an AI provider, connect local apps, and tune behavior.{' '}
+              {isTauriRuntime()
+                ? 'Keys stay in your OS keychain.'
+                : 'Browser preview stores keys in local storage.'}
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -955,18 +999,18 @@ export function SettingsModal() {
         </div>
 
         {/* Body */}
-        <div className="flex min-h-0 flex-1">
+        <div className="flex min-h-0 flex-1 max-sm:flex-col">
           {/* Nav */}
-          <nav className="w-52 shrink-0 overflow-y-auto border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] p-2.5">
-            <div className="mb-1 px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+          <nav className="w-52 shrink-0 overflow-y-auto border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] p-2.5 max-sm:h-36 max-sm:w-full max-sm:border-r-0 max-sm:border-b">
+            <div className="mb-1 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
               Local apps
             </div>
             <button
               id="settings-tab-clis"
               type="button"
               aria-current={selectedTab === 'clis' ? 'page' : undefined}
-              onClick={() => setSelectedTab('clis')}
-              className={`mb-2 flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-[12.5px] font-medium transition-colors ${
+              onClick={() => selectTab('clis')}
+              className={`mb-2 flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-[13px] font-medium transition-colors ${
                 selectedTab === 'clis'
                   ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
                   : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/60 hover:text-[var(--text-primary)]'
@@ -976,21 +1020,21 @@ export function SettingsModal() {
                 <Terminal className="h-3.5 w-3.5 text-[var(--accent)]" />
                 Local AI apps
               </span>
-              <span className="text-[10.5px] text-[var(--text-muted)]">
+              <span className="text-[11px] text-[var(--text-muted)]">
                 {cliStatuses.filter((s) => s.installed).length}/
                 {CLI_TOOL_KEYS.length}
               </span>
             </button>
 
-            <div className="mb-1 px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            <div className="mb-1 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
               Connected tools
             </div>
             <button
               id="settings-tab-mcp"
               type="button"
               aria-current={selectedTab === 'mcp' ? 'page' : undefined}
-              onClick={() => setSelectedTab('mcp')}
-              className={`mb-2 flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-[12.5px] font-medium transition-colors ${
+              onClick={() => selectTab('mcp')}
+              className={`mb-2 flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-[13px] font-medium transition-colors ${
                 selectedTab === 'mcp'
                   ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
                   : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/60 hover:text-[var(--text-primary)]'
@@ -1000,14 +1044,14 @@ export function SettingsModal() {
                 <Blocks className="h-3.5 w-3.5 text-[var(--accent)]" />
                 MCP Servers
               </span>
-              <span className="text-[10.5px] text-[var(--text-muted)]">
+              <span className="text-[11px] text-[var(--text-muted)]">
                 {settings.mcpServers.filter((s) => s.enabled).length}/
                 {settings.mcpServers.length}
               </span>
             </button>
 
             <div className="mb-1 flex items-center justify-between px-2.5 py-1">
-              <span className="text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                 AI providers
               </span>
               <button
@@ -1015,13 +1059,14 @@ export function SettingsModal() {
                 onClick={handleOpenNewConnection}
                 title="Add an OpenAI-compatible connection"
                 aria-label="Add OpenAI-compatible connection"
-                className="flex h-5 w-5 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+                className="flex h-5 w-5 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
               >
                 <Plus className="h-3.5 w-3.5" />
               </button>
             </div>
             {apiTabIds.map((id) => {
               const configured = isConnectionConfigured(id, settings.providers);
+              const keyError = apiKeyErrors[id];
               const label =
                 id === 'anthropic' || id === 'openai' || id === 'gemini'
                   ? getProvider(id).shortName
@@ -1031,10 +1076,10 @@ export function SettingsModal() {
                   key={id}
                   type="button"
                   onClick={() => {
-                    setSelectedTab(id);
+                    selectTab(id);
                     setDiscoveredModels([]);
                   }}
-                  className={`mb-0.5 flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] font-medium transition-colors ${
+                  className={`mb-0.5 flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium transition-colors ${
                     selectedTab === id
                       ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
                       : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/60 hover:text-[var(--text-primary)]'
@@ -1051,13 +1096,15 @@ export function SettingsModal() {
                   </span>
                   {(() => {
                     const check = connectionChecks[id];
-                    const state = !configured
-                      ? 'missing'
-                      : check?.state === 'ok'
-                        ? 'verified'
-                        : check?.state === 'error'
-                          ? 'error'
-                          : 'unverified';
+                    const state = keyError
+                      ? 'error'
+                      : !configured
+                        ? 'missing'
+                        : check?.state === 'ok'
+                          ? 'verified'
+                          : check?.state === 'error'
+                            ? 'error'
+                            : 'unverified';
                     return (
                       <span
                         className={`h-2 w-2 shrink-0 rounded-full ${
@@ -1070,13 +1117,15 @@ export function SettingsModal() {
                                 : 'bg-[var(--border-strong)]'
                         }`}
                         title={
-                          state === 'verified'
-                            ? `Verified at ${new Date(check!.checkedAt).toLocaleTimeString()}`
-                            : state === 'error'
-                              ? `Last check failed: ${check?.detail ?? 'unknown error'}`
-                              : state === 'unverified'
-                                ? 'Key saved — not verified yet. Use Test connection.'
-                                : 'API key missing'
+                          keyError
+                            ? `Key not saved to the OS keychain: ${keyError}`
+                            : state === 'verified'
+                              ? `Verified at ${new Date(check!.checkedAt).toLocaleTimeString()}`
+                              : state === 'error'
+                                ? `Last check failed: ${check?.detail ?? 'unknown error'}`
+                                : state === 'unverified'
+                                  ? 'Key saved — not verified yet. Use Test connection.'
+                                  : 'API key missing'
                         }
                       />
                     );
@@ -1101,8 +1150,8 @@ export function SettingsModal() {
             <button
               type="button"
               aria-current={selectedTab === 'general' ? 'page' : undefined}
-              onClick={() => setSelectedTab('general')}
-              className={`flex w-full items-center rounded-lg px-2.5 py-2 text-left text-[12.5px] font-medium transition-colors ${
+              onClick={() => selectTab('general')}
+              className={`flex w-full items-center rounded-lg px-2.5 py-2 text-left text-[13px] font-medium transition-colors ${
                 selectedTab === 'general'
                   ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
                   : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/60 hover:text-[var(--text-primary)]'
@@ -1159,13 +1208,13 @@ export function SettingsModal() {
                             {meta.title}
                           </span>
                           <span
-                            className={`rounded border px-1.5 py-0.5 text-[10.5px] font-semibold ${cliStatusToneClass(connection.tone)}`}
+                            className={`rounded-md border px-1.5 py-0.5 text-[11px] font-semibold ${cliStatusToneClass(connection.tone)}`}
                             title={connection.detail}
                           >
                             {connection.label}
                           </span>
                           {status?.version && (
-                            <span className="font-mono text-[10.5px] text-[var(--text-muted)]">
+                            <span className="font-mono text-[11px] text-[var(--text-muted)]">
                               {status.version}
                             </span>
                           )}
@@ -1183,7 +1232,7 @@ export function SettingsModal() {
                                   : `Run ${status?.loginCommand ?? 'login'} in a terminal`
                             }
                             onClick={() => void launchLogin(key)}
-                            className="inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--text-primary)] hover:border-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"
+                            className="inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-1 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"
                           >
                             <LogIn className="h-3 w-3 text-[var(--accent)]" />
                             Sign in
@@ -1224,7 +1273,7 @@ export function SettingsModal() {
                               }
                               onBlur={() => void detectClis()}
                               placeholder="Detected automatically"
-                              className="min-w-0 flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
+                              className="min-w-0 flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
                             />
                             <button
                               type="button"
@@ -1249,7 +1298,7 @@ export function SettingsModal() {
                             }
                             placeholder="Optional — leave empty for defaults"
                             title={meta.argsHint}
-                            className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
+                            className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
                           />
                         </div>
                       </div>
@@ -1260,7 +1309,7 @@ export function SettingsModal() {
                         </summary>
                         <div className="mt-2 grid gap-2 sm:grid-cols-2">
                           <div>
-                            <div className="mb-1 block text-[10.5px] font-medium text-[var(--text-secondary)]">
+                            <div className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
                               Custom models (comma separated)
                             </div>
                             <input
@@ -1274,7 +1323,7 @@ export function SettingsModal() {
                             />
                           </div>
                           <div>
-                            <div className="mb-1 block text-[10.5px] font-medium text-[var(--text-secondary)]">
+                            <div className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
                               Effort levels override
                             </div>
                             <input
@@ -1292,7 +1341,7 @@ export function SettingsModal() {
                             />
                           </div>
                           <div>
-                            <div className="mb-1 block text-[10.5px] font-medium text-[var(--text-secondary)]">
+                            <div className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
                               Run timeout (minutes, 0 = no limit)
                             </div>
                             <input
@@ -1308,7 +1357,7 @@ export function SettingsModal() {
                             />
                           </div>
                           <div>
-                            <div className="mb-1 block text-[10.5px] font-medium text-[var(--text-secondary)]">
+                            <div className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
                               Model flag override
                             </div>
                             <input
@@ -1326,7 +1375,7 @@ export function SettingsModal() {
                             />
                           </div>
                           <div>
-                            <div className="mb-1 block text-[10.5px] font-medium text-[var(--text-secondary)]">
+                            <div className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
                               Effort flag override
                             </div>
                             <input
@@ -1344,7 +1393,7 @@ export function SettingsModal() {
                             />
                           </div>
                           <div>
-                            <div className="mb-1 block text-[10.5px] font-medium text-[var(--text-secondary)]">
+                            <div className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
                               Context window hint
                             </div>
                             <input
@@ -1373,7 +1422,7 @@ export function SettingsModal() {
                         </p>
                       </details>
 
-                      <details className="text-[10.5px] text-[var(--text-muted)]">
+                      <details className="text-[11px] text-[var(--text-muted)]">
                         <summary className="cursor-pointer select-none hover:text-[var(--text-secondary)]">
                           Technical details
                         </summary>
@@ -1419,11 +1468,11 @@ export function SettingsModal() {
                 <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5">
                   <div className="flex items-center gap-2">
                     <Globe className="h-4 w-4 text-[var(--accent)]" />
-                    <span className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+                    <span className="text-[13px] font-semibold text-[var(--text-primary)]">
                       Browser automation
                     </span>
                   </div>
-                  <p className="mt-1 text-[11.5px] leading-relaxed text-[var(--text-muted)]">
+                  <p className="mt-1 text-[12px] leading-relaxed text-[var(--text-muted)]">
                     Give the assistant a real browser to open pages, click, type, and read
                     console errors. Requires Node.js (<code>npx</code>) on this computer;
                     Playwright downloads its own browser on first run. Browser tools use the
@@ -1447,7 +1496,7 @@ export function SettingsModal() {
                               : preset.description
                           }
                           onClick={() => handleAddBrowserMcpPreset(preset)}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] disabled:cursor-default disabled:opacity-60 disabled:hover:border-[var(--border-strong)]"
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] disabled:cursor-default disabled:opacity-60 disabled:hover:border-[var(--border-strong)]"
                         >
                           <Plus className="h-3 w-3" />
                           {installed ? `${preset.name} added` : `Add ${preset.name}`}
@@ -1518,7 +1567,7 @@ export function SettingsModal() {
                             type="button"
                             disabled={isTesting}
                             onClick={() => void handleTestMcpServer(server.id)}
-                            className="inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--text-primary)] hover:border-[var(--accent)] disabled:opacity-50"
+                            className="inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-1 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--accent)] disabled:opacity-50"
                           >
                             <RefreshCw
                               className={`h-3 w-3 ${isTesting ? 'animate-spin' : ''}`}
@@ -1565,7 +1614,7 @@ export function SettingsModal() {
                           : `${server.command} ${server.args.join(' ')}`}
                       </div>
                       {result && (
-                        <div className="rounded-lg bg-[var(--bg-elevated)] p-2.5 text-[11.5px]">
+                        <div className="rounded-lg bg-[var(--bg-elevated)] p-2.5 text-[12px]">
                           {result.error ? (
                             <div className="text-[var(--danger)]">{result.error}</div>
                           ) : (
@@ -1578,7 +1627,7 @@ export function SettingsModal() {
                                   {result.toolNames.slice(0, 50).map((name) => (
                                     <span
                                       key={name}
-                                      className="rounded bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--text-secondary)]"
+                                      className="rounded-md bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--text-secondary)]"
                                     >
                                       {name}
                                     </span>
@@ -1605,7 +1654,7 @@ export function SettingsModal() {
                       size={15}
                       className="text-[var(--text-secondary)]"
                     />
-                    <span className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+                    <span className="text-[13px] font-semibold text-[var(--text-primary)]">
                       {editingMcpId ? 'Edit MCP Server' : 'Add MCP Server'}
                     </span>
                   </div>
@@ -1708,7 +1757,7 @@ export function SettingsModal() {
                 </div>
 
                 {!isTauriRuntime() && (
-                  <div className="flex items-center gap-2 text-[11.5px] text-[var(--text-muted)]">
+                  <div className="flex items-center gap-2 text-[12px] text-[var(--text-muted)]">
                     <Zap className="h-3.5 w-3.5" />
                     MCP connections run inside the Tauri desktop runtime.
                   </div>
@@ -1717,14 +1766,14 @@ export function SettingsModal() {
             ) : selectedTab === 'general' ? (
               <div className="space-y-5">
                 <div>
-                  <div className="mb-1.5 block text-[12.5px] font-medium text-[var(--text-primary)]">
+                  <div className="mb-1.5 block text-[13px] font-medium text-[var(--text-primary)]">
                     Permissions — how much the assistant can do without asking
                   </div>
                   <p className="mb-2 text-[11px] text-[var(--text-muted)]">
                     Applies to built-in tools, connected tools and local apps. You can
                     change it per thread from the composer.
                   </p>
-                  <details className="mb-2 text-[10.5px] leading-relaxed text-[var(--text-muted)]">
+                  <details className="mb-2 text-[11px] leading-relaxed text-[var(--text-muted)]">
                     <summary className="cursor-pointer select-none hover:text-[var(--text-secondary)]">
                       How this maps to each local app
                     </summary>
@@ -1760,7 +1809,7 @@ export function SettingsModal() {
                                 {getPermissionModeSummary(mode)}
                               </div>
                             </button>
-                            <details className="mt-1.5 text-[10.5px] leading-relaxed text-[var(--text-muted)]">
+                            <details className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-muted)]">
                               <summary className="cursor-pointer select-none hover:text-[var(--text-secondary)]">
                                 Details
                               </summary>
@@ -1788,14 +1837,14 @@ export function SettingsModal() {
                 <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-3">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <div className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+                      <div className="text-[13px] font-semibold text-[var(--text-primary)]">
                         Let local apps ask NexusAgent before running tools
                       </div>
                       <div className="mt-0.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
                         Claude Code, CodeBuddy and Codex show NexusAgent&apos;s approval
                         dialog instead of being blocked when they need permission.
                       </div>
-                      <details className="mt-1 text-[10.5px] leading-relaxed text-[var(--text-muted)]">
+                      <details className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">
                         <summary className="cursor-pointer select-none hover:text-[var(--text-secondary)]">
                           Technical details
                         </summary>
@@ -1837,7 +1886,7 @@ export function SettingsModal() {
                 <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-3">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <div className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+                      <div className="text-[13px] font-semibold text-[var(--text-primary)]">
                         Desktop notifications when a reply finishes
                       </div>
                       <div className="mt-0.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
@@ -1875,7 +1924,7 @@ export function SettingsModal() {
                   <div className="mt-3 border-t border-[var(--border-subtle)] pt-3">
                     <label
                       htmlFor="settings-monthly-budget"
-                      className="mb-1.5 block text-[12.5px] font-medium text-[var(--text-primary)]"
+                      className="mb-1.5 block text-[13px] font-medium text-[var(--text-primary)]"
                     >
                       Monthly budget warning (USD)
                     </label>
@@ -1891,9 +1940,9 @@ export function SettingsModal() {
                           monthlyBudgetUsd: Math.max(0, Number(e.target.value) || 0),
                         })
                       }
-                      className="w-40 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 font-mono text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                      className="w-40 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 font-mono text-[13px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                     />
-                    <p className="mt-1 text-[10.5px] leading-snug text-[var(--text-muted)]">
+                    <p className="mt-1 text-[11px] leading-snug text-[var(--text-muted)]">
                       Estimated from provider catalog prices × reported tokens. NexusAgent
                       warns at 80% and 100% of this month&apos;s spend; it never blocks a
                       request. Leave empty to turn warnings off.
@@ -1904,10 +1953,10 @@ export function SettingsModal() {
                 <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-3">
                   <div className="flex items-center justify-between gap-3">
                     <div className="min-w-0">
-                      <div className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+                      <div className="text-[13px] font-semibold text-[var(--text-primary)]">
                         NexusAgent v{__APP_VERSION__}
                       </div>
-                      <div className="text-[11.5px] text-[var(--text-muted)]" aria-live="polite">
+                      <div className="text-[12px] text-[var(--text-muted)]" aria-live="polite">
                         {getUpdateSummary(updateState, isTauriRuntime())}
                       </div>
                     </div>
@@ -1966,7 +2015,7 @@ export function SettingsModal() {
                 </div>
 
                 <div>
-                  <div className="mb-1.5 block text-[12.5px] font-medium text-[var(--text-primary)]">
+                  <div className="mb-1.5 block text-[13px] font-medium text-[var(--text-primary)]">
                     Mode (CLIs &amp; Direct API)
                   </div>
                   <div className="grid grid-cols-2 gap-2">
@@ -1979,10 +2028,10 @@ export function SettingsModal() {
                           : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--border-strong)]'
                       }`}
                     >
-                      <div className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+                      <div className="text-[13px] font-semibold text-[var(--text-primary)]">
                         Agent Mode
                       </div>
-                      <div className="mt-0.5 text-[11.5px] text-[var(--text-secondary)]">
+                      <div className="mt-0.5 text-[12px] text-[var(--text-secondary)]">
                         The model reads files, edits the workspace, and runs
                         commands according to your permission mode. Every edit
                         shows up as a reviewable diff and previews update live.
@@ -1997,10 +2046,10 @@ export function SettingsModal() {
                           : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--border-strong)]'
                       }`}
                     >
-                      <div className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+                      <div className="text-[13px] font-semibold text-[var(--text-primary)]">
                         Chat Mode
                       </div>
-                      <div className="mt-0.5 text-[11.5px] text-[var(--text-secondary)]">
+                      <div className="mt-0.5 text-[12px] text-[var(--text-secondary)]">
                         Conversational assistant with clean Markdown and optional
                         artifacts.
                       </div>
@@ -2010,7 +2059,7 @@ export function SettingsModal() {
 
                 <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <div className="mb-1.5 block text-[12.5px] font-medium text-[var(--text-primary)]">
+                    <div className="mb-1.5 block text-[13px] font-medium text-[var(--text-primary)]">
                       Temperature ({settings.temperature.toFixed(1)})
                     </div>
                     <input
@@ -2026,7 +2075,7 @@ export function SettingsModal() {
                     />
                   </div>
                   <div>
-                    <div className="mb-1.5 block text-[12.5px] font-medium text-[var(--text-primary)]">
+                    <div className="mb-1.5 block text-[13px] font-medium text-[var(--text-primary)]">
                       Max Output Tokens
                     </div>
                     <input
@@ -2040,14 +2089,14 @@ export function SettingsModal() {
                           maxTokens: Math.max(256, Number(e.target.value) || 4096),
                         })
                       }
-                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 font-mono text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 font-mono text-[13px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                     />
                   </div>
                 </div>
 
                 <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <div className="mb-1.5 block text-[12.5px] font-medium text-[var(--text-primary)]">
+                    <div className="mb-1.5 block text-[13px] font-medium text-[var(--text-primary)]">
                       Default Reasoning Effort (threads can override per model)
                     </div>
                     <select
@@ -2057,7 +2106,7 @@ export function SettingsModal() {
                           reasoningEffort: e.target.value || undefined,
                         })
                       }
-                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 text-[13px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                     >
                       <option value="">Default (provider decides)</option>
                       {globalEffortOptions.map((level) => (
@@ -2068,7 +2117,7 @@ export function SettingsModal() {
                     </select>
                   </div>
                   <div>
-                    <div className="mb-1.5 block text-[12.5px] font-medium text-[var(--text-primary)]">
+                    <div className="mb-1.5 block text-[13px] font-medium text-[var(--text-primary)]">
                       Max Tool Rounds per Turn
                     </div>
                     <input
@@ -2084,13 +2133,13 @@ export function SettingsModal() {
                           ),
                         })
                       }
-                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 font-mono text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 font-mono text-[13px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <div className="mb-1.5 block text-[12.5px] font-medium text-[var(--text-primary)]">
+                  <div className="mb-1.5 block text-[13px] font-medium text-[var(--text-primary)]">
                     Additional System Instructions
                   </div>
                   <textarea
@@ -2100,7 +2149,7 @@ export function SettingsModal() {
                       updateSettings({ customSystemPrompt: e.target.value })
                     }
                     placeholder="Optional coding conventions, preferred frameworks, or response style…"
-                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
                   />
                 </div>
               </div>
@@ -2127,7 +2176,7 @@ export function SettingsModal() {
                         key={preset.key}
                         type="button"
                         onClick={() => handleNewPresetChange(preset.key)}
-                        className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+                        className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[12px] font-medium transition-colors ${
                           newPresetKey === preset.key
                             ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
                             : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]'
@@ -2152,7 +2201,7 @@ export function SettingsModal() {
                       placeholder={
                         getApiConnectionPreset(newPresetKey)?.name ?? 'DeepSeek Work'
                       }
-                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
+                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
                     />
                   </div>
                   <div>
@@ -2167,7 +2216,7 @@ export function SettingsModal() {
                         getApiConnectionPreset(newPresetKey)?.keyPlaceholder ??
                         'Bearer token'
                       }
-                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
+                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
                     />
                   </div>
                 </div>
@@ -2181,7 +2230,7 @@ export function SettingsModal() {
                     value={newConnBaseUrl}
                     onChange={(e) => setNewConnBaseUrl(e.target.value)}
                     placeholder="https://api.deepseek.com/v1"
-                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-[13px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                   />
                 </div>
 
@@ -2195,7 +2244,7 @@ export function SettingsModal() {
                       value={newConnModel}
                       onChange={(e) => setNewConnModel(e.target.value)}
                       placeholder="deepseek-chat"
-                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-[13px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                     />
                   </div>
                   <div>
@@ -2207,7 +2256,7 @@ export function SettingsModal() {
                       onChange={(e) =>
                         setNewConnStyle(e.target.value as OpenAIApiStyle)
                       }
-                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-[13px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                     >
                       <option value="chat_completions">
                         Chat Completions API (/chat/completions)
@@ -2220,7 +2269,7 @@ export function SettingsModal() {
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={handleCreateConnection}
+                    onClick={() => void handleCreateConnection()}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[var(--accent-hover)]"
                   >
                     <Plus className="h-3.5 w-3.5" />
@@ -2228,7 +2277,7 @@ export function SettingsModal() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setSelectedTab(DEFAULT_DEEPSEEK_CONNECTION_ID)}
+                    onClick={() => selectTab(DEFAULT_DEEPSEEK_CONNECTION_ID)}
                     className="rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-[12px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                   >
                     Cancel
@@ -2264,7 +2313,7 @@ export function SettingsModal() {
                       <button
                         type="button"
                         onClick={() => void handleDeleteConnection(activeProviderId)}
-                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 py-1 text-[11.5px] font-medium text-[var(--danger)] hover:bg-[var(--danger-soft)]"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 py-1 text-[12px] font-medium text-[var(--danger)] hover:bg-[var(--danger-soft)]"
                       >
                         <Trash2 className="h-3 w-3" />
                         Remove
@@ -2287,7 +2336,7 @@ export function SettingsModal() {
                           })
                         }
                         placeholder={activePreset?.name ?? 'OpenAI-Compatible'}
-                        className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
+                        className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
                       />
                     </div>
                     <div>
@@ -2304,7 +2353,7 @@ export function SettingsModal() {
                               onClick={() =>
                                 handleApplyPreset(activeProviderId, preset.key)
                               }
-                              className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+                              className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[12px] font-medium transition-colors ${
                                 active
                                   ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
                                   : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]'
@@ -2329,12 +2378,16 @@ export function SettingsModal() {
                         : ''}
                     </div>
                     <span
-                      className={`inline-flex items-center gap-1 text-[10.5px] font-medium ${
+                      className={`inline-flex items-center gap-1 text-[11px] font-medium ${
                         keychainAvailable
                           ? 'text-[var(--success)]'
                           : 'text-[var(--text-muted)]'
                       }`}
-                      title="API keys are stored in your OS credential vault, never in the app's settings file"
+                      title={
+                        isTauriRuntime()
+                          ? "API keys are stored in your OS credential vault, never in the app's settings file"
+                          : 'Browser preview keeps keys in localStorage; the desktop app uses the OS keychain'
+                      }
                     >
                       <ShieldCheck className="h-3 w-3" />
                       {isTauriRuntime()
@@ -2372,7 +2425,7 @@ export function SettingsModal() {
                               : activePreset?.keyPlaceholder ??
                                 'Bearer token (leave blank for local servers)'
                       }
-                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] py-2 pl-3 pr-9 font-mono text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
+                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] py-2 pl-3 pr-9 font-mono text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
                     />
                     <button
                       type="button"
@@ -2382,7 +2435,7 @@ export function SettingsModal() {
                           [selectedTab]: !s[selectedTab],
                         }))
                       }
-                      className="absolute right-2 rounded p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      className="absolute right-2 rounded-md p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                       title={showKey[selectedTab] ? 'Hide key' : 'Show key'}
                     >
                       {showKey[selectedTab] ? (
@@ -2406,7 +2459,7 @@ export function SettingsModal() {
                         baseUrl: e.target.value,
                       })
                     }
-                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-[13px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                   />
                 </div>
 
@@ -2457,28 +2510,79 @@ export function SettingsModal() {
                       }
                     }}
                     placeholder="Model ID (applied to active thread when it uses this provider)"
-                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
                   />
-                  {activeDiscoveredModels.length > 0 && (
-                    <div className="mt-2 flex max-h-36 flex-wrap gap-1.5 overflow-y-auto">
-                      {activeDiscoveredModels.slice(0, 80).map((modelId) => (
-                        <button
-                          key={modelId}
-                          type="button"
-                          onClick={() => {
-                            updateProviderSettings(activeProviderId, {
-                              customModel: modelId,
-                            });
-                            applyModelToActiveThread(activeProviderId, modelId);
-                          }}
-                          className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-0.5 font-mono text-[11px] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]"
-                        >
-                          {modelId}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  <p className="mt-1.5 text-[10.5px] text-[var(--text-muted)]">
+                  {activeDiscoveredModels.length > 0 && (() => {
+                    const query = modelFilter.trim().toLowerCase();
+                    const filtered = query
+                      ? activeDiscoveredModels.filter((id) => id.toLowerCase().includes(query))
+                      : activeDiscoveredModels;
+                    const visible = showAllModels ? filtered : filtered.slice(0, 40);
+                    return (
+                      <div className="mt-2 space-y-1.5">
+                        <div className="flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 ring-1 ring-transparent focus-within:ring-[var(--accent)]">
+                          <Search
+                            className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]"
+                            aria-hidden="true"
+                          />
+                          <input
+                            type="text"
+                            value={modelFilter}
+                            onChange={(e) => {
+                              setModelFilter(e.target.value);
+                              setShowAllModels(false);
+                            }}
+                            placeholder={`Filter ${activeDiscoveredModels.length} models…`}
+                            aria-label="Filter available models"
+                            className="min-w-0 flex-1 bg-transparent py-1.5 text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
+                          />
+                          {modelFilter && (
+                            <button
+                              type="button"
+                              onClick={() => setModelFilter('')}
+                              aria-label="Clear model filter"
+                              className="rounded-md p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                        {filtered.length === 0 ? (
+                          <p className="px-1 py-2 text-[11px] text-[var(--text-muted)]">
+                            No models match “{modelFilter.trim()}”.
+                          </p>
+                        ) : (
+                          <div className="flex max-h-44 flex-wrap gap-1.5 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-1.5">
+                            {visible.map((modelId) => (
+                              <button
+                                key={modelId}
+                                type="button"
+                                onClick={() => {
+                                  updateProviderSettings(activeProviderId, {
+                                    customModel: modelId,
+                                  });
+                                  applyModelToActiveThread(activeProviderId, modelId);
+                                }}
+                                className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-0.5 font-mono text-[11px] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]"
+                              >
+                                {modelId}
+                              </button>
+                            ))}
+                            {visible.length < filtered.length && (
+                              <button
+                                type="button"
+                                onClick={() => setShowAllModels(true)}
+                                className="rounded-md px-2 py-0.5 text-[11px] font-medium text-[var(--accent-text)] hover:bg-[var(--accent-soft)]"
+                              >
+                                Show all {filtered.length}
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+                  <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">
                     {activeDiscoveredModels.length} model
                     {activeDiscoveredModels.length === 1 ? '' : 's'} available · last
                     refreshed{' '}
@@ -2501,21 +2605,50 @@ export function SettingsModal() {
                       </button>
                     </div>
                   )}
+                  {apiKeyErrors[activeProviderId] && (
+                    <div className="mt-1.5 flex items-start gap-1.5 text-[11px] text-[var(--danger)]">
+                      <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" />
+                      <span className="min-w-0 flex-1 break-words leading-snug">
+                        API key not saved to the OS keychain — it will be lost when the app
+                        closes.{' '}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void persistApiKeyNow(
+                              activeProviderId,
+                              activeProviderCfg.apiKey,
+                            ).then((res) => {
+                              pushToast(
+                                res.ok ? 'success' : 'error',
+                                res.ok
+                                  ? 'API key saved to the OS keychain.'
+                                  : `Could not save API key: ${res.error ?? 'unknown error'}`,
+                              );
+                            });
+                          }}
+                          className="font-medium underline hover:no-underline"
+                        >
+                          Retry save
+                        </button>
+                      </span>
+                    </div>
+                  )}
                   {(() => {
+                    if (apiKeyErrors[activeProviderId]) return null;
                     const check = connectionChecks[activeProviderId];
                     if (!check) {
                       return isConnectionConfigured(
                         activeProviderId,
                         settings.providers,
                       ) ? (
-                        <p className="mt-1.5 text-[10.5px] text-amber-500">
+                        <p className="mt-1.5 text-[11px] text-amber-500">
                           Key saved — not verified yet. Use Test connection to check it.
                         </p>
                       ) : null;
                     }
                     if (check.state === 'ok') {
                       return (
-                        <p className="mt-1.5 flex items-center gap-1 text-[10.5px] text-[var(--success)]">
+                        <p className="mt-1.5 flex items-center gap-1 text-[11px] text-[var(--success)]">
                           <CheckCircle2 className="h-3 w-3 shrink-0" />
                           Verified {new Date(check.checkedAt).toLocaleTimeString()} ·{' '}
                           {check.modelCount ?? 0} model
@@ -2525,7 +2658,7 @@ export function SettingsModal() {
                       );
                     }
                     return (
-                      <p className="mt-1.5 flex items-start gap-1 text-[10.5px] text-[var(--danger)]">
+                      <p className="mt-1.5 flex items-start gap-1 text-[11px] text-[var(--danger)]">
                         <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" />
                         <span className="break-words">
                           Last check failed: {check.detail ?? 'unknown error'}
@@ -2536,7 +2669,7 @@ export function SettingsModal() {
                 </div>
 
                 <details className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/50 px-3 py-2">
-                  <summary className="flex cursor-pointer select-none items-center gap-1.5 text-[11.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
+                  <summary className="flex cursor-pointer select-none items-center gap-1.5 text-[12px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
                     <ChevronRight className="h-3 w-3" />
                     Advanced settings
                     <span className="font-normal text-[var(--text-muted)]">
@@ -2558,7 +2691,7 @@ export function SettingsModal() {
                               openAiApiStyle: e.target.value as OpenAIApiStyle,
                             })
                           }
-                          className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                          className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-[13px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                         >
                           <option value="chat_completions">
                             Chat Completions API (/chat/completions)
@@ -2579,13 +2712,13 @@ export function SettingsModal() {
                             reasoningMode: e.target.value as 'auto' | 'on' | 'off',
                           })
                         }
-                        className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                        className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-[13px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                       >
                         <option value="auto">Auto — detect from the model name</option>
                         <option value="on">On — force reasoning/thinking parameters</option>
                         <option value="off">Off — plain completion parameters</option>
                       </select>
-                      <p className="mt-1 text-[10.5px] leading-relaxed text-[var(--text-muted)]">
+                      <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">
                         Use this when a newly released model is not recognized
                         automatically — no code update needed.
                       </p>
@@ -2629,7 +2762,7 @@ export function SettingsModal() {
                       }
                       className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
                     />
-                    <p className="mt-1.5 text-[10.5px] leading-snug text-[var(--text-muted)]">
+                    <p className="mt-1.5 text-[11px] leading-snug text-[var(--text-muted)]">
                       Replaces the built-in list for this provider — include every level you
                       want to keep. Leave empty to use the defaults shown in the placeholder.
                     </p>
@@ -2651,7 +2784,7 @@ export function SettingsModal() {
                     />
                   </div>
                     </div>
-                    <p className="text-[10.5px] leading-relaxed text-[var(--text-muted)]">
+                    <p className="text-[11px] leading-relaxed text-[var(--text-muted)]">
                       Network: requests use your system&apos;s certificate store and honour
                       HTTPS_PROXY / HTTP_PROXY / NO_PROXY and SSL_CERT_FILE, so corporate
                       proxies and private certificate authorities work without extra setup.
@@ -2663,9 +2796,9 @@ export function SettingsModal() {
           </div>
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-5 py-2 text-[10.5px] text-[var(--text-muted)]">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-5 py-2 text-[11px] text-[var(--text-muted)]">
           <span>Changes are saved automatically to this device.</span>
-          <details className="text-[10.5px] text-[var(--text-muted)]">
+          <details className="text-[11px] text-[var(--text-muted)]">
             <summary className="cursor-pointer select-none hover:text-[var(--text-secondary)]">
               Technical details
             </summary>
@@ -2684,6 +2817,6 @@ export function SettingsModal() {
           </details>
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }

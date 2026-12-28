@@ -84,7 +84,7 @@ export function CliInstallBox({ tool, title }: CliInstallBoxProps) {
             disabled={running}
             onClick={() => void handleInstall()}
             title={`Run "${command}" for me`}
-            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--accent)]/50 bg-[var(--accent)]/10 px-2 py-0.5 text-[10.5px] font-semibold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)]/20 disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--accent)]/50 bg-[var(--accent)]/10 px-2 py-0.5 text-[11px] font-semibold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)]/20 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {running ? (
               <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
@@ -97,7 +97,7 @@ export function CliInstallBox({ tool, title }: CliInstallBoxProps) {
       </div>
 
       <div className="mt-1.5 flex items-center gap-1.5">
-        <code className="min-w-0 flex-1 truncate rounded bg-[var(--bg-canvas)] px-2 py-1 font-mono text-[10.5px] text-[var(--text-secondary)]">
+        <code className="min-w-0 flex-1 truncate rounded-md bg-[var(--bg-canvas)] px-2 py-1 font-mono text-[11px] text-[var(--text-secondary)]">
           {command}
         </code>
         <button
@@ -105,14 +105,14 @@ export function CliInstallBox({ tool, title }: CliInstallBoxProps) {
           onClick={() => void handleCopy()}
           title="Copy install command"
           aria-label={`Copy install command for ${title}`}
-          className="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]"
+          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]"
         >
           <Copy className="h-3 w-3" aria-hidden="true" />
         </button>
       </div>
 
       {showNpmMissing && (
-        <p className="mt-1.5 flex items-start gap-1.5 text-[10.5px] leading-snug text-amber-500">
+        <p className="mt-1.5 flex items-start gap-1.5 text-[11px] leading-snug text-amber-500">
           <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
           <span>
             {plan.reason ?? 'npm was not found on this computer.'}{' '}
@@ -128,7 +128,7 @@ export function CliInstallBox({ tool, title }: CliInstallBoxProps) {
       )}
 
       {showManualNote && (
-        <p className="mt-1.5 text-[10.5px] leading-snug text-[var(--text-muted)]">
+        <p className="mt-1.5 text-[11px] leading-snug text-[var(--text-muted)]">
           {plan.reason ??
             'This CLI installs from a vendor script. Copy the command and run it in a terminal.'}
         </p>
@@ -137,7 +137,7 @@ export function CliInstallBox({ tool, title }: CliInstallBoxProps) {
       {active && (
         <div className="mt-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2">
           <div className="flex items-center justify-between gap-2">
-            <span className="flex items-center gap-1.5 text-[10.5px] font-semibold text-[var(--text-secondary)]">
+            <span className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--text-secondary)]">
               {active.phase === 'running' && (
                 <Loader2 className="h-3 w-3 animate-spin text-[var(--accent)]" aria-hidden="true" />
               )}
@@ -156,7 +156,7 @@ export function CliInstallBox({ tool, title }: CliInstallBoxProps) {
               <button
                 type="button"
                 onClick={() => void cancelCliInstall()}
-                className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)] hover:border-[var(--danger)]/60 hover:text-[var(--text-primary)]"
+                className="rounded-md border border-[var(--border-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)] hover:border-[var(--danger)]/60 hover:text-[var(--text-primary)]"
               >
                 Cancel
               </button>
@@ -165,7 +165,7 @@ export function CliInstallBox({ tool, title }: CliInstallBoxProps) {
                 type="button"
                 onClick={() => clearCliInstall()}
                 aria-label={`Dismiss install log for ${title}`}
-                className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent)]/60 hover:text-[var(--text-primary)]"
+                className="rounded-md border border-[var(--border-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent)]/60 hover:text-[var(--text-primary)]"
               >
                 Dismiss
               </button>
@@ -184,7 +184,7 @@ export function CliInstallBox({ tool, title }: CliInstallBoxProps) {
 
           {active.message && (
             <p
-              className={`mt-1.5 text-[10.5px] leading-snug ${
+              className={`mt-1.5 text-[11px] leading-snug ${
                 active.phase === 'failed' ? 'text-[var(--danger)]' : 'text-[var(--text-secondary)]'
               }`}
             >
@@ -197,7 +197,7 @@ export function CliInstallBox({ tool, title }: CliInstallBoxProps) {
       <button
         type="button"
         onClick={() => void openExternalUrlSafe(CLI_INSTALL_INFO[tool].url)}
-        className="mt-1.5 inline-flex items-center gap-1 text-[10.5px] font-medium text-[var(--accent-text)] hover:underline"
+        className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-medium text-[var(--accent-text)] hover:underline"
       >
         <ExternalLink className="h-3 w-3" aria-hidden="true" />
         Installation docs

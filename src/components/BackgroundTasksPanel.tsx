@@ -77,7 +77,7 @@ export function BackgroundTasksPanel() {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3 py-2">
-        <span className="text-[11.5px] font-medium text-[var(--text-secondary)]">
+        <span className="text-[12px] font-medium text-[var(--text-secondary)]">
           {tasks.length === 0
             ? 'Background tasks'
             : `${tasks.length} task${tasks.length === 1 ? '' : 's'}${
@@ -88,7 +88,7 @@ export function BackgroundTasksPanel() {
           <button
             type="button"
             onClick={clearFinished}
-            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
             title="Remove finished tasks from this list"
           >
             <Trash2 className="h-3 w-3" aria-hidden="true" />
@@ -106,7 +106,7 @@ export function BackgroundTasksPanel() {
             <h3 className="text-[13px] font-medium text-[var(--text-primary)]">
               No background tasks
             </h3>
-            <p className="mt-1.5 max-w-[250px] text-[11.5px] leading-relaxed text-[var(--text-muted)]">
+            <p className="mt-1.5 max-w-[250px] text-[12px] leading-relaxed text-[var(--text-muted)]">
               When the agent starts a long build, test watcher or dev server in the
               background, it appears here with live status, output and a Stop button.
             </p>
@@ -129,7 +129,7 @@ export function BackgroundTasksPanel() {
                       aria-expanded={expanded}
                       aria-label={expanded ? 'Hide task output' : 'Show task output'}
                       onClick={() => setExpandedId(expanded ? null : task.id)}
-                      className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+                      className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
                     >
                       {expanded ? (
                         <ChevronDown className="h-3 w-3" />
@@ -138,10 +138,10 @@ export function BackgroundTasksPanel() {
                       )}
                     </button>
                     <div className="min-w-0 flex-1">
-                      <div className="truncate font-mono text-[11.5px] text-[var(--text-primary)]" title={task.command}>
+                      <div className="truncate font-mono text-[12px] text-[var(--text-primary)]" title={task.command}>
                         {task.command}
                       </div>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] text-[var(--text-muted)]">
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[var(--text-muted)]">
                         <span className={`inline-flex items-center gap-1 font-medium ${meta.tone}`}>
                           {meta.icon}
                           {meta.label}
@@ -166,11 +166,11 @@ export function BackgroundTasksPanel() {
                       <button
                         type="button"
                         onClick={() => void stopBackgroundTask(task.id)}
-                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--text-secondary)] hover:border-[var(--danger)]/40 hover:text-[var(--danger)]"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] hover:border-[var(--danger)]/40 hover:text-[var(--danger)]"
                         title="Stop this background task"
                         aria-label={`Stop task: ${task.command}`}
                       >
-                        <Square className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
+                        <Square className="h-3 w-3 fill-current" aria-hidden="true" />
                         Stop
                       </button>
                     )}
@@ -182,7 +182,7 @@ export function BackgroundTasksPanel() {
                           {task.error}
                         </p>
                       )}
-                      <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-md bg-[var(--bg-elevated)] px-2 py-1.5 font-mono text-[10.5px] leading-snug text-[var(--text-secondary)]">
+                      <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-md bg-[var(--bg-elevated)] px-2 py-1.5 font-mono text-[11px] leading-snug text-[var(--text-secondary)]">
                         {task.output?.trim()
                           ? task.output
                           : task.status === 'running'

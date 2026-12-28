@@ -67,19 +67,19 @@ export function InlineDiffCard({
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <span className="truncate font-mono text-[12.5px] font-medium text-[var(--text-primary)]">
+              <span className="truncate font-mono text-[13px] font-medium text-[var(--text-primary)]">
                 {path}
               </span>
               {isStreaming && (
                 <span className="text-[11px] text-[var(--text-muted)]">writing…</span>
               )}
               {isNew && (
-                <span className="rounded bg-[var(--success-soft)] px-1.5 py-0.5 text-[10px] font-medium uppercase text-[var(--success)]">
+                <span className="rounded-md bg-[var(--success-soft)] px-1.5 py-0.5 text-[10px] font-medium uppercase text-[var(--success)]">
                   New
                 </span>
               )}
               {isDeleted && (
-                <span className="rounded bg-[var(--danger-soft)] px-1.5 py-0.5 text-[10px] font-medium uppercase text-[var(--danger)]">
+                <span className="rounded-md bg-[var(--danger-soft)] px-1.5 py-0.5 text-[10px] font-medium uppercase text-[var(--danger)]">
                   Deleted
                 </span>
               )}
@@ -88,18 +88,18 @@ export function InlineDiffCard({
               <span className="text-[var(--success)]">+{stats.additions}</span>
               <span className="text-[var(--danger)]">-{stats.deletions}</span>
               {status === 'accepted' && (
-                <span className="ml-1 inline-flex items-center gap-1 rounded bg-[var(--success-soft)] px-1.5 py-0.5 font-sans text-[10.5px] font-medium text-[var(--success)]">
-                  <Check className="h-2.5 w-2.5" /> {alreadyOnDisk ? 'Kept' : 'Applied'}
+                <span className="ml-1 inline-flex items-center gap-1 rounded-md bg-[var(--success-soft)] px-1.5 py-0.5 font-sans text-[11px] font-medium text-[var(--success)]">
+                  <Check className="h-3 w-3" /> {alreadyOnDisk ? 'Kept' : 'Applied'}
                 </span>
               )}
               {status === 'rejected' && (
-                <span className="ml-1 inline-flex items-center gap-1 rounded bg-[var(--danger-soft)] px-1.5 py-0.5 font-sans text-[10.5px] font-medium text-[var(--danger)]">
-                  <X className="h-2.5 w-2.5" /> {alreadyOnDisk ? 'Undone' : 'Rejected'}
+                <span className="ml-1 inline-flex items-center gap-1 rounded-md bg-[var(--danger-soft)] px-1.5 py-0.5 font-sans text-[11px] font-medium text-[var(--danger)]">
+                  <X className="h-3 w-3" /> {alreadyOnDisk ? 'Undone' : 'Rejected'}
                 </span>
               )}
               {status === 'error' && (
-                <span className="ml-1 inline-flex items-center gap-1 rounded bg-[var(--danger-soft)] px-1.5 py-0.5 font-sans text-[10.5px] font-medium text-[var(--danger)]">
-                  <AlertCircle className="h-2.5 w-2.5" /> Failed
+                <span className="ml-1 inline-flex items-center gap-1 rounded-md bg-[var(--danger-soft)] px-1.5 py-0.5 font-sans text-[11px] font-medium text-[var(--danger)]">
+                  <AlertCircle className="h-3 w-3" /> Failed
                 </span>
               )}
             </div>
@@ -177,7 +177,7 @@ export function InlineDiffCard({
 
       {preview.lines.length > 0 && (
         <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-2">
-          <div className="max-h-64 overflow-auto font-mono text-[11.5px] leading-[1.55]">
+          <div className="max-h-64 overflow-auto font-mono text-[12px] leading-[1.55]">
             {preview.lines.map((line, i) => (
               <div
                 key={i}
@@ -194,7 +194,7 @@ export function InlineDiffCard({
             ))}
           </div>
           {preview.truncated && (
-            <div className="pt-1 text-[10.5px] text-[var(--text-muted)]">
+            <div className="pt-1 text-[11px] text-[var(--text-muted)]">
               Preview truncated — open View Diff for the full change.
             </div>
           )}

@@ -24,6 +24,7 @@ import { openExternalUrlSafe } from '../lib/tauriBridge';
 import { modKeyLabel } from '../lib/platform';
 import { toErrorMessage } from '../lib/errors';
 import { useAppStore } from '../store/useAppStore';
+import { readThemeToken } from '../lib/themeTokens';
 
 interface TerminalTab {
   key: string;
@@ -38,22 +39,16 @@ interface SessionHandlers {
   exit: (code: number | null, error: string | null) => void;
 }
 
-function cssVar(name: string, fallback: string): string {
-  if (typeof window === 'undefined') return fallback;
-  const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  return value || fallback;
-}
-
 function readTerminalTheme(): ITheme {
-  const background = cssVar('--bg-code', '#0f1116');
+  const background = readThemeToken('--bg-code');
   return {
     background,
-    foreground: cssVar('--text-primary', '#e8eaf0'),
-    cursor: cssVar('--accent', '#6366f1'),
+    foreground: readThemeToken('--text-primary'),
+    cursor: readThemeToken('--accent'),
     cursorAccent: background,
-    selectionBackground: cssVar('--accent-soft', 'rgba(99, 102, 241, 0.3)'),
-    red: cssVar('--danger', '#d96b6b'),
-    green: cssVar('--success', '#4ea97a'),
+    selectionBackground: readThemeToken('--accent-soft'),
+    red: readThemeToken('--danger'),
+    green: readThemeToken('--success'),
   };
 }
 
@@ -519,7 +514,7 @@ export function TerminalPanel() {
                   aria-selected={isActive}
                   title={tab.shell ? `${tab.title} — ${tab.shell}` : tab.title}
                   onClick={() => setActiveKey(tab.key)}
-                  className="flex items-center gap-1 py-1 pl-2 pr-1 text-[11.5px] font-medium"
+                  className="flex items-center gap-1 py-1 pl-2 pr-1 text-[12px] font-medium"
                 >
                   {tab.title}
                   {tab.shell && (
@@ -537,7 +532,7 @@ export function TerminalPanel() {
                   type="button"
                   aria-label={`Close ${tab.title}`}
                   onClick={() => closeTab(tab.key)}
-                  className="mr-1 rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-elevated-hover)] hover:text-[var(--text-primary)]"
+                  className="mr-1 rounded-md p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-elevated-hover)] hover:text-[var(--text-primary)]"
                 >
                   <X className="h-3 w-3" />
                 </button>

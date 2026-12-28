@@ -113,7 +113,7 @@ export function ThinkingBlock({ content, isStreaming, durationMs }: ThinkingBloc
         <div
           id={bodyId}
           ref={bodyRef}
-          className="max-h-72 overflow-y-auto border-t border-[var(--border-subtle)] px-3.5 py-2.5 font-sans text-[12.5px] leading-relaxed whitespace-pre-wrap break-words text-[var(--text-secondary)]"
+          className="max-h-72 overflow-y-auto border-t border-[var(--border-subtle)] px-3.5 py-2.5 font-sans text-[13px] leading-relaxed whitespace-pre-wrap break-words text-[var(--text-secondary)]"
         >
           {hasContent ? <ThinkingBody content={content} /> : 'Waiting for reasoning…'}
         </div>

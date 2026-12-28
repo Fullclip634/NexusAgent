@@ -8,11 +8,11 @@ import {
   ExternalLink,
   FileCode2,
   Layers,
+  MessageSquare,
   Paperclip,
   RefreshCw,
   RotateCcw,
   Settings,
-  Sparkles,
   Square,
 } from 'lucide-react';
 import { stripControlTags } from '../lib/controlTags';
@@ -149,7 +149,7 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
 
   if (message.role === 'user' && message.isCompactSummary) {
     return (
-      <details className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 px-4 py-2.5 text-[12.5px] text-[var(--text-secondary)]">
+      <details className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 px-4 py-2.5 text-[13px] text-[var(--text-secondary)]">
         <summary className="flex cursor-pointer items-center gap-2 font-medium text-[var(--text-primary)]">
           <Layers className="h-3.5 w-3.5 text-[var(--accent)]" />
           Compacted earlier messages (click to view summary)
@@ -164,7 +164,7 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
   if (message.role === 'user') {
     return (
       <div className="flex justify-end animate-fade-in">
-        <div className="max-w-[82%] rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-user-bubble)] px-4 py-2.5 text-[14px] leading-relaxed text-[var(--text-primary)]">
+        <div className="max-w-[82%] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-user-bubble)] px-4 py-2.5 text-[14px] leading-relaxed text-[var(--text-primary)]">
           <MarkdownView content={message.content} />
           {message.attachedImages && message.attachedImages.length > 0 && (
             <div className="mt-2 flex flex-wrap gap-1.5">
@@ -185,7 +185,7 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
                   key={file.path}
                   className="inline-flex items-center gap-1 rounded-md bg-[var(--bg-canvas)] px-2 py-0.5 font-mono text-[11px] text-[var(--text-secondary)]"
                 >
-                  <Paperclip className="h-2.5 w-2.5 text-[var(--accent)]" />
+                  <Paperclip className="h-3 w-3 text-[var(--accent)]" />
                   {file.relativePath}
                 </span>
               ))}
@@ -232,7 +232,7 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
           />
         ) : (
           <span className="flex h-5 w-5 items-center justify-center rounded-md bg-[var(--accent-soft)] text-[var(--accent)]">
-            <Sparkles className="h-3 w-3" />
+            <MessageSquare className="h-3 w-3" aria-hidden="true" />
           </span>
         )}
         <span className="font-medium text-[var(--text-secondary)]">
@@ -264,7 +264,7 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
         )}
 
         {!message.isStreaming && pendingBatchCount >= 2 && (
-          <div className="my-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-[11.5px] text-[var(--text-secondary)]">
+          <div className="my-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-[12px] text-[var(--text-secondary)]">
             <span>
               {pendingBatchCount} pending file{' '}
               {pendingBatchCount === 1 ? 'change' : 'changes'}
@@ -273,14 +273,14 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
               <button
                 type="button"
                 onClick={() => void acceptAllFileEdits(message.id)}
-                className="rounded bg-[var(--accent)] px-2 py-0.5 font-medium text-white hover:bg-[var(--accent-hover)]"
+                className="rounded-md bg-[var(--accent)] px-2 py-0.5 font-medium text-white hover:bg-[var(--accent-hover)]"
               >
                 {pendingCliCount === 0 ? 'Apply all' : 'Keep all'}
               </button>
               <button
                 type="button"
                 onClick={() => void rejectAllFileEdits(message.id)}
-                className="rounded border border-[var(--border-strong)] px-2 py-0.5 font-medium hover:text-[var(--danger)]"
+                className="rounded-md border border-[var(--border-strong)] px-2 py-0.5 font-medium hover:text-[var(--danger)]"
               >
                 {pendingCliCount === 0 ? 'Reject all' : 'Undo all'}
               </button>
@@ -404,12 +404,12 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
                     className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:border-[var(--danger)]/40 hover:text-[var(--danger)]"
                     title="Undo all file changes made during this reply"
                   >
-                    <RotateCcw className="h-2.5 w-2.5" />
+                    <RotateCcw className="h-3 w-3" />
                     Undo all changes from this reply
                   </button>
                 ) : (
                   <span className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
-                    <RotateCcw className="h-2.5 w-2.5" />
+                    <RotateCcw className="h-3 w-3" />
                     Changes undone
                   </span>
                 )}
@@ -421,7 +421,7 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
           !message.content &&
           !message.thinking &&
           !(message.activities?.length) && (
-          <div className="flex items-center gap-1.5 py-1.5 text-[12.5px] text-[var(--text-muted)]">
+          <div className="flex items-center gap-1.5 py-1.5 text-[13px] text-[var(--text-muted)]">
             <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)] animate-pulse" />
             <span>Running agent…</span>
           </div>
@@ -440,7 +440,7 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
 
         {!message.isStreaming && message.stopped && (
           <div className="mt-1.5 inline-flex items-center gap-1.5 rounded-md bg-[var(--bg-elevated)] px-2 py-0.5 text-[11px] text-[var(--text-muted)]">
-            <Square className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
+            <Square className="h-3 w-3 fill-current" aria-hidden="true" />
             <span>
               {message.content.trim()
                 ? 'Stopped before finishing'
@@ -450,13 +450,13 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
         )}
 
         {isBlankAssistantReply(message) && (
-          <div className="mt-2 flex items-start gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-[12.5px] text-[var(--text-secondary)]">
+          <div className="mt-2 flex items-start gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-[13px] text-[var(--text-secondary)]">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--text-muted)]" />
             <div className="min-w-0 flex-1">
               <span className="block break-words leading-snug">
                 {EMPTY_REPLY_MESSAGE}
               </span>
-              <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11.5px]">
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[12px]">
                 <button
                   type="button"
                   onClick={() => void retryMessage(message.id)}
@@ -479,13 +479,13 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
         )}
 
         {message.error && (
-          <div className="mt-2 flex items-start gap-2 rounded-lg border border-[var(--danger)]/30 bg-[var(--danger-soft)] px-3.5 py-2.5 text-[12.5px] text-[var(--danger)]">
+          <div className="mt-2 flex items-start gap-2 rounded-lg border border-[var(--danger)]/30 bg-[var(--danger-soft)] px-3.5 py-2.5 text-[13px] text-[var(--danger)]">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
             <div className="min-w-0 flex-1">
               <span className="block break-words leading-snug [overflow-wrap:anywhere]">
                 {friendlyErrorMessage(message.error)}
               </span>
-              <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11.5px]">
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[12px]">
                 <button
                   type="button"
                   onClick={() => void retryMessage(message.id)}
@@ -532,7 +532,7 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
             className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[var(--text-muted)]"
             title={tokenUsageTitle(message.tokenUsage)}
           >
-            <span className="inline-flex items-center gap-1 rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono">
+            <span className="inline-flex items-center gap-1 rounded-md bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono">
               {formatTokenCount(message.tokenUsage.inputTokens)} in
               <span className="text-[var(--text-muted)]/60">·</span>
               {formatTokenCount(message.tokenUsage.outputTokens)} out

@@ -2,7 +2,7 @@
 
 A desktop app for working with AI coding assistants. It runs on Windows, macOS, and Linux (Tauri v2) and connects either to local CLI subscriptions you already have — Claude Code, Codex, GitHub Copilot, OpenCode, Kilo Code, CodeBuddy, Cline, Gemini, Pi, Hermes Agent, and Google Antigravity — or to direct API providers and local OpenAI-compatible servers.
 
-Version: 0.11.6 · License: MIT ([LICENSE](LICENSE)) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
+Version: 0.11.7 · License: MIT ([LICENSE](LICENSE)) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
 
 ## Screenshots
 
@@ -34,7 +34,7 @@ Screenshots show a sample workspace and conversation.
 - Open a built-in terminal at the bottom of the chat with the title-bar button or `Ctrl+Backquote`: a real PTY shell in the project folder (PowerShell on Windows, `$SHELL` on macOS/Linux) with tabs, restart, clickable links, and copy.
 - Add MCP servers — local stdio processes or remote Streamable HTTP / legacy SSE endpoints — to give Direct API chats and the Claude Code, CodeBuddy, GitHub Copilot, Codex, and OpenCode CLIs extra tools; Gemini, Kilo, Pi, Hermes, Antigravity, and Cline keep their own MCP configuration. Servers you name after a known service (GitHub, Slack, Notion, PostgreSQL, Playwright, …) show that service's mark in Settings and in the activity timeline, with a generic plug for anything unrecognized.
 - Add a browser in one click: Settings → MCP Servers → **Browser automation** adds **Playwright Browser** or **Chrome DevTools** (both open source, run locally through `npx`) so the assistant can open pages, click, take screenshots, and read console logs under the normal approval prompt. The MCP client starts them in the active thread's workspace, including worktree threads.
-- Store API keys in the OS keychain (Windows Credential Manager, macOS Keychain, Linux libsecret) rather than the app's JSON state or localStorage.
+- Store API keys in the OS keychain (Windows Credential Manager, macOS Keychain, Linux libsecret) rather than the app's JSON state or localStorage (the browser preview used for UI development stores keys in localStorage only).
 - Start from a first-run checklist on an empty thread: open a project folder, connect a local CLI or API key, then send the first message. An installed CLI only counts as ready once its sign-in state is not reported as signed out or failed.
 - Update in-app from Settings → Check for updates on Windows, macOS, and Linux: NexusAgent checks the latest release, downloads the signed package for your platform, verifies its signature, installs it, and restarts.
 

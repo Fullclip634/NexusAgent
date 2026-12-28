@@ -76,7 +76,7 @@ export function CodeDiffInspector() {
         <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--bg-elevated)] text-[var(--text-muted)]">
           <FileCode2 className="h-4 w-4" />
         </div>
-        <h3 className="text-[13.5px] font-medium text-[var(--text-primary)]">
+        <h3 className="text-[14px] font-medium text-[var(--text-primary)]">
           Code &amp; Diff
         </h3>
         <p className="mt-1.5 max-w-[260px] text-[12px] leading-relaxed text-[var(--text-muted)]">
@@ -118,7 +118,7 @@ export function CodeDiffInspector() {
             return (
               <div
                 key={tab.relativePath}
-                className={`group flex max-w-[180px] shrink-0 items-center gap-1 rounded-t-md border border-b-0 px-2 py-1 text-[11.5px] ${
+                className={`group flex max-w-[180px] shrink-0 items-center gap-1 rounded-t-md border border-b-0 px-2 py-1 text-[12px] ${
                   active
                     ? 'border-[var(--border-subtle)] bg-[var(--bg-drawer)] text-[var(--text-primary)]'
                     : 'border-transparent text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-secondary)]'
@@ -146,9 +146,9 @@ export function CodeDiffInspector() {
                   onClick={() => void closeEditorTab(tab.relativePath)}
                   title={`Close ${name}`}
                   aria-label={`Close ${name}`}
-                  className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]"
+                  className="flex h-4 w-4 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]"
                 >
-                  <X className="h-2.5 w-2.5" />
+                  <X className="h-3 w-3" />
                 </button>
               </div>
             );
@@ -160,7 +160,7 @@ export function CodeDiffInspector() {
           <div className="truncate font-mono text-[12px] font-medium text-[var(--text-primary)]">
             {inspector.relativePath}
           </div>
-          <div className="text-[10.5px] uppercase tracking-wider text-[var(--text-muted)]">
+          <div className="text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
             {inspector.mode === 'diff'
               ? (inspector.diffLabel ?? 'Diff Review')
               : inspector.language}
@@ -241,7 +241,7 @@ export function CodeDiffInspector() {
                     inspector.modifiedContent,
                   )
                 }
-                className="inline-flex items-center gap-1 rounded-md bg-[var(--accent)] px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
+                className="inline-flex items-center gap-1 rounded-md bg-[var(--accent)] px-2.5 py-1 text-[12px] font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
               >
                 <Check className="h-3 w-3" />
                 {isCliDiff ? 'Keep' : 'Apply'}
@@ -255,7 +255,7 @@ export function CodeDiffInspector() {
                 onClick={() =>
                   void rejectFileEdit(inspector.messageId!, inspector.editId!)
                 }
-                className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--text-secondary)] hover:border-[var(--danger)]/40 hover:text-[var(--danger)] disabled:opacity-45"
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2.5 py-1 text-[12px] font-medium text-[var(--text-secondary)] hover:border-[var(--danger)]/40 hover:text-[var(--danger)] disabled:opacity-45"
               >
                 <X className="h-3 w-3" />
                 {isCliDiff ? 'Undo file' : 'Reject'}
@@ -266,7 +266,7 @@ export function CodeDiffInspector() {
               type="button"
               disabled={!inspector.isDirty}
               onClick={() => void saveInspectorFile()}
-              className="inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated-hover)] disabled:opacity-45"
+              className="inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-1 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated-hover)] disabled:opacity-45"
             >
               <Save className="h-3 w-3" />
               Save

@@ -325,10 +325,22 @@ export function ComposerBar() {
         setSlashIndex((i) => (i - 1 + slashSuggestions.length) % slashSuggestions.length);
         return;
       }
-      if (e.key === 'Enter' || e.key === 'Tab') {
+      if (e.key === 'Tab') {
         e.preventDefault();
         const chosen = slashSuggestions[Math.min(slashIndex, slashSuggestions.length - 1)];
         if (chosen) updateDraft(`/${chosen.name} `);
+        return;
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const chosen = slashSuggestions[Math.min(slashIndex, slashSuggestions.length - 1)];
+        // Enter on an already-complete command runs it; only a partial match
+        // is completed first. Tab remains the "complete and add args" key.
+        if (chosen && draft.slice(1).toLowerCase() !== chosen.name) {
+          updateDraft(`/${chosen.name} `);
+        } else {
+          handleSubmit();
+        }
         return;
       }
     }
@@ -761,9 +773,9 @@ export function ComposerBar() {
           : ''
       } bg-[var(--bg-canvas)] px-4 pb-4 pt-3`}
     >
-      <div className="mx-auto w-full max-w-3xl">
+      <div className="@container mx-auto w-full max-w-3xl">
         <div
-          className={`relative rounded-2xl border bg-[var(--bg-input)] transition-colors focus-within:border-[var(--accent)]/60 ${
+          className={`relative rounded-xl border bg-[var(--bg-input)] transition-colors focus-within:border-[var(--accent)]/60 ${
             isDraggingFiles
               ? 'border-[var(--accent)] ring-2 ring-[var(--accent)]/25'
               : 'border-[var(--border-strong)]'
@@ -785,7 +797,7 @@ export function ComposerBar() {
           }}
         >
           {isDraggingFiles && (
-            <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center rounded-2xl bg-[var(--bg-input)]/90 text-[12.5px] font-medium text-[var(--accent-text)]">
+            <div className="pointer-events-none absolute inset-0 z-[var(--z-overlay)] flex items-center justify-center rounded-xl bg-[var(--bg-input)]/90 text-[13px] font-medium text-[var(--accent-text)]">
               Drop files to attach
             </div>
           )}
@@ -813,14 +825,14 @@ export function ComposerBar() {
                   )}
                   <span className="max-w-[180px] truncate">{file.name}</span>
                   {file.referenceOnly && (
-                    <span className="rounded bg-[var(--accent-soft)] px-1 text-[9.5px] font-semibold text-[var(--accent-text)]">
+                    <span className="rounded-md bg-[var(--accent-soft)] px-1 text-[10px] font-semibold text-[var(--accent-text)]">
                       path
                     </span>
                   )}
                   <button
                     type="button"
                     onClick={() => removeAttachment(file.path)}
-                    className="rounded text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    className="rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                     title="Remove attachment"
                     aria-label={`Remove attachment ${file.name}`}
                   >
@@ -832,7 +844,7 @@ export function ComposerBar() {
           )}
 
           {needsProviderSetup && (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3.5 py-2 text-[11.5px] leading-snug">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3.5 py-2 text-[12px] leading-snug">
               <span className="flex min-w-0 items-center gap-1.5 text-[var(--text-secondary)]">
                 <Plug
                   className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
@@ -910,10 +922,10 @@ export function ComposerBar() {
                     index === mentionIndex ? 'bg-[var(--bg-canvas)]' : ''
                   }`}
                 >
-                  <span className="truncate font-mono text-[11.5px] text-[var(--text-primary)]">
+                  <span className="truncate font-mono text-[12px] text-[var(--text-primary)]">
                     {file.relativePath}
                   </span>
-                  <span className="shrink-0 text-[10.5px] text-[var(--text-muted)]">
+                  <span className="shrink-0 text-[11px] text-[var(--text-muted)]">
                     Attach
                   </span>
                 </button>
@@ -921,7 +933,7 @@ export function ComposerBar() {
             </div>
           )}
           {mentionMatch && mentionSuggestions.length === 0 && (
-            <div className="mx-2 mt-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-[11.5px] text-[var(--text-muted)]">
+            <div className="mx-2 mt-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-[12px] text-[var(--text-muted)]">
               No workspace files match “{mentionMatch.query}”.
             </div>
           )}
@@ -936,13 +948,13 @@ export function ComposerBar() {
                   <img
                     src={`data:${img.mimeType};base64,${img.data}`}
                     alt={img.name}
-                    className="h-8 w-8 rounded object-cover"
+                    className="h-8 w-8 rounded-md object-cover"
                   />
                   <span className="max-w-[120px] truncate">{img.name}</span>
                   <button
                     type="button"
                     onClick={() => removePendingImage(img.id)}
-                    className="rounded text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    className="rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                     title="Remove image"
                     aria-label={`Remove image ${img.name}`}
                   >
@@ -955,7 +967,7 @@ export function ComposerBar() {
 
           {queuedMessages.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--border-subtle)] px-3.5 py-2">
-              <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              <span className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                 <Clock className="h-3 w-3" aria-hidden="true" />
                 Queued ({queuedMessages.length})
               </span>
@@ -969,7 +981,7 @@ export function ComposerBar() {
                   <button
                     type="button"
                     onClick={() => removeQueuedMessage(activeThreadId, item.id)}
-                    className="rounded text-[var(--text-muted)] hover:text-[var(--danger)]"
+                    className="rounded-md text-[var(--text-muted)] hover:text-[var(--danger)]"
                     title="Remove queued message"
                     aria-label="Remove queued message"
                   >
@@ -981,7 +993,7 @@ export function ComposerBar() {
           )}
 
           {isRunning && runState && (
-            <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] px-3.5 py-2 text-[11.5px] text-[var(--text-secondary)]">
+            <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] px-3.5 py-2 text-[12px] text-[var(--text-secondary)]">
               {runState.status === 'waiting_approval' ? (
                 <Shield className="h-3.5 w-3.5 shrink-0 text-amber-500" aria-hidden="true" />
               ) : (
@@ -999,7 +1011,7 @@ export function ComposerBar() {
                       ? `${runState.activity.label}${runState.activity.detail ? ` · ${runState.activity.detail}` : ''}`
                       : 'Working…'}
               </span>
-              <span className="hidden shrink-0 text-[10.5px] text-[var(--text-muted)] sm:inline">
+              <span className="hidden shrink-0 text-[11px] text-[var(--text-muted)] sm:inline">
                 Keep typing — follow-ups are queued.
               </span>
             </div>
@@ -1032,8 +1044,8 @@ export function ComposerBar() {
 
           {/* Bottom controls bar — a fixed single row so provider switches never
               move the textarea above it. */}
-          <div className="flex items-center gap-2 px-2.5 pb-2.5 pt-1">
-            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          <div className="flex items-center gap-2 px-2.5 pb-2.5 pt-1 @max-[620px]:gap-1.5 @max-[420px]:flex-wrap">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 @max-[620px]:gap-1 @max-[420px]:w-full @max-[420px]:basis-full @max-[420px]:flex-wrap">
               {/* Attach files button */}
               <div className="relative" ref={attachMenuRef}>
                 <button
@@ -1055,7 +1067,7 @@ export function ComposerBar() {
                     role="menu"
                     aria-label="Attach workspace files"
                     onKeyDown={(e) => handleMenuArrowNav(e, '[role="menuitem"]')}
-                    className="absolute bottom-10 left-0 z-40 w-72 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in"
+                    className="absolute bottom-10 left-0 z-[var(--z-popover)] w-72 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in"
                   >
                     <div className="border-b border-[var(--border-subtle)] p-1">
                       <button
@@ -1066,10 +1078,10 @@ export function ComposerBar() {
                       >
                         <Upload className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
                         <span className="min-w-0">
-                          <span className="block text-[12.5px] font-medium text-[var(--text-primary)]">
+                          <span className="block text-[13px] font-medium text-[var(--text-primary)]">
                             Upload files from computer…
                           </span>
-                          <span className="block text-[10.5px] leading-snug text-[var(--text-muted)]">
+                          <span className="block text-[11px] leading-snug text-[var(--text-muted)]">
                             Text and images are sent with the message. Video, audio, and PDF
                             are passed to local CLI agents by path.
                           </span>
@@ -1186,7 +1198,7 @@ export function ComposerBar() {
                 )}
               >
                 <Shield className="h-3 w-3 shrink-0 text-[var(--accent)]" />
-                <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)] @max-[620px]:hidden">
                   Permissions
                 </span>
                 <select
@@ -1195,7 +1207,7 @@ export function ComposerBar() {
                   onChange={(e) =>
                     updateSettings({ permissionMode: e.target.value as PermissionMode })
                   }
-                  className="h-8 max-w-[110px] cursor-pointer bg-transparent pr-1 text-[11.5px] font-medium text-[var(--text-primary)] outline-none sm:max-w-[140px]"
+                  className="h-8 max-w-[110px] cursor-pointer bg-transparent pr-1 text-[12px] font-medium text-[var(--text-primary)] outline-none sm:max-w-[140px] @max-[620px]:max-w-[92px]"
                 >
                   {(Object.keys(PERMISSION_MODE_LABELS) as PermissionMode[]).map((mode) => (
                     <option
@@ -1219,7 +1231,7 @@ export function ComposerBar() {
               </div>
 
               {/* Unified Agent & Auth Switcher */}
-              <div className="relative min-w-[132px] flex-1 max-w-[260px]" ref={modelMenuRef}>
+              <div className="relative min-w-[132px] flex-1 max-w-[260px] @max-[620px]:min-w-[104px] @max-[420px]:min-w-[96px]" ref={modelMenuRef}>
                 <button
                   id="model-switcher-btn"
                   ref={modelButtonRef}
@@ -1251,7 +1263,7 @@ export function ComposerBar() {
                     aria-label="Select model"
                     tabIndex={-1}
                     onKeyDown={(e) => handleMenuArrowNav(e, '[data-model-option]')}
-                    className="absolute bottom-10 left-0 z-40 flex max-h-[min(70vh,560px)] w-[340px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-xl bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in focus:outline-none"
+                    className="absolute bottom-10 left-0 z-[var(--z-popover)] flex max-h-[min(70vh,560px)] w-[340px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-xl bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in focus:outline-none"
                   >
                     <div className="border-b border-[var(--border-subtle)] p-2">
                       <div className="flex items-center gap-1.5 rounded-lg bg-[var(--bg-input)] px-2 ring-1 ring-[var(--border-subtle)] focus-within:ring-[var(--accent)]">
@@ -1270,21 +1282,21 @@ export function ComposerBar() {
                             type="button"
                             onClick={() => setModelQuery('')}
                             aria-label="Clear search"
-                            className="flex h-5 w-5 items-center justify-center rounded text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                            className="flex h-5 w-5 items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                           >
                             <X className="h-3 w-3" />
                           </button>
                         )}
                       </div>
                       <div className="mt-1.5 flex items-center justify-between px-0.5">
-                        <span className="text-[10.5px] text-[var(--text-muted)]">
+                        <span className="text-[11px] text-[var(--text-muted)]">
                           {freeOnly ? 'Showing free models only' : 'Filter by price'}
                         </span>
                         <button
                           type="button"
                           aria-pressed={freeOnly}
                           onClick={() => setFreeOnly((v) => !v)}
-                          className={`rounded-md border px-2 py-0.5 text-[10.5px] font-medium transition-colors ${
+                          className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
                             freeOnly
                               ? 'border-[var(--success)]/50 bg-[var(--success-soft)] text-[var(--success)]'
                               : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
@@ -1296,14 +1308,14 @@ export function ComposerBar() {
                     </div>
                     <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
                       {modelSearchActive && !pickerHasMatches && (
-                        <p className="px-2.5 py-3 text-[11.5px] leading-snug text-[var(--text-muted)]">
+                        <p className="px-2.5 py-3 text-[12px] leading-snug text-[var(--text-muted)]">
                           No models match {modelQuery.trim() ? `“${modelQuery.trim()}”` : 'this filter'}.
                           {freeOnly ? ' Try turning off “Free only”.' : ''}
                         </p>
                       )}
                       {/* Subscription CLIs */}
                       <div className="mb-1.5">
-                        <div className="flex items-center gap-1.5 px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                        <div className="flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                           <Terminal className="h-3 w-3 text-[var(--accent)]" />
                           <span>Subscription CLIs</span>
                         </div>
@@ -1349,7 +1361,7 @@ export function ComposerBar() {
                                 onClick={() => {
                                   if (!selected) setThreadModel(providerId, '');
                                 }}
-                                className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[12.5px] transition-colors ${
+                                className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[13px] transition-colors ${
                                   selected
                                     ? 'bg-[var(--accent-soft)] text-[var(--text-primary)]'
                                     : 'text-[var(--text-secondary)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]'
@@ -1363,7 +1375,7 @@ export function ComposerBar() {
                                 </span>
                                 <span className="ml-2 flex shrink-0 items-center gap-1.5">
                                   <span
-                                    className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${cliStatusToneClass(connection.tone)}`}
+                                    className={`rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${cliStatusToneClass(connection.tone)}`}
                                     title={connection.detail}
                                   >
                                     {connection.label}
@@ -1390,14 +1402,14 @@ export function ComposerBar() {
                                           setThreadModel(providerId, option.id);
                                           setModelMenuOpen(false);
                                         }}
-                                        className={`flex w-full items-center justify-between rounded-md px-2 py-1 text-left text-[11.5px] transition-colors ${
+                                        className={`flex w-full items-center justify-between rounded-md px-2 py-1 text-left text-[12px] transition-colors ${
                                           modelSelected
                                             ? 'bg-[var(--bg-canvas)] font-medium text-[var(--text-primary)]'
                                             : 'text-[var(--text-secondary)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]'
                                         }`}
                                       >
                                         <span className="truncate">{option.label}</span>
-                                        <span className="ml-2 flex shrink-0 items-center gap-1 text-[10px] text-[var(--text-muted)]">
+                                        <span className="ml-2 flex shrink-0 items-center gap-1 text-[11px] text-[var(--text-secondary)]">
                                           {option.effortLevels?.length ? (
                                             <span>{option.effortLevels.length} efforts</span>
                                           ) : null}
@@ -1417,23 +1429,23 @@ export function ComposerBar() {
                                           [providerId]: true,
                                         }))
                                       }
-                                      className="px-2 py-1 text-[10.5px] font-medium text-[var(--accent-text)] hover:underline"
+                                      className="px-2 py-1 text-[11px] font-medium text-[var(--accent-text)] hover:underline"
                                     >
                                       Show all {models.length} models
                                     </button>
                                   )}
                                   {connection.key === 'sign_in' && (
-                                    <p className="px-2 py-1 text-[10.5px] leading-snug text-amber-500">
+                                    <p className="px-2 py-1 text-[11px] leading-snug text-amber-500">
                                       Installed but not signed in — open Settings → Local CLIs to sign in.
                                     </p>
                                   )}
                                   {connection.key === 'not_installed' && (
-                                    <p className="px-2 py-1 text-[10.5px] leading-snug text-[var(--text-muted)]">
+                                    <p className="px-2 py-1 text-[11px] leading-snug text-[var(--text-muted)]">
                                       Not installed yet. Install it, then re-detect in Settings.
                                     </p>
                                   )}
                                   {status?.modelsError && (
-                                    <p className="px-2 py-1 text-[10.5px] leading-snug text-[var(--text-muted)]">
+                                    <p className="px-2 py-1 text-[11px] leading-snug text-[var(--text-muted)]">
                                       Model discovery: {status.modelsError}
                                     </p>
                                   )}
@@ -1447,7 +1459,7 @@ export function ComposerBar() {
                             type="button"
                             onClick={() => setShowUninstalledClis((v) => !v)}
                             aria-expanded={showUninstalledClis}
-                            className="mt-1 flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1 text-[10.5px] font-medium text-[var(--text-muted)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]"
+                            className="mt-1 flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-medium text-[var(--text-muted)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]"
                           >
                             <ChevronRight
                               className={`h-3 w-3 transition-transform ${
@@ -1466,7 +1478,7 @@ export function ComposerBar() {
 
                       {/* Direct API / Local Ollama */}
                       <div>
-                        <div className="flex items-center gap-1.5 px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                        <div className="flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                           <KeyRound className="h-3 w-3 text-[var(--accent)]" />
                           <span>Direct API &amp; custom endpoints</span>
                         </div>
@@ -1511,7 +1523,7 @@ export function ComposerBar() {
                                     }))
                                   }
                                   aria-expanded={!collapsed}
-                                  className="flex min-w-0 items-center gap-1.5 rounded px-0.5 py-0.5 text-left hover:text-[var(--text-primary)]"
+                                  className="flex min-w-0 items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left hover:text-[var(--text-primary)]"
                                 >
                                   <ChevronRight
                                     className={`h-3 w-3 shrink-0 transition-transform ${
@@ -1534,16 +1546,16 @@ export function ComposerBar() {
                                   <button
                                     type="button"
                                     onClick={() => void refreshProviderModels(providerId)}
-                                    className="flex h-4 w-4 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+                                    className="flex h-4 w-4 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
                                     title={`Refresh models for ${groupLabel}`}
                                     aria-label={`Refresh models for ${groupLabel}`}
                                   >
-                                    <RefreshCw className="h-2.5 w-2.5" />
+                                    <RefreshCw className="h-3 w-3" />
                                   </button>
                                 </span>
                               </div>
                               {!collapsed && models.length === 0 && (
-                                <p className="px-2.5 py-1 text-[10.5px] text-[var(--text-muted)]">
+                                <p className="px-2.5 py-1 text-[11px] text-[var(--text-muted)]">
                                   No models yet — refresh or add one below.
                                 </p>
                               )}
@@ -1566,7 +1578,7 @@ export function ComposerBar() {
                                         );
                                         setModelMenuOpen(false);
                                       }}
-                                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[12.5px] transition-colors ${
+                                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[13px] transition-colors ${
                                         selected
                                           ? 'bg-[var(--accent-soft)] text-[var(--text-primary)]'
                                           : 'text-[var(--text-secondary)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]'
@@ -1583,9 +1595,9 @@ export function ComposerBar() {
                                           {option.label}
                                         </span>
                                       </span>
-                                      <span className="ml-2 flex shrink-0 items-center gap-1.5 text-[10.5px] text-[var(--text-muted)]">
+                                      <span className="ml-2 flex shrink-0 items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
                                         {isFreeModel(option) ? (
-                                          <span className="rounded border border-[var(--success)]/40 bg-[var(--success-soft)] px-1 py-px text-[9.5px] font-semibold uppercase text-[var(--success)]">
+                                          <span className="rounded-md border border-[var(--success)]/40 bg-[var(--success-soft)] px-1 py-px text-[10px] font-semibold uppercase text-[var(--success)]">
                                             Free
                                           </span>
                                         ) : null}
@@ -1615,7 +1627,7 @@ export function ComposerBar() {
                                         [groupKey]: true,
                                       }))
                                     }
-                                    className="px-2.5 py-1 text-[10.5px] font-medium text-[var(--accent-text)] hover:underline"
+                                    className="px-2.5 py-1 text-[11px] font-medium text-[var(--accent-text)] hover:underline"
                                   >
                                     Show all {models.length} models
                                   </button>
@@ -1627,7 +1639,7 @@ export function ComposerBar() {
                     </div>
 
                     <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 p-2">
-                      <div className="mb-1 px-0.5 text-[10.5px] text-[var(--text-muted)]">
+                      <div className="mb-1 px-0.5 text-[11px] text-[var(--text-muted)]">
                         Add to{' '}
                         <span className="font-medium text-[var(--text-secondary)]">
                           {currentIsCli
@@ -1657,12 +1669,12 @@ export function ComposerBar() {
                               ? `Add a custom model ID for ${currentProvider.shortName}`
                               : `Add a custom model ID for ${currentConnectionLabel ?? currentProvider.shortName}`
                           }
-                          className="min-w-0 flex-1 rounded-lg bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none ring-1 ring-[var(--border-subtle)] focus:ring-[var(--accent)]"
+                          className="min-w-0 flex-1 rounded-lg bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none ring-1 ring-[var(--border-subtle)] focus:ring-[var(--accent)]"
                         />
                         <button
                           type="button"
                           onClick={applyCustomModel}
-                          className="rounded-lg bg-[var(--bg-elevated)] px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--text-primary)] ring-1 ring-[var(--border-strong)] hover:bg-[var(--bg-elevated-hover)]"
+                          className="rounded-lg bg-[var(--bg-elevated)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--text-primary)] ring-1 ring-[var(--border-strong)] hover:bg-[var(--bg-elevated-hover)]"
                         >
                           Use
                         </button>
@@ -1675,20 +1687,20 @@ export function ComposerBar() {
 
             {/* Fixed-width effort slot: keeps the chip width (and therefore the
                 textarea above) identical whether the provider exposes effort or not. */}
-            <div className="flex h-8 w-[132px] shrink-0 items-center">
+            <div className="flex h-8 w-[132px] shrink-0 items-center @max-[620px]:w-[92px]">
               {effortOptions.length > 0 && (
                 <div
                   className="flex h-8 w-full items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5"
                   title="Reasoning effort for this thread (uses the global default when unset)"
                 >
-                  <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                  <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)] @max-[620px]:hidden">
                     Effort
                   </span>
                   <select
                     aria-label="Reasoning effort"
                     value={effortOptions.includes(currentEffort) ? currentEffort : ''}
                     onChange={(e) => setThreadEffort(e.target.value || undefined)}
-                    className="h-8 min-w-0 flex-1 cursor-pointer bg-transparent pr-1 text-[11.5px] font-medium text-[var(--text-primary)] outline-none"
+                    className="h-8 min-w-0 flex-1 cursor-pointer bg-transparent pr-1 text-[12px] font-medium text-[var(--text-primary)] outline-none"
                   >
                     <option
                       value=""
@@ -1746,7 +1758,7 @@ export function ComposerBar() {
         </div>
 
         {/* Context meter and quick compaction */}
-        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1 text-[10.5px] text-[var(--text-muted)]">
+        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1 text-[11px] text-[var(--text-muted)]">
           <div ref={usagePanelRef} className="relative flex items-center gap-2">
             <button
               type="button"
@@ -1808,7 +1820,7 @@ export function ComposerBar() {
             )}
             {mcpStatus && mcpStatus.total > 0 && (
               <span
-                className={`inline-flex shrink-0 items-center gap-1 rounded px-1 py-0.5 ${
+                className={`inline-flex shrink-0 items-center gap-1 rounded-md px-1 py-0.5 ${
                   mcpStatus.connected === 0
                     ? 'text-[var(--danger)]'
                     : mcpStatus.errors.length > 0
@@ -1829,7 +1841,7 @@ export function ComposerBar() {
               <button
                 type="button"
                 onClick={() => void redoLastUndo()}
-                className="rounded px-1.5 py-0.5 font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+                className="rounded-md px-1.5 py-0.5 font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
                 title={`Redo: ${redoStack[redoStack.length - 1]?.label ?? 'last undo'}`}
               >
                 Redo
@@ -1839,7 +1851,7 @@ export function ComposerBar() {
               type="button"
               disabled={isCompacting || isRunning || !hasMessages}
               onClick={() => void compactActiveThread()}
-              className="min-w-[64px] whitespace-nowrap rounded px-1.5 py-0.5 text-right font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-50"
+              className="min-w-[64px] whitespace-nowrap rounded-md px-1.5 py-0.5 text-right font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-50"
               title={
                 hasMessages
                   ? 'Summarize older messages to free context space (/compact)'

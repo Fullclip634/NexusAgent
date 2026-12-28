@@ -329,6 +329,47 @@ function sumTokenUsage(
   };
 }
 
+/**
+ * Chat messages that should be replayed to the provider for a new turn.
+ * Drops the streaming assistant slot, local-only notices, and failed turns
+ * that produced nothing: replaying a prompt whose turn errored before any
+ * output would merge it with the next prompt (see
+ * `normalizeConversationMessages`) and mislead the model. A failed turn that
+ * did produce text or tool activity stays in history without its error flag
+ * so the conversation keeps alternating.
+ */
+function buildRequestHistory(
+  messages: ChatMessage[],
+  currentAssistantId: string,
+): ChatMessage[] {
+  const out: ChatMessage[] = [];
+  for (let i = 0; i < messages.length; i += 1) {
+    const m = messages[i];
+    if (m.id === currentAssistantId || m.localOnly) continue;
+    if (m.error) {
+      if (m.role !== 'assistant') continue;
+      const producedOutput =
+        Boolean(m.content.trim()) ||
+        Boolean(m.contextMessages?.length) ||
+        Boolean(m.activities?.length) ||
+        Boolean(m.tasks?.length) ||
+        Boolean(m.detectedFiles?.length);
+      if (producedOutput) {
+        out.push({ ...m, error: undefined });
+      } else {
+        const prev = out[out.length - 1];
+        const prevRaw = messages[i - 1];
+        if (prev && prev.role === 'user' && prevRaw && prev.id === prevRaw.id) {
+          out.pop();
+        }
+      }
+      continue;
+    }
+    out.push(m);
+  }
+  return out;
+}
+
 function normalizeConversationMessages(messages: ProviderMessage[]): ProviderMessage[] {
   const out: ProviderMessage[] = [];
   for (const m of messages) {
@@ -387,20 +428,24 @@ function scheduleApiKeyPersist(
   providerId: ApiProviderId,
   apiKey: string,
   onError: (message: string) => void,
+  onSuccess?: () => void,
 ) {
   const existing = apiKeySaveTimers[providerId];
   if (existing) clearTimeout(existing);
   apiKeySaveTimers[providerId] = setTimeout(() => {
-    persistApiKey(providerId, apiKey).catch((err) => {
-      const now = Date.now();
-      const lastNotified = apiKeyErrorNotifiedAt[providerId] ?? 0;
-      if (now - lastNotified > 8_000) {
-        apiKeyErrorNotifiedAt[providerId] = now;
-        onError(
-          `Could not save API key to OS keychain: ${toErrorMessage(err)}`,
-        );
-      }
-    });
+    persistApiKey(providerId, apiKey)
+      .then(() => {
+        delete apiKeyErrorNotifiedAt[providerId];
+        onSuccess?.();
+      })
+      .catch((err) => {
+        const now = Date.now();
+        const lastNotified = apiKeyErrorNotifiedAt[providerId] ?? 0;
+        if (now - lastNotified > 8_000) {
+          apiKeyErrorNotifiedAt[providerId] = now;
+          onError(toErrorMessage(err));
+        }
+      });
   }, 500);
 }
 
@@ -542,6 +587,8 @@ interface AppState {
   settings: AppSettings;
   keychainBackend: string;
   keychainAvailable: boolean;
+  /** Last failure to persist a provider's API key to the OS keychain, by provider id. */
+  apiKeyErrors: Partial<Record<ApiProviderId, string>>;
   threads: Thread[];
   activeThreadId: string;
   workspacePath: string | null;
@@ -602,6 +649,11 @@ interface AppState {
     providerId: ApiProviderId,
     partial: Partial<ProviderSettings>,
   ) => void;
+  /** Writes an API key immediately (cancelling any debounced write) and reports the outcome. */
+  persistApiKeyNow: (
+    providerId: ApiProviderId,
+    apiKey: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
   removeApiConnection: (providerId: ApiProviderId) => Promise<void>;
   updateCliSettings: (
     tool: CliToolKey,
@@ -1611,10 +1663,10 @@ export const useAppStore = create<AppState>((set, get) => {
           }));
         }
 
-        const cliConversation: ProviderMessage[] = nextThreads
-          .find((t) => t.id === threadId)!
-          .messages.filter((m) => m.id !== assistantMsgId && !m.error && !m.localOnly)
-          .map((m) => {
+        const cliConversation: ProviderMessage[] = buildRequestHistory(
+          nextThreads.find((t) => t.id === threadId)!.messages,
+          assistantMsgId,
+        ).map((m) => {
             let content = m.id === userMsg.id ? effectivePrompt : m.content;
             if (m.id !== userMsg.id && m.role === 'user' && m.attachments?.length) {
               content += `\n\n[Previously attached files: ${m.attachments
@@ -1768,9 +1820,10 @@ export const useAppStore = create<AppState>((set, get) => {
         }
       } else {
         // Direct API mode: native function-calling agent loop over built-in + MCP tools.
-        const rawHistory = nextThreads
-          .find((t) => t.id === threadId)!
-          .messages.filter((m) => m.id !== assistantMsgId && !m.error && !m.localOnly);
+        const rawHistory = buildRequestHistory(
+          nextThreads.find((t) => t.id === threadId)!.messages,
+          assistantMsgId,
+        );
 
         const mappedHistory: ProviderMessage[] = [];
         for (const m of rawHistory) {
@@ -2134,10 +2187,14 @@ export const useAppStore = create<AppState>((set, get) => {
                     : call.name.includes('__') || call.name.startsWith('mcp')
                       ? 'mcp'
                       : 'tool';
+            const mcpTool = mcpRegistry.lookup(call.name);
+            const activityLabel = mcpTool
+              ? `${mcpTool.serverName}/${mcpTool.toolName}`
+              : call.name;
             applyActivity({
               id: activityId,
               kind: toolKind,
-              label: call.name,
+              label: activityLabel,
               detail: toolDetail,
               status: 'running',
             });
@@ -2166,7 +2223,7 @@ export const useAppStore = create<AppState>((set, get) => {
             applyActivity({
               id: activityId,
               kind: toolKind,
-              label: call.name,
+              label: activityLabel,
               detail: out.isError ? out.content.slice(0, 180) : toolDetail,
               status: out.isError ? 'error' : 'done',
             });
@@ -2388,6 +2445,7 @@ export const useAppStore = create<AppState>((set, get) => {
   settings: DEFAULT_SETTINGS,
   keychainBackend: 'OS Keychain',
   keychainAvailable: true,
+  apiKeyErrors: {},
   threads: [initialStarter],
   activeThreadId: initialStarter.id,
   workspacePath: null,
@@ -2672,9 +2730,59 @@ export const useAppStore = create<AppState>((set, get) => {
       }
     }
     if (partial.apiKey !== undefined) {
-      scheduleApiKeyPersist(providerId, partial.apiKey, (message) =>
-        get().pushToast('error', message),
+      const apiKey = partial.apiKey;
+      set((state) => {
+        if (!(providerId in state.apiKeyErrors)) return {};
+        const apiKeyErrors = { ...state.apiKeyErrors };
+        delete apiKeyErrors[providerId];
+        return { apiKeyErrors };
+      });
+      scheduleApiKeyPersist(
+        providerId,
+        apiKey,
+        (message) => {
+          set((state) => ({
+            apiKeyErrors: { ...state.apiKeyErrors, [providerId]: message },
+          }));
+          get().pushToast(
+            'error',
+            `Could not save API key to OS keychain: ${message}`,
+          );
+        },
+        () => {
+          set((state) => {
+            if (!(providerId in state.apiKeyErrors)) return {};
+            const apiKeyErrors = { ...state.apiKeyErrors };
+            delete apiKeyErrors[providerId];
+            return { apiKeyErrors };
+          });
+        },
       );
+    }
+  },
+
+  persistApiKeyNow: async (providerId, apiKey) => {
+    const pending = apiKeySaveTimers[providerId];
+    if (pending) {
+      clearTimeout(pending);
+      delete apiKeySaveTimers[providerId];
+    }
+    try {
+      await persistApiKey(providerId, apiKey);
+      delete apiKeyErrorNotifiedAt[providerId];
+      set((state) => {
+        if (!(providerId in state.apiKeyErrors)) return {};
+        const apiKeyErrors = { ...state.apiKeyErrors };
+        delete apiKeyErrors[providerId];
+        return { apiKeyErrors };
+      });
+      return { ok: true };
+    } catch (err) {
+      const error = toErrorMessage(err);
+      set((state) => ({
+        apiKeyErrors: { ...state.apiKeyErrors, [providerId]: error },
+      }));
+      return { ok: false, error };
     }
   },
 

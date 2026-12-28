@@ -1,4 +1,5 @@
 import { useCallback, useRef } from 'react';
+import { ModalBackdrop } from './ModalBackdrop';
 import { AlertTriangle, X } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import { useDialogA11y } from '../hooks/useDialogA11y';
@@ -13,14 +14,14 @@ export function ConfirmModal() {
   if (!pending) return null;
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]">
+    <ModalBackdrop layer="confirm">
       <div
         ref={dialogRef}
         role="alertdialog"
         aria-modal="true"
         aria-label={pending.title}
         tabIndex={-1}
-        className="flex max-h-[80vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in"
+        className="flex max-h-[80vh] w-full max-w-md flex-col overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in"
       >
         <div className="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-5 py-3.5">
           <div className="flex items-center gap-2.5">
@@ -44,14 +45,14 @@ export function ConfirmModal() {
             <X className="h-4 w-4" />
           </button>
         </div>
-        <div className="min-h-0 flex-1 overflow-auto px-5 py-4 text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
+        <div className="min-h-0 flex-1 overflow-auto px-5 py-4 text-[13px] leading-relaxed text-[var(--text-secondary)]">
           {pending.message}
         </div>
         <div className="flex items-center justify-end gap-2 border-t border-[var(--border-subtle)] px-5 py-3.5">
           <button
             type="button"
             onClick={() => resolveConfirm(false)}
-            className="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            className="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-1.5 text-[13px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
           >
             {pending.cancelLabel ?? 'Cancel'}
           </button>
@@ -61,14 +62,14 @@ export function ConfirmModal() {
             onClick={() => resolveConfirm(true)}
             className={
               pending.danger
-                ? 'rounded-lg bg-[var(--danger)] px-3.5 py-1.5 text-[12.5px] font-semibold text-white hover:opacity-90'
-                : 'rounded-lg bg-[var(--accent)] px-3.5 py-1.5 text-[12.5px] font-semibold text-white hover:bg-[var(--accent-hover)]'
+                ? 'rounded-lg bg-[var(--danger)] px-3.5 py-1.5 text-[13px] font-semibold text-white hover:opacity-90'
+                : 'rounded-lg bg-[var(--accent)] px-3.5 py-1.5 text-[13px] font-semibold text-white hover:bg-[var(--accent-hover)]'
             }
           >
             {pending.confirmLabel ?? 'Confirm'}
           </button>
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }
