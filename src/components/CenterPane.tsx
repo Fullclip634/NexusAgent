@@ -52,6 +52,7 @@ export function CenterPane() {
   const scrollEndRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const nearBottomRef = useRef(true);
+  const lastScrollTopRef = useRef(0);
   const prevThreadIdRef = useRef(activeThread?.id);
   const [showJump, setShowJump] = useState(false);
   const [newSinceScroll, setNewSinceScroll] = useState(0);
@@ -64,11 +65,19 @@ export function CenterPane() {
     const el = scrollContainerRef.current;
     if (!el) return;
     const onScroll = () => {
-      nearBottomRef.current = isNearBottom(el);
-      if (nearBottomRef.current) {
+      const top = el.scrollTop;
+      const near = isNearBottom(el);
+      if (near) {
+        nearBottomRef.current = true;
         setShowJump(false);
         setNewSinceScroll(0);
+      } else if (top < lastScrollTopRef.current - 2) {
+        // Only an upward scroll means the reader intentionally left the bottom.
+        // Content growing under a pinned view (tool steps, diffs) must not
+        // unpin it, otherwise the final answer lands below the fold.
+        nearBottomRef.current = false;
       }
+      lastScrollTopRef.current = top;
     };
     el.addEventListener('scroll', onScroll, { passive: true });
     onScroll();

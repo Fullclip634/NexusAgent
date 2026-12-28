@@ -97,6 +97,7 @@ export function WorktreeDialog({ open, onClose, onCreate }: WorktreeDialogProps)
             type="text"
             value={branch}
             disabled={busy}
+            onFocus={(e) => e.currentTarget.select()}
             onChange={(e) => {
               setBranch(e.target.value);
               if (error) setError(null);

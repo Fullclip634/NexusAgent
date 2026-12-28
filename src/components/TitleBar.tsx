@@ -77,14 +77,14 @@ export function TitleBar() {
   return (
     <header
       id="nexus-titlebar"
-      className="flex h-11 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-2.5 select-none"
+      className="@container flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-2.5 select-none"
     >
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 flex-1 items-center gap-2">
         <button
           id="toggle-sidebar-btn"
           type="button"
           onClick={() => setSidebarOpen(!isSidebarOpen)}
-          className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
           title={isSidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
           aria-label={isSidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
           aria-pressed={isSidebarOpen}
@@ -103,12 +103,15 @@ export function TitleBar() {
 
         <span className="text-[var(--text-muted)]">/</span>
 
-        <span className="truncate text-[13px] text-[var(--text-secondary)] max-w-[260px]">
+        <span
+          className="truncate text-[13px] text-[var(--text-secondary)] max-w-[260px] @max-[1100px]:max-w-[160px]"
+          title={activeThread?.title ?? 'Untitled'}
+        >
           {activeThread?.title ?? 'Untitled'}
         </span>
 
         {folderName && (
-          <span className="hidden sm:inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
+          <span className="hidden shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] sm:inline-flex @max-[1000px]:hidden">
             <TerminalSquare className="h-3 w-3 text-[var(--accent)]" />
             {folderName}
           </span>
@@ -116,7 +119,7 @@ export function TitleBar() {
 
         {activeThread?.worktreeBranch && (
           <span
-            className="hidden items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent-text)] sm:inline-flex"
+            className="hidden shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent-text)] sm:inline-flex @max-[1000px]:hidden"
             title={`Git worktree: ${activeThread.worktreePath ?? ''}`}
           >
             <GitBranch className="h-3 w-3" />
@@ -125,10 +128,10 @@ export function TitleBar() {
         )}
       </div>
 
-      <div className="flex items-center gap-1">
+      <div className="flex shrink-0 items-center gap-1">
         {provider && activeThread && (
           <span
-            className="hidden md:inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium text-[var(--text-muted)]"
+            className="hidden min-w-0 max-w-[320px] items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1 text-[11px] font-medium text-[var(--text-muted)] md:inline-flex @max-[1120px]:hidden"
             title={
               cliConnection
                 ? `${cliConnection.label} — ${cliConnection.detail}`
@@ -158,7 +161,7 @@ export function TitleBar() {
             {!usingCli && (
               <>
                 <span>·</span>
-                <span className="font-mono text-[10.5px]">{activeThread.model}</span>
+                <span className="min-w-0 truncate font-mono text-[10.5px]">{activeThread.model}</span>
               </>
             )}
           </span>
@@ -177,7 +180,7 @@ export function TitleBar() {
               ? 'Mode: Agent. Click to switch to Chat.'
               : 'Mode: Chat. Click to switch to Agent.'
           }
-          className="hidden sm:inline-flex h-7 items-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+          className="hidden h-8 shrink-0 items-center whitespace-nowrap rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] sm:inline-flex"
           title={
             settings.promptMode === 'agentic'
               ? 'Agent: reads files, edits the workspace and runs commands (allowed by Permissions). Click to switch to Chat.'
@@ -192,7 +195,7 @@ export function TitleBar() {
             id="background-tasks-btn"
             type="button"
             onClick={() => setDrawerTab('tasks')}
-            className="inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-1.5 text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
             title={
               runningTaskCount > 0
                 ? `${runningTaskCount} background task${runningTaskCount === 1 ? '' : 's'} running`
@@ -219,7 +222,7 @@ export function TitleBar() {
           id="checkpoints-btn"
           type="button"
           onClick={() => setCheckpointsOpen(true)}
-          className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
           title={`Checkpoints & rewind (${modKey}+Shift+H)`}
           aria-label="Checkpoints and rewind"
         >
@@ -230,7 +233,7 @@ export function TitleBar() {
           id="toggle-theme-btn"
           type="button"
           onClick={toggleTheme}
-          className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
           title={settings.theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
           aria-label={settings.theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
         >
@@ -245,7 +248,7 @@ export function TitleBar() {
           id="header-settings-btn"
           type="button"
           onClick={() => setSettingsOpen(true)}
-          className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
           title="Settings"
           aria-label="Settings"
         >
@@ -256,7 +259,7 @@ export function TitleBar() {
           id="toggle-terminal-btn"
           type="button"
           onClick={() => setTerminalOpen(!isTerminalOpen)}
-          className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
+          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-md transition-colors ${
             isTerminalOpen
               ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
               : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
@@ -275,7 +278,7 @@ export function TitleBar() {
           id="toggle-drawer-btn"
           type="button"
           onClick={() => setDrawerOpen(!isDrawerOpen)}
-          className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
+          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-md transition-colors ${
             isDrawerOpen
               ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
               : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'

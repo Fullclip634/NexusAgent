@@ -325,10 +325,22 @@ export function ComposerBar() {
         setSlashIndex((i) => (i - 1 + slashSuggestions.length) % slashSuggestions.length);
         return;
       }
-      if (e.key === 'Enter' || e.key === 'Tab') {
+      if (e.key === 'Tab') {
         e.preventDefault();
         const chosen = slashSuggestions[Math.min(slashIndex, slashSuggestions.length - 1)];
         if (chosen) updateDraft(`/${chosen.name} `);
+        return;
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const chosen = slashSuggestions[Math.min(slashIndex, slashSuggestions.length - 1)];
+        // Enter on an already-complete command runs it; only a partial match
+        // is completed first. Tab remains the "complete and add args" key.
+        if (chosen && draft.slice(1).toLowerCase() !== chosen.name) {
+          updateDraft(`/${chosen.name} `);
+        } else {
+          handleSubmit();
+        }
         return;
       }
     }
@@ -761,7 +773,7 @@ export function ComposerBar() {
           : ''
       } bg-[var(--bg-canvas)] px-4 pb-4 pt-3`}
     >
-      <div className="mx-auto w-full max-w-3xl">
+      <div className="@container mx-auto w-full max-w-3xl">
         <div
           className={`relative rounded-2xl border bg-[var(--bg-input)] transition-colors focus-within:border-[var(--accent)]/60 ${
             isDraggingFiles
@@ -1032,8 +1044,8 @@ export function ComposerBar() {
 
           {/* Bottom controls bar — a fixed single row so provider switches never
               move the textarea above it. */}
-          <div className="flex items-center gap-2 px-2.5 pb-2.5 pt-1">
-            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          <div className="flex items-center gap-2 px-2.5 pb-2.5 pt-1 @max-[620px]:gap-1.5 @max-[420px]:flex-wrap">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 @max-[620px]:gap-1 @max-[420px]:w-full @max-[420px]:basis-full @max-[420px]:flex-wrap">
               {/* Attach files button */}
               <div className="relative" ref={attachMenuRef}>
                 <button
@@ -1186,7 +1198,7 @@ export function ComposerBar() {
                 )}
               >
                 <Shield className="h-3 w-3 shrink-0 text-[var(--accent)]" />
-                <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)] @max-[620px]:hidden">
                   Permissions
                 </span>
                 <select
@@ -1195,7 +1207,7 @@ export function ComposerBar() {
                   onChange={(e) =>
                     updateSettings({ permissionMode: e.target.value as PermissionMode })
                   }
-                  className="h-8 max-w-[110px] cursor-pointer bg-transparent pr-1 text-[11.5px] font-medium text-[var(--text-primary)] outline-none sm:max-w-[140px]"
+                  className="h-8 max-w-[110px] cursor-pointer bg-transparent pr-1 text-[11.5px] font-medium text-[var(--text-primary)] outline-none sm:max-w-[140px] @max-[620px]:max-w-[92px]"
                 >
                   {(Object.keys(PERMISSION_MODE_LABELS) as PermissionMode[]).map((mode) => (
                     <option
@@ -1219,7 +1231,7 @@ export function ComposerBar() {
               </div>
 
               {/* Unified Agent & Auth Switcher */}
-              <div className="relative min-w-[132px] flex-1 max-w-[260px]" ref={modelMenuRef}>
+              <div className="relative min-w-[132px] flex-1 max-w-[260px] @max-[620px]:min-w-[104px] @max-[420px]:min-w-[96px]" ref={modelMenuRef}>
                 <button
                   id="model-switcher-btn"
                   ref={modelButtonRef}
@@ -1675,13 +1687,13 @@ export function ComposerBar() {
 
             {/* Fixed-width effort slot: keeps the chip width (and therefore the
                 textarea above) identical whether the provider exposes effort or not. */}
-            <div className="flex h-8 w-[132px] shrink-0 items-center">
+            <div className="flex h-8 w-[132px] shrink-0 items-center @max-[620px]:w-[92px]">
               {effortOptions.length > 0 && (
                 <div
                   className="flex h-8 w-full items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5"
                   title="Reasoning effort for this thread (uses the global default when unset)"
                 >
-                  <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                  <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)] @max-[620px]:hidden">
                     Effort
                   </span>
                   <select

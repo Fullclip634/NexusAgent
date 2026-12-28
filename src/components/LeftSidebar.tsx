@@ -221,7 +221,10 @@ export function LeftSidebar() {
                         title="Open this thread (double-click or F2 to rename)"
                         className="min-w-0 flex-1 text-left"
                       >
-                        <div className="truncate text-[13px] font-medium leading-tight">
+                        <div
+                          className="truncate text-[13px] font-medium leading-tight"
+                          title={thread.title}
+                        >
                           {thread.title}
                         </div>
                         {thread.worktreeBranch && (
@@ -373,7 +376,10 @@ export function LeftSidebar() {
                 id="pick-workspace-btn"
                 type="button"
                 disabled={workspaceLocked}
-                title={workspaceLockedHint}
+                title={
+                  workspaceLockedHint ??
+                  (folderName ? (workspacePath ?? folderName) : 'Open project folder')
+                }
                 onClick={() => void selectWorkspaceFolder()}
                 className="flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-2 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
               >

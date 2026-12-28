@@ -88,7 +88,17 @@ import type {
   McpServerConfig,
   McpTransport,
   OpenAIApiStyle,
+  ProviderSettingsMap,
 } from '../types';
+
+/** Provider config fields a person edits; cached model catalogs are refreshed in the background. */
+function providerEditSignature(providers: ProviderSettingsMap): string {
+  return JSON.stringify(providers, (key, value) =>
+    key === 'models' || key === 'modelCatalog' || key === 'modelsFetchedAt'
+      ? undefined
+      : value,
+  );
+}
 
 const CLI_META: Record<
   CliToolKey,
@@ -223,15 +233,18 @@ function renderInlineCode(text: string) {
 
 export function SettingsModal() {
   const isOpen = useAppStore((s) => s.isSettingsOpen);
+  const hydrated = useAppStore((s) => s.hydrated);
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
   const settings = useAppStore((s) => s.settings);
   const keychainBackend = useAppStore((s) => s.keychainBackend);
   const keychainAvailable = useAppStore((s) => s.keychainAvailable);
+  const apiKeyErrors = useAppStore((s) => s.apiKeyErrors);
   const workspacePath = useAppStore((s) => s.workspacePath);
   const cliStatuses = useAppStore((s) => s.cliStatuses);
   const isDetectingClis = useAppStore((s) => s.isDetectingClis);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const updateProviderSettings = useAppStore((s) => s.updateProviderSettings);
+  const persistApiKeyNow = useAppStore((s) => s.persistApiKeyNow);
   const removeApiConnection = useAppStore((s) => s.removeApiConnection);
   const requestConfirm = useAppStore((s) => s.requestConfirm);
   const updateCliSettings = useAppStore((s) => s.updateCliSettings);
@@ -254,7 +267,8 @@ export function SettingsModal() {
   const [modelsError, setModelsError] = useState<string | null>(null);
   const [testingConnection, setTestingConnection] = useState(false);
   const [savedFlash, setSavedFlash] = useState(false);
-  const prevProvidersRef = useRef(settings.providers);
+  const prevProvidersRef = useRef(providerEditSignature(settings.providers));
+  const prevHydratedRef = useRef(hydrated);
   const [updateState, setUpdateState] = useState<UpdateUiState>({ kind: 'idle' });
   const appUpdateRef = useRef<AppUpdateHandle | null>(null);
   const [discoveredModels, setDiscoveredModels] = useState<string[]>([]);
@@ -278,12 +292,21 @@ export function SettingsModal() {
   // Settings persist on every keystroke; flash a short "Saved" confirmation so
   // the user knows the edit was written instead of guessing.
   useEffect(() => {
-    if (prevProvidersRef.current === settings.providers) return;
-    prevProvidersRef.current = settings.providers;
+    const wasHydrated = prevHydratedRef.current;
+    prevHydratedRef.current = hydrated;
+    // Hydration replaces the provider map with what was on disk; that is not a
+    // user edit, so never flash "Saved" just because the modal opened early.
+    if (!hydrated || !wasHydrated) {
+      prevProvidersRef.current = providerEditSignature(settings.providers);
+      return;
+    }
+    const signature = providerEditSignature(settings.providers);
+    if (prevProvidersRef.current === signature) return;
+    prevProvidersRef.current = signature;
     setSavedFlash(true);
     const timer = window.setTimeout(() => setSavedFlash(false), 1500);
     return () => window.clearTimeout(timer);
-  }, [settings.providers]);
+  }, [settings.providers, hydrated]);
 
   const [newPresetKey, setNewPresetKey] = useState('deepseek');
   const [newConnName, setNewConnName] = useState('');
@@ -850,7 +873,7 @@ export function SettingsModal() {
     setNewConnStyle(preset.apiStyle);
   };
 
-  const handleCreateConnection = () => {
+  const handleCreateConnection = async () => {
     const preset =
       getApiConnectionPreset(newPresetKey) ??
       API_CONNECTION_PRESETS[API_CONNECTION_PRESETS.length - 1];
@@ -863,15 +886,26 @@ export function SettingsModal() {
     }
     const id = `${OPENAI_COMPATIBLE_PREFIX}${createId('connection')}` as ApiProviderId;
     const draft = createConnectionSettings(preset, name);
+    const apiKey = newConnKey.trim();
     updateProviderSettings(id, {
       ...draft,
-      apiKey: newConnKey.trim(),
+      apiKey,
       baseUrl,
       customModel: model,
       openAiApiStyle: newConnStyle,
     });
     setSelectedTab(id);
     setDiscoveredModels([]);
+    if (apiKey) {
+      const saved = await persistApiKeyNow(id, apiKey);
+      if (!saved.ok) {
+        pushToast(
+          'error',
+          `Connection "${name}" was added, but its API key could not be saved to the OS keychain: ${saved.error ?? 'unknown error'}`,
+        );
+        return;
+      }
+    }
     pushToast('success', `Added API connection "${name}".`);
   };
 
@@ -955,9 +989,9 @@ export function SettingsModal() {
         </div>
 
         {/* Body */}
-        <div className="flex min-h-0 flex-1">
+        <div className="flex min-h-0 flex-1 max-sm:flex-col">
           {/* Nav */}
-          <nav className="w-52 shrink-0 overflow-y-auto border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] p-2.5">
+          <nav className="w-52 shrink-0 overflow-y-auto border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] p-2.5 max-sm:h-36 max-sm:w-full max-sm:border-r-0 max-sm:border-b">
             <div className="mb-1 px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
               Local apps
             </div>
@@ -1022,6 +1056,7 @@ export function SettingsModal() {
             </div>
             {apiTabIds.map((id) => {
               const configured = isConnectionConfigured(id, settings.providers);
+              const keyError = apiKeyErrors[id];
               const label =
                 id === 'anthropic' || id === 'openai' || id === 'gemini'
                   ? getProvider(id).shortName
@@ -1051,13 +1086,15 @@ export function SettingsModal() {
                   </span>
                   {(() => {
                     const check = connectionChecks[id];
-                    const state = !configured
-                      ? 'missing'
-                      : check?.state === 'ok'
-                        ? 'verified'
-                        : check?.state === 'error'
-                          ? 'error'
-                          : 'unverified';
+                    const state = keyError
+                      ? 'error'
+                      : !configured
+                        ? 'missing'
+                        : check?.state === 'ok'
+                          ? 'verified'
+                          : check?.state === 'error'
+                            ? 'error'
+                            : 'unverified';
                     return (
                       <span
                         className={`h-2 w-2 shrink-0 rounded-full ${
@@ -1070,13 +1107,15 @@ export function SettingsModal() {
                                 : 'bg-[var(--border-strong)]'
                         }`}
                         title={
-                          state === 'verified'
-                            ? `Verified at ${new Date(check!.checkedAt).toLocaleTimeString()}`
-                            : state === 'error'
-                              ? `Last check failed: ${check?.detail ?? 'unknown error'}`
-                              : state === 'unverified'
-                                ? 'Key saved — not verified yet. Use Test connection.'
-                                : 'API key missing'
+                          keyError
+                            ? `Key not saved to the OS keychain: ${keyError}`
+                            : state === 'verified'
+                              ? `Verified at ${new Date(check!.checkedAt).toLocaleTimeString()}`
+                              : state === 'error'
+                                ? `Last check failed: ${check?.detail ?? 'unknown error'}`
+                                : state === 'unverified'
+                                  ? 'Key saved — not verified yet. Use Test connection.'
+                                  : 'API key missing'
                         }
                       />
                     );
@@ -2220,7 +2259,7 @@ export function SettingsModal() {
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={handleCreateConnection}
+                    onClick={() => void handleCreateConnection()}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[var(--accent-hover)]"
                   >
                     <Plus className="h-3.5 w-3.5" />
@@ -2501,7 +2540,36 @@ export function SettingsModal() {
                       </button>
                     </div>
                   )}
+                  {apiKeyErrors[activeProviderId] && (
+                    <div className="mt-1.5 flex items-start gap-1.5 text-[10.5px] text-[var(--danger)]">
+                      <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" />
+                      <span className="min-w-0 flex-1 break-words leading-snug">
+                        API key not saved to the OS keychain — it will be lost when the app
+                        closes.{' '}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void persistApiKeyNow(
+                              activeProviderId,
+                              activeProviderCfg.apiKey,
+                            ).then((res) => {
+                              pushToast(
+                                res.ok ? 'success' : 'error',
+                                res.ok
+                                  ? 'API key saved to the OS keychain.'
+                                  : `Could not save API key: ${res.error ?? 'unknown error'}`,
+                              );
+                            });
+                          }}
+                          className="font-medium underline hover:no-underline"
+                        >
+                          Retry save
+                        </button>
+                      </span>
+                    </div>
+                  )}
                   {(() => {
+                    if (apiKeyErrors[activeProviderId]) return null;
                     const check = connectionChecks[activeProviderId];
                     if (!check) {
                       return isConnectionConfigured(

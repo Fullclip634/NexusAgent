@@ -63,9 +63,10 @@ describe('main screen smoke tests', () => {
     expect(useAppStore.getState().isTerminalOpen).toBe(false);
   });
 
-  it('places toasts below the title bar so they never cover the composer stop button', () => {
-    expect(TOAST_CONTAINER_CLASS).toContain('top-14');
+  it('places toasts below the title bar and right-panel tabs, never over the composer', () => {
+    expect(TOAST_CONTAINER_CLASS).toContain('top-24');
     expect(TOAST_CONTAINER_CLASS).not.toContain('bottom-4');
     expect(TOAST_CONTAINER_CLASS).toContain('right-4');
+    expect(TOAST_CONTAINER_CLASS).toContain('left-4');
   });
 });

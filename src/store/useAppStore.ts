@@ -387,20 +387,24 @@ function scheduleApiKeyPersist(
   providerId: ApiProviderId,
   apiKey: string,
   onError: (message: string) => void,
+  onSuccess?: () => void,
 ) {
   const existing = apiKeySaveTimers[providerId];
   if (existing) clearTimeout(existing);
   apiKeySaveTimers[providerId] = setTimeout(() => {
-    persistApiKey(providerId, apiKey).catch((err) => {
-      const now = Date.now();
-      const lastNotified = apiKeyErrorNotifiedAt[providerId] ?? 0;
-      if (now - lastNotified > 8_000) {
-        apiKeyErrorNotifiedAt[providerId] = now;
-        onError(
-          `Could not save API key to OS keychain: ${toErrorMessage(err)}`,
-        );
-      }
-    });
+    persistApiKey(providerId, apiKey)
+      .then(() => {
+        delete apiKeyErrorNotifiedAt[providerId];
+        onSuccess?.();
+      })
+      .catch((err) => {
+        const now = Date.now();
+        const lastNotified = apiKeyErrorNotifiedAt[providerId] ?? 0;
+        if (now - lastNotified > 8_000) {
+          apiKeyErrorNotifiedAt[providerId] = now;
+          onError(toErrorMessage(err));
+        }
+      });
   }, 500);
 }
 
@@ -542,6 +546,8 @@ interface AppState {
   settings: AppSettings;
   keychainBackend: string;
   keychainAvailable: boolean;
+  /** Last failure to persist a provider's API key to the OS keychain, by provider id. */
+  apiKeyErrors: Partial<Record<ApiProviderId, string>>;
   threads: Thread[];
   activeThreadId: string;
   workspacePath: string | null;
@@ -602,6 +608,11 @@ interface AppState {
     providerId: ApiProviderId,
     partial: Partial<ProviderSettings>,
   ) => void;
+  /** Writes an API key immediately (cancelling any debounced write) and reports the outcome. */
+  persistApiKeyNow: (
+    providerId: ApiProviderId,
+    apiKey: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
   removeApiConnection: (providerId: ApiProviderId) => Promise<void>;
   updateCliSettings: (
     tool: CliToolKey,
@@ -2134,10 +2145,14 @@ export const useAppStore = create<AppState>((set, get) => {
                     : call.name.includes('__') || call.name.startsWith('mcp')
                       ? 'mcp'
                       : 'tool';
+            const mcpTool = mcpRegistry.lookup(call.name);
+            const activityLabel = mcpTool
+              ? `${mcpTool.serverName}/${mcpTool.toolName}`
+              : call.name;
             applyActivity({
               id: activityId,
               kind: toolKind,
-              label: call.name,
+              label: activityLabel,
               detail: toolDetail,
               status: 'running',
             });
@@ -2166,7 +2181,7 @@ export const useAppStore = create<AppState>((set, get) => {
             applyActivity({
               id: activityId,
               kind: toolKind,
-              label: call.name,
+              label: activityLabel,
               detail: out.isError ? out.content.slice(0, 180) : toolDetail,
               status: out.isError ? 'error' : 'done',
             });
@@ -2388,6 +2403,7 @@ export const useAppStore = create<AppState>((set, get) => {
   settings: DEFAULT_SETTINGS,
   keychainBackend: 'OS Keychain',
   keychainAvailable: true,
+  apiKeyErrors: {},
   threads: [initialStarter],
   activeThreadId: initialStarter.id,
   workspacePath: null,
@@ -2672,9 +2688,59 @@ export const useAppStore = create<AppState>((set, get) => {
       }
     }
     if (partial.apiKey !== undefined) {
-      scheduleApiKeyPersist(providerId, partial.apiKey, (message) =>
-        get().pushToast('error', message),
+      const apiKey = partial.apiKey;
+      set((state) => {
+        if (!(providerId in state.apiKeyErrors)) return {};
+        const apiKeyErrors = { ...state.apiKeyErrors };
+        delete apiKeyErrors[providerId];
+        return { apiKeyErrors };
+      });
+      scheduleApiKeyPersist(
+        providerId,
+        apiKey,
+        (message) => {
+          set((state) => ({
+            apiKeyErrors: { ...state.apiKeyErrors, [providerId]: message },
+          }));
+          get().pushToast(
+            'error',
+            `Could not save API key to OS keychain: ${message}`,
+          );
+        },
+        () => {
+          set((state) => {
+            if (!(providerId in state.apiKeyErrors)) return {};
+            const apiKeyErrors = { ...state.apiKeyErrors };
+            delete apiKeyErrors[providerId];
+            return { apiKeyErrors };
+          });
+        },
       );
+    }
+  },
+
+  persistApiKeyNow: async (providerId, apiKey) => {
+    const pending = apiKeySaveTimers[providerId];
+    if (pending) {
+      clearTimeout(pending);
+      delete apiKeySaveTimers[providerId];
+    }
+    try {
+      await persistApiKey(providerId, apiKey);
+      delete apiKeyErrorNotifiedAt[providerId];
+      set((state) => {
+        if (!(providerId in state.apiKeyErrors)) return {};
+        const apiKeyErrors = { ...state.apiKeyErrors };
+        delete apiKeyErrors[providerId];
+        return { apiKeyErrors };
+      });
+      return { ok: true };
+    } catch (err) {
+      const error = toErrorMessage(err);
+      set((state) => ({
+        apiKeyErrors: { ...state.apiKeyErrors, [providerId]: error },
+      }));
+      return { ok: false, error };
     }
   },
 

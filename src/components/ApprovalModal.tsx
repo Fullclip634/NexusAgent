@@ -63,7 +63,7 @@ export function ApprovalModal() {
           <button
             type="button"
             onClick={() => resolveApproval('deny')}
-            className="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--danger)]"
+            className="order-2 shrink-0 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--danger)] sm:order-1"
           >
             Deny (Esc)
           </button>
@@ -72,7 +72,7 @@ export function ApprovalModal() {
               type="button"
               onClick={() => resolveApproval('always')}
               title={pending.grantScopeLabel ?? 'Allow for this session'}
-              className="rounded-lg border border-[var(--accent)] bg-[var(--bg-canvas)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--accent-text)] hover:bg-[var(--accent-soft)]"
+              className="order-1 w-full min-w-0 truncate rounded-lg border border-[var(--accent)] bg-[var(--bg-canvas)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--accent-text)] hover:bg-[var(--accent-soft)] sm:order-2 sm:w-auto sm:flex-1 sm:max-w-[320px]"
             >
               {pending.grantScopeLabel
                 ? `Allow: ${pending.grantScopeLabel}`
@@ -83,7 +83,7 @@ export function ApprovalModal() {
             type="button"
             data-autofocus
             onClick={() => resolveApproval('allow')}
-            className="rounded-lg bg-[var(--accent)] px-3.5 py-1.5 text-[12.5px] font-semibold text-white hover:bg-[var(--accent-hover)]"
+            className="order-3 shrink-0 rounded-lg bg-[var(--accent)] px-3.5 py-1.5 text-[12.5px] font-semibold text-white hover:bg-[var(--accent-hover)]"
           >
             Allow once
           </button>

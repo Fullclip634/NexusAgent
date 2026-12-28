@@ -2,7 +2,7 @@ import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 
 export const TOAST_CONTAINER_CLASS =
-  'pointer-events-none fixed top-14 right-4 z-50 flex flex-col gap-2';
+  'pointer-events-none fixed top-24 right-4 left-4 z-50 flex flex-col items-end gap-2 sm:left-auto sm:w-96';
 
 export function ToastStack() {
   const toasts = useAppStore((s) => s.toasts);
@@ -22,7 +22,7 @@ export function ToastStack() {
           role="status"
           aria-live={toast.kind === 'error' ? 'assertive' : 'polite'}
           aria-atomic="true"
-          className="pointer-events-auto flex max-w-sm items-center gap-2.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-[12.5px] text-[var(--text-primary)] shadow-[var(--shadow-popover)] animate-fade-in"
+          className="pointer-events-auto flex w-full min-w-0 items-center gap-2.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-[12.5px] text-[var(--text-primary)] shadow-[var(--shadow-popover)] animate-fade-in"
         >
           {toast.kind === 'success' && (
             <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--success)]" aria-hidden="true" />
@@ -33,7 +33,7 @@ export function ToastStack() {
           {toast.kind === 'info' && (
             <Info className="h-4 w-4 shrink-0 text-[var(--accent)]" aria-hidden="true" />
           )}
-          <span className="flex-1 leading-snug">{toast.message}</span>
+          <span className="min-w-0 flex-1 break-words leading-snug [overflow-wrap:anywhere]">{toast.message}</span>
           {toast.actionLabel && toast.onAction && (
             <button
               type="button"
