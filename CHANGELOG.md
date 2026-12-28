@@ -5,6 +5,12 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.11.4] - 2026-12-28
+
+### Fixed
+
+- **Thinking / Tool Execution preview is no longer cut mid-sentence.** The collapsed right-side preview now uses the full available width, wraps cleanly, skips the injected agent metadata line so actual reasoning is shown, and cuts at a word or sentence boundary only when the thought is genuinely long. Hovering shows the full text, and expanding scrolls long thoughts cleanly.
+
 ## [0.11.3] - 2026-12-28
 
 ### Fixed
