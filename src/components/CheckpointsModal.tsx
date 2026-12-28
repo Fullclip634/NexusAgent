@@ -17,20 +17,20 @@ import type { ChatMessage } from '../types';
 
 function checkpointStatus(message: ChatMessage): {
   label: string;
-  tone: string;
+  dot: string;
 } {
   const total = message.detectedFiles?.length ?? 0;
   const rolled = message.rolledBackPaths?.length ?? 0;
   if (message.turnRolledBack || (total > 0 && rolled >= total)) {
-    return { label: 'Restored', tone: 'bg-[var(--bg-elevated)] text-[var(--text-muted)]' };
+    return { label: 'Restored', dot: 'bg-[var(--text-muted)]' };
   }
   if (rolled > 0) {
     return {
       label: `Partially restored (${rolled}/${total})`,
-      tone: 'bg-amber-500/15 text-amber-500',
+      dot: 'bg-amber-500',
     };
   }
-  return { label: 'Applied', tone: 'bg-[var(--success-soft)] text-[var(--success)]' };
+  return { label: 'Applied', dot: 'bg-[var(--success)]' };
 }
 
 function fileBadge(file: { isNew?: boolean; isDeleted?: boolean }): string {
@@ -80,6 +80,7 @@ export function CheckpointsModal() {
         aria-modal="true"
         aria-label="Checkpoints and rewind"
         tabIndex={-1}
+        data-autofocus
         className="flex max-h-[82vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in"
       >
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-5 py-3.5">
@@ -104,7 +105,13 @@ export function CheckpointsModal() {
           </button>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
+        <div
+          role="region"
+          aria-label="Checkpoints list"
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable list must be keyboard-scrollable
+          tabIndex={0}
+          className="min-h-0 flex-1 overflow-y-auto px-3 py-3 focus-visible:outline-none"
+        >
           {checkpoints.length === 0 ? (
             <div className="flex flex-col items-center justify-center px-6 py-10 text-center">
               <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--bg-canvas)] text-[var(--text-muted)]">
@@ -152,9 +159,11 @@ export function CheckpointsModal() {
                           <span className="text-[12px] font-semibold text-[var(--text-primary)]">
                             Reply #{index + 1}
                           </span>
-                          <span
-                            className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${status.tone}`}
-                          >
+                          <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
+                            <span
+                              className={`h-1.5 w-1.5 shrink-0 rounded-full ${status.dot}`}
+                              aria-hidden="true"
+                            />
                             {status.label}
                           </span>
                           <span className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)]">

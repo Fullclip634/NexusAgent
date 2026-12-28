@@ -154,7 +154,7 @@ export function InlineDiffCard({
               onClick={() =>
                 void acceptFileEdit(messageId, editId, path, proposedContent)
               }
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-2.5 py-1.5 text-[12px] font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-solid)] px-2.5 py-1.5 text-[12px] font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50"
             >
               <Check className="h-3.5 w-3.5" />
               {alreadyOnDisk ? 'Done' : 'Apply & write to disk'}

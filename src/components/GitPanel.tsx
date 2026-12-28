@@ -204,7 +204,7 @@ export function GitPanel() {
         <button
           type="button"
           onClick={() => void selectWorkspaceFolder()}
-          className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[var(--accent-hover)]"
+          className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-solid)] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[var(--accent-hover)]"
         >
           <FolderOpen className="h-3.5 w-3.5" />
           Open project folder
@@ -382,6 +382,7 @@ export function GitPanel() {
 
           <div className="shrink-0 border-t border-[var(--border-subtle)] p-2.5">
             <textarea
+              aria-label="Commit message"
               value={commitMessage}
               onChange={(e) => setCommitMessage(e.target.value)}
               placeholder="Commit message"
@@ -398,7 +399,7 @@ export function GitPanel() {
                 type="button"
                 disabled={committing || stagedFiles.length === 0 || !commitMessage.trim()}
                 onClick={() => void handleCommit()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-2.5 py-1 text-[12px] font-medium text-white hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-solid)] px-2.5 py-1 text-[12px] font-medium text-white hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <GitCommitHorizontal className="h-3.5 w-3.5" />
                 {committing ? 'Committing…' : 'Commit'}

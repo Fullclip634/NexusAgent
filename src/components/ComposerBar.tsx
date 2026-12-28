@@ -10,6 +10,7 @@ import {
   ArrowUp,
   Check,
   ChevronDown,
+  CircleHelp,
   ChevronRight,
   Clock,
   FileCode2,
@@ -66,7 +67,7 @@ import {
 } from '../providers';
 import {
   CLI_TOOL_LABELS,
-  cliStatusToneClass,
+  cliStatusDotClass,
   getCliConnectionState,
 } from '../lib/cliStatus';
 import { USAGE_CAPABLE_CLI_TOOLS } from '../lib/cliUsage';
@@ -174,6 +175,7 @@ export function ComposerBar() {
   const redoStack = useAppStore((s) => s.redoStack);
   const redoLastUndo = useAppStore((s) => s.redoLastUndo);
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
+  const setHelpOpen = useAppStore((s) => s.setHelpOpen);
 
   const currentProviderId: ProviderId = activeThread?.providerId ?? 'claude-cli';
   const currentProvider = getProvider(currentProviderId);
@@ -250,8 +252,20 @@ export function ComposerBar() {
     };
     const onEscape = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setModelMenuOpen(false);
-        setAttachMenuOpen(false);
+        // Return focus to the trigger when a popover owned it, so keyboard and
+        // screen-reader users are not dropped back onto the document body.
+        if (modelMenuRef.current?.querySelector('#model-switcher-menu')) {
+          setModelMenuOpen(false);
+          modelButtonRef.current?.focus();
+        } else {
+          setModelMenuOpen(false);
+        }
+        if (attachMenuRef.current?.querySelector('[role="menu"]')) {
+          setAttachMenuOpen(false);
+          attachMenuRef.current.querySelector<HTMLButtonElement>('button')?.focus();
+        } else {
+          setAttachMenuOpen(false);
+        }
         setUsagePanelOpen(false);
       }
     };
@@ -699,6 +713,7 @@ export function ComposerBar() {
     }
     setCustomModelInput('');
     setModelMenuOpen(false);
+    modelButtonRef.current?.focus();
   };
 
   const slashSuggestions = useMemo(() => {
@@ -859,13 +874,24 @@ export function ComposerBar() {
                     : ' isn’t connected yet.'}
                 </span>
               </span>
-              <button
-                type="button"
-                onClick={() => setSettingsOpen(true)}
-                className="shrink-0 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-              >
-                Set up in Settings
-              </button>
+              <span className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setHelpOpen(true)}
+                  title="How NexusAgent works"
+                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                >
+                  <CircleHelp className="h-3 w-3 text-[var(--accent)]" aria-hidden="true" />
+                  Help
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(true)}
+                  className="shrink-0 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                >
+                  Set up in Settings
+                </button>
+              </span>
             </div>
           )}
 
@@ -1020,6 +1046,7 @@ export function ComposerBar() {
           {/* Auto-expanding textarea */}
           <textarea
             id="composer-input"
+            aria-label="Message NexusAgent"
             ref={textareaRef}
             rows={1}
             value={draft}
@@ -1099,7 +1126,7 @@ export function ComposerBar() {
                             setAttachMenuOpen(false);
                             void selectWorkspaceFolder();
                           }}
-                          className="w-full rounded-lg bg-[var(--accent)] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[var(--accent-hover)]"
+                          className="w-full rounded-lg bg-[var(--accent-solid)] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[var(--accent-hover)]"
                         >
                           Select Folder
                         </button>
@@ -1110,6 +1137,7 @@ export function ComposerBar() {
                           <input
                             // biome-ignore lint/a11y/noAutofocus: the attach popover opens on demand; focus search immediately
                             autoFocus
+                            aria-label="Filter workspace files"
                             value={attachSearch}
                             onChange={(e) => setAttachSearch(e.target.value)}
                             placeholder="Filter workspace files…"
@@ -1290,25 +1318,26 @@ export function ComposerBar() {
                       </div>
                       <div className="mt-1.5 flex items-center justify-between px-0.5">
                         <span className="text-[11px] text-[var(--text-muted)]">
-                          {freeOnly ? 'Showing free models only' : 'Filter by price'}
+                          {freeOnly ? 'Showing free models only' : 'All prices'}
                         </span>
-                        <button
-                          type="button"
-                          aria-pressed={freeOnly}
-                          onClick={() => setFreeOnly((v) => !v)}
-                          className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
-                            freeOnly
-                              ? 'border-[var(--success)]/50 bg-[var(--success-soft)] text-[var(--success)]'
-                              : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
-                          }`}
-                        >
+                        <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
+                          <input
+                            type="checkbox"
+                            checked={freeOnly}
+                            onChange={(e) => setFreeOnly(e.target.checked)}
+                            className="h-3 w-3 accent-[var(--accent)]"
+                          />
                           Free only
-                        </button>
+                        </label>
                       </div>
                     </div>
                     <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
                       {modelSearchActive && !pickerHasMatches && (
-                        <p className="px-2.5 py-3 text-[12px] leading-snug text-[var(--text-muted)]">
+                        <p
+                          role="status"
+                          aria-live="polite"
+                          className="px-2.5 py-3 text-[12px] leading-snug text-[var(--text-muted)]"
+                        >
                           No models match {modelQuery.trim() ? `“${modelQuery.trim()}”` : 'this filter'}.
                           {freeOnly ? ' Try turning off “Free only”.' : ''}
                         </p>
@@ -1316,7 +1345,7 @@ export function ComposerBar() {
                       {/* Subscription CLIs */}
                       <div className="mb-1.5">
                         <div className="flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                          <Terminal className="h-3 w-3 text-[var(--accent)]" />
+                          <Terminal className="h-3 w-3 text-[var(--text-muted)]" aria-hidden="true" />
                           <span>Subscription CLIs</span>
                         </div>
                         {CLI_PROVIDER_ORDER.map((providerId) => {
@@ -1361,7 +1390,7 @@ export function ComposerBar() {
                                 onClick={() => {
                                   if (!selected) setThreadModel(providerId, '');
                                 }}
-                                className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[13px] transition-colors ${
+                                className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-[13px] transition-colors ${
                                   selected
                                     ? 'bg-[var(--accent-soft)] text-[var(--text-primary)]'
                                     : 'text-[var(--text-secondary)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]'
@@ -1375,9 +1404,13 @@ export function ComposerBar() {
                                 </span>
                                 <span className="ml-2 flex shrink-0 items-center gap-1.5">
                                   <span
-                                    className={`rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${cliStatusToneClass(connection.tone)}`}
+                                    className="inline-flex items-center gap-1.5 text-[10px] font-medium text-[var(--text-muted)]"
                                     title={connection.detail}
                                   >
+                                    <span
+                                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${cliStatusDotClass(connection.tone)}`}
+                                      aria-hidden="true"
+                                    />
                                     {connection.label}
                                   </span>
                                   {selected && (
@@ -1401,6 +1434,7 @@ export function ComposerBar() {
                                         onClick={() => {
                                           setThreadModel(providerId, option.id);
                                           setModelMenuOpen(false);
+                                          modelButtonRef.current?.focus();
                                         }}
                                         className={`flex w-full items-center justify-between rounded-md px-2 py-1 text-left text-[12px] transition-colors ${
                                           modelSelected
@@ -1479,7 +1513,7 @@ export function ComposerBar() {
                       {/* Direct API / Local Ollama */}
                       <div>
                         <div className="flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                          <KeyRound className="h-3 w-3 text-[var(--accent)]" />
+                          <KeyRound className="h-3 w-3 text-[var(--text-muted)]" aria-hidden="true" />
                           <span>Direct API &amp; custom endpoints</span>
                         </div>
                         {orderedApiProviderIds.map((providerId) => {
@@ -1577,8 +1611,9 @@ export function ComposerBar() {
                                           option.defaultApiStyle ?? cfg.openAiApiStyle,
                                         );
                                         setModelMenuOpen(false);
+                                        modelButtonRef.current?.focus();
                                       }}
-                                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[13px] transition-colors ${
+                                      className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-[13px] transition-colors ${
                                         selected
                                           ? 'bg-[var(--accent-soft)] text-[var(--text-primary)]'
                                           : 'text-[var(--text-secondary)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]'
@@ -1595,11 +1630,14 @@ export function ComposerBar() {
                                           {option.label}
                                         </span>
                                       </span>
-                                      <span className="ml-2 flex shrink-0 items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
+                                      <span className="ml-2 flex shrink-0 items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
                                         {isFreeModel(option) ? (
-                                          <span className="rounded-md border border-[var(--success)]/40 bg-[var(--success-soft)] px-1 py-px text-[10px] font-semibold uppercase text-[var(--success)]">
+                                          <span className="font-medium text-[var(--success)]">
                                             Free
                                           </span>
+                                        ) : null}
+                                        {isFreeModel(option) && option.contextWindow ? (
+                                          <span aria-hidden="true">·</span>
                                         ) : null}
                                         {option.contextWindow ? (
                                           <span title="Context window from the provider catalog">
@@ -1610,7 +1648,10 @@ export function ComposerBar() {
                                           <span>{option.effortLevels.length} efforts</span>
                                         ) : null}
                                         {selected && (
-                                          <Check className="h-3.5 w-3.5 text-[var(--accent)]" />
+                                          <Check
+                                            className="h-3.5 w-3.5 text-[var(--accent)]"
+                                            aria-hidden="true"
+                                          />
                                         )}
                                       </span>
                                     </button>
@@ -1740,7 +1781,7 @@ export function ComposerBar() {
                 type="button"
                 disabled={!draft.trim() || !canSend}
                 onClick={handleSubmit}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--accent)] text-white transition-colors hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:bg-[var(--bg-elevated)] disabled:text-[var(--text-muted)]"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-solid)] text-white transition-colors hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:bg-[var(--bg-elevated)] disabled:text-[var(--text-muted)]"
                 title={
                   !canSend
                     ? providerChecking

@@ -56,7 +56,14 @@ export function CenterPane() {
   const prevThreadIdRef = useRef(activeThread?.id);
   const [showJump, setShowJump] = useState(false);
   const [newSinceScroll, setNewSinceScroll] = useState(0);
+  const [announcement, setAnnouncement] = useState('');
   const messages = activeThread?.messages ?? [];
+  const lastMessage = messages[messages.length - 1];
+  const lastIsStreaming = Boolean(lastMessage?.isStreaming);
+  const streamStateRef = useRef({
+    threadId: activeThread?.id,
+    streaming: lastIsStreaming,
+  });
   const lastContentLen = messages[messages.length - 1]?.content.length ?? 0;
   const prevMessagesRef = useRef(messages);
   const badgeRef = useRef(createBadgeState(messages));
@@ -64,13 +71,18 @@ export function CenterPane() {
   useEffect(() => {
     const el = scrollContainerRef.current;
     if (!el) return;
+    const clearBadge = () => {
+      nearBottomRef.current = true;
+      badgeRef.current.showJump = false;
+      badgeRef.current.newSinceScroll = 0;
+      setShowJump(false);
+      setNewSinceScroll(0);
+    };
     const onScroll = () => {
       const top = el.scrollTop;
       const near = isNearBottom(el);
       if (near) {
-        nearBottomRef.current = true;
-        setShowJump(false);
-        setNewSinceScroll(0);
+        clearBadge();
       } else if (top < lastScrollTopRef.current - 2) {
         // Only an upward scroll means the reader intentionally left the bottom.
         // Content growing under a pinned view (tool steps, diffs) must not
@@ -80,9 +92,40 @@ export function CenterPane() {
       lastScrollTopRef.current = top;
     };
     el.addEventListener('scroll', onScroll, { passive: true });
+    // A viewport change (terminal, drawer, window resize) can make the whole
+    // thread fit again; never leave a "Latest" chip with nothing below it.
+    const resizeObserver =
+      typeof ResizeObserver === 'undefined'
+        ? null
+        : new ResizeObserver(() => {
+            if (isNearBottom(el)) clearBadge();
+          });
+    resizeObserver?.observe(el);
     onScroll();
-    return () => el.removeEventListener('scroll', onScroll);
+    return () => {
+      el.removeEventListener('scroll', onScroll);
+      resizeObserver?.disconnect();
+    };
   }, []);
+
+  // Announce turn completion once (never per-token) so screen-reader users know
+  // when a reply has finished or failed without flooding them while it streams.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only the streaming transition and thread identity matter
+  useEffect(() => {
+    const prev = streamStateRef.current;
+    if (
+      prev.threadId === activeThread?.id &&
+      prev.streaming &&
+      !lastIsStreaming &&
+      lastMessage
+    ) {
+      setAnnouncement(lastMessage.error ? 'Reply failed.' : 'Reply finished.');
+    }
+    streamStateRef.current = {
+      threadId: activeThread?.id,
+      streaming: lastIsStreaming,
+    };
+  }, [activeThread?.id, lastIsStreaming]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reset counters to the newly selected thread's size only on thread change
   useEffect(() => {
@@ -121,6 +164,13 @@ export function CenterPane() {
       prevMessages: prevMessagesRef.current,
       atBottom: nearBottomRef.current,
     });
+    // The badge is only meaningful when there is actually content below the
+    // fold; a short thread (or one that just shrank) must not show "Latest".
+    const el = scrollContainerRef.current;
+    if (el && isNearBottom(el)) {
+      badgeRef.current.showJump = false;
+      badgeRef.current.newSinceScroll = 0;
+    }
     const grew = messages.length > prevMessagesRef.current.length;
     prevMessagesRef.current = messages;
     setShowJump(badgeRef.current.showJump);
@@ -138,15 +188,36 @@ export function CenterPane() {
       id="center-pane"
       className="flex h-full min-w-0 flex-1 flex-col bg-[var(--bg-canvas)]"
     >
-      <div ref={scrollContainerRef} className="min-h-0 flex-1 overflow-y-auto px-5 py-6">
+      <h1 className="sr-only">
+        {activeThread?.title?.trim() || 'NexusAgent conversation'}
+      </h1>
+      <div
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        className="sr-only"
+      >
+        {announcement}
+      </div>
+      <div
+        ref={scrollContainerRef}
+        role="region"
+        aria-label="Conversation"
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable conversation must be keyboard-scrollable
+        tabIndex={0}
+        className="min-h-0 flex-1 overflow-y-auto px-5 py-6 focus-visible:outline-none"
+      >
         {messages.length === 0 ? (
           <div className="mx-auto flex h-full max-w-3xl @container flex-col items-center justify-center py-8 text-center">
             <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-[var(--bg-elevated)] ring-1 ring-[var(--border-strong)]">
-              <img src="/nexus-icon.svg" alt="NexusAgent" className="h-8 w-8 rounded-md" />
+              <img src="/nexus-icon.svg" alt="" className="h-8 w-8 rounded-md" />
             </div>
-            <h1 className="text-[26px] font-semibold tracking-tight text-[var(--text-primary)]">
+            <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--accent-text)]">
+              New thread
+            </p>
+            <h2 className="text-[24px] font-semibold tracking-tight text-[var(--text-primary)]">
               Start a new thread
-            </h1>
+            </h2>
             <p className="mt-2 max-w-lg text-balance text-[14px] leading-relaxed text-[var(--text-secondary)]">
               Open a project folder, pick a model, and describe what you need.
             </p>
@@ -203,11 +274,13 @@ export function CenterPane() {
       </div>
 
       <div className="relative">
-        {showJump && (
+        {showJump && messages.length > 0 && (
           <button
             type="button"
             onClick={() => {
               nearBottomRef.current = true;
+              badgeRef.current.showJump = false;
+              badgeRef.current.newSinceScroll = 0;
               setShowJump(false);
               setNewSinceScroll(0);
               scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -218,7 +291,7 @@ export function CenterPane() {
                 : 'Jump to latest'
             }
             title="Jump to latest"
-            className="absolute -top-11 left-1/2 z-[var(--z-sticky)] inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3 py-1.5 text-[12px] font-medium text-[var(--text-primary)] shadow-[var(--shadow-popover)] transition-colors hover:bg-[var(--bg-elevated-hover)]"
+            className="absolute -top-11 left-1/2 z-[var(--z-sticky)] inline-flex -translate-x-1/2 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3 py-1.5 text-[12px] font-medium text-[var(--text-primary)] shadow-[var(--shadow-popover)] transition-colors hover:bg-[var(--bg-elevated-hover)]"
           >
             <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
             {newSinceScroll > 0 ? `${newSinceScroll} new` : 'Latest'}

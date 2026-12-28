@@ -19,8 +19,7 @@ export function ToastStack() {
       {toasts.map((toast) => (
         <div
           key={toast.id}
-          role="status"
-          aria-live={toast.kind === 'error' ? 'assertive' : 'polite'}
+          role={toast.kind === 'error' ? 'alert' : 'status'}
           aria-atomic="true"
           className="pointer-events-auto flex w-full min-w-0 items-center gap-2.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-[13px] text-[var(--text-primary)] shadow-[var(--shadow-popover)] animate-fade-in"
         >
@@ -51,7 +50,7 @@ export function ToastStack() {
             onClick={() => dismissToast(toast.id)}
             aria-label="Dismiss notification"
             title="Dismiss notification"
-            className="rounded-md p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-elevated-hover)] hover:text-[var(--text-primary)]"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
           </button>

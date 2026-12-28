@@ -5,6 +5,26 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.11.8] - 2026-12-28
+
+### Added
+
+- **Help that works before you connect a model.** A new **Help & getting started** panel opens from the first-run checklist, the composer setup banner ("Not set up"), and the Settings header. It covers setup, API providers vs. local CLIs, permission modes and approvals, workspace panels and diffs, MCP servers, keyboard shortcuts, slash commands, **Settings tab by tab, a plain-language glossary**, and common problems — with no model, account, or network required.
+- **The assistant now knows NexusAgent itself.** The same guide is included in every system prompt (agent, chat, native tools, and local CLI runs), so questions like "How do I add an OpenRouter key?", "What does Plan mode do?", or "Why is send disabled?" get accurate, app-specific answers instead of guesses. `/help` also points to the panel.
+- **Settings that explain themselves.** Until a model is connected, Settings opens with a two-option starting point — use a local AI app you are already signed in to, or add an API key — instead of assuming you use a CLI. The Agent & Behavior tab has an intro line, and Temperature, Max Output Tokens, Reasoning effort, Max Tool Rounds, and Additional System Instructions each carry a one-line explanation. Provider tabs now describe the connection type instead of "Optional direct API mode."
+
+### Changed
+
+- **Ember: NexusAgent's own visual identity.** A warm copper accent replaces Tailwind's default indigo across buttons, focus rings, links, selections, syntax highlighting, and the app icon (regenerated for desktop, mobile, and store assets). Settings navigation uses a thin accent rule and quiet text rows instead of filled pills; provider and CLI statuses are plain dots with readable labels; the model picker uses flat rows, a native "Free only" checkbox, and a filter field that takes focus on open. Large radii are slightly tighter.
+- **Screen-reader and keyboard semantics.** The conversation is a labeled region with a thread heading and a single polite live region that announces when a reply finishes or fails; landmarks, tabs (roving tabindex with arrow keys), dialogs, and icon-only controls carry names; modal backgrounds are `aria-hidden` while open; error toasts use `role="alert"`; focus returns to the trigger when the model picker, Help, Settings, or the command palette closes.
+- **Reduced motion.** Animations and smooth scrolling are disabled when the OS requests reduced motion.
+- **Dialog focus helper.** `useDialogA11y` now honors `data-autofocus` on the dialog container itself; the Help dialog opens with focus on the dialog (title announced) and Tab moves to Close.
+
+### Fixed
+
+- **Text contrast in both themes.** Filled accent and danger buttons use darker solid tokens so white labels clear 4.5:1, muted text is lighter on dark and darker on light, and the light-theme success green is dark enough for badges and "Free" labels.
+- **No stray “Latest” chip when there is nothing below.** Sending a message while scrolled up now pins to the bottom instead of leaving the view behind a “Latest” button; retrying a failed turn clears the badge instead of offering a jump to removed content; the chip is hidden whenever the thread fits on screen or the viewport is already at the bottom (including after resizes).
+
 ## [0.11.7] - 2026-12-28
 
 ### Fixed

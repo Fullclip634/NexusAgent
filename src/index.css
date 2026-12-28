@@ -61,6 +61,9 @@
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-serif: Georgia, "Iowan Old Style", "Palatino Linotype", "Book Antiqua", "Times New Roman", serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  /* Slightly tighter large radii than Tailwind defaults: precise, not bubbly. */
+  --radius-xl: 0.625rem;
+  --radius-2xl: 0.875rem;
 }
 
 :root,
@@ -76,28 +79,33 @@ html.dark {
 
   --text-primary: #e8eaf0;
   --text-secondary: #a6adbb;
-  --text-muted: #8b93a3;
+  --text-muted: #969ead;
 
   --border-subtle: rgba(255, 255, 255, 0.075);
   --border-strong: rgba(255, 255, 255, 0.14);
 
-  --accent: #6366f1;
-  --accent-hover: #4f46e5;
-  --accent-soft: rgba(99, 102, 241, 0.16);
-  --accent-text: #a5b4fc;
+  /* Ember: NexusAgent's own warm copper accent (not a framework default).
+     --accent is the vivid line/focus tone; --accent-solid is the darker fill
+     used behind white button text so it clears 4.5:1. */
+  --accent: #e2683f;
+  --accent-solid: #b8482a;
+  --accent-hover: #a33c22;
+  --accent-soft: rgba(226, 104, 63, 0.15);
+  --accent-text: #f3a888;
 
-  --success: #4ea97a;
-  --success-soft: rgba(78, 169, 122, 0.15);
-  --danger: #d96b6b;
-  --danger-soft: rgba(217, 107, 107, 0.15);
+  --success: #55b183;
+  --success-soft: rgba(85, 177, 131, 0.15);
+  --danger: #e07b7b;
+  --danger-solid: #b94f4f;
+  --danger-soft: rgba(224, 123, 123, 0.15);
 
   --shadow-popover: 0 14px 36px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.09);
-  --hljs-keyword: #a5b4fc;
-  --hljs-string: #86efac;
-  --hljs-number: #fbbf24;
-  --hljs-func: #7dd3fc;
-  --hljs-comment: #6b7280;
-  --hljs-type: #c4b5fd;
+  --hljs-keyword: #f3a888;
+  --hljs-string: #9ccfa9;
+  --hljs-number: #e3b25c;
+  --hljs-func: #8ec1de;
+  --hljs-comment: #7d8595;
+  --hljs-type: #cbb3e6;
   color-scheme: dark;
 }
 
@@ -118,23 +126,25 @@ html.light {
   --border-subtle: rgba(17, 24, 39, 0.09);
   --border-strong: rgba(17, 24, 39, 0.16);
 
-  --accent: #4f46e5;
-  --accent-hover: #4338ca;
-  --accent-soft: rgba(79, 70, 229, 0.10);
-  --accent-text: #4338ca;
+  --accent: #b0462a;
+  --accent-solid: #b0462a;
+  --accent-hover: #963a21;
+  --accent-soft: rgba(176, 70, 42, 0.10);
+  --accent-text: #9a3b22;
 
-  --success: #15803d;
-  --success-soft: rgba(21, 128, 61, 0.10);
+  --success: #116a34;
+  --success-soft: rgba(17, 106, 52, 0.10);
   --danger: #b91c1c;
+  --danger-solid: #b91c1c;
   --danger-soft: rgba(185, 28, 28, 0.10);
 
   --shadow-popover: 0 12px 30px rgba(17, 24, 39, 0.14), 0 0 0 1px rgba(17, 24, 39, 0.08);
-  --hljs-keyword: #4f46e5;
-  --hljs-string: #15803d;
-  --hljs-number: #b45309;
-  --hljs-func: #0369a1;
+  --hljs-keyword: #9a3b22;
+  --hljs-string: #2f6b45;
+  --hljs-number: #8a5310;
+  --hljs-func: #1d5d80;
   --hljs-comment: #6b7280;
-  --hljs-type: #7c3aed;
+  --hljs-type: #6b4a94;
   color-scheme: light;
 }
 
@@ -377,4 +387,39 @@ body,
 :where(button, a, input, select, textarea, summary, [tabindex], [role="button"], [role="tab"], [role="menuitem"]):focus-visible {
   outline: 2px solid var(--accent) !important;
   outline-offset: 2px !important;
+}
+
+/* Respect the OS reduced-motion setting: no sliding/fading chrome. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Settings navigation: the active section is marked by an ember rule, not a pill. */
+.settings-nav-item {
+  position: relative;
+}
+
+.settings-nav-item[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+/* Dialog containers receive programmatic focus so screen readers announce the
+   dialog title; they are not interactive controls, so no focus ring. */
+[role="dialog"]:focus-visible,
+[role="alertdialog"]:focus-visible {
+  outline: none !important;
 }

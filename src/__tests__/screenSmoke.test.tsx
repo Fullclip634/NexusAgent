@@ -41,6 +41,13 @@ describe('main screen smoke tests', () => {
     // composer switcher are the only places that list providers.
     expect(html).not.toContain('aria-label="Supported providers and CLIs"');
     expect(html).not.toContain('font-serif');
+    // Screen-reader landmarks: one h1, a labelled scrollable conversation, and
+    // a polite live region for turn-completion announcements.
+    expect(html).toContain('<h1 class="sr-only"');
+    expect(html).toContain('role="region"');
+    expect(html).toContain('aria-label="Conversation"');
+    expect(html).toContain('role="status"');
+    expect(html).toContain('aria-live="polite"');
     // The terminal panel stays mounted (hidden) so shells survive toggling.
     expect(html).toContain('id="terminal-panel"');
     expect(html).toContain('aria-label="Terminal"');
@@ -53,6 +60,12 @@ describe('main screen smoke tests', () => {
     expect(html).toContain('Start a new thread');
     expect(html).toContain('id="toggle-terminal-btn"');
     expect(html).toContain('aria-label="Show terminal"');
+    // Both asides are labelled complementary landmarks, and the sidebar tabs
+    // expose roving tabindex with tabpanel associations.
+    expect(html).toContain('aria-label="Threads and workspace"');
+    expect(html).toContain('aria-controls="sidebar-panel-threads"');
+    expect(html).toContain('id="sidebar-panel-threads"');
+    expect(html).toContain('role="tabpanel"');
   });
 
   it('toggles the terminal panel through the store', () => {

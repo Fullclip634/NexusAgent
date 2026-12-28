@@ -32,7 +32,9 @@ export function useDialogA11y(
         (el) => el.offsetParent !== null || el === document.activeElement,
       );
     const preferred =
-      container.querySelector<HTMLElement>('[data-autofocus]') ??
+      (container.matches('[data-autofocus]')
+        ? container
+        : container.querySelector<HTMLElement>('[data-autofocus]')) ??
       getFocusable()[0] ??
       container;
     preferred.focus();

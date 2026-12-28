@@ -239,7 +239,9 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
           {provider && providerIsCli ? provider.shortName : modelLabel}
         </span>
         {message.isStreaming && (
-          <span className="text-[11px] text-[var(--text-muted)]">streaming…</span>
+          <span role="status" className="text-[11px] text-[var(--text-muted)]">
+            streaming…
+          </span>
         )}
       </div>
 
@@ -273,7 +275,7 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
               <button
                 type="button"
                 onClick={() => void acceptAllFileEdits(message.id)}
-                className="rounded-md bg-[var(--accent)] px-2 py-0.5 font-medium text-white hover:bg-[var(--accent-hover)]"
+                className="rounded-md bg-[var(--accent-solid)] px-2 py-0.5 font-medium text-white hover:bg-[var(--accent-hover)]"
               >
                 {pendingCliCount === 0 ? 'Apply all' : 'Keep all'}
               </button>
@@ -532,9 +534,11 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
             className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[var(--text-muted)]"
             title={tokenUsageTitle(message.tokenUsage)}
           >
-            <span className="inline-flex items-center gap-1 rounded-md bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono">
+            <span className="inline-flex items-center gap-1 font-mono">
               {formatTokenCount(message.tokenUsage.inputTokens)} in
-              <span className="text-[var(--text-muted)]/60">·</span>
+              <span className="text-[var(--text-muted)]/60" aria-hidden="true">
+                ·
+              </span>
               {formatTokenCount(message.tokenUsage.outputTokens)} out
             </span>
             {message.tokenUsage.cachedTokens ? (

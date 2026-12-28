@@ -2,7 +2,7 @@
 
 A desktop app for working with AI coding assistants. It runs on Windows, macOS, and Linux (Tauri v2) and connects either to local CLI subscriptions you already have — Claude Code, Codex, GitHub Copilot, OpenCode, Kilo Code, CodeBuddy, Cline, Gemini, Pi, Hermes Agent, and Google Antigravity — or to direct API providers and local OpenAI-compatible servers.
 
-Version: 0.11.7 · License: MIT ([LICENSE](LICENSE)) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
+Version: 0.11.8 · License: MIT ([LICENSE](LICENSE)) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
 
 ## Screenshots
 
@@ -36,6 +36,7 @@ Screenshots show a sample workspace and conversation.
 - Add a browser in one click: Settings → MCP Servers → **Browser automation** adds **Playwright Browser** or **Chrome DevTools** (both open source, run locally through `npx`) so the assistant can open pages, click, take screenshots, and read console logs under the normal approval prompt. The MCP client starts them in the active thread's workspace, including worktree threads.
 - Store API keys in the OS keychain (Windows Credential Manager, macOS Keychain, Linux libsecret) rather than the app's JSON state or localStorage (the browser preview used for UI development stores keys in localStorage only).
 - Start from a first-run checklist on an empty thread: open a project folder, connect a local CLI or API key, then send the first message. An installed CLI only counts as ready once its sign-in state is not reported as signed out or failed.
+- Get unstuck without a model: **Help & getting started** opens from the checklist, the setup banner, and Settings, and covers setup, providers vs. CLIs, permission modes, panels, MCP, shortcuts, Settings tab by tab, a glossary, and common problems. Settings itself explains its jargon fields and, until a model is connected, opens with a two-option starting point (local AI app or API key). The same guide is passed to the assistant, so asking how NexusAgent works gets accurate answers.
 - Update in-app from Settings → Check for updates on Windows, macOS, and Linux: NexusAgent checks the latest release, downloads the signed package for your platform, verifies its signature, installs it, and restarts.
 
 ## Install

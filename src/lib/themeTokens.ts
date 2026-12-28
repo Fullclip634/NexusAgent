@@ -7,10 +7,10 @@ export const THEME_TOKEN_DEFAULTS = {
   '--bg-canvas': '#13151b',
   '--bg-code': '#0f1116',
   '--text-primary': '#e8eaf0',
-  '--accent': '#6366f1',
-  '--accent-soft': 'rgba(99, 102, 241, 0.3)',
-  '--danger': '#d96b6b',
-  '--success': '#4ea97a',
+  '--accent': '#e2683f',
+  '--accent-soft': 'rgba(226, 104, 63, 0.3)',
+  '--danger': '#e07b7b',
+  '--success': '#55b183',
 } as const;
 
 export type ThemeToken = keyof typeof THEME_TOKEN_DEFAULTS;

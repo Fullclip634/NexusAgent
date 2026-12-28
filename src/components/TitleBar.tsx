@@ -96,7 +96,7 @@ export function TitleBar() {
           <div className="flex h-5 w-5 items-center justify-center rounded-md bg-[var(--bg-elevated)] ring-1 ring-[var(--border-strong)]">
             <img src="/nexus-icon.svg" alt="" className="h-4 w-4 rounded-md" />
           </div>
-          <span className="text-[13px] font-semibold tracking-tight text-[var(--text-primary)]">
+          <span className="text-[13px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
             NexusAgent
           </span>
         </div>
@@ -111,18 +111,18 @@ export function TitleBar() {
         </span>
 
         {folderName && (
-          <span className="hidden shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] sm:inline-flex @max-[1000px]:hidden">
-            <TerminalSquare className="h-3 w-3 text-[var(--accent)]" />
+          <span className="hidden shrink-0 items-center gap-1 whitespace-nowrap text-[11px] font-medium text-[var(--text-muted)] sm:inline-flex @max-[1000px]:hidden">
+            <TerminalSquare className="h-3 w-3 text-[var(--text-muted)]" aria-hidden="true" />
             {folderName}
           </span>
         )}
 
         {activeThread?.worktreeBranch && (
           <span
-            className="hidden shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent-text)] sm:inline-flex @max-[1000px]:hidden"
+            className="hidden shrink-0 items-center gap-1 whitespace-nowrap text-[11px] font-medium text-[var(--accent-text)] sm:inline-flex @max-[1000px]:hidden"
             title={`Git worktree: ${activeThread.worktreePath ?? ''}`}
           >
-            <GitBranch className="h-3 w-3" />
+            <GitBranch className="h-3 w-3" aria-hidden="true" />
             {activeThread.worktreeBranch}
           </span>
         )}

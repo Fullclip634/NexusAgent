@@ -624,6 +624,8 @@ interface AppState {
   isSettingsOpen: boolean;
   /** Checkpoints & rewind dialog (per-turn file snapshots). */
   isCheckpointsOpen: boolean;
+  /** Built-in Help & getting started dialog. */
+  isHelpOpen: boolean;
   /** Command palette / quick-open / search overlay mode (null when closed). */
   paletteMode: 'files' | 'commands' | 'threads' | 'search' | null;
   /** Threads with an active run (each thread runs independently). */
@@ -661,6 +663,7 @@ interface AppState {
   ) => void;
   setSettingsOpen: (open: boolean) => void;
   setCheckpointsOpen: (open: boolean) => void;
+  setHelpOpen: (open: boolean) => void;
   /** Opens a read-only diff of a checkpoint file: current disk state → restore target. */
   previewCheckpointDiff: (messageId: string, relativePath: string) => Promise<void>;
 
@@ -1180,6 +1183,7 @@ export const useAppStore = create<AppState>((set, get) => {
           '- `/fix [issue]` — diagnose and fix an issue',
           '- `/skill-name [args]` — run an installed skill (`.agents/skills`, `.codex/skills`, `.claude/skills`, `.nexus/skills`, `.gemini/skills`)',
           '- `@filename` or `@"path with spaces"` — attach matching workspace files inline',
+          '- **Help** — open “Help & getting started” from the checklist, the setup banner, or Settings; the assistant also receives that guide.',
         ].join('\n'),
         'Commands & help',
       );
@@ -2519,6 +2523,7 @@ export const useAppStore = create<AppState>((set, get) => {
   editorTabs: [],
   isSettingsOpen: false,
   isCheckpointsOpen: false,
+  isHelpOpen: false,
   paletteMode: null,
   backgroundTasks: [],
   runningThreadIds: [],
@@ -2864,6 +2869,7 @@ export const useAppStore = create<AppState>((set, get) => {
 
   setSettingsOpen: (open) => set({ isSettingsOpen: open }),
   setCheckpointsOpen: (open) => set({ isCheckpointsOpen: open }),
+  setHelpOpen: (open) => set({ isHelpOpen: open }),
 
   previewCheckpointDiff: async (messageId, relativePath) => {
     const ownerThread = get().threads.find((t) =>
