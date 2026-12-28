@@ -609,6 +609,24 @@ export function splitCustomArgs(raw?: string): string[] | undefined {
   return tokens.length > 0 ? tokens : undefined;
 }
 
+/**
+ * Info notices the Rust runner emits when it abandons a CLI invocation whose
+ * flags were rejected (or whose resumed session was gone) and retries with a
+ * compatible variant. Anything that failed variant wrote to stderr describes a
+ * discarded attempt, so it must not be reported as the reason the final
+ * attempt failed. Keep these markers in sync with the `cli-stream` info chunks
+ * in `src-tauri/src/cli_runner.rs`.
+ */
+const CLI_RETRY_NOTICE_MARKERS = [
+  'Retrying CLI with compatible fallback flags',
+  'Custom CLI args were rejected by',
+  'session expired or could not be found',
+];
+
+export function isCliRetryNotice(chunk: string): boolean {
+  return CLI_RETRY_NOTICE_MARKERS.some((marker) => chunk.includes(marker));
+}
+
 /** Maps a ModelConfig onto the CLI runner's dynamic model/effort/timeout fields. */
 export function cliModelRunOptions(modelConfig: ModelConfig): {
   model?: string;
@@ -762,6 +780,9 @@ export async function executeCliStream(params: {
         stderrTail = (stderrTail + payload.chunk).slice(-4000);
         params.onStderr(payload.chunk);
       } else if (payload.stream === 'info' && payload.chunk) {
+        // A rejected attempt's stderr is still in the rolling buffer; drop it so
+        // the fallback attempt's outcome is reported on its own merits.
+        if (isCliRetryNotice(payload.chunk)) stderrTail = '';
         params.onInfo(payload.chunk);
       }
     });

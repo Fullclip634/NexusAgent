@@ -342,4 +342,68 @@ describe('CLI stream completion ordering and error dedupe', () => {
     expect(chunks.filter((c) => c.type === 'error')).toHaveLength(1);
     expect(result.shouldEmitDone).toBe(false);
   });
+
+  it('does not blame the final error on stderr from a rejected fallback attempt', async () => {
+    const chunks: StreamChunk[] = [];
+    invokeMock.mockImplementation(async () => {
+      // Attempt 1: Hermes 0.19 rejects the stream-json flags.
+      pushStreamEvent({
+        stream: 'stderr',
+        chunk:
+          "usage: hermes [-h]\nhermes: error: unrecognized arguments: --format stream-json\n",
+      });
+      // Runner retries with the compatible flags.
+      pushStreamEvent({ stream: 'info', chunk: 'Retrying CLI with compatible fallback flags…\n' });
+      // Attempt 2: runs, explains it is unconfigured, exits non-zero with no stderr.
+      pushStreamEvent({ stream: 'stdout', chunk: "It looks like Hermes isn't configured yet\n" });
+      return baseResult({ provider: 'hermes', exitCode: 1 });
+    });
+
+    await executeCliStream({
+      cliKey: 'hermes',
+      prompt: 'hi',
+      workspacePath: '/repo',
+      sessionId: 'sess-1',
+      onStdout: () => undefined,
+      onStderr: () => undefined,
+      onInfo: () => undefined,
+      onChunk: (chunk) => {
+        chunks.push(chunk);
+      },
+    });
+
+    const errors = chunks.filter((c) => c.type === 'error');
+    expect(errors).toHaveLength(1);
+    expect(errors[0].error).toBe('`hermes` exited with code 1.');
+    expect(errors[0].error).not.toContain('stream-json');
+  });
+
+  it('keeps stderr that belongs to the attempt that actually failed', async () => {
+    const chunks: StreamChunk[] = [];
+    invokeMock.mockImplementation(async () => {
+      pushStreamEvent({ stream: 'stderr', chunk: 'hermes: error: unrecognized arguments: --x\n' });
+      pushStreamEvent({ stream: 'info', chunk: 'Retrying CLI with compatible fallback flags…\n' });
+      pushStreamEvent({ stream: 'stderr', chunk: '401 Unauthorized: invalid API key\n' });
+      return baseResult({ provider: 'hermes', exitCode: 1 });
+    });
+
+    await executeCliStream({
+      cliKey: 'hermes',
+      prompt: 'hi',
+      workspacePath: '/repo',
+      sessionId: 'sess-1',
+      onStdout: () => undefined,
+      onStderr: () => undefined,
+      onInfo: () => undefined,
+      onChunk: (chunk) => {
+        chunks.push(chunk);
+      },
+    });
+
+    const errors = chunks.filter((c) => c.type === 'error');
+    expect(errors).toHaveLength(1);
+    expect(errors[0].error).toContain('401 Unauthorized');
+    expect(errors[0].error).toContain('Open Local CLIs and click Sign in.');
+    expect(errors[0].error).not.toContain('unrecognized arguments');
+  });
 });
