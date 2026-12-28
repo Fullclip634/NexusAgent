@@ -430,7 +430,7 @@ export interface QueuedMessage {
 }
 
 export type ActivityKind = 'tool' | 'command' | 'file' | 'mcp' | 'search' | 'task' | 'status';
-export type ActivityStatus = 'running' | 'done' | 'error';
+export type ActivityStatus = 'running' | 'done' | 'error' | 'denied' | 'blocked';
 
 export interface ActivityItem {
   id: string;
@@ -536,6 +536,8 @@ export interface ChatMessage {
   activities?: ActivityItem[];
   /** True when the user stopped this reply before it finished. */
   stopped?: boolean;
+  /** True when the app closed mid-turn and this reply was persisted unfinished. */
+  interrupted?: boolean;
   /** Estimated USD cost of this turn, from catalog pricing × reported tokens. */
   costUsd?: number;
 }
@@ -545,8 +547,16 @@ export interface Thread {
   title: string;
   providerId: ProviderId;
   model: string;
+  /**
+   * True while the thread has no real model choice yet (fresh install, or an
+   * untouched thread whose provider is no longer usable). `providerId` is only
+   * a placeholder in that state and must not be shown as a selection.
+   */
+  providerUnset?: boolean;
   /** Per-thread reasoning effort override (provider/model dependent). */
   effort?: string;
+  /** Per-thread permission mode override; falls back to the global setting. */
+  permissionMode?: PermissionMode;
   openAiApiStyle?: OpenAIApiStyle;
   messages: ChatMessage[];
   workspacePath: string | null;

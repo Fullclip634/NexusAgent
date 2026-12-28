@@ -7,6 +7,7 @@ import {
   PanelLeft,
   PanelRight,
   Settings,
+  Sparkles,
   Sun,
   TerminalSquare,
 } from 'lucide-react';
@@ -47,6 +48,7 @@ export function TitleBar() {
   const isDetectingClis = useAppStore((s) => s.isDetectingClis);
 
   const folderName = workspacePath?.split(/[\\/]/).filter(Boolean).pop();
+  const providerUnset = Boolean(activeThread?.providerUnset);
   const provider = activeThread ? getProvider(activeThread.providerId) : null;
   const usingCli = activeThread ? isCliProvider(activeThread.providerId) : false;
   const cliConnection =
@@ -129,7 +131,20 @@ export function TitleBar() {
       </div>
 
       <div className="flex shrink-0 items-center gap-1">
-        {provider && activeThread && (
+        {activeThread && providerUnset && (
+          <button
+            type="button"
+            onClick={() =>
+              window.dispatchEvent(new CustomEvent('nexus:open-model-picker'))
+            }
+            title="Choose a model to start chatting"
+            className="hidden items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1 text-[11px] font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-secondary)] md:inline-flex @max-[1120px]:hidden"
+          >
+            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+            Choose a model
+          </button>
+        )}
+        {provider && activeThread && !providerUnset && (
           <span
             className="hidden min-w-0 max-w-[320px] items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1 text-[11px] font-medium text-[var(--text-muted)] md:inline-flex @max-[1120px]:hidden"
             title={

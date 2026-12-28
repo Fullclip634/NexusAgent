@@ -2,8 +2,9 @@ import type { Thread } from '../types';
 
 /**
  * Fresh first-run thread with an empty message list — no canned conversations,
- * no demo content. The CLI default model is left blank so the installed CLI's
- * own configured model is used until the user picks one.
+ * no demo content. It starts with no model chosen (`providerUnset`): the
+ * provider id is only a placeholder until the user picks a model or a usable
+ * CLI / API connection is detected.
  */
 export function createStarterThread(): Thread {
   const now = Date.now();
@@ -12,6 +13,7 @@ export function createStarterThread(): Thread {
     title: 'New Thread',
     providerId: 'claude-cli',
     model: '',
+    providerUnset: true,
     messages: [],
     workspacePath: null,
     createdAt: now,

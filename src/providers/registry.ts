@@ -25,7 +25,7 @@ import { piCliProvider } from './piCli';
 import { geminiProvider } from './gemini';
 import { opencodeCliProvider } from './opencodeCli';
 import { createOpenAICompatibleProvider, customOpenAiProvider, openaiProvider } from './openai';
-import type { AgentProvider } from './types';
+import type { AgentProvider, ConnectionVerification } from './types';
 
 export const OPENAI_COMPATIBLE_PREFIX = 'openai-compatible:';
 export const DEFAULT_DEEPSEEK_CONNECTION_ID = 'openai-compatible:deepseek';
@@ -352,11 +352,50 @@ export function getProvider(providerId: ProviderId): AgentProvider {
   throw new Error(`Unknown provider: ${providerId}`);
 }
 
+/** Model id to probe with when testing an API connection. */
+export function connectionProbeModel(
+  providerId: ApiProviderId,
+  cfg: ProviderSettings,
+): string {
+  return (
+    cfg.customModel.trim() ||
+    cfg.models?.[0] ||
+    getConnectionPreset(providerId, cfg)?.model ||
+    ''
+  );
+}
+
+/**
+ * Authenticated check used by Settings → "Test connection". Falls back to the
+ * provider's model list only when the adapter has no dedicated auth probe.
+ */
+export async function verifyProviderConnection(
+  providerId: ApiProviderId,
+  cfg: ProviderSettings,
+): Promise<ConnectionVerification> {
+  const adapter = getProvider(providerId);
+  const model = connectionProbeModel(providerId, cfg);
+  if (adapter.verifyConnection) {
+    return adapter.verifyConnection(cfg.baseUrl, cfg.apiKey, model);
+  }
+  if (adapter.listModels) {
+    try {
+      await adapter.listModels(cfg.baseUrl, cfg.apiKey);
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        detail: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+  return { ok: true };
+}
+
 export function getProviderLabel(
   providerId: ProviderId,
   providers?: ProviderSettingsMap,
-): string {
-  if (isCliProvider(providerId)) {
+): string {  if (isCliProvider(providerId)) {
     return getProvider(providerId).shortName;
   }
   if (isOpenAiCompatibleProviderId(providerId)) {
@@ -380,6 +419,8 @@ export interface ModelOption {
   contextLength?: number;
   /** True when the provider lists the model at zero price. */
   free?: boolean;
+  /** Advertised input price in USD per token (OpenRouter reports per-token prices). */
+  promptPricePerToken?: number;
 }
 
 const API_EFFORT_DEFAULTS: Record<string, string[]> = {
@@ -431,6 +472,9 @@ export function getApiModelOptions(
     }
     if (entry?.free !== undefined) option.free = entry.free;
     else if (id.endsWith(':free')) option.free = true;
+    if (typeof entry?.promptPricePerToken === 'number') {
+      option.promptPricePerToken = entry.promptPricePerToken;
+    }
     if (entry?.effortLevels?.length) option.effortLevels = entry.effortLevels;
     if (entry?.defaultEffort) option.defaultEffort = entry.defaultEffort;
     return option;

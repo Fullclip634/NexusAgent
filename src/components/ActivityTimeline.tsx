@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import {
+  Ban,
   Check,
   ChevronDown,
   ChevronRight,
   CircleAlert,
+  CircleSlash,
   FileText,
   ListChecks,
   Loader2,
@@ -72,9 +74,17 @@ export function ActivityTimeline({ activities, isStreaming }: ActivityTimelinePr
 
   const running = [...activities].reverse().find((item) => item.status === 'running');
   const failed = activities.filter((item) => item.status === 'error').length;
+  const denied = activities.filter((item) => item.status === 'denied').length;
+  const blocked = activities.filter((item) => item.status === 'blocked').length;
   const latest = running ?? activities[activities.length - 1];
   const visible = expanded ? activities : activities.slice(-3);
   const hiddenCount = activities.length - visible.length;
+  const summaryParts = [
+    `Activity · ${activities.length} step${activities.length === 1 ? '' : 's'}`,
+    failed > 0 ? `${failed} failed` : null,
+    denied > 0 ? `${denied} denied` : null,
+    blocked > 0 ? `${blocked} blocked` : null,
+  ].filter(Boolean);
 
   return (
     <div className="mb-2 overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70">
@@ -93,15 +103,13 @@ export function ActivityTimeline({ activities, isStreaming }: ActivityTimelinePr
           <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--accent)]" />
         ) : failed > 0 ? (
           <CircleAlert className="h-3.5 w-3.5 shrink-0 text-[var(--danger)]" />
+        ) : denied > 0 || blocked > 0 ? (
+          <CircleSlash className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
         ) : (
           <Check className="h-3.5 w-3.5 shrink-0 text-[var(--success)]" />
         )}
         <span className="shrink-0 font-medium">
-          {running
-            ? running.label
-            : `Activity · ${activities.length} step${activities.length === 1 ? '' : 's'}${
-                failed > 0 ? ` · ${failed} failed` : ''
-              }`}
+          {running ? running.label : summaryParts.join(' · ')}
         </span>
         {latest?.detail && (
           <span className="ml-auto min-w-0 truncate pl-3 font-mono text-[11px] font-normal text-[var(--text-muted)]">
@@ -141,6 +149,10 @@ export function ActivityTimeline({ activities, isStreaming }: ActivityTimelinePr
                   <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-[var(--accent)]" />
                 ) : item.status === 'error' ? (
                   <CircleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--danger)]" />
+                ) : item.status === 'denied' ? (
+                  <Ban className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                ) : item.status === 'blocked' ? (
+                  <CircleSlash className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
                 ) : (
                   <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--success)]" />
                 )}
@@ -179,6 +191,16 @@ export function ActivityTimeline({ activities, isStreaming }: ActivityTimelinePr
                   {item.status === 'error' && item.detail && !isOpen && (
                     <div className="mt-0.5 text-[11px] text-[var(--danger)]">
                       Failed — click to see the reason
+                    </div>
+                  )}
+                  {item.status === 'denied' && item.detail && !isOpen && (
+                    <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                      Denied by you — click to see the request
+                    </div>
+                  )}
+                  {item.status === 'blocked' && item.detail && !isOpen && (
+                    <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                      Blocked by permission mode — click to see why
                     </div>
                   )}
                 </div>

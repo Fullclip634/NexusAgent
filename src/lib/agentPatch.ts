@@ -140,6 +140,26 @@ function isStructuralBoundary(line: string): boolean {
   );
 }
 
+/**
+ * Conservative check for explanatory text that legitimately follows a patch
+ * body (e.g. "Done. I updated the file."). Code-like unprefixed lines such as
+ * `// auto-edit test` or `const x = 1;` are NOT prose and must fail instead of
+ * being silently dropped.
+ */
+function looksLikeTrailingProse(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed) return true;
+  if (trimmed.startsWith('```')) return true;
+  if (/^(?:here(?:'s| is| are)?|note:|n\.b\.|summary:|changes:|explanation:|done\b|i(?:'ve| have| will| applied| updated| changed| added| fixed| rewrote)\b|the (?:file|patch|change|update)\b|this (?:patch|change|update|file)\b|let me know\b|you can\b|please\b)/i.test(trimmed)) {
+    return true;
+  }
+  // A sentence-like line (several words, no code punctuation) after the hunk.
+  return (
+    /^[A-Z][A-Za-z ,.'-]{20,}$/.test(trimmed) &&
+    !/[{}();=<>[\]]/.test(trimmed)
+  );
+}
+
 export function parsePatchInput(input: string): FilePatch[] {
   const lines = input.replace(/\r\n/g, '\n').split('\n');
   const files: FilePatch[] = [];
@@ -370,8 +390,16 @@ export function parsePatchInput(input: string): FilePatch[] {
         }
       }
     } else {
-      // Unprefixed non-empty text inside a hunk: prose after patch body, not hunk content.
-      flushHunk();
+      // An unprefixed non-empty line while a hunk is open is malformed diff
+      // content unless it is clearly explanatory prose after the patch body.
+      // Dropping it silently made the model believe edits were applied.
+      if (looksLikeTrailingProse(rawLine)) {
+        flushHunk();
+      } else {
+        throw new Error(
+          `Patch line ${i + 1} is missing a +/- prefix: "${rawLine.slice(0, 120)}". Prefix context lines with a space, removed lines with -, and added lines with +.`,
+        );
+      }
     }
   }
   flushFile();

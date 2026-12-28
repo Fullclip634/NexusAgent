@@ -24,6 +24,7 @@ import {
   RefreshCw,
   Search,
   Shield,
+  Sparkles,
   Square,
   Terminal,
   Upload,
@@ -118,6 +119,18 @@ export function ComposerBar() {
   const [mentionIndex, setMentionIndex] = useState(0);
   const [usagePanelOpen, setUsagePanelOpen] = useState(false);
 
+  // Rate-limit errors can ask the composer to open the model picker filtered to
+  // free models.
+  useEffect(() => {
+    const onOpenPicker = (event: Event) => {
+      const detail = (event as CustomEvent<{ freeOnly?: boolean }>).detail;
+      setFreeOnly(Boolean(detail?.freeOnly));
+      setModelMenuOpen(true);
+    };
+    window.addEventListener('nexus:open-model-picker', onOpenPicker);
+    return () => window.removeEventListener('nexus:open-model-picker', onOpenPicker);
+  }, []);
+
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const modelMenuRef = useRef<HTMLDivElement>(null);
   const attachMenuRef = useRef<HTMLDivElement>(null);
@@ -168,7 +181,7 @@ export function ComposerBar() {
   const removePendingImage = useAppStore((s) => s.removePendingImage);
   const attachLocalFiles = useAppStore((s) => s.attachLocalFiles);
   const selectWorkspaceFolder = useAppStore((s) => s.selectWorkspaceFolder);
-  const updateSettings = useAppStore((s) => s.updateSettings);
+  const setThreadPermissionMode = useAppStore((s) => s.setThreadPermissionMode);
   const compactActiveThread = useAppStore((s) => s.compactActiveThread);
   const isCompacting = useAppStore((s) => s.isCompacting);
   const mcpStatus = useAppStore((s) => s.mcpStatus);
@@ -178,6 +191,7 @@ export function ComposerBar() {
   const setHelpOpen = useAppStore((s) => s.setHelpOpen);
 
   const currentProviderId: ProviderId = activeThread?.providerId ?? 'claude-cli';
+  const providerUnset = Boolean(activeThread?.providerUnset);
   const currentProvider = getProvider(currentProviderId);
   const currentIsCli = isCliProvider(currentProviderId);
   const currentCliToolKey = currentIsCli
@@ -186,10 +200,13 @@ export function ComposerBar() {
   const currentCliStatus = currentIsCli
     ? cliStatuses.find((item) => item.provider === currentCliToolKey)
     : undefined;
-  const providerUsable = isProviderUsable(currentProviderId, settings, cliStatuses);
+  const providerUsable =
+    !providerUnset && isProviderUsable(currentProviderId, settings, cliStatuses);
   const providerChecking =
-    currentIsCli && (isDetectingClis || !currentCliStatus?.checkedAt);
-  const needsProviderSetup = !providerUsable && !providerChecking;
+    !providerUnset &&
+    currentIsCli &&
+    (isDetectingClis || !currentCliStatus?.checkedAt);
+  const needsProviderSetup = !providerUnset && !providerUsable && !providerChecking;
 
   const allFiles = useMemo(() => flattenFiles(fileTree), [fileTree]);
   const filteredFiles = useMemo(() => {
@@ -575,9 +592,11 @@ export function ComposerBar() {
         ? currentModelLabel
         : `${currentConnectionLabel} · Default model`
       : currentModelLabel || currentProvider.shortName;
-  const modelButtonLabel = needsProviderSetup
-    ? `${currentLabel} · Not set up`
-    : currentLabel;
+  const modelButtonLabel = providerUnset
+    ? 'Choose a model'
+    : needsProviderSetup
+      ? `${currentLabel} · Not set up`
+      : currentLabel;
 
   const apiProviderIds = useMemo<ApiProviderId[]>(() => {
     const dynamicIds = Object.keys(settings.providers).filter(
@@ -625,6 +644,7 @@ export function ComposerBar() {
     cliStatuses,
   );
   const currentEffort = activeThread?.effort ?? '';
+  const effectivePermissionMode = activeThread?.permissionMode ?? settings.permissionMode;
   const hasMessages = (activeThread?.messages.length ?? 0) > 0;
 
   const contextWindowResolution = useMemo(
@@ -1220,7 +1240,7 @@ export function ComposerBar() {
               <div
                 className="flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5"
                 title={getPermissionModeSummary(
-                  settings.permissionMode,
+                  effectivePermissionMode,
                   currentCliToolKey,
                   settings.cliApprovalBridge !== false,
                 )}
@@ -1231,9 +1251,9 @@ export function ComposerBar() {
                 </span>
                 <select
                   aria-label="Permissions"
-                  value={settings.permissionMode}
+                  value={effectivePermissionMode}
                   onChange={(e) =>
-                    updateSettings({ permissionMode: e.target.value as PermissionMode })
+                    setThreadPermissionMode(e.target.value as PermissionMode)
                   }
                   className="h-8 max-w-[110px] cursor-pointer bg-transparent pr-1 text-[12px] font-medium text-[var(--text-primary)] outline-none sm:max-w-[140px] @max-[620px]:max-w-[92px]"
                 >
@@ -1268,18 +1288,27 @@ export function ComposerBar() {
                   aria-expanded={modelMenuOpen}
                   onClick={() => setModelMenuOpen((v) => !v)}
                   title={
-                    needsProviderSetup
-                      ? `${currentLabel} — not set up yet. Pick a connected model or finish setup.`
-                      : currentLabel
+                    providerUnset
+                      ? 'Choose a model to start chatting'
+                      : needsProviderSetup
+                        ? `${currentLabel} — not set up yet. Pick a connected model or finish setup.`
+                        : currentLabel
                   }
                   className="flex h-8 w-full min-w-0 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)]"
                 >
-                  <ProviderIcon
-                    providerId={currentProviderId}
-                    preset={currentPresetKey}
-                    model={currentModel}
-                    size={15}
-                  />
+                  {providerUnset ? (
+                    <Sparkles
+                      className="h-[15px] w-[15px] shrink-0 text-[var(--text-muted)]"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <ProviderIcon
+                      providerId={currentProviderId}
+                      preset={currentPresetKey}
+                      model={currentModel}
+                      size={15}
+                    />
+                  )}
                   <span className="min-w-0 flex-1 truncate text-left">{modelButtonLabel}</span>
                   <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
                 </button>
@@ -1786,7 +1815,9 @@ export function ComposerBar() {
                   !canSend
                     ? providerChecking
                       ? 'Checking local CLIs…'
-                      : 'Connect a model to send messages'
+                      : providerUnset
+                        ? 'Choose a model to send messages'
+                        : 'Connect a model to send messages'
                     : isRunning
                       ? 'Queue message (runs after the current turn finishes)'
                       : 'Send message (Enter)'
@@ -1829,7 +1860,11 @@ export function ComposerBar() {
             </button>
             {usagePanelOpen && (
               <UsagePanel
-                modelLabel={currentModelLabel || currentProvider.shortName}
+                modelLabel={
+                  providerUnset
+                    ? 'No model selected'
+                    : currentModelLabel || currentProvider.shortName
+                }
                 isCli={currentIsCli}
                 cliTool={currentCliToolKey}
                 contextStats={contextStats}

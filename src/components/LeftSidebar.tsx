@@ -12,6 +12,7 @@ import {
   Pencil,
   RefreshCw,
   Settings,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -257,14 +258,26 @@ export function LeftSidebar() {
                           </div>
                         )}
                         <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
-                          <ProviderIcon
-                            providerId={thread.providerId}
-                            model={thread.model}
-                            size={12}
-                          />
-                          <span className="min-w-0 truncate">
-                            {formatThreadModel(thread.providerId, thread.model)}
-                          </span>
+                          {thread.providerUnset ? (
+                            <>
+                              <Sparkles
+                                className="h-3 w-3 shrink-0 text-[var(--text-muted)]"
+                                aria-hidden="true"
+                              />
+                              <span className="min-w-0 truncate">Choose a model</span>
+                            </>
+                          ) : (
+                            <>
+                              <ProviderIcon
+                                providerId={thread.providerId}
+                                model={thread.model}
+                                size={12}
+                              />
+                              <span className="min-w-0 truncate">
+                                {formatThreadModel(thread.providerId, thread.model)}
+                              </span>
+                            </>
+                          )}
                           <span className="hidden shrink-0 @[250px]:inline">·</span>
                           <span className="hidden shrink-0 @[250px]:inline">
                             {formatRelativeTime(thread.updatedAt)}

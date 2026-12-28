@@ -59,6 +59,7 @@ import {
   PERMISSION_MODE_LABELS,
 } from '../lib/permissions';
 import { isProviderUsable } from '../lib/providerReadiness';
+import { filterModelOptions, isFreeModel } from '../lib/modelPicker';
 import {
   cliStatusDotClass,
   CLI_TOOL_LABELS,
@@ -71,7 +72,9 @@ import {
   CLI_TOOL_KEYS,
   createConnectionSettings,
   DEFAULT_DEEPSEEK_CONNECTION_ID,
+  formatContextWindowSize,
   getApiConnectionPreset,
+  getApiModelOptions,
   getCliToolKey,
   getConnectionLabel,
   getConnectionPreset,
@@ -263,9 +266,10 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
   const launchLogin = useAppStore((s) => s.launchLogin);
   const pushToast = useAppStore((s) => s.pushToast);
   const mcpStatus = useAppStore((s) => s.mcpStatus);
-  const activeThreadProviderId = useAppStore(
-    (s) => s.threads.find((t) => t.id === s.activeThreadId)?.providerId,
-  );
+  const activeThreadProviderId = useAppStore((s) => {
+    const thread = s.threads.find((t) => t.id === s.activeThreadId);
+    return thread && !thread.providerUnset ? thread.providerId : null;
+  });
 
   const [selectedTab, setSelectedTab] = useState<string>(initialTab);
   const [showKey, setShowKey] = useState<Record<string, boolean>>({});
@@ -279,11 +283,13 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
   const appUpdateRef = useRef<AppUpdateHandle | null>(null);
   const [discoveredModels, setDiscoveredModels] = useState<string[]>([]);
   const [modelFilter, setModelFilter] = useState('');
+  const [modelFreeOnly, setModelFreeOnly] = useState(false);
   const [showAllModels, setShowAllModels] = useState(false);
   const [customModelsText, setCustomModelsText] = useState('');
   const selectTab = useCallback((tab: string) => {
     setSelectedTab(tab);
     setModelFilter('');
+    setModelFreeOnly(false);
     setShowAllModels(false);
   }, []);
   const [effortLevelsText, setEffortLevelsText] = useState('');
@@ -1881,8 +1887,8 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                     Permissions — how much the assistant can do without asking
                   </div>
                   <p className="mb-2 text-[11px] text-[var(--text-muted)]">
-                    Applies to built-in tools, connected tools and local apps. You can
-                    change it per thread from the composer.
+                    Applies to all threads by default; you can change it for the current
+                    thread from the composer. Changing it here resets per-thread overrides.
                   </p>
                   <details className="mb-2 text-[11px] leading-relaxed text-[var(--text-muted)]">
                     <summary className="cursor-pointer select-none hover:text-[var(--text-secondary)]">
@@ -2670,10 +2676,30 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                     className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
                   />
                   {activeDiscoveredModels.length > 0 && (() => {
-                    const query = modelFilter.trim().toLowerCase();
-                    const filtered = query
-                      ? activeDiscoveredModels.filter((id) => id.toLowerCase().includes(query))
-                      : activeDiscoveredModels;
+                    const catalog = activeProviderCfg.modelCatalog ?? {};
+                    const allOptions = activeDiscoveredModels.map((id) => {
+                      const meta = catalog[id];
+                      const fallback = getApiModelOptions(activeProviderId, settings).find(
+                        (option) => option.id === id,
+                      );
+                      return {
+                        id,
+                        label: id,
+                        free: meta?.free ?? fallback?.free,
+                        contextLength: meta?.contextLength ?? fallback?.contextLength,
+                        contextWindow:
+                          fallback?.contextWindow ??
+                          (meta?.contextLength
+                            ? formatContextWindowSize(meta.contextLength)
+                            : undefined),
+                        promptPricePerToken: meta?.promptPricePerToken,
+                      };
+                    });
+                    const filtered = filterModelOptions(
+                      allOptions,
+                      modelFilter,
+                      modelFreeOnly,
+                    );
                     const visible = showAllModels ? filtered : filtered.slice(0, 40);
                     return (
                       <div className="mt-2 space-y-1.5">
@@ -2704,38 +2730,78 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                             </button>
                           )}
                         </div>
+                        <div className="flex items-center justify-between px-0.5 text-[11px]">
+                          <span className="text-[var(--text-muted)]">
+                            {modelFreeOnly ? 'Showing free models only' : 'All prices'}
+                          </span>
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
+                            <input
+                              type="checkbox"
+                              checked={modelFreeOnly}
+                              onChange={(e) => {
+                                setModelFreeOnly(e.target.checked);
+                                setShowAllModels(false);
+                              }}
+                              className="h-3 w-3 accent-[var(--accent)]"
+                            />
+                            Free only
+                          </label>
+                        </div>
                         {filtered.length === 0 ? (
                           <p className="px-1 py-2 text-[11px] text-[var(--text-muted)]">
-                            No models match “{modelFilter.trim()}”.
+                            No models match {modelFilter.trim() ? `“${modelFilter.trim()}”` : 'this filter'}.
+                            {modelFreeOnly ? ' Try turning off “Free only”.' : ''}
                           </p>
                         ) : (
                           <div className="max-h-44 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-1">
-                            {visible.map((modelId) => {
-                              const active = activeProviderCfg.customModel === modelId;
+                            {visible.map((option) => {
+                              const active = activeProviderCfg.customModel === option.id;
+                              const free = isFreeModel(option);
                               return (
                                 <button
-                                  key={modelId}
+                                  key={option.id}
                                   type="button"
                                   aria-current={active ? 'true' : undefined}
                                   onClick={() => {
                                     updateProviderSettings(activeProviderId, {
-                                      customModel: modelId,
+                                      customModel: option.id,
                                     });
-                                    applyModelToActiveThread(activeProviderId, modelId);
+                                    applyModelToActiveThread(activeProviderId, option.id);
                                   }}
-                                  className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1 text-left font-mono text-[11px] transition-colors ${
+                                  className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1 text-left text-[12px] transition-colors ${
                                     active
                                       ? 'bg-[var(--accent-soft)] text-[var(--text-primary)]'
                                       : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
                                   }`}
                                 >
-                                  <span className="truncate">{modelId}</span>
-                                  {active && (
-                                    <Check
-                                      className="h-3 w-3 shrink-0 text-[var(--accent)]"
-                                      aria-hidden="true"
-                                    />
-                                  )}
+                                  <span className="truncate font-mono">{option.id}</span>
+                                  <span className="ml-2 flex shrink-0 items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+                                    {free ? (
+                                      <span className="font-medium text-[var(--success)]">Free</span>
+                                    ) : option.promptPricePerToken !== undefined &&
+                                      Number.isFinite(option.promptPricePerToken) ? (
+                                      <span
+                                        title="Input price per million tokens"
+                                        className="font-mono"
+                                      >
+                                        ${(option.promptPricePerToken * 1_000_000).toFixed(2)}/M
+                                      </span>
+                                    ) : null}
+                                    {free && option.contextWindow ? (
+                                      <span aria-hidden="true">·</span>
+                                    ) : null}
+                                    {option.contextWindow ? (
+                                      <span title="Context window from the provider catalog">
+                                        {option.contextWindow}
+                                      </span>
+                                    ) : null}
+                                    {active && (
+                                      <Check
+                                        className="h-3 w-3 shrink-0 text-[var(--accent)]"
+                                        aria-hidden="true"
+                                      />
+                                    )}
+                                  </span>
                                 </button>
                               );
                             })}

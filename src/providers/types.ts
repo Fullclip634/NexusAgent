@@ -164,6 +164,14 @@ export interface ProviderRunResult {
   startedNewSession?: boolean;
 }
 
+export interface ConnectionVerification {
+  ok: boolean;
+  /** HTTP status of the probe that decided the result, when available. */
+  status?: number;
+  /** Extra context for the user (e.g. "Key rejected (401)."). */
+  detail?: string;
+}
+
 export interface AgentProvider {
   readonly id: ProviderId;
   readonly displayName: string;
@@ -175,6 +183,16 @@ export interface AgentProvider {
     workspaceContext: WorkspaceContext,
     onChunk: (chunk: StreamChunk) => void,
   ): Promise<ProviderRunResult | void>;
+  /**
+   * Optional authenticated probe used by "Test connection". Providers whose
+   * model-list endpoint is public (OpenRouter) or that need a real API call
+   * implement this so an invalid key is never reported as verified.
+   */
+  verifyConnection?(
+    baseUrl: string,
+    apiKey: string,
+    model?: string,
+  ): Promise<ConnectionVerification>;
   /** Optional hook for dynamic model discovery. */
   listModels?(baseUrl: string, apiKey: string): Promise<string[]>;
   /**

@@ -4,6 +4,7 @@ import { ShieldAlert, X } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import { useDialogA11y } from '../hooks/useDialogA11y';
 import { describeToolAction } from '../lib/permissions';
+import { computeDiffStats, computeLineDiffPreview } from '../lib/diffUtils';
 
 export function ApprovalModal() {
   const pending = useAppStore((s) => s.pendingApproval);
@@ -13,6 +14,14 @@ export function ApprovalModal() {
   useDialogA11y(dialogRef, handleClose, Boolean(pending));
 
   if (!pending) return null;
+
+  const diff = pending.diffPreview;
+  const diffStats = diff
+    ? computeDiffStats(diff.original, diff.proposed)
+    : null;
+  const diffPreview = diff
+    ? computeLineDiffPreview(diff.original, diff.proposed, 60)
+    : null;
 
   return (
     <ModalBackdrop layer="modal">
@@ -48,16 +57,76 @@ export function ApprovalModal() {
         </div>
 
         <div className="min-h-0 flex-1 overflow-auto p-5 space-y-3">
-          {pending.filesSummary && pending.filesSummary.length > 0 && (
-            <div className="rounded-lg bg-[var(--bg-canvas)] p-2.5 font-mono text-[12px] text-[var(--text-primary)] space-y-0.5">
-              {pending.filesSummary.map((line, i) => (
-                <div key={i}>{line}</div>
-              ))}
+          {diff && diffPreview && diffStats ? (
+            <div className="overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3 py-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="truncate font-mono text-[12px] font-medium text-[var(--text-primary)]">
+                    {diff.path}
+                  </span>
+                  <span
+                    className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
+                      diff.isNew
+                        ? 'bg-[var(--success-soft)] text-[var(--success)]'
+                        : 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                    }`}
+                  >
+                    {diff.isNew ? 'New file' : 'Overwrite'}
+                  </span>
+                </div>
+                <div className="flex shrink-0 items-center gap-2 font-mono text-[11px]">
+                  <span className="text-[var(--success)]">+{diffStats.additions}</span>
+                  <span className="text-[var(--danger)]">-{diffStats.deletions}</span>
+                  <span className="text-[var(--text-muted)]">
+                    {diff.proposed.length.toLocaleString()} chars
+                  </span>
+                </div>
+              </div>
+              <div className="max-h-72 overflow-auto p-3 font-mono text-[12px] leading-[1.55]">
+                {diffPreview.lines.length === 0 ? (
+                  <div className="text-[var(--text-muted)]">(empty file)</div>
+                ) : (
+                  diffPreview.lines.map((line, i) => (
+                    <div
+                      key={i}
+                      className={
+                        line.type === '+'
+                          ? 'whitespace-pre-wrap break-words text-[var(--success)]'
+                          : line.type === '-'
+                            ? 'whitespace-pre-wrap break-words text-[var(--danger)]'
+                            : 'whitespace-pre-wrap break-words text-[var(--text-muted)]'
+                      }
+                    >
+                      {line.type} {line.text}
+                    </div>
+                  ))
+                )}
+              </div>
+              {diffPreview.truncated && (
+                <details className="border-t border-[var(--border-subtle)] px-3 py-2 text-[11px] text-[var(--text-muted)]">
+                  <summary className="cursor-pointer select-none font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
+                    Preview truncated — view full new content
+                  </summary>
+                  <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-md bg-[var(--bg-elevated)] p-2 font-mono text-[11px] text-[var(--text-primary)]">
+                    {diff.proposed}
+                  </pre>
+                </details>
+              )}
             </div>
+          ) : (
+            <>
+              {pending.filesSummary && pending.filesSummary.length > 0 && (
+                <div className="rounded-lg bg-[var(--bg-canvas)] p-2.5 font-mono text-[12px] text-[var(--text-primary)] space-y-0.5">
+                  {pending.filesSummary.map((line, i) => (
+                    <div key={i}>{line}</div>
+                  ))}
+                </div>
+              )}
+              <pre className="m-0 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 font-mono text-[12px] leading-relaxed text-[var(--text-secondary)]">
+                {pending.detail}
+              </pre>
+            </>
           )}
-          <pre className="m-0 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 font-mono text-[12px] leading-relaxed text-[var(--text-secondary)]">
-            {pending.detail}
-          </pre>
         </div>
 
         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--border-subtle)] px-5 py-3.5">
