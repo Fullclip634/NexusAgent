@@ -22,7 +22,7 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-describe('H1 authenticated connection test', () => {
+describe('authenticated connection test', () => {
   beforeEach(() => {
     apiFetchMock.mockReset();
   });

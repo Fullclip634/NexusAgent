@@ -80,7 +80,7 @@ const neutralSettings = {
   providers: {},
 } as unknown as AppSettings;
 
-describe('M9 pluralization and undo counts', () => {
+describe('pluralization and undo counts', () => {
   it('uses singular and plural file labels instead of "file(s)"', () => {
     expect(pluralize(1, 'file')).toBe('1 file');
     expect(pluralize(2, 'file')).toBe('2 files');
@@ -159,7 +159,7 @@ describe('M9 pluralization and undo counts', () => {
   });
 });
 
-describe('M5 neutral fresh install', () => {
+describe('neutral fresh install', () => {
   it('starts the first-run thread without a model choice', () => {
     const starter = createStarterThread();
     expect(starter.providerUnset).toBe(true);
@@ -223,7 +223,7 @@ describe('M5 neutral fresh install', () => {
   });
 });
 
-describe('M8 denied tool calls are neutral, not failed', () => {
+describe('denied tool calls are neutral, not failed', () => {
   it('labels a user-denied step "Denied by you" without the red failure summary', () => {
     const html = renderToStaticMarkup(
       <ActivityTimeline
@@ -270,7 +270,7 @@ describe('M8 denied tool calls are neutral, not failed', () => {
   });
 });
 
-describe('M4 artifacts empty state is not a dead end', () => {
+describe('artifacts empty state is not a dead end', () => {
   it('offers a way to open the Code panel when no artifact exists', () => {
     useAppStore.setState({
       activeArtifact: null,

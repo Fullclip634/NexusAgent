@@ -44,7 +44,7 @@ function baseCtx(
   };
 }
 
-describe('H2 write_file approval shows the diff', () => {
+describe('write_file approval shows the diff', () => {
   beforeEach(() => memFiles.clear());
 
   it('includes old/new content, overwrite badge, and stats in the approval request', async () => {
@@ -88,7 +88,7 @@ describe('H2 write_file approval shows the diff', () => {
   });
 });
 
-describe('H3 malformed patch lines fail loudly', () => {
+describe('malformed patch lines fail loudly', () => {
   beforeEach(() => memFiles.clear());
 
   it('rejects an unprefixed code line inside a hunk with its line number', () => {
@@ -140,7 +140,7 @@ describe('H3 malformed patch lines fail loudly', () => {
   });
 });
 
-describe('H4 local/git errors stay actionable', () => {
+describe('local/git errors stay actionable', () => {
   it('maps the missing git identity error to the exact fix', () => {
     const raw =
       'Author identity unknown\n\n*** Please tell me who you are.\n\nRun\n\n  git config --global user.email "you@example.com"\n  git config --global user.name "Your Name"';

@@ -50,6 +50,8 @@ export interface ApprovalRequest {
   filesSummary?: string[];
   /** Old vs. new content for write_file approvals (rendered as a diff). */
   diffPreview?: ApprovalDiffPreview;
+  /** Extra caution shown above the diff (e.g. secret-file writes). */
+  warning?: string;
   /** Long explanation of what an "Always" grant covers (shown as a tooltip). */
   grantScopeLabel?: string;
   /** Concise label for the grant button itself. */
@@ -328,6 +330,7 @@ interface PermissionOptions {
   detail?: string;
   filesSummary?: string[];
   diffPreview?: ApprovalDiffPreview;
+  warning?: string;
   /** Bypass auto-approval, session grants, and Plan read auto-allow. */
   forcePrompt?: boolean;
   allowSessionGrant?: boolean;
@@ -381,6 +384,7 @@ async function requestToolPermission(
     detail: options?.detail ?? summary.detail,
     filesSummary: options?.filesSummary,
     diffPreview: options?.diffPreview,
+    warning: options?.warning,
     grantScopeLabel: allowSessionGrant
       ? options?.grantScopeLabel ??
         describeGrantScope(
@@ -736,7 +740,11 @@ async function executeApplyPatch(
       syntaxWarnings.length > 0
         ? `\n\nSyntax check failed:\n${syntaxWarnings
             .map((warning) => `- ${warning}`)
-            .join('\n')}\nThe patch was applied, but the file(s) above do not parse — fix them before continuing.`
+            .join('\n')}\nThe patch was applied, but ${
+              syntaxWarnings.length === 1
+                ? 'the file above does not parse — fix it before continuing.'
+                : 'the files above do not parse — fix them before continuing.'
+            }`
         : ''
     }`,
     modifiedFiles: [...modifiedMap.values()],
@@ -891,12 +899,17 @@ export async function executeAgentTool(
             : isNew
               ? `Create new file ${rel}?`
               : `Overwrite ${rel}?`,
-          detail: secretWrite
-            ? `${writeSummary}\n\nWriting to secret/credential files always requires explicit per-call consent (bypasses Auto-edit, session grants, and Full auto).`
-            : writeSummary,
+          detail: writeSummary,
           filesSummary: [writeSummary.split('\n')[1] ?? ''],
           diffPreview: { path: rel, original, proposed: content, isNew },
-          ...(secretWrite ? { forcePrompt: true, allowSessionGrant: false } : {}),
+          ...(secretWrite
+            ? {
+                warning:
+                  'Writing to secret/credential files always requires explicit per-call consent (bypasses Auto-edit, session grants, and Full auto).',
+                forcePrompt: true,
+                allowSessionGrant: false,
+              }
+            : {}),
         });
         if (!perm.allowed) return deniedToolResult(perm);
         await writeWorkspaceFile(ctx.workspacePath, rel, content);

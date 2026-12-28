@@ -395,7 +395,8 @@ export async function verifyProviderConnection(
 export function getProviderLabel(
   providerId: ProviderId,
   providers?: ProviderSettingsMap,
-): string {  if (isCliProvider(providerId)) {
+): string {
+  if (isCliProvider(providerId)) {
     return getProvider(providerId).shortName;
   }
   if (isOpenAiCompatibleProviderId(providerId)) {

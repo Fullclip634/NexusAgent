@@ -15,6 +15,7 @@ type BlankReplyCheck = Pick<
   | 'isStreaming'
   | 'error'
   | 'stopped'
+  | 'interrupted'
   | 'localOnly'
 >;
 
@@ -28,6 +29,7 @@ export function isBlankAssistantReply(message: BlankReplyCheck): boolean {
     !message.isStreaming &&
     !message.error &&
     !message.stopped &&
+    !message.interrupted &&
     !message.localOnly &&
     !message.content.trim() &&
     !message.thinking?.trim() &&

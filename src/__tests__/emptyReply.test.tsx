@@ -58,6 +58,7 @@ describe('empty assistant replies', () => {
     expect(isBlankAssistantReply({ ...base, content: '   ' })).toBe(true);
     expect(isBlankAssistantReply({ ...base, isStreaming: true })).toBe(false);
     expect(isBlankAssistantReply({ ...base, stopped: true })).toBe(false);
+    expect(isBlankAssistantReply({ ...base, interrupted: true })).toBe(false);
     expect(isBlankAssistantReply({ ...base, error: 'oops' })).toBe(false);
     expect(isBlankAssistantReply({ ...base, localOnly: true })).toBe(false);
     expect(isBlankAssistantReply({ ...base, content: 'hi' })).toBe(false);

@@ -8,7 +8,7 @@ const PENDING_TTL_MS = 2 * 60_000;
 export interface TurnNotificationInput {
   settings: Pick<AppSettings, 'notifyOnTurnEnd'>;
   thread: Pick<Thread, 'id' | 'title' | 'muted'>;
-  message: Pick<ChatMessage, 'content' | 'error' | 'stopped'>;
+  message: Pick<ChatMessage, 'content' | 'error' | 'stopped' | 'interrupted'>;
   /** Override for tests; defaults to `document.hasFocus()`. */
   focused?: boolean;
 }
@@ -40,7 +40,7 @@ export function notificationPreview(content: string, maxLength = 160): string {
 export function shouldNotifyTurnEnd(input: TurnNotificationInput): boolean {
   if (input.settings.notifyOnTurnEnd === false) return false;
   if (input.thread.muted) return false;
-  if (input.message.stopped) return false;
+  if (input.message.stopped || input.message.interrupted) return false;
   const focused = input.focused ?? isWindowFocused();
   if (focused) return false;
   if (!input.message.content.trim() && !input.message.error) return false;
