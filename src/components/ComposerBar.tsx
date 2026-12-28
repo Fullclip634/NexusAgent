@@ -19,6 +19,7 @@ import {
   ImagePlus,
   KeyRound,
   Loader2,
+  MessageSquare,
   Paperclip,
   Plug,
   RefreshCw,
@@ -28,9 +29,11 @@ import {
   Square,
   Terminal,
   Upload,
+  Wrench,
   X,
 } from 'lucide-react';
 import {
+  getPermissionModeDescription,
   getPermissionModeLabel,
   getPermissionModeSummary,
   getShortPermissionModeLabel,
@@ -74,6 +77,7 @@ import {
 import { USAGE_CAPABLE_CLI_TOOLS } from '../lib/cliUsage';
 import { getModelPricing, monthlySpendUsd } from '../lib/cost';
 import { toErrorMessage } from '../lib/errors';
+import { capitalizeLabel } from '../lib/labels';
 import { isTauriRuntime, pickLocalFiles, readLocalFile } from '../lib/tauriBridge';
 import { useAppStore } from '../store/useAppStore';
 import { ProviderBadge, ProviderIcon } from './ProviderIcon';
@@ -118,6 +122,7 @@ export function ComposerBar() {
   const [slashIndex, setSlashIndex] = useState(0);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [usagePanelOpen, setUsagePanelOpen] = useState(false);
+  const [permissionHelpOpen, setPermissionHelpOpen] = useState(false);
 
   // Rate-limit errors can ask the composer to open the model picker filtered to
   // free models.
@@ -135,6 +140,7 @@ export function ComposerBar() {
   const modelMenuRef = useRef<HTMLDivElement>(null);
   const attachMenuRef = useRef<HTMLDivElement>(null);
   const usagePanelRef = useRef<HTMLDivElement>(null);
+  const permissionHelpRef = useRef<HTMLDivElement>(null);
   const modelButtonRef = useRef<HTMLButtonElement>(null);
   const attachButtonRef = useRef<HTMLButtonElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -181,7 +187,9 @@ export function ComposerBar() {
   const removePendingImage = useAppStore((s) => s.removePendingImage);
   const attachLocalFiles = useAppStore((s) => s.attachLocalFiles);
   const selectWorkspaceFolder = useAppStore((s) => s.selectWorkspaceFolder);
+  const updateSettings = useAppStore((s) => s.updateSettings);
   const setThreadPermissionMode = useAppStore((s) => s.setThreadPermissionMode);
+  const requestConfirm = useAppStore((s) => s.requestConfirm);
   const compactActiveThread = useAppStore((s) => s.compactActiveThread);
   const isCompacting = useAppStore((s) => s.isCompacting);
   const mcpStatus = useAppStore((s) => s.mcpStatus);
@@ -266,6 +274,9 @@ export function ComposerBar() {
       if (usagePanelRef.current && !usagePanelRef.current.contains(target)) {
         setUsagePanelOpen(false);
       }
+      if (permissionHelpRef.current && !permissionHelpRef.current.contains(target)) {
+        setPermissionHelpOpen(false);
+      }
     };
     const onEscape = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -284,6 +295,7 @@ export function ComposerBar() {
           setAttachMenuOpen(false);
         }
         setUsagePanelOpen(false);
+        setPermissionHelpOpen(false);
       }
     };
     document.addEventListener('mousedown', onDocClick);
@@ -312,6 +324,20 @@ export function ComposerBar() {
       slashPreview.name === 'help' ||
       (slashPreview.name === 'plan' && !slashPreview.args));
   const canSend = providerUsable || isLocalSlashCommand;
+
+  const handlePermissionChange = async (mode: PermissionMode) => {
+    if (mode === 'full_auto' && effectivePermissionMode !== 'full_auto') {
+      const ok = await requestConfirm({
+        title: 'Enable Full auto for this thread?',
+        message:
+          'Full auto runs file edits and shell commands without asking for approval. Secret/credential files still require explicit consent. Only use it in projects you trust.',
+        confirmLabel: 'Enable Full auto',
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    setThreadPermissionMode(mode);
+  };
 
   const handleSubmit = () => {
     if (!draft.trim() || !canSend) return;
@@ -972,7 +998,7 @@ export function ComposerBar() {
                     {file.relativePath}
                   </span>
                   <span className="shrink-0 text-[11px] text-[var(--text-muted)]">
-                    Attach
+                    Enter to attach
                   </span>
                 </button>
               ))}
@@ -1238,7 +1264,8 @@ export function ComposerBar() {
 
               {/* Permission mode for workspace tools */}
               <div
-                className="flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5"
+                ref={permissionHelpRef}
+                className="relative flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5"
                 title={getPermissionModeSummary(
                   effectivePermissionMode,
                   currentCliToolKey,
@@ -1253,7 +1280,7 @@ export function ComposerBar() {
                   aria-label="Permissions"
                   value={effectivePermissionMode}
                   onChange={(e) =>
-                    setThreadPermissionMode(e.target.value as PermissionMode)
+                    void handlePermissionChange(e.target.value as PermissionMode)
                   }
                   className="h-8 max-w-[110px] cursor-pointer bg-transparent pr-1 text-[12px] font-medium text-[var(--text-primary)] outline-none sm:max-w-[140px] @max-[620px]:max-w-[92px]"
                 >
@@ -1276,6 +1303,42 @@ export function ComposerBar() {
                     </option>
                   ))}
                 </select>
+                <button
+                  type="button"
+                  aria-label="What does this permission mode do?"
+                  aria-expanded={permissionHelpOpen}
+                  onClick={() => setPermissionHelpOpen((v) => !v)}
+                  title="What does this permission mode do?"
+                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]"
+                >
+                  <CircleHelp className="h-3.5 w-3.5" />
+                </button>
+                {permissionHelpOpen && (
+                  <div
+                    role="dialog"
+                    aria-label="Permission mode details"
+                    className="absolute bottom-10 left-0 z-[var(--z-popover)] w-[320px] max-w-[calc(100vw-2rem)] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-3 shadow-[var(--shadow-popover)] animate-fade-in"
+                  >
+                    <div className="text-[12px] font-semibold text-[var(--text-primary)]">
+                      {getPermissionModeLabel(
+                        effectivePermissionMode,
+                        currentCliToolKey,
+                        settings.cliApprovalBridge !== false,
+                      )}
+                    </div>
+                    <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                      {getPermissionModeDescription(
+                        effectivePermissionMode,
+                        currentCliToolKey,
+                        settings.cliApprovalBridge !== false,
+                      )}
+                    </p>
+                    <p className="mt-2 text-[11px] leading-snug text-[var(--text-muted)]">
+                      Applies to this thread. Change the global default in Settings →
+                      Permissions.
+                    </p>
+                  </div>
+                )}
               </div>
 
               {/* Unified Agent & Auth Switcher */}
@@ -1292,7 +1355,9 @@ export function ComposerBar() {
                       ? 'Choose a model to start chatting'
                       : needsProviderSetup
                         ? `${currentLabel} — not set up yet. Pick a connected model or finish setup.`
-                        : currentLabel
+                        : isRunning
+                          ? `${currentLabel} · changes apply to your next message`
+                          : currentLabel
                   }
                   className="flex h-8 w-full min-w-0 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)]"
                 >
@@ -1359,6 +1424,11 @@ export function ComposerBar() {
                           Free only
                         </label>
                       </div>
+                      {isRunning && (
+                        <p className="mt-1.5 rounded-md bg-[var(--accent-soft)] px-2 py-1 text-[11px] leading-snug text-[var(--accent-text)]">
+                          Applies to your next message — the running turn keeps its current model.
+                        </p>
+                      )}
                     </div>
                     <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
                       {modelSearchActive && !pickerHasMatches && (
@@ -1464,6 +1534,14 @@ export function ComposerBar() {
                                           setThreadModel(providerId, option.id);
                                           setModelMenuOpen(false);
                                           modelButtonRef.current?.focus();
+                                          if (isRunning) {
+                                            useAppStore
+                                              .getState()
+                                              .pushToast(
+                                                'info',
+                                                'Model updated — applies to your next message.',
+                                              );
+                                          }
                                         }}
                                         className={`flex w-full items-center justify-between rounded-md px-2 py-1 text-left text-[12px] transition-colors ${
                                           modelSelected
@@ -1784,7 +1862,7 @@ export function ComposerBar() {
                         value={level}
                         className="bg-[var(--bg-elevated)] text-[var(--text-primary)]"
                       >
-                        {level}
+                        {capitalizeLabel(level)}
                       </option>
                     ))}
                   </select>
@@ -1839,7 +1917,7 @@ export function ComposerBar() {
               aria-expanded={usagePanelOpen}
               aria-controls={usagePanelOpen ? 'usage-panel' : undefined}
               className="inline-flex items-center gap-1.5 rounded-md px-1 py-0.5 text-left transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-secondary)]"
-              title="Show context window usage, thread token totals, and CLI account limits"
+              title="Context window usage — ≥ means reported by the provider, ≈ is a local estimate. Also shows thread token totals and CLI account limits."
             >
               <Gauge className="h-3 w-3 shrink-0 text-[var(--accent)]" aria-hidden="true" />
               <span>{contextStats.label}</span>
@@ -1883,6 +1961,49 @@ export function ComposerBar() {
             )}
           </div>
           <div className="flex items-center gap-2">
+            {effectivePermissionMode === 'auto_edit' && (
+              <span className="hidden truncate text-[11px] text-amber-500 md:inline">
+                Auto-edit writes files immediately; shell still asks.
+              </span>
+            )}
+            {effectivePermissionMode === 'full_auto' && (
+              <span className="hidden truncate text-[11px] text-[var(--danger)] md:inline">
+                Full auto runs edits and shell without asking.
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                const next = settings.promptMode === 'agentic' ? 'chat' : 'agentic';
+                updateSettings({ promptMode: next });
+                useAppStore
+                  .getState()
+                  .pushToast(
+                    'info',
+                    next === 'chat'
+                      ? 'Chat mode: answers without reading files, editing, or running commands.'
+                      : 'Agent mode: can read files, edit the workspace, and run commands (subject to Permissions).',
+                  );
+              }}
+              title={
+                settings.promptMode === 'agentic'
+                  ? 'Current mode: Agent — reads files, edits the workspace, and runs commands (subject to Permissions). Click to switch to Chat.'
+                  : 'Current mode: Chat — answers without touching files or running commands. Click to switch to Agent.'
+              }
+              aria-label={
+                settings.promptMode === 'agentic'
+                  ? 'Mode: Agent. Click to switch to Chat.'
+                  : 'Mode: Chat. Click to switch to Agent.'
+              }
+              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--border-subtle)] px-1.5 py-0.5 font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+            >
+              {settings.promptMode === 'agentic' ? (
+                <Wrench className="h-3 w-3" aria-hidden="true" />
+              ) : (
+                <MessageSquare className="h-3 w-3" aria-hidden="true" />
+              )}
+              {settings.promptMode === 'agentic' ? 'Agent' : 'Chat'}
+            </button>
             <span className="hidden truncate sm:inline">
               @ to attach a file · / for commands
             </span>
@@ -1930,7 +2051,7 @@ export function ComposerBar() {
               className="min-w-[64px] whitespace-nowrap rounded-md px-1.5 py-0.5 text-right font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-50"
               title={
                 hasMessages
-                  ? 'Summarize older messages to free context space (/compact)'
+                  ? 'Compact: summarize older turns into a short recap to free context space (/compact). Recent messages are kept as-is.'
                   : 'Nothing to compact yet — send a message first'
               }
             >

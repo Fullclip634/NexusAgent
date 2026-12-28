@@ -85,6 +85,21 @@ export function ActivityTimeline({ activities, isStreaming }: ActivityTimelinePr
     denied > 0 ? `${denied} denied` : null,
     blocked > 0 ? `${blocked} blocked` : null,
   ].filter(Boolean);
+  // Collapsed summaries surface the last failed/denied step so the reason is
+  // visible without expanding the timeline.
+  const issue = running
+    ? undefined
+    : [...activities]
+        .reverse()
+        .find(
+          (item) =>
+            item.status === 'error' ||
+            item.status === 'denied' ||
+            item.status === 'blocked',
+        );
+  const summaryTail = issue
+    ? `${issue.label}${issue.detail ? `: ${issue.detail}` : ''}`
+    : latest?.detail;
 
   return (
     <div className="mb-2 overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70">
@@ -111,9 +126,15 @@ export function ActivityTimeline({ activities, isStreaming }: ActivityTimelinePr
         <span className="shrink-0 font-medium">
           {running ? running.label : summaryParts.join(' · ')}
         </span>
-        {latest?.detail && (
-          <span className="ml-auto min-w-0 truncate pl-3 font-mono text-[11px] font-normal text-[var(--text-muted)]">
-            {latest.detail}
+        {summaryTail && (
+          <span
+            className={`ml-auto min-w-0 truncate pl-3 font-mono text-[11px] font-normal ${
+              issue?.status === 'error'
+                ? 'text-[var(--danger)]'
+                : 'text-[var(--text-muted)]'
+            }`}
+          >
+            {summaryTail}
           </span>
         )}
       </button>

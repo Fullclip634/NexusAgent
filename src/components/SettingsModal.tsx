@@ -31,6 +31,7 @@ import {
 } from '../lib/tauriBridge';
 import { createId } from '../lib/diffUtils';
 import { toErrorMessage } from '../lib/errors';
+import { capitalizeLabel } from '../lib/labels';
 import { useDialogA11y } from '../hooks/useDialogA11y';
 import { disconnectMcpServer, testMcpServer } from '../lib/mcpBridge';
 import {
@@ -96,6 +97,7 @@ import type {
   McpServerConfig,
   McpTransport,
   OpenAIApiStyle,
+  PermissionMode,
   ProviderSettingsMap,
 } from '../types';
 
@@ -861,6 +863,20 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
     } finally {
       setTestingConnection(false);
     }
+  };
+
+  const handlePermissionModeSelect = async (mode: PermissionMode) => {
+    if (mode === 'full_auto' && settings.permissionMode !== 'full_auto') {
+      const ok = await requestConfirm({
+        title: 'Make Full auto the default?',
+        message:
+          'Full auto runs file edits and shell commands without asking for approval in every thread that uses the default mode. Secret/credential files still require explicit consent. Only use it in projects you trust.',
+        confirmLabel: 'Enable Full auto',
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    updateSettings({ permissionMode: mode });
   };
 
   const applyModelToActiveThread = (
@@ -1917,7 +1933,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                             <button
                               type="button"
                               aria-pressed={settings.permissionMode === mode}
-                              onClick={() => updateSettings({ permissionMode: mode })}
+                              onClick={() => void handlePermissionModeSelect(mode)}
                               className="w-full text-left"
                             >
                               <div className="text-[12px] font-semibold text-[var(--text-primary)]">
@@ -2250,7 +2266,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                       <option value="">Default (provider decides)</option>
                       {globalEffortOptions.map((level) => (
                         <option key={level} value={level}>
-                          {level}
+                          {capitalizeLabel(level)}
                         </option>
                       ))}
                     </select>
@@ -2657,6 +2673,39 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                       </button>
                     </div>
                   </div>
+                  {(() => {
+                    if (apiKeyErrors[activeProviderId]) return null;
+                    const check = connectionChecks[activeProviderId];
+                    if (!check) {
+                      return isConnectionConfigured(
+                        activeProviderId,
+                        settings.providers,
+                      ) ? (
+                        <p className="mt-1.5 text-[11px] text-amber-500">
+                          Key saved — not verified yet. Use Test connection to check it.
+                        </p>
+                      ) : null;
+                    }
+                    if (check.state === 'ok') {
+                      return (
+                        <p className="mt-1.5 flex items-center gap-1 text-[11px] text-[var(--success)]">
+                          <CheckCircle2 className="h-3 w-3 shrink-0" />
+                          Verified {new Date(check.checkedAt).toLocaleTimeString()} ·{' '}
+                          {check.modelCount ?? 0} model
+                          {(check.modelCount ?? 0) === 1 ? '' : 's'} ·{' '}
+                          {check.latencyMs ?? 0} ms
+                        </p>
+                      );
+                    }
+                    return (
+                      <p className="mt-1.5 flex items-start gap-1 text-[11px] text-[var(--danger)]">
+                        <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" />
+                        <span className="break-words">
+                          Last check failed: {check.detail ?? 'unknown error'}
+                        </span>
+                      </p>
+                    );
+                  })()}
                   <input
                     aria-label="Default model ID"
                     type="text"
@@ -2870,39 +2919,6 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                       </span>
                     </div>
                   )}
-                  {(() => {
-                    if (apiKeyErrors[activeProviderId]) return null;
-                    const check = connectionChecks[activeProviderId];
-                    if (!check) {
-                      return isConnectionConfigured(
-                        activeProviderId,
-                        settings.providers,
-                      ) ? (
-                        <p className="mt-1.5 text-[11px] text-amber-500">
-                          Key saved — not verified yet. Use Test connection to check it.
-                        </p>
-                      ) : null;
-                    }
-                    if (check.state === 'ok') {
-                      return (
-                        <p className="mt-1.5 flex items-center gap-1 text-[11px] text-[var(--success)]">
-                          <CheckCircle2 className="h-3 w-3 shrink-0" />
-                          Verified {new Date(check.checkedAt).toLocaleTimeString()} ·{' '}
-                          {check.modelCount ?? 0} model
-                          {(check.modelCount ?? 0) === 1 ? '' : 's'} ·{' '}
-                          {check.latencyMs ?? 0} ms
-                        </p>
-                      );
-                    }
-                    return (
-                      <p className="mt-1.5 flex items-start gap-1 text-[11px] text-[var(--danger)]">
-                        <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" />
-                        <span className="break-words">
-                          Last check failed: {check.detail ?? 'unknown error'}
-                        </span>
-                      </p>
-                    );
-                  })()}
                 </div>
 
                 <details className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/50 px-3 py-2">

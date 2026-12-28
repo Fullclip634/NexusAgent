@@ -14,6 +14,7 @@ import { callMcpTool, formatMcpToolResult, type McpToolInfo } from './mcpBridge'
 import { applyFilePatch, parsePatchInput, type FilePatch } from './agentPatch';
 import {
   describeGrantScope,
+  describeGrantScopeShort,
   evaluatePermission,
   getToolRisk,
   isReadOnlyShellCommand,
@@ -24,6 +25,8 @@ import { commandMayExposeSecrets, isSecretFilePath } from './secretFiles';
 import { computeDiffStats, createId } from './diffUtils';
 import { countCompletedTasks, normalizeTaskList } from './tasks';
 import { toErrorMessage } from './errors';
+import { pluralize } from './grammar';
+import { checkSyntax } from './syntaxCheck';
 import type { BackgroundTask, ModifiedWorkspaceFile, TaskItem } from '../types';
 import type { AgentToolDefinition } from '../providers/types';
 
@@ -47,7 +50,10 @@ export interface ApprovalRequest {
   filesSummary?: string[];
   /** Old vs. new content for write_file approvals (rendered as a diff). */
   diffPreview?: ApprovalDiffPreview;
+  /** Long explanation of what an "Always" grant covers (shown as a tooltip). */
   grantScopeLabel?: string;
+  /** Concise label for the grant button itself. */
+  grantScopeShort?: string;
   /** When false, the approval dialog hides the session-wide "Always" grant option. */
   allowSessionGrant?: boolean;
   /** Title of the thread that triggered this prompt (shown when several runs are active). */
@@ -64,6 +70,8 @@ export interface ToolExecutionOutput {
   images?: Array<{ data: string; mimeType: string }>;
   /** Full checklist snapshot when the update_tasks tool ran. */
   tasks?: TaskItem[];
+  /** Parse failures introduced by this edit, as "path: message". */
+  syntaxWarnings?: string[];
 }
 
 export type McpToolLookupResult = {
@@ -324,6 +332,7 @@ interface PermissionOptions {
   forcePrompt?: boolean;
   allowSessionGrant?: boolean;
   grantScopeLabel?: string;
+  grantScopeShort?: string;
 }
 
 async function requestToolPermission(
@@ -382,6 +391,16 @@ async function requestToolPermission(
           mcpInfo?.serverName,
         )
       : undefined,
+    grantScopeShort: allowSessionGrant
+      ? options?.grantScopeShort ??
+        describeGrantScopeShort(
+          toolName,
+          risk,
+          mcpInfo?.serverId,
+          mcpInfo?.toolName,
+          mcpInfo?.serverName,
+        )
+      : undefined,
     allowSessionGrant,
   });
   if (choice === 'deny') {
@@ -393,6 +412,24 @@ async function requestToolPermission(
   }
   if (choice === 'always' && allowSessionGrant) ctx.sessionGrants.add(key);
   return { allowed: true };
+}
+
+/** Parse failures introduced by this edit, as "path: message". */
+async function syntaxWarningsForEdits(
+  edits: Array<{ rel: string; before: string | null; after: string }>,
+): Promise<string[]> {
+  const warnings: string[] = [];
+  for (const edit of edits) {
+    const after = await checkSyntax(edit.rel, edit.after);
+    if (after.ok) continue;
+    // Only warn when this edit broke a file that parsed before (or is new).
+    if (edit.before !== null) {
+      const before = await checkSyntax(edit.rel, edit.before);
+      if (!before.ok) continue;
+    }
+    warnings.push(`${edit.rel}: ${after.message}`);
+  }
+  return warnings;
 }
 
 /** Turns a permission refusal into a tool result that remembers *why* it was refused. */
@@ -623,11 +660,11 @@ async function executeApplyPatch(
   const perm = await requestToolPermission('apply_patch', args, ctx.permissionMode, ctx, null, {
     title:
       secretTargets.length > 0
-        ? `Patch modifies secret file(s): ${secretTargets.map((s) => s.rel).join(', ')}`
-        : `Apply patch to ${ops.length} file(s)`,
+        ? `Patch modifies secret ${secretTargets.length === 1 ? 'file' : 'files'}: ${secretTargets.map((s) => s.rel).join(', ')}`
+        : `Apply patch to ${pluralize(ops.length, 'file')}`,
     detail:
       secretTargets.length > 0
-        ? `${summaryDetail}\n\nWARNING: This patch modifies secret/credential file(s). Explicit per-call consent is required; session grants and Full auto do not bypass this.\n\n${patchText.slice(0, 1200)}`
+        ? `${summaryDetail}\n\nWARNING: This patch modifies secret/credential files. Explicit per-call consent is required; session grants and Full auto do not bypass this.\n\n${patchText.slice(0, 1200)}`
         : `${summaryDetail}\n\n${patchText.slice(0, 1200)}`,
     filesSummary: summaryDetail.split('\n'),
     ...(secretTargets.length > 0
@@ -664,7 +701,7 @@ async function executeApplyPatch(
       isDeleted: op.kind === 'delete',
     }));
     return {
-      content: `Patch write failed: ${toErrorMessage(writeErr)}. Undid ${applied.length - rollbackFailures.length} of ${applied.length} written file(s).${
+      content: `Patch write failed: ${toErrorMessage(writeErr)}. Undid ${applied.length - rollbackFailures.length} of ${pluralize(applied.length, 'written file')}.${
         rollbackFailures.length > 0
           ? ` WARNING: ${rollbackFailures.map((f) => f.rel).join(', ')} could not be undone and are still modified.`
           : ' Workspace files are back to their pre-patch state.'
@@ -688,9 +725,22 @@ async function executeApplyPatch(
     });
   }
 
+  const syntaxWarnings = await syntaxWarningsForEdits(
+    ops
+      .filter((op) => op.kind !== 'delete')
+      .map((op) => ({ rel: op.rel, before: op.original ?? null, after: op.next })),
+  );
+
   return {
-    content: `Applied patch successfully to:\n${summaryDetail}`,
+    content: `Applied patch successfully to:\n${summaryDetail}${
+      syntaxWarnings.length > 0
+        ? `\n\nSyntax check failed:\n${syntaxWarnings
+            .map((warning) => `- ${warning}`)
+            .join('\n')}\nThe patch was applied, but the file(s) above do not parse — fix them before continuing.`
+        : ''
+    }`,
     modifiedFiles: [...modifiedMap.values()],
+    ...(syntaxWarnings.length > 0 ? { syntaxWarnings } : {}),
   };
 }
 
@@ -850,8 +900,16 @@ export async function executeAgentTool(
         });
         if (!perm.allowed) return deniedToolResult(perm);
         await writeWorkspaceFile(ctx.workspacePath, rel, content);
+        const syntaxWarnings = await syntaxWarningsForEdits([
+          { rel, before: prev, after: content },
+        ]);
         return {
-          content: `Wrote ${rel} (${content.length} chars).`,
+          content: `Wrote ${rel} (${content.length} chars).${
+            syntaxWarnings.length > 0
+              ? `\n\nSyntax check failed: ${syntaxWarnings[0]}\nThe file was written but does not parse — fix it before continuing.`
+              : ''
+          }`,
+          ...(syntaxWarnings.length > 0 ? { syntaxWarnings } : {}),
           modifiedFiles: [
             {
               relativePath: rel,

@@ -185,11 +185,18 @@ export function TitleBar() {
         <button
           id="mode-indicator-btn"
           type="button"
-          onClick={() =>
-            updateSettings({
-              promptMode: settings.promptMode === 'agentic' ? 'chat' : 'agentic',
-            })
-          }
+          onClick={() => {
+            const next = settings.promptMode === 'agentic' ? 'chat' : 'agentic';
+            updateSettings({ promptMode: next });
+            useAppStore
+              .getState()
+              .pushToast(
+                'info',
+                next === 'chat'
+                  ? 'Chat mode: answers without reading files, editing, or running commands.'
+                  : 'Agent mode: can read files, edit the workspace, and run commands (subject to Permissions).',
+              );
+          }}
           aria-label={
             settings.promptMode === 'agentic'
               ? 'Mode: Agent. Click to switch to Chat.'

@@ -145,7 +145,7 @@ export function ApprovalModal() {
               className="order-1 w-full min-w-0 truncate rounded-lg border border-[var(--accent)] bg-[var(--bg-canvas)] px-3 py-1.5 text-[13px] font-medium text-[var(--accent-text)] hover:bg-[var(--accent-soft)] sm:order-2 sm:w-auto sm:flex-1 sm:max-w-[320px]"
             >
               {pending.grantScopeLabel
-                ? `Allow: ${pending.grantScopeLabel}`
+                ? `Allow: ${pending.grantScopeShort ?? pending.grantScopeLabel}`
                 : 'Allow for this session'}
             </button>
           )}

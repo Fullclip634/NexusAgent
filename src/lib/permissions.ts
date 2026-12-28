@@ -230,6 +230,27 @@ export function describeGrantScope(
   return `${toolName} (this session)`;
 }
 
+/** Short version of the grant scope for the approval button; the full text stays in its tooltip. */
+export function describeGrantScopeShort(
+  toolName: string,
+  risk: ToolRisk,
+  mcpServerId?: string,
+  mcpToolName?: string,
+  mcpServerName?: string,
+): string {
+  if (mcpServerId || toolName.startsWith('mcp__')) {
+    const serverLabel = mcpServerName?.trim() || mcpServerId;
+    if (serverLabel && mcpToolName) return 'this MCP tool for this session';
+    return serverLabel ? `MCP server "${serverLabel}" for this session` : 'this MCP server for this session';
+  }
+  if (toolName === 'run_command') return 'shell commands for this session';
+  if (toolName === 'delete_file') return 'file deletions for this session';
+  if (toolName === 'write_file' || toolName === 'apply_patch' || risk === 'write') {
+    return 'file edits for this session';
+  }
+  return `${toolName} for this session`;
+}
+
 const CLI_PERMISSION_LABELS: Record<CliToolKey, Record<PermissionMode, string>> = {
   claude: {
     plan: 'Plan (--permission-mode plan)',

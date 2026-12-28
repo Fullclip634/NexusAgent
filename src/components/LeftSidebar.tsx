@@ -309,7 +309,11 @@ export function LeftSidebar() {
                         </div>
                       </button>
 
-                      <div className="ml-1 flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+                      <div
+                        className={`ml-1 flex shrink-0 items-center gap-0.5 transition-opacity focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100 ${
+                          isActive ? 'opacity-100' : 'opacity-0'
+                        }`}
+                      >
                         <button
                           type="button"
                           onClick={(e) => {
@@ -421,7 +425,7 @@ export function LeftSidebar() {
                   (folderName ? (workspacePath ?? folderName) : 'Open project folder')
                 }
                 onClick={() => void selectWorkspaceFolder()}
-                className="flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-2 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
+                className="flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-2 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
                 <span className="truncate">

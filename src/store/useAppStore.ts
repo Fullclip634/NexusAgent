@@ -1338,8 +1338,11 @@ export const useAppStore = create<AppState>((set, get) => {
     const secretMentions = mentionRels.filter((rel) => isSecretFilePath(rel));
     if (secretMentions.length > 0) {
       const ok = await get().requestConfirm({
-        title: 'Attach secret file(s)?',
-        message: `You mentioned secret/credential file(s): ${secretMentions.join(', ')}. Their contents will be sent to the model provider. Attach them anyway?`,
+        title: `Attach ${pluralize(secretMentions.length, 'secret file')}?`,
+        message: `You mentioned ${pluralize(
+          secretMentions.length,
+          'secret/credential file',
+        )}: ${secretMentions.join(', ')}. Their contents will be sent to the model provider. Attach them anyway?`,
         confirmLabel: 'Attach secret files',
         danger: true,
       });
@@ -2221,7 +2224,10 @@ export const useAppStore = create<AppState>((set, get) => {
           });
           updateAssistant((m) => ({
             ...m,
-            thinking: `${m.thinking ?? ''}\n[Agent] Executing ${roundToolCalls.length} tool call(s): ${roundToolCalls.map((c) => c.name).join(', ')}\n`,
+            thinking: `${m.thinking ?? ''}\n[Agent] Executing ${pluralize(
+              roundToolCalls.length,
+              'tool call',
+            )}: ${roundToolCalls.map((c) => c.name).join(', ')}\n`,
           }));
 
           const results: ToolResultMessage[] = [];
@@ -2315,6 +2321,17 @@ export const useAppStore = create<AppState>((set, get) => {
                   ? 'error'
                   : 'done',
             });
+            if (out.syntaxWarnings?.length) {
+              const [first, ...rest] = out.syntaxWarnings;
+              get().pushToast(
+                'error',
+                `Syntax check failed: ${first}${
+                  rest.length > 0
+                    ? ` (+${pluralize(rest.length, 'more file')})`
+                    : ''
+                }`,
+              );
+            }
             if (out.modifiedFiles?.length) {
               modifiedInRound.push(...out.modifiedFiles);
               const batch = [...out.modifiedFiles];
