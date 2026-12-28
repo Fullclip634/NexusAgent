@@ -1,0 +1,180 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const { memFiles } = vi.hoisted(() => ({ memFiles: new Map<string, string>() }));
+
+vi.mock('../lib/tauriBridge', () => {
+  const normalize = (rel: string): string =>
+    rel
+      .replace(/\\/g, '/')
+      .split('/')
+      .filter((part) => part && part !== '.')
+      .join('/');
+  return {
+    isTauriRuntime: () => true,
+    resolveWorkspacePath: (root: string, rel: string) => `${root}/${normalize(rel)}`,
+    readWorkspaceFileByRelative: async (_root: string, rel: string) =>
+      memFiles.get(normalize(rel)) ?? null,
+    readWorkspaceFileBytesBase64: async () => null,
+    writeWorkspaceFile: async (root: string, rel: string, content: string) => {
+      memFiles.set(normalize(rel), content);
+      return `${root}/${normalize(rel)}`;
+    },
+    deleteWorkspaceFile: async (_root: string, rel: string) => {
+      memFiles.delete(normalize(rel));
+    },
+    revertWorkspaceFile: async () => {},
+    loadWorkspaceTree: async () => [],
+    flattenTreePaths: () => [],
+    listDirectoryChildren: async () => [],
+  };
+});
+
+import { parsePatchInput } from '../lib/agentPatch';
+import { executeAgentTool, type AgentToolContext, type ApprovalRequest } from '../lib/agentTools';
+import { firstMeaningfulLine, friendlyErrorMessage, isRateLimitError } from '../lib/errors';
+
+function baseCtx(
+  requestApproval: (req: ApprovalRequest) => Promise<'allow' | 'always' | 'deny'>,
+): AgentToolContext {
+  return {
+    workspacePath: '/ws',
+    permissionMode: 'ask',
+    sessionGrants: new Set(),
+    requestApproval,
+  };
+}
+
+describe('H2 write_file approval shows the diff', () => {
+  beforeEach(() => memFiles.clear());
+
+  it('includes old/new content, overwrite badge, and stats in the approval request', async () => {
+    memFiles.set('src/a.ts', 'const a = 1;\nconst b = 2;\n');
+    let captured: ApprovalRequest | null = null;
+    const result = await executeAgentTool(
+      'write_file',
+      { path: 'src/a.ts', content: 'const a = 1;\nconst b = 3;\n' },
+      baseCtx(async (req) => {
+        captured = req;
+        return 'allow';
+      }),
+    );
+
+    expect(result.isError).toBeFalsy();
+    expect(captured).not.toBeNull();
+    expect(captured!.title).toContain('Overwrite src/a.ts');
+    expect(captured!.diffPreview).toEqual({
+      path: 'src/a.ts',
+      original: 'const a = 1;\nconst b = 2;\n',
+      proposed: 'const a = 1;\nconst b = 3;\n',
+      isNew: false,
+    });
+    expect(captured!.filesSummary?.[0]).toMatch(/Overwrite existing file/);
+  });
+
+  it('marks a brand-new file as New', async () => {
+    let captured: ApprovalRequest | null = null;
+    const result = await executeAgentTool(
+      'write_file',
+      { path: 'src/new.ts', content: 'export const x = 1;\n' },
+      baseCtx(async (req) => {
+        captured = req;
+        return 'allow';
+      }),
+    );
+    expect(result.isError).toBeFalsy();
+    expect(captured!.title).toContain('Create new file src/new.ts');
+    expect(captured!.diffPreview?.isNew).toBe(true);
+    expect(captured!.diffPreview?.original).toBe('');
+  });
+});
+
+describe('H3 malformed patch lines fail loudly', () => {
+  beforeEach(() => memFiles.clear());
+
+  it('rejects an unprefixed code line inside a hunk with its line number', () => {
+    const patch = [
+      '--- a/src/index.js',
+      '+++ b/src/index.js',
+      '@@ -1,1 +1,2 @@',
+      ' line1',
+      '+',
+      '// auto-edit test',
+    ].join('\n');
+
+    expect(() => parsePatchInput(patch)).toThrow(/Patch line 6 is missing a \+?\/?- prefix/);
+  });
+
+  it('returns a retryable tool error and writes nothing for a malformed patch', async () => {
+    memFiles.set('src/index.js', 'line1\n');
+    const patch = [
+      '--- a/src/index.js',
+      '+++ b/src/index.js',
+      '@@ -1,1 +1,2 @@',
+      ' line1',
+      '+',
+      '// auto-edit test',
+    ].join('\n');
+    const result = await executeAgentTool(
+      'apply_patch',
+      { patch },
+      baseCtx(async () => 'allow'),
+    );
+    expect(result.isError).toBe(true);
+    expect(result.content).toContain('missing a +/- prefix');
+    expect(memFiles.get('src/index.js')).toBe('line1\n');
+  });
+
+  it('still accepts explanatory prose after a completed patch body', () => {
+    const files = parsePatchInput(
+      [
+        '--- a/f.txt',
+        '+++ b/f.txt',
+        '@@ -1,1 +1,1 @@',
+        '-old',
+        '+new',
+        'Done. Updated the file.',
+      ].join('\n'),
+    );
+    expect(files).toHaveLength(1);
+    expect(files[0].hunks[0].lines.map((l) => l.type)).toEqual(['-', '+']);
+  });
+});
+
+describe('H4 local/git errors stay actionable', () => {
+  it('maps the missing git identity error to the exact fix', () => {
+    const raw =
+      'Author identity unknown\n\n*** Please tell me who you are.\n\nRun\n\n  git config --global user.email "you@example.com"\n  git config --global user.name "Your Name"';
+    const msg = friendlyErrorMessage(raw);
+    expect(msg).toMatch(/Git name and email/i);
+    expect(msg).toContain('git config --global user.name');
+  });
+
+  it('passes through the first meaningful stderr line instead of a generic fallback', () => {
+    const raw = [
+      'fatal: unable to access repository: The requested URL returned error: 500',
+      'additional details '.repeat(30),
+    ].join('\n');
+    expect(firstMeaningfulLine(raw)).toContain('fatal: unable to access repository');
+    const msg = friendlyErrorMessage(raw);
+    expect(msg).toContain('fatal: unable to access repository');
+    expect(msg).not.toMatch(/could not be completed/i);
+  });
+
+  it('maps common git failures and keeps rate-limit model details', () => {
+    expect(friendlyErrorMessage('fatal: not a git repository (or any of the parent directories)')).toMatch(
+      /not a Git repository/i,
+    );
+    expect(friendlyErrorMessage('error: failed to push some refs; updates were rejected')).toMatch(
+      /rejected the push/i,
+    );
+
+    const rate = friendlyErrorMessage(
+      'HTTP 429: z-ai/glm-5.3:free is temporarily rate-limited upstream. Please retry or route to another provider.',
+    );
+    expect(rate).toMatch(/rate-limiting/i);
+    expect(rate).toContain('z-ai/glm-5.3:free');
+    expect(rate).toMatch(/another free model/i);
+    expect(isRateLimitError('HTTP 429: too many requests')).toBe(true);
+    expect(isRateLimitError('HTTP 401: unauthorized')).toBe(false);
+  });
+});

@@ -729,6 +729,37 @@ describe('updateCheck error reporting', () => {
     });
   });
 
+  it('offers the next release (0.11.9 -> 0.12.0) and ignores the installed version', async () => {
+    const next = await checkLatestRelease(
+      fakeFetch(
+        new Response(
+          JSON.stringify({
+            tag_name: 'v0.12.0',
+            html_url: 'https://github.com/Fullclip634/NexusAgent/releases/tag/v0.12.0',
+          }),
+          { status: 200 },
+        ),
+      ),
+      '0.11.9',
+    );
+    expect(next.hasUpdate).toBe(true);
+    expect(next.version).toBe('0.12.0');
+
+    const same = await checkLatestRelease(
+      fakeFetch(
+        new Response(
+          JSON.stringify({
+            tag_name: 'v0.11.9',
+            html_url: 'https://github.com/Fullclip634/NexusAgent/releases/tag/v0.11.9',
+          }),
+          { status: 200 },
+        ),
+      ),
+      '0.11.9',
+    );
+    expect(same.hasUpdate).toBe(false);
+  });
+
   it('throws specific errors for 403, 404, 5xx, bad JSON, and missing fields', async () => {
     await expect(
       checkLatestRelease(fakeFetch(new Response('rate', { status: 403 })), '0.3.0'),

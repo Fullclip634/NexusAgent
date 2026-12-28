@@ -218,6 +218,7 @@ export function buildCliApprovalRequest(
     detail: summary.detail,
     ...(summary.filesSummary ? { filesSummary: summary.filesSummary } : {}),
     grantScopeLabel: `all "${event.toolName}" calls this session`,
+    grantScopeShort: `"${event.toolName}" calls for this session`,
   };
 }
 

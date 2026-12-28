@@ -411,7 +411,7 @@ describe('UsagePanel', () => {
     );
     expect(html).toContain('Usage &amp; limits');
     expect(html).toContain('Reported by Claude Code CLI');
-    expect(html).toContain('Last request context:');
+    expect(html).toContain('Context now (last request)');
     expect(html).toContain('5-hour limit');
     expect(html).toContain('42% used');
     expect(html).toContain('Latest CLI report');

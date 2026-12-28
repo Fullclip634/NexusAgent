@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { stripControlTags } from '../lib/controlTags';
 import { formatUsd } from '../lib/cost';
-import { friendlyErrorMessage } from '../lib/errors';
+import { friendlyErrorMessage, isRateLimitError } from '../lib/errors';
 import { parseAssistantContent } from '../lib/parser';
 import { EMPTY_REPLY_MESSAGE, isBlankAssistantReply } from '../lib/replyStatus';
 import { openExternalUrlSafe } from '../lib/tauriBridge';
@@ -124,7 +124,14 @@ function tokenUsageTitle(usage: TokenUsageInfo): string {
     `Output: ${formatTokenCount(usage.outputTokens)} tokens`,
   ];
   if (usage.cachedTokens) parts.push(`Cached: ${formatTokenCount(usage.cachedTokens)} tokens`);
-  if (usage.totalTokens) parts.push(`Total: ${formatTokenCount(usage.totalTokens)} tokens`);
+  if (usage.totalTokens) {
+    parts.push(
+      `Turn total: ${formatTokenCount(usage.totalTokens)} tokens (sum across tool rounds)`,
+    );
+  }
+  if (usage.contextTokens) {
+    parts.push(`Context now (last request): ${formatTokenCount(usage.contextTokens)} tokens`);
+  }
   return parts.join('\n');
 }
 
@@ -440,14 +447,30 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
           </div>
         )}
 
-        {!message.isStreaming && message.stopped && (
-          <div className="mt-1.5 inline-flex items-center gap-1.5 rounded-md bg-[var(--bg-elevated)] px-2 py-0.5 text-[11px] text-[var(--text-muted)]">
-            <Square className="h-3 w-3 fill-current" aria-hidden="true" />
-            <span>
-              {message.content.trim()
-                ? 'Stopped before finishing'
-                : 'Stopped before any output'}
+        {!message.isStreaming && (message.stopped || message.interrupted) && (
+          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-muted)]">
+            <span className="inline-flex items-center gap-1.5 rounded-md bg-[var(--bg-elevated)] px-2 py-0.5">
+              <Square className="h-3 w-3 fill-current" aria-hidden="true" />
+              <span>
+                {message.interrupted
+                  ? message.detectedFiles?.length
+                    ? 'Interrupted — file changes were applied'
+                    : 'Interrupted before finishing'
+                  : message.content.trim()
+                    ? 'Stopped before finishing'
+                    : 'Stopped before any output'}
+              </span>
             </span>
+            {message.interrupted && (
+              <button
+                type="button"
+                onClick={() => void retryMessage(message.id)}
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] px-2 py-0.5 font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--text-primary)]"
+              >
+                <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                Retry
+              </button>
+            )}
           </div>
         )}
 
@@ -504,6 +527,23 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
                   <Settings className="h-3 w-3" aria-hidden="true" />
                   Open Settings
                 </button>
+                {isRateLimitError(message.error) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (typeof window !== 'undefined') {
+                        window.dispatchEvent(
+                          new CustomEvent('nexus:open-model-picker', {
+                            detail: { freeOnly: true },
+                          }),
+                        );
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 rounded-md border border-[var(--danger)]/40 px-2 py-0.5 font-medium transition-colors hover:bg-[var(--danger)]/10"
+                  >
+                    Try another free model
+                  </button>
+                )}
                 {message.error !== EMPTY_REPLY_MESSAGE && (
                   <button
                     type="button"
@@ -548,7 +588,7 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
             ) : null}
             {message.tokenUsage.totalTokens ? (
               <span className="font-mono">
-                {formatTokenCount(message.tokenUsage.totalTokens)} total
+                {formatTokenCount(message.tokenUsage.totalTokens)} turn total
               </span>
             ) : null}
             {typeof message.costUsd === 'number' ? (

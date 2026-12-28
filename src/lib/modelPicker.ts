@@ -20,11 +20,11 @@ export function matchesModelQuery(option: ModelOption, query: string): boolean {
   return q === 'free' && isFreeModel(option);
 }
 
-export function filterModelOptions(
-  options: ModelOption[],
+export function filterModelOptions<T extends ModelOption>(
+  options: T[],
   query: string,
   freeOnly: boolean,
-): ModelOption[] {
+): T[] {
   return options.filter((option) => {
     if (freeOnly && !isFreeModel(option)) return false;
     return matchesModelQuery(option, query);

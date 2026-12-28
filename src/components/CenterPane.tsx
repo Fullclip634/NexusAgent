@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { ArrowDown, Code2, FileDiff, FolderOpen, Play } from 'lucide-react';
 import { createBadgeState, updateBadgeState } from '../lib/newMessageBadge';
-import { isOnboardingDismissed } from '../lib/onboarding';
+import { getOnboardingStatus, isOnboardingDismissed } from '../lib/onboarding';
 import { useAppStore } from '../store/useAppStore';
 import { ComposerBar } from './ComposerBar';
 import { MessageItem } from './MessageItem';
@@ -41,6 +41,23 @@ export function CenterPane() {
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
   const isTerminalOpen = useAppStore((s) => s.isTerminalOpen);
   const hasAnyMessage = useAppStore((s) => s.threads.some((t) => t.messages.length > 0));
+  const workspacePath = useAppStore((s) => s.workspacePath);
+  const cliStatuses = useAppStore((s) => s.cliStatuses);
+  const providers = useAppStore((s) => s.settings.providers);
+  const activeProviderUnset = useAppStore((s) => {
+    const thread = s.threads.find((t) => t.id === s.activeThreadId);
+    return thread ? Boolean(thread.providerUnset) : true;
+  });
+  const onboarding = getOnboardingStatus({ workspacePath, cliStatuses, providers });
+  const modelReady = !activeProviderUnset || onboarding.modelReady;
+  const emptySubtitle =
+    onboarding.workspaceReady && modelReady
+      ? 'Workspace and model are ready — describe what you need.'
+      : onboarding.workspaceReady
+        ? 'Workspace ready. Pick a model, then describe what you need.'
+        : modelReady
+          ? 'Model ready. Open a project folder, then describe what you need.'
+          : 'Open a project folder, pick a model, and describe what you need.';
   const [onboardingDismissed, setOnboardingDismissed] = useState(() =>
     isOnboardingDismissed(),
   );
@@ -216,7 +233,7 @@ export function CenterPane() {
               Start a new thread
             </h2>
             <p className="mt-2 max-w-lg text-balance text-[14px] leading-relaxed text-[var(--text-secondary)]">
-              Open a project folder, pick a model, and describe what you need.
+              {emptySubtitle}
             </p>
 
             <OnboardingChecklist onDismiss={handleOnboardingDismissed} />

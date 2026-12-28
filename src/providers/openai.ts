@@ -4,6 +4,7 @@ import { extractHttpError, readSseStream } from './sse';
 import { apiFetchWithRetry } from './retry';
 import type {
   AgentProvider,
+  ConnectionVerification,
   ModelCatalogResult,
   ModelConfig,
   ProviderMessage,
@@ -11,6 +12,7 @@ import type {
   ToolCallRequest,
   WorkspaceContext,
 } from './types';
+import { authRejectedDetail, isAuthRejection } from './connectionCheck';
 import {
   extractResponsesOutputToolCalls,
   finalizeOpenAiToolCalls,
@@ -124,6 +126,89 @@ async function listCompatibleModels(
   apiKey: string,
 ): Promise<string[]> {
   return (await fetchCompatibleModelCatalog(baseUrl, apiKey)).ids;
+}
+
+function isOpenRouterEndpoint(baseUrl: string): boolean {
+  return /openrouter\.ai/i.test(baseUrl.trim());
+}
+
+/**
+ * Authenticated probe for "Test connection". OpenRouter's public `/models`
+ * endpoint returns 200 for invalid keys, so use `GET /key` there. Other
+ * OpenAI-compatible endpoints use a 1-token completion when a model is known
+ * (falling back to `/models` when the model is missing or rejected), which
+ * proves the key is accepted rather than merely that the host is reachable.
+ */
+export async function verifyOpenAiCompatibleConnection(
+  baseUrl: string,
+  apiKey: string,
+  model?: string,
+): Promise<ConnectionVerification> {
+  const cleanBase = normalizeBaseUrl(baseUrl, 'https://api.openai.com/v1');
+  const headers: Record<string, string> = {};
+  if (apiKey.trim()) {
+    headers.authorization = `Bearer ${apiKey.trim()}`;
+  }
+
+  if (isOpenRouterEndpoint(cleanBase)) {
+    const res = await apiFetch(`${cleanBase}/key`, { headers });
+    if (res.ok) return { ok: true, status: res.status };
+    const detail = await extractHttpError(res);
+    return {
+      ok: false,
+      status: res.status,
+      detail: isAuthRejection(res.status) ? authRejectedDetail(res.status) : detail,
+    };
+  }
+
+  const cleanModel = model?.trim();
+  if (cleanModel) {
+    const res = await apiFetch(`${cleanBase}/chat/completions`, {
+      method: 'POST',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: cleanModel,
+        messages: [{ role: 'user', content: 'ping' }],
+        max_tokens: 1,
+        stream: false,
+      }),
+    });
+    if (res.ok) return { ok: true, status: res.status };
+    const detail = await extractHttpError(res);
+    if (isAuthRejection(res.status)) {
+      return { ok: false, status: res.status, detail: authRejectedDetail(res.status) };
+    }
+    if (res.status === 429) {
+      return {
+        ok: true,
+        status: res.status,
+        detail: 'Key accepted, but the provider is rate-limiting requests right now.',
+      };
+    }
+    // 400/404/422 can mean the key worked but the model or parameters were
+    // rejected; confirm auth against the model list before failing the test.
+    if (res.status === 400 || res.status === 404 || res.status === 422) {
+      const probe = await apiFetch(`${cleanBase}/models`, { headers });
+      if (probe.ok) return { ok: true, status: probe.status };
+      if (isAuthRejection(probe.status)) {
+        return {
+          ok: false,
+          status: probe.status,
+          detail: authRejectedDetail(probe.status),
+        };
+      }
+    }
+    return { ok: false, status: res.status, detail };
+  }
+
+  const res = await apiFetch(`${cleanBase}/models`, { headers });
+  if (res.ok) return { ok: true, status: res.status };
+  const detail = await extractHttpError(res);
+  return {
+    ok: false,
+    status: res.status,
+    detail: isAuthRejection(res.status) ? authRejectedDetail(res.status) : detail,
+  };
 }
 
 export interface OpenAICompatibleOptions {
@@ -617,6 +702,7 @@ export function createOpenAICompatibleProvider(
       );
     },
 
+    verifyConnection: verifyOpenAiCompatibleConnection,
     listModels: listCompatibleModels,
     listModelCatalog: fetchCompatibleModelCatalog,
   };

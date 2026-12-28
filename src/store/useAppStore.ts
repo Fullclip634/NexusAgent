@@ -3,6 +3,7 @@ import { create } from 'zustand';
 import { createStarterThread } from '../lib/starter';
 import { createId, detectLanguageFromPath } from '../lib/diffUtils';
 import { friendlyErrorMessage, toErrorMessage } from '../lib/errors';
+import { pluralize } from '../lib/grammar';
 import { EMPTY_REPLY_MESSAGE, isBlankAssistantReply } from '../lib/replyStatus';
 import { isProviderUsable } from '../lib/providerReadiness';
 import { extractArtifacts, extractFileEdits } from '../lib/parser';
@@ -114,6 +115,7 @@ import {
   NATIVE_TOOLS_SYSTEM_PROMPT,
   planCliInstalls,
   splitCustomArgs,
+  verifyProviderConnection,
 } from '../providers';
 import { CLI_TOOL_LABELS } from '../lib/cliStatus';
 import type {
@@ -140,6 +142,7 @@ import type {
   ModifiedWorkspaceFile,
   OpenAIApiStyle,
   PendingImageAttachment,
+  PermissionMode,
   ProviderId,
   ProviderSettings,
   ProviderSettingsMap,
@@ -463,9 +466,12 @@ function defaultThreadTarget(
 ): {
   providerId: ProviderId;
   model: string;
+  /** No usable provider exists yet; callers should start neutral. */
+  unset: boolean;
 } {
   // Prefer any configured API connection (model from settings / preset /
-  // last discovered catalog), then any connected local CLI, then Claude CLI.
+  // last discovered catalog), then any connected local CLI. When nothing is
+  // ready, stay neutral instead of pointing at a CLI that is not installed.
   for (const [id, cfg] of Object.entries(settings.providers)) {
     if (!cfg) continue;
     if (!isConnectionConfigured(id as ApiProviderId, settings.providers)) continue;
@@ -473,6 +479,7 @@ function defaultThreadTarget(
     return {
       providerId: id as ApiProviderId,
       model: cfg.customModel.trim() || preset?.model || cfg.models?.[0] || '',
+      unset: false,
     };
   }
   const cli = cliStatuses.find(
@@ -481,15 +488,27 @@ function defaultThreadTarget(
   );
   if (cli) {
     const providerId = CLI_PROVIDER_BY_TOOL[cli.provider];
-    if (providerId) return { providerId, model: '' };
+    if (providerId) return { providerId, model: '', unset: false };
   }
-  return { providerId: 'claude-cli', model: '' };
+  return { providerId: 'claude-cli', model: '', unset: true };
+}
+
+/** Applies a default target to an untouched thread, keeping the neutral flag in sync. */
+function applyThreadTarget(thread: Thread, target: ReturnType<typeof defaultThreadTarget>): Thread {
+  const { providerUnset: _previousUnset, ...rest } = thread;
+  return {
+    ...rest,
+    providerId: target.providerId,
+    model: target.model,
+    ...(target.unset ? { providerUnset: true } : {}),
+  };
 }
 
 /**
  * An untouched "New Thread" should not keep pointing at a CLI that was not
  * detected. Once detection finishes, move it to the same target a fresh
- * thread would pick — unless the user already chose something usable.
+ * thread would pick — or to the neutral "Choose a model" state — unless the
+ * user already chose something usable.
  */
 function retargetUntouchedThread(
   thread: Thread,
@@ -497,10 +516,18 @@ function retargetUntouchedThread(
   cliStatuses: CliStatus[],
 ): Thread | null {
   if (thread.messages.length > 0) return null;
-  if (isProviderUsable(thread.providerId, settings, cliStatuses)) return null;
+  if (!thread.providerUnset && isProviderUsable(thread.providerId, settings, cliStatuses)) {
+    return null;
+  }
   const target = defaultThreadTarget(settings, cliStatuses);
-  if (target.providerId === thread.providerId && target.model === thread.model) return null;
-  return { ...thread, providerId: target.providerId, model: target.model };
+  if (
+    target.providerId === thread.providerId &&
+    target.model === thread.model &&
+    Boolean(thread.providerUnset) === target.unset
+  ) {
+    return null;
+  }
+  return applyThreadTarget(thread, target);
 }
 
 function applyThemeClass(theme: ThemeMode) {
@@ -738,6 +765,8 @@ interface AppState {
     apiStyle?: OpenAIApiStyle,
   ) => void;
   setThreadEffort: (effort: string | undefined) => void;
+  /** Sets the active thread's permission mode (falls back to the global default). */
+  setThreadPermissionMode: (mode: PermissionMode) => void;
   refreshProviderModels: (providerId: ApiProviderId, silent?: boolean) => Promise<string[]>;
   /** Fetches models without toasting; returns the error so callers can show it inline. */
   probeProviderModels: (
@@ -844,9 +873,14 @@ function persistThreads(threads: Thread[], activeThreadId: string) {
     // localStorage writes never fail wholesale; strip only when over budget.
     let mediaBudget = PERSIST_EMBEDDED_BUDGET_BYTES;
     const messages = t.messages.map((m) => {
+      const wasStreaming = Boolean(m.isStreaming);
       const cleaned: ChatMessage = {
         ...m,
         isStreaming: false,
+        // A message still streaming when persisted belongs to a turn that was
+        // cut off (app closed/crashed). Mark it so the next launch can show
+        // "Interrupted" and keep its diff cards / Undo available.
+        ...(wasStreaming ? { interrupted: true } : {}),
         contextMessages: m.contextMessages
           ? sanitizeContextMessagesForPersistence(m.contextMessages)
           : undefined,
@@ -1159,7 +1193,14 @@ export const useAppStore = create<AppState>((set, get) => {
       return;
     }
     if (slash?.kind === 'builtin' && slash.name === 'plan') {
-      get().updateSettings({ permissionMode: 'plan' });
+      sessionGrants.clear();
+      const planThreads = get().threads.map((t) =>
+        t.id === threadId
+          ? { ...t, permissionMode: 'plan' as PermissionMode, updatedAt: Date.now() }
+          : t,
+      );
+      set({ threads: planThreads });
+      persistThreads(planThreads, get().activeThreadId);
       if (!slash.args) {
         appendLocalMessage(
           threadId,
@@ -1214,7 +1255,36 @@ export const useAppStore = create<AppState>((set, get) => {
       ].join('\n');
     }
 
+    // Fresh install: the thread starts without a chosen model. If a provider
+    // became usable meanwhile, adopt it; otherwise open the model picker
+    // instead of failing against an uninstalled placeholder CLI.
+    if (activeThread.providerUnset) {
+      const target = defaultThreadTarget(settings, get().cliStatuses);
+      if (target.unset) {
+        get().pushToast('info', 'Choose a model before sending a message.');
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('nexus:open-model-picker'));
+        }
+        return;
+      }
+      const nextThreads = get().threads.map((t) =>
+        t.id === threadId ? applyThreadTarget(t, target) : t,
+      );
+      set({ threads: nextThreads });
+      persistThreads(nextThreads, get().activeThreadId);
+      return startThreadRun(
+        threadId,
+        rawText,
+        queuedAttachments,
+        queuedImages,
+        options,
+      );
+    }
+
     const providerId = activeThread.providerId;
+    const activePermissionMode =
+      get().threads.find((t) => t.id === threadId)?.permissionMode ??
+      settings.permissionMode;
     const cliKey = getCliToolKey(providerId);
     const isCli = isCliProvider(providerId);
     const apiCfg = isCli ? null : settings.providers[providerId as ApiProviderId] ?? null;
@@ -1234,7 +1304,11 @@ export const useAppStore = create<AppState>((set, get) => {
       // Detection may have retargeted this untouched thread to another
       // provider; restart the turn against the updated target.
       const refreshed = get().threads.find((t) => t.id === threadId);
-      if (refreshed && refreshed.providerId !== activeThread.providerId) {
+      if (
+        refreshed &&
+        (refreshed.providerId !== activeThread.providerId ||
+          Boolean(refreshed.providerUnset) !== Boolean(activeThread.providerUnset))
+      ) {
         return startThreadRun(
           threadId,
           rawText,
@@ -1264,8 +1338,11 @@ export const useAppStore = create<AppState>((set, get) => {
     const secretMentions = mentionRels.filter((rel) => isSecretFilePath(rel));
     if (secretMentions.length > 0) {
       const ok = await get().requestConfirm({
-        title: 'Attach secret file(s)?',
-        message: `You mentioned secret/credential file(s): ${secretMentions.join(', ')}. Their contents will be sent to the model provider. Attach them anyway?`,
+        title: `Attach ${pluralize(secretMentions.length, 'secret file')}?`,
+        message: `You mentioned ${pluralize(
+          secretMentions.length,
+          'secret/credential file',
+        )}: ${secretMentions.join(', ')}. Their contents will be sent to the model provider. Attach them anyway?`,
         confirmLabel: 'Attach secret files',
         danger: true,
       });
@@ -1395,6 +1472,10 @@ export const useAppStore = create<AppState>((set, get) => {
         },
       },
     }));
+
+    // Persist the user message and in-flight assistant slot immediately so a
+    // crash/close mid-turn never loses the prompt or the record of the turn.
+    persistThreads(get().threads, get().activeThreadId);
 
     const workspaceContext = {
       workspacePath,
@@ -1726,7 +1807,7 @@ export const useAppStore = create<AppState>((set, get) => {
             cliBinaryPath: cliCfg?.binaryPath,
             cliArgsOverride: splitCustomArgs(cliCfg?.customArgs),
             mcpServers: enabledMcpServers,
-            permissionMode: settings.permissionMode,
+            permissionMode: activePermissionMode,
             approvalBridge: settings.cliApprovalBridge !== false,
             cliSessionId: cliResumeId,
             sessionId,
@@ -1768,6 +1849,7 @@ export const useAppStore = create<AppState>((set, get) => {
                 detectedFiles: chunk.modifiedFiles,
                 modifiedFilesTruncated: Boolean(chunk.modifiedFilesTruncated),
               }));
+              persistThreads(get().threads, get().activeThreadId);
               if (workspacePath === get().workspacePath) void get().refreshWorkspaceTree();
             } else if (chunk.type === 'error' && chunk.error) {
               closeThinking();
@@ -1874,7 +1956,6 @@ export const useAppStore = create<AppState>((set, get) => {
         let conversationMessages: ProviderMessage[] =
           normalizeConversationMessages(mappedHistory);
 
-        const activePermissionMode = get().settings.permissionMode;
         const builtinDefs =
           workspacePath && settings.promptMode === 'agentic'
             ? getBuiltinToolDefinitions(activePermissionMode)
@@ -2143,7 +2224,10 @@ export const useAppStore = create<AppState>((set, get) => {
           });
           updateAssistant((m) => ({
             ...m,
-            thinking: `${m.thinking ?? ''}\n[Agent] Executing ${roundToolCalls.length} tool call(s): ${roundToolCalls.map((c) => c.name).join(', ')}\n`,
+            thinking: `${m.thinking ?? ''}\n[Agent] Executing ${pluralize(
+              roundToolCalls.length,
+              'tool call',
+            )}: ${roundToolCalls.map((c) => c.name).join(', ')}\n`,
           }));
 
           const results: ToolResultMessage[] = [];
@@ -2229,9 +2313,36 @@ export const useAppStore = create<AppState>((set, get) => {
               kind: toolKind,
               label: activityLabel,
               detail: out.isError ? out.content.slice(0, 180) : toolDetail,
-              status: out.isError ? 'error' : 'done',
+              status: out.deniedBy
+                ? out.deniedBy === 'user'
+                  ? 'denied'
+                  : 'blocked'
+                : out.isError
+                  ? 'error'
+                  : 'done',
             });
-            if (out.modifiedFiles?.length) modifiedInRound.push(...out.modifiedFiles);
+            if (out.syntaxWarnings?.length) {
+              const [first, ...rest] = out.syntaxWarnings;
+              get().pushToast(
+                'error',
+                `Syntax check failed: ${first}${
+                  rest.length > 0
+                    ? ` (+${pluralize(rest.length, 'more file')})`
+                    : ''
+                }`,
+              );
+            }
+            if (out.modifiedFiles?.length) {
+              modifiedInRound.push(...out.modifiedFiles);
+              const batch = [...out.modifiedFiles];
+              updateAssistant((m) => ({
+                ...m,
+                detectedFiles: mergeTurnModifiedFiles(m.detectedFiles, batch),
+              }));
+              // Persist right after an edit so a crash mid-turn keeps the diff
+              // card and its Undo action.
+              persistThreads(get().threads, get().activeThreadId);
+            }
             if (out.modifiedFilesTruncated) truncatedInRound = true;
             if (out.tasks) {
               const tasks = out.tasks;
@@ -2239,7 +2350,9 @@ export const useAppStore = create<AppState>((set, get) => {
             }
             updateAssistant((m) => ({
               ...m,
-              thinking: `${m.thinking ?? ''}  → ${call.name}: ${out.isError ? 'error' : 'ok'}\n`,
+              thinking: `${m.thinking ?? ''}  → ${call.name}: ${
+                out.deniedBy ? 'denied' : out.isError ? 'error' : 'ok'
+              }\n`,
             }));
             return {
               toolCallId: call.id,
@@ -2610,10 +2723,20 @@ export const useAppStore = create<AppState>((set, get) => {
 
     applyThemeClass(mergedSettings.theme);
 
-    const threads =
+    const loadedThreads =
       savedThreadsPayload?.threads && savedThreadsPayload.threads.length > 0
         ? savedThreadsPayload.threads
         : [initialStarter];
+    // Mark turns that were still streaming when the app closed as interrupted
+    // so they render neutrally and offer Retry, while keeping their diff cards.
+    const threads = loadedThreads.map((t) => ({
+      ...t,
+      messages: t.messages.map((m) =>
+        m.interrupted || m.isStreaming
+          ? { ...m, isStreaming: false, interrupted: true, stopped: true }
+          : m,
+      ),
+    }));
 
     const activeThreadId =
       savedThreadsPayload?.activeThreadId &&
@@ -2685,7 +2808,23 @@ export const useAppStore = create<AppState>((set, get) => {
       // Session "Always" grants must never survive a permission-mode change.
       sessionGrants.clear();
     }
-    set({ settings: next });
+    set((state) => ({
+      settings: next,
+      // Changing the default in Settings applies to every thread; per-thread
+      // overrides picked in the composer are reset to follow the new default.
+      ...(partial.permissionMode !== undefined
+        ? {
+            threads: state.threads.map((t) =>
+              t.permissionMode === undefined
+                ? t
+                : { ...t, permissionMode: undefined, updatedAt: Date.now() },
+            ),
+          }
+        : {}),
+    }));
+    if (partial.permissionMode !== undefined) {
+      persistThreads(get().threads, get().activeThreadId);
+    }
     persistSettings(next);
     if (partial.mcpServers !== undefined) {
       mcpToolsCache = null;
@@ -3910,6 +4049,7 @@ export const useAppStore = create<AppState>((set, get) => {
     const fallbackTarget = defaultThreadTarget(get().settings, get().cliStatuses);
     const inheritCurrent = Boolean(
       current &&
+        !current.providerUnset &&
         isProviderUsable(
           current.providerId,
           get().settings,
@@ -3920,6 +4060,7 @@ export const useAppStore = create<AppState>((set, get) => {
       ? current!.providerId
       : fallbackTarget.providerId;
     const model = inheritCurrent ? current!.model : fallbackTarget.model;
+    const providerUnset = !inheritCurrent && fallbackTarget.unset;
     const now = Date.now();
     const worktreeFields = {
       workspacePath: worktree.path,
@@ -3947,6 +4088,7 @@ export const useAppStore = create<AppState>((set, get) => {
         title: 'New Thread',
         providerId,
         model,
+        ...(providerUnset ? { providerUnset: true } : {}),
         messages: [],
         ...worktreeFields,
         createdAt: now,
@@ -3996,6 +4138,7 @@ export const useAppStore = create<AppState>((set, get) => {
     const fallbackTarget = defaultThreadTarget(get().settings, get().cliStatuses);
     const inheritCurrent = Boolean(
       current &&
+        !current.providerUnset &&
         isProviderUsable(
           current.providerId,
           get().settings,
@@ -4006,12 +4149,14 @@ export const useAppStore = create<AppState>((set, get) => {
       ? current!.providerId
       : fallbackTarget.providerId;
     const model = inheritCurrent ? current!.model : fallbackTarget.model;
+    const providerUnset = !inheritCurrent && fallbackTarget.unset;
     const now = Date.now();
     const newThread: Thread = {
       id: createId('thread'),
       title: 'New Thread',
       providerId,
       model,
+      ...(providerUnset ? { providerUnset: true } : {}),
       messages: [],
       workspacePath: get().workspacePath,
       createdAt: now,
@@ -4215,6 +4360,13 @@ export const useAppStore = create<AppState>((set, get) => {
         title: 'New Thread',
         providerId: deletedThread?.providerId ?? fallbackTarget.providerId,
         model: deletedThread?.model ?? fallbackTarget.model,
+        ...(deletedThread
+          ? deletedThread.providerUnset
+            ? { providerUnset: true }
+            : {}
+          : fallbackTarget.unset
+            ? { providerUnset: true }
+            : {}),
         messages: [],
         workspacePath: freshWorkspace,
         createdAt: Date.now(),
@@ -4295,6 +4447,7 @@ export const useAppStore = create<AppState>((set, get) => {
       const {
         openAiApiStyle: _previousStyle,
         effort: previousEffort,
+        providerUnset: _previousUnset,
         ...rest
       } = t;
       const nextEffort =
@@ -4322,6 +4475,23 @@ export const useAppStore = create<AppState>((set, get) => {
       return {
         ...rest,
         ...(effort ? { effort } : {}),
+        updatedAt: Date.now(),
+      };
+    });
+    set({ threads: nextThreads });
+    persistThreads(nextThreads, activeThreadId);
+  },
+
+  setThreadPermissionMode: (mode) => {
+    const activeThreadId = get().activeThreadId;
+    const current = get().threads.find((t) => t.id === activeThreadId);
+    const effective = current?.permissionMode ?? get().settings.permissionMode;
+    if (effective !== mode) sessionGrants.clear();
+    const nextThreads = get().threads.map((t) => {
+      if (t.id !== activeThreadId) return t;
+      return {
+        ...t,
+        permissionMode: mode === get().settings.permissionMode ? undefined : mode,
         updatedAt: Date.now(),
       };
     });
@@ -4407,14 +4577,84 @@ export const useAppStore = create<AppState>((set, get) => {
   },
 
   testConnection: async (providerId) => {
-    // Model listing is an authenticated call that spends no tokens, so it
-    // proves the key and base URL work before the user sends a message.
-    await get().probeProviderModels(providerId);
-    return (
-      get().connectionChecks[providerId] ?? {
+    const state = get();
+    const cfg = state.settings.providers[providerId];
+    const recordCheck = (check: ConnectionCheck) => {
+      set({
+        connectionChecks: { ...get().connectionChecks, [providerId]: check },
+      });
+    };
+    if (!cfg) {
+      const check: ConnectionCheck = {
         state: 'error',
         checkedAt: Date.now(),
-        detail: 'Connection test did not run.',
+        detail: 'This connection is not configured.',
+      };
+      recordCheck(check);
+      return check;
+    }
+
+    const startedAt = Date.now();
+    // First prove the API key is accepted by an authenticated endpoint. Model
+    // listing alone is not enough: OpenRouter's /models is public and returns
+    // 200 for invalid keys.
+    let verification: Awaited<ReturnType<typeof verifyProviderConnection>>;
+    try {
+      verification = await verifyProviderConnection(providerId, cfg);
+    } catch (err) {
+      const detail = friendlyErrorMessage(
+        toErrorMessage(err, 'Could not reach the provider.'),
+      );
+      const check: ConnectionCheck = {
+        state: 'error',
+        checkedAt: Date.now(),
+        latencyMs: Date.now() - startedAt,
+        detail,
+      };
+      recordCheck(check);
+      return check;
+    }
+    if (!verification.ok) {
+      const check: ConnectionCheck = {
+        state: 'error',
+        checkedAt: Date.now(),
+        latencyMs: Date.now() - startedAt,
+        detail:
+          verification.detail ??
+          'Connection check failed. Check the API key and base URL in Settings.',
+      };
+      recordCheck(check);
+      return check;
+    }
+
+    // Auth is valid — refresh the model catalog for the picker. A provider that
+    // does not expose /models (or returns a listing error) still stays verified.
+    const probe = await get().probeProviderModels(providerId);
+    if (!probe.ok) {
+      const check: ConnectionCheck = {
+        state: 'ok',
+        checkedAt: Date.now(),
+        latencyMs: Date.now() - startedAt,
+        modelCount: 0,
+        detail: verification.detail
+          ? `${verification.detail} Model list unavailable: ${probe.error ?? 'unknown error'}`
+          : `Key accepted. Model list unavailable: ${probe.error ?? 'unknown error'}`,
+      };
+      recordCheck(check);
+      return check;
+    }
+    const check = get().connectionChecks[providerId];
+    if (check?.state === 'ok' && verification.detail) {
+      const annotated: ConnectionCheck = { ...check, detail: verification.detail };
+      recordCheck(annotated);
+      return annotated;
+    }
+    return (
+      check ?? {
+        state: 'ok',
+        checkedAt: Date.now(),
+        latencyMs: Date.now() - startedAt,
+        modelCount: probe.ids.length,
       }
     );
   },
@@ -4477,6 +4717,13 @@ export const useAppStore = create<AppState>((set, get) => {
     if (!prevUser) return;
     if (activeRuns.has(thread.id)) {
       get().pushToast('info', 'Stop the current reply before retrying.');
+      return;
+    }
+    if (thread.providerUnset) {
+      get().pushToast('info', 'Choose a model before retrying this reply.');
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('nexus:open-model-picker'));
+      }
       return;
     }
     if (!isProviderUsable(thread.providerId, get().settings, get().cliStatuses)) {
@@ -4690,7 +4937,9 @@ export const useAppStore = create<AppState>((set, get) => {
     }
     const confirmed = await get().requestConfirm({
       title: 'Undo all changes from this reply?',
-      message: `Revert ${targets.length} file(s) to their content before this reply. You can redo right after.`,
+      message: `Revert ${pluralize(targets.length, 'file')} to ${
+        targets.length === 1 ? 'its' : 'their'
+      } content before this reply. You can redo right after.`,
       confirmLabel: 'Undo all',
       danger: true,
     });
@@ -4828,7 +5077,7 @@ export const useAppStore = create<AppState>((set, get) => {
             threadId: ownerThread?.id ?? get().activeThreadId,
             messageId,
             editId: null,
-            label: `${reverted} file(s)`,
+            label: pluralize(reverted, 'file'),
             files: revertedFiles,
             previousStatuses: message.fileEditStatuses,
             previousRolledBackPaths: message.rolledBackPaths,
@@ -4837,11 +5086,19 @@ export const useAppStore = create<AppState>((set, get) => {
         ],
       });
     }
+    const skipped = targets.length - reverted;
     get().pushToast(
       reverted > 0 && allComplete ? 'success' : reverted > 0 ? 'info' : 'error',
-      allComplete
-        ? `Undid changes to ${allTargets.length} file(s) from this reply.`
-        : `Undid changes to ${reverted} file(s); skipped files with external edits since this reply (you can retry the undo).`,
+      reverted === 0
+        ? `Could not undo: ${pluralize(skipped, 'file')} ${
+            skipped === 1 ? 'was' : 'were'
+          } changed outside this reply. Check the files and try again.`
+        : allComplete
+          ? `Undid changes to ${pluralize(reverted, 'file')} from this reply.`
+          : `Undid changes to ${pluralize(reverted, 'file')}; skipped ${pluralize(
+              skipped,
+              'file',
+            )} with external edits since this reply (you can retry the undo).`,
       canRedo
         ? { label: 'Redo', run: () => void get().redoLastUndo() }
         : undefined,
@@ -5364,7 +5621,7 @@ export const useAppStore = create<AppState>((set, get) => {
     set({ threads: nextThreads, redoStack: get().redoStack.slice(0, -1) });
     persistThreads(nextThreads, get().activeThreadId);
     await get().refreshWorkspaceTree();
-    get().pushToast('success', `Redid changes to ${entry.files.length} file(s).`);
+    get().pushToast('success', `Redid changes to ${pluralize(entry.files.length, 'file')}.`);
   },
 
   pushToast: (kind, message, action) => {

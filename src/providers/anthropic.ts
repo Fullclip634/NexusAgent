@@ -2,12 +2,14 @@ import { extractHttpError, readSseStream } from './sse';
 import { apiFetchWithRetry } from './retry';
 import type {
   AgentProvider,
+  ConnectionVerification,
   ModelConfig,
   ProviderMessage,
   StreamChunk,
   ThinkingBlockData,
   WorkspaceContext,
 } from './types';
+import { authRejectedDetail, isAuthRejection } from './connectionCheck';
 import {
   createAnthropicToolAccumulator,
   formatAnthropicMessages,
@@ -338,5 +340,36 @@ export const anthropicProvider: AgentProvider = {
     if (!res.ok) throw new Error(await extractHttpError(res));
     const json = (await res.json()) as { data?: Array<{ id?: string }> };
     return (json.data ?? []).map((m) => m.id).filter((id): id is string => Boolean(id));
+  },
+
+  async verifyConnection(
+    baseUrl: string,
+    apiKey: string,
+  ): Promise<ConnectionVerification> {
+    if (!apiKey.trim()) {
+      return { ok: false, detail: 'Enter an Anthropic API key first.' };
+    }
+    const cleanBase = normalizeBaseUrl(baseUrl);
+    const endpoint = cleanBase.endsWith('/v1')
+      ? `${cleanBase}/models`
+      : `${cleanBase}/v1/models`;
+    const res = await apiFetchWithRetry(
+      endpoint,
+      {
+        method: 'GET',
+        headers: {
+          'x-api-key': apiKey.trim(),
+          'anthropic-version': '2023-06-01',
+        },
+      },
+      { maxRetries: 1 },
+    );
+    if (res.ok) return { ok: true, status: res.status };
+    const detail = await extractHttpError(res);
+    return {
+      ok: false,
+      status: res.status,
+      detail: isAuthRejection(res.status) ? authRejectedDetail(res.status) : detail,
+    };
   },
 };

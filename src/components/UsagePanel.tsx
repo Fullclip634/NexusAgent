@@ -63,6 +63,15 @@ export function UsagePanel({
   onClose,
 }: UsagePanelProps) {
   const totals = useMemo(() => summarizeThreadUsage(messages), [messages]);
+  const requestCount = useMemo(
+    () =>
+      messages.filter(
+        (m) =>
+          m.tokenUsage &&
+          (m.tokenUsage.inputTokens || m.tokenUsage.outputTokens || m.tokenUsage.totalTokens),
+      ).length,
+    [messages],
+  );
   const threadCost = useMemo(() => threadCostUsd(messages), [messages]);
   const budget = budgetState(monthlySpend, monthlyBudgetUsd);
   const budgetWarning = budgetStateLabel(budget, monthlyBudgetUsd);
@@ -111,7 +120,7 @@ export function UsagePanel({
         <section aria-label="Context window">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-              Context window
+              Context now (last request)
             </span>
             <span className="font-mono text-[11px] text-[var(--text-secondary)]">
               {contextStats.windowSize
@@ -135,15 +144,16 @@ export function UsagePanel({
           </p>
           {reportedContext !== undefined && reportedContext > 0 && (
             <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
-              Last request context:{' '}
+              Context now:{' '}
               <span className="font-mono text-[var(--text-secondary)]">
                 {formatTokenCount(reportedContext)} tokens
               </span>{' '}
-              reported by the CLI
+              reported by the provider for the last request
             </p>
           )}
           <p className="mt-0.5 text-[11px] leading-snug text-[var(--text-muted)]">
-            {contextNote}
+            {contextNote} · <span className="font-mono">≥</span> is reported by the provider;{' '}
+            <span className="font-mono">≈</span> is a local estimate.
           </p>
         </section>
 
@@ -151,7 +161,7 @@ export function UsagePanel({
         <section aria-label="Thread token usage" className="border-t border-[var(--border-subtle)] pt-3">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-              This thread
+              Turn total ({requestCount} request{requestCount === 1 ? '' : 's'})
             </span>
             {totals.hasUsage && (
               <span className="font-mono text-[11px] text-[var(--text-secondary)]">
@@ -159,6 +169,9 @@ export function UsagePanel({
               </span>
             )}
           </div>
+          <p className="mt-0.5 text-[10px] leading-snug text-[var(--text-muted)]">
+            Summed across tool rounds and replies in this thread.
+          </p>
           {totals.hasUsage ? (
             <div className="mt-1.5 grid grid-cols-3 gap-1.5">
               {[

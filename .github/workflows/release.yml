@@ -118,6 +118,24 @@ jobs:
             --out dist/updater-fragment-windows.json
           ls -la dist
 
+      - name: Smoke-check Windows installer
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem "dist/NexusAgent_*_x64-setup.exe" | Select-Object -First 1
+          if (-not $exe) { throw "installer was not staged in dist/" }
+          if ($exe.Length -lt 5MB) { throw "installer is unexpectedly small ($($exe.Length) bytes)" }
+          $fs = [IO.File]::OpenRead($exe.FullName)
+          try {
+            $magic = New-Object byte[] 2
+            [void]$fs.Read($magic, 0, 2)
+          } finally {
+            $fs.Close()
+          }
+          if ($magic[0] -ne 0x4D -or $magic[1] -ne 0x5A) { throw "installer is not a Windows PE executable" }
+          $sig = Get-ChildItem "dist/NexusAgent_*_x64-setup.exe.sig" | Select-Object -First 1
+          if (-not $sig -or $sig.Length -lt 100) { throw "updater signature is missing or empty" }
+          Write-Host "Installer smoke check passed: $($exe.Name) ($([math]::Round($exe.Length / 1MB, 1)) MB)"
+
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v7
         with:
@@ -160,6 +178,48 @@ jobs:
       - name: Run Rust tests
         run: cargo test --manifest-path src-tauri/Cargo.toml
 
+      - name: Configure macOS signing (optional)
+        id: signing
+        shell: bash
+        env:
+          CERT: ${{ secrets.APPLE_CERTIFICATE }}
+          CERT_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID_SECRET: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD_SECRET: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID_SECRET: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          # Only export the Apple variables when a certificate is configured.
+          # Tauri treats an empty APPLE_CERTIFICATE as a certificate to import,
+          # so leaving empty placeholders in the environment breaks the build.
+          if [ -z "$CERT" ]; then
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "No APPLE_CERTIFICATE secret configured; building unsigned."
+            exit 0
+          fi
+          {
+            echo "APPLE_CERTIFICATE<<__NEXUS_CERT__"
+            echo "$CERT"
+            echo "__NEXUS_CERT__"
+            echo "APPLE_CERTIFICATE_PASSWORD<<__NEXUS_CERT_PW__"
+            echo "$CERT_PASSWORD"
+            echo "__NEXUS_CERT_PW__"
+          } >> "$GITHUB_ENV"
+          if [ -n "$SIGNING_IDENTITY" ]; then
+            echo "APPLE_SIGNING_IDENTITY=$SIGNING_IDENTITY" >> "$GITHUB_ENV"
+          fi
+          if [ -n "$APPLE_ID_SECRET" ]; then
+            {
+              echo "APPLE_ID=$APPLE_ID_SECRET"
+              echo "APPLE_PASSWORD<<__NEXUS_APPLE_PW__"
+              echo "$APPLE_PASSWORD_SECRET"
+              echo "__NEXUS_APPLE_PW__"
+              echo "APPLE_TEAM_ID=$APPLE_TEAM_ID_SECRET"
+            } >> "$GITHUB_ENV"
+          fi
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+          echo "Developer ID signing + notarization configured."
+
       - name: Build macOS universal app and dmg
         run: npm run tauri build -- --target universal-apple-darwin --bundles app,dmg
 
@@ -196,10 +256,22 @@ jobs:
             --out dist/updater-fragment-macos.json
           ls -la dist
 
-      - name: Note unsigned macOS app
+      - name: Smoke-check macOS disk image
         shell: bash
         run: |
-          echo "::warning::macOS builds are not Developer ID signed or notarized. Users must right-click → Open the app the first time (or allow it in System Settings → Privacy & Security)."
+          set -euo pipefail
+          DMG=$(find dist -maxdepth 1 -name '*.dmg' | head -1)
+          test -n "$DMG" || { echo "::error::No dmg staged"; exit 1; }
+          test "$(stat -f%z "$DMG")" -gt 10000000 || { echo "::error::dmg is unexpectedly small"; exit 1; }
+          hdiutil imageinfo "$DMG" >/dev/null
+          test -s "$(find dist -maxdepth 1 -name '*.app.tar.gz.sig' | head -1)" || { echo "::error::Updater signature is empty"; exit 1; }
+          echo "Installer smoke check passed: $(basename "$DMG")"
+
+      - name: Note unsigned macOS app
+        if: ${{ steps.signing.outputs.signed != 'true' }}
+        shell: bash
+        run: |
+          echo "::warning::macOS builds are not Developer ID signed or notarized (APPLE_CERTIFICATE secret not configured). Users must right-click → Open the app the first time (or allow it in System Settings → Privacy & Security)."
 
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@v7
@@ -291,6 +363,18 @@ jobs:
             --platform "linux-x86_64=dist/$(basename "$APPIMAGE")" \
             --out dist/updater-fragment-linux.json
           ls -la dist
+
+      - name: Smoke-check Linux packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          DEB=$(find dist -maxdepth 1 -name '*.deb' | head -1)
+          APPIMAGE=$(find dist -maxdepth 1 -name '*.AppImage' | head -1)
+          test -n "$DEB" && test -n "$APPIMAGE" || { echo "::error::Missing staged Linux packages"; exit 1; }
+          dpkg-deb --info "$DEB" >/dev/null
+          test -x "$APPIMAGE" || chmod +x "$APPIMAGE"
+          test "$(stat -c%s "$APPIMAGE")" -gt 10000000 || { echo "::error::AppImage is unexpectedly small"; exit 1; }
+          echo "Installer smoke check passed: $(basename "$DEB") + $(basename "$APPIMAGE")"
 
       - name: Upload Linux artifacts
         uses: actions/upload-artifact@v7

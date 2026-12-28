@@ -1,5 +1,5 @@
 import { Suspense, lazy } from 'react';
-import { Code2, Eye, GitBranch, ListChecks, X } from 'lucide-react';
+import { Code2, GitBranch, Layers, ListChecks, X } from 'lucide-react';
 import { modKeyLabel } from '../lib/platform';
 import { useAppStore } from '../store/useAppStore';
 import { ArtifactPreview } from './ArtifactPreview';
@@ -61,8 +61,8 @@ export function RightDrawer() {
               : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
           }`}
         >
-          <Eye className="h-3.5 w-3.5" />
-          Preview
+          <Layers className="h-3.5 w-3.5" />
+          Artifacts
           {hasArtifact && (
             <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
           )}

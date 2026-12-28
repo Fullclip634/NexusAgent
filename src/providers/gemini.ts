@@ -3,6 +3,7 @@ import { apiFetchWithRetry } from './retry';
 import type { ModelCatalogEntry } from '../types';
 import type {
   AgentProvider,
+  ConnectionVerification,
   ModelCatalogResult,
   ModelConfig,
   ProviderMessage,
@@ -10,6 +11,11 @@ import type {
   ToolCallRequest,
   WorkspaceContext,
 } from './types';
+import {
+  authRejectedDetail,
+  isAuthRejection,
+  looksLikeInvalidKey,
+} from './connectionCheck';
 import {
   extractGeminiFunctionCalls,
   formatGeminiContents,
@@ -238,6 +244,30 @@ export const geminiProvider: AgentProvider = {
 
   async listModels(baseUrl: string, apiKey: string): Promise<string[]> {
     return (await fetchGeminiModelCatalog(baseUrl, apiKey)).ids;
+  },
+
+  async verifyConnection(
+    baseUrl: string,
+    apiKey: string,
+  ): Promise<ConnectionVerification> {
+    if (!apiKey.trim()) {
+      return { ok: false, detail: 'Enter a Google AI Studio API key first.' };
+    }
+    const cleanBase = normalizeBaseUrl(baseUrl);
+    const res = await apiFetchWithRetry(
+      `${cleanBase}/models`,
+      {
+        method: 'GET',
+        headers: { 'x-goog-api-key': apiKey.trim() },
+      },
+      { maxRetries: 1 },
+    );
+    if (res.ok) return { ok: true, status: res.status };
+    const detail = await extractHttpError(res);
+    if (isAuthRejection(res.status) || looksLikeInvalidKey(detail)) {
+      return { ok: false, status: res.status, detail: authRejectedDetail(res.status) };
+    }
+    return { ok: false, status: res.status, detail };
   },
 
   listModelCatalog: fetchGeminiModelCatalog,

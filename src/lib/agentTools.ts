@@ -14,6 +14,7 @@ import { callMcpTool, formatMcpToolResult, type McpToolInfo } from './mcpBridge'
 import { applyFilePatch, parsePatchInput, type FilePatch } from './agentPatch';
 import {
   describeGrantScope,
+  describeGrantScopeShort,
   evaluatePermission,
   getToolRisk,
   isReadOnlyShellCommand,
@@ -24,12 +25,21 @@ import { commandMayExposeSecrets, isSecretFilePath } from './secretFiles';
 import { computeDiffStats, createId } from './diffUtils';
 import { countCompletedTasks, normalizeTaskList } from './tasks';
 import { toErrorMessage } from './errors';
+import { pluralize } from './grammar';
+import { checkSyntax } from './syntaxCheck';
 import type { BackgroundTask, ModifiedWorkspaceFile, TaskItem } from '../types';
 import type { AgentToolDefinition } from '../providers/types';
 
 export { isSecretFilePath } from './secretFiles';
 
 export type ApprovalChoice = 'allow' | 'always' | 'deny';
+
+export interface ApprovalDiffPreview {
+  path: string;
+  original: string;
+  proposed: string;
+  isNew: boolean;
+}
 
 export interface ApprovalRequest {
   toolName: string;
@@ -38,7 +48,12 @@ export interface ApprovalRequest {
   /** Plain-language subtitle; defaults to describeToolAction(toolName). */
   actionLabel?: string;
   filesSummary?: string[];
+  /** Old vs. new content for write_file approvals (rendered as a diff). */
+  diffPreview?: ApprovalDiffPreview;
+  /** Long explanation of what an "Always" grant covers (shown as a tooltip). */
   grantScopeLabel?: string;
+  /** Concise label for the grant button itself. */
+  grantScopeShort?: string;
   /** When false, the approval dialog hides the session-wide "Always" grant option. */
   allowSessionGrant?: boolean;
   /** Title of the thread that triggered this prompt (shown when several runs are active). */
@@ -48,11 +63,15 @@ export interface ApprovalRequest {
 export interface ToolExecutionOutput {
   content: string;
   isError?: boolean;
+  /** Set when a permission check refused the call, so the timeline can say why. */
+  deniedBy?: 'user' | 'policy';
   modifiedFiles?: ModifiedWorkspaceFile[];
   modifiedFilesTruncated?: boolean;
   images?: Array<{ data: string; mimeType: string }>;
   /** Full checklist snapshot when the update_tasks tool ran. */
   tasks?: TaskItem[];
+  /** Parse failures introduced by this edit, as "path: message". */
+  syntaxWarnings?: string[];
 }
 
 export type McpToolLookupResult = {
@@ -308,10 +327,12 @@ interface PermissionOptions {
   title?: string;
   detail?: string;
   filesSummary?: string[];
+  diffPreview?: ApprovalDiffPreview;
   /** Bypass auto-approval, session grants, and Plan read auto-allow. */
   forcePrompt?: boolean;
   allowSessionGrant?: boolean;
   grantScopeLabel?: string;
+  grantScopeShort?: string;
 }
 
 async function requestToolPermission(
@@ -326,7 +347,7 @@ async function requestToolPermission(
     readOnlyHint?: boolean;
   } | null,
   options?: PermissionOptions,
-): Promise<{ allowed: boolean; reason?: string }> {
+): Promise<{ allowed: boolean; reason?: string; deniedBy?: 'user' | 'policy' }> {
   const isMcp = Boolean(mcpInfo) || toolName.startsWith('mcp__');
   const risk = getToolRisk(toolName, args, isMcp);
   const key = grantKeyForTool(
@@ -343,6 +364,7 @@ async function requestToolPermission(
     if (decision === 'deny') {
       return {
         allowed: false,
+        deniedBy: 'policy',
         reason:
           mode === 'plan'
             ? `Blocked: Plan mode is read-only. Cannot run ${toolName} while Plan mode is active. Provide a plan instead.`
@@ -358,9 +380,20 @@ async function requestToolPermission(
     title: options?.title ?? summary.title,
     detail: options?.detail ?? summary.detail,
     filesSummary: options?.filesSummary,
+    diffPreview: options?.diffPreview,
     grantScopeLabel: allowSessionGrant
       ? options?.grantScopeLabel ??
         describeGrantScope(
+          toolName,
+          risk,
+          mcpInfo?.serverId,
+          mcpInfo?.toolName,
+          mcpInfo?.serverName,
+        )
+      : undefined,
+    grantScopeShort: allowSessionGrant
+      ? options?.grantScopeShort ??
+        describeGrantScopeShort(
           toolName,
           risk,
           mcpInfo?.serverId,
@@ -373,11 +406,42 @@ async function requestToolPermission(
   if (choice === 'deny') {
     return {
       allowed: false,
+      deniedBy: 'user',
       reason: `User denied this ${toolName} call. Do not repeat the same call; explain what you wanted to do or ask how to proceed.`,
     };
   }
   if (choice === 'always' && allowSessionGrant) ctx.sessionGrants.add(key);
   return { allowed: true };
+}
+
+/** Parse failures introduced by this edit, as "path: message". */
+async function syntaxWarningsForEdits(
+  edits: Array<{ rel: string; before: string | null; after: string }>,
+): Promise<string[]> {
+  const warnings: string[] = [];
+  for (const edit of edits) {
+    const after = await checkSyntax(edit.rel, edit.after);
+    if (after.ok) continue;
+    // Only warn when this edit broke a file that parsed before (or is new).
+    if (edit.before !== null) {
+      const before = await checkSyntax(edit.rel, edit.before);
+      if (!before.ok) continue;
+    }
+    warnings.push(`${edit.rel}: ${after.message}`);
+  }
+  return warnings;
+}
+
+/** Turns a permission refusal into a tool result that remembers *why* it was refused. */
+function deniedToolResult(perm: {
+  reason?: string;
+  deniedBy?: 'user' | 'policy';
+}): ToolExecutionOutput {
+  return {
+    content: perm.reason ?? 'Denied.',
+    isError: true,
+    deniedBy: perm.deniedBy ?? 'policy',
+  };
 }
 
 interface FileWriteOp {
@@ -596,18 +660,18 @@ async function executeApplyPatch(
   const perm = await requestToolPermission('apply_patch', args, ctx.permissionMode, ctx, null, {
     title:
       secretTargets.length > 0
-        ? `Patch modifies secret file(s): ${secretTargets.map((s) => s.rel).join(', ')}`
-        : `Apply patch to ${ops.length} file(s)`,
+        ? `Patch modifies secret ${secretTargets.length === 1 ? 'file' : 'files'}: ${secretTargets.map((s) => s.rel).join(', ')}`
+        : `Apply patch to ${pluralize(ops.length, 'file')}`,
     detail:
       secretTargets.length > 0
-        ? `${summaryDetail}\n\nWARNING: This patch modifies secret/credential file(s). Explicit per-call consent is required; session grants and Full auto do not bypass this.\n\n${patchText.slice(0, 1200)}`
+        ? `${summaryDetail}\n\nWARNING: This patch modifies secret/credential files. Explicit per-call consent is required; session grants and Full auto do not bypass this.\n\n${patchText.slice(0, 1200)}`
         : `${summaryDetail}\n\n${patchText.slice(0, 1200)}`,
     filesSummary: summaryDetail.split('\n'),
     ...(secretTargets.length > 0
       ? { forcePrompt: true, allowSessionGrant: false }
       : {}),
   });
-  if (!perm.allowed) return { content: perm.reason ?? 'Denied.', isError: true };
+  if (!perm.allowed) return deniedToolResult(perm);
 
   const applied: FileWriteOp[] = [];
   try {
@@ -637,7 +701,7 @@ async function executeApplyPatch(
       isDeleted: op.kind === 'delete',
     }));
     return {
-      content: `Patch write failed: ${toErrorMessage(writeErr)}. Undid ${applied.length - rollbackFailures.length} of ${applied.length} written file(s).${
+      content: `Patch write failed: ${toErrorMessage(writeErr)}. Undid ${applied.length - rollbackFailures.length} of ${pluralize(applied.length, 'written file')}.${
         rollbackFailures.length > 0
           ? ` WARNING: ${rollbackFailures.map((f) => f.rel).join(', ')} could not be undone and are still modified.`
           : ' Workspace files are back to their pre-patch state.'
@@ -661,9 +725,22 @@ async function executeApplyPatch(
     });
   }
 
+  const syntaxWarnings = await syntaxWarningsForEdits(
+    ops
+      .filter((op) => op.kind !== 'delete')
+      .map((op) => ({ rel: op.rel, before: op.original ?? null, after: op.next })),
+  );
+
   return {
-    content: `Applied patch successfully to:\n${summaryDetail}`,
+    content: `Applied patch successfully to:\n${summaryDetail}${
+      syntaxWarnings.length > 0
+        ? `\n\nSyntax check failed:\n${syntaxWarnings
+            .map((warning) => `- ${warning}`)
+            .join('\n')}\nThe patch was applied, but the file(s) above do not parse — fix them before continuing.`
+        : ''
+    }`,
     modifiedFiles: [...modifiedMap.values()],
+    ...(syntaxWarnings.length > 0 ? { syntaxWarnings } : {}),
   };
 }
 
@@ -701,7 +778,7 @@ export async function executeAgentTool(
         return { content: `Unknown MCP tool mapping: ${toolName}`, isError: true };
       }
       const perm = await requestToolPermission(toolName, args, ctx.permissionMode, ctx, mcpInfo);
-      if (!perm.allowed) return { content: perm.reason ?? 'Denied.', isError: true };
+      if (!perm.allowed) return deniedToolResult(perm);
       const raw = await callMcpTool(mcpInfo.serverId, mcpInfo.toolName, args, ctx.workspacePath);
       const formatted = formatMcpToolResult(raw);
       return {
@@ -737,7 +814,7 @@ export async function executeAgentTool(
             title: `Read secret file ${rel}?`,
             detail: `${rel}\n\nThis file may contain environment secrets, private keys, or credentials. Explicit consent is required every time, in every mode including Plan. Session-wide "Always" grants are disabled for secret reads.`,
           });
-          if (!perm.allowed) return { content: perm.reason ?? 'Denied.', isError: true };
+          if (!perm.allowed) return deniedToolResult(perm);
         }
         const text = await readWorkspaceFileByRelative(ctx.workspacePath, rel);
         if (text === null) return { content: `File not found: ${rel}`, isError: true };
@@ -804,20 +881,35 @@ export async function executeAgentTool(
         resolveWorkspacePath(ctx.workspacePath, rel);
         const prev = await readWorkspaceFileByRelative(ctx.workspacePath, rel);
         const secretWrite = isSecretFilePath(rel);
+        const isNew = prev === null;
+        const original = prev ?? '';
+        const stats = computeDiffStats(original, content);
+        const writeSummary = `${rel}\n${isNew ? 'New file' : 'Overwrite existing file'} · ${content.length.toLocaleString()} chars · +${stats.additions} / -${stats.deletions}`;
         const perm = await requestToolPermission('write_file', args, ctx.permissionMode, ctx, null, {
-          ...(secretWrite
-            ? {
-                forcePrompt: true,
-                allowSessionGrant: false,
-                title: `Modify secret file ${rel}?`,
-                detail: `${rel}\n\nWriting to secret/credential files always requires explicit per-call consent (bypasses Auto-edit, session grants, and Full auto).`,
-              }
-            : {}),
+          title: secretWrite
+            ? `Modify secret file ${rel}?`
+            : isNew
+              ? `Create new file ${rel}?`
+              : `Overwrite ${rel}?`,
+          detail: secretWrite
+            ? `${writeSummary}\n\nWriting to secret/credential files always requires explicit per-call consent (bypasses Auto-edit, session grants, and Full auto).`
+            : writeSummary,
+          filesSummary: [writeSummary.split('\n')[1] ?? ''],
+          diffPreview: { path: rel, original, proposed: content, isNew },
+          ...(secretWrite ? { forcePrompt: true, allowSessionGrant: false } : {}),
         });
-        if (!perm.allowed) return { content: perm.reason ?? 'Denied.', isError: true };
+        if (!perm.allowed) return deniedToolResult(perm);
         await writeWorkspaceFile(ctx.workspacePath, rel, content);
+        const syntaxWarnings = await syntaxWarningsForEdits([
+          { rel, before: prev, after: content },
+        ]);
         return {
-          content: `Wrote ${rel} (${content.length} chars).`,
+          content: `Wrote ${rel} (${content.length} chars).${
+            syntaxWarnings.length > 0
+              ? `\n\nSyntax check failed: ${syntaxWarnings[0]}\nThe file was written but does not parse — fix it before continuing.`
+              : ''
+          }`,
+          ...(syntaxWarnings.length > 0 ? { syntaxWarnings } : {}),
           modifiedFiles: [
             {
               relativePath: rel,
@@ -852,7 +944,7 @@ export async function executeAgentTool(
               }
             : {}),
         });
-        if (!perm.allowed) return { content: perm.reason ?? 'Denied.', isError: true };
+        if (!perm.allowed) return deniedToolResult(perm);
         await deleteWorkspaceFile(ctx.workspacePath, rel);
         return {
           content: `Deleted ${rel}.${prevText === null ? ' (binary file — rollback supported via saved bytes)' : ''}`,
@@ -885,7 +977,7 @@ export async function executeAgentTool(
               }
             : {}),
         });
-        if (!perm.allowed) return { content: perm.reason ?? 'Denied.', isError: true };
+        if (!perm.allowed) return deniedToolResult(perm);
         const runId = createId('shell');
         const runArgs = {
           command,

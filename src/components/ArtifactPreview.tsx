@@ -3,7 +3,7 @@ import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import ReactMarkdown from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import remarkGfm from 'remark-gfm';
-import { Check, Code2, Copy, Eye } from 'lucide-react';
+import { Check, Code2, Copy, Eye, Layers } from 'lucide-react';
 import { isTauriRuntime, openExternalUrlSafe } from '../lib/tauriBridge';
 import { readThemeToken } from '../lib/themeTokens';
 import { useAppStore } from '../store/useAppStore';
@@ -131,6 +131,12 @@ export function ArtifactPreviewBody({
 
 export function ArtifactPreview() {
   const artifact = useAppStore((s) => s.activeArtifact);
+  const hasInspector = useAppStore((s) => Boolean(s.inspector));
+  const inspectorName = useAppStore(
+    (s) => s.inspector?.relativePath.split(/[\\/]/).pop() ?? '',
+  );
+  const hasWorkspace = useAppStore((s) => Boolean(s.workspacePath));
+  const setDrawerTab = useAppStore((s) => s.setDrawerTab);
   const [view, setView] = useState<'preview' | 'source'>('preview');
   const [copied, setCopied] = useState(false);
 
@@ -138,15 +144,36 @@ export function ArtifactPreview() {
     return (
       <div className="flex h-full flex-col items-center justify-center px-6 text-center">
         <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--bg-elevated)] text-[var(--text-muted)]">
-          <Eye className="h-4 w-4" />
+          <Layers className="h-4 w-4" aria-hidden="true" />
         </div>
         <h3 className="text-[14px] font-medium text-[var(--text-primary)]">
-          No active artifact
+          No artifacts yet
         </h3>
         <p className="mt-1.5 max-w-[260px] text-[12px] leading-relaxed text-[var(--text-muted)]">
-          Generated HTML, SVG, or Markdown artifacts and HTML code blocks open
-          here for live side-by-side preview.
+          HTML, SVG, and Markdown the agent writes — or embeds as HTML code
+          blocks — open here for live preview.
         </p>
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+          <button
+            type="button"
+            onClick={() => setDrawerTab('inspector')}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-[12px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+          >
+            <Code2 className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
+            {hasInspector && inspectorName
+              ? `Open ${inspectorName}`
+              : 'Open the Code panel'}
+          </button>
+          {hasWorkspace && (
+            <button
+              type="button"
+              onClick={() => setDrawerTab('git')}
+              className="rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-[12px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+            >
+              View Git changes
+            </button>
+          )}
+        </div>
       </div>
     );
   }
