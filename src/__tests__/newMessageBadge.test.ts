@@ -85,6 +85,52 @@ describe('new message badge', () => {
     expect(state.newSinceScroll).toBe(0);
   });
 
+  it('pins to the bottom when the user sends while scrolled away', () => {
+    const existing = [msg('u1', 'user'), msg('a1', 'assistant', { content: 'first' })];
+    const state = createBadgeState(existing);
+
+    // The store appends the user message and the assistant placeholder together.
+    const sent = [
+      ...existing,
+      msg('u2', 'user'),
+      msg('a2', 'assistant', { isStreaming: true }),
+    ];
+    const result = updateBadgeState(state, {
+      messages: sent,
+      prevMessages: existing,
+      atBottom: false,
+    });
+
+    expect(result.scrollToBottom).toBe(true);
+    expect(state.showJump).toBe(false);
+    expect(state.newSinceScroll).toBe(0);
+  });
+
+  it('clears the badge instead of showing Latest when a retry removes messages', () => {
+    const existing = [
+      msg('u1', 'user'),
+      msg('a1', 'assistant', { error: 'Request failed', content: '' }),
+      msg('u2', 'user'),
+      msg('a2', 'assistant', { content: 'second' }),
+      msg('n1', 'assistant', { localOnly: true }),
+    ];
+    const state = createBadgeState(existing);
+    state.showJump = true;
+    state.newSinceScroll = 2;
+
+    // Retrying the failed turn drops everything after it, then streams again.
+    const retry = [msg('u1', 'user'), msg('a3', 'assistant', { isStreaming: true })];
+    const result = updateBadgeState(state, {
+      messages: retry,
+      prevMessages: existing,
+      atBottom: true,
+    });
+
+    expect(result.scrollToBottom).toBe(true);
+    expect(state.showJump).toBe(false);
+    expect(state.newSinceScroll).toBe(0);
+  });
+
   it('does not badge saved replies while the thread hydrates from disk', () => {
     const state = createBadgeState([]);
     const hydrated = [msg('u1', 'user'), msg('a1', 'assistant'), msg('a2', 'assistant')];

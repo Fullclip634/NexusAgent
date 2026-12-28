@@ -17,6 +17,10 @@ the GitHub Release body are extracted from the matching section below.
 
 - **Dialog focus helper.** `useDialogA11y` now honors `data-autofocus` on the dialog container itself; the Help dialog opens with focus on the dialog (title announced) and Tab moves to Close.
 
+### Fixed
+
+- **No stray “Latest” chip when there is nothing below.** Sending a message while scrolled up now pins to the bottom instead of leaving the view behind a “Latest” button; retrying a failed turn clears the badge instead of offering a jump to removed content; the chip is hidden whenever the thread fits on screen or the viewport is already at the bottom (including after resizes).
+
 ## [0.11.7] - 2026-12-28
 
 ### Fixed

@@ -62,9 +62,15 @@ export function updateBadgeState(
 
   const last = messages[messages.length - 1];
   const grew = messages.length !== prevMessages.length;
+  const appended = grew && messages.length > prevMessages.length
+    ? messages.slice(prevMessages.length)
+    : [];
+  const userSent = appended.some((m) => m.role === 'user');
 
   // Sending a message pins to the bottom; the reply that follows is expected.
-  if (grew && last?.role === 'user') {
+  // The store appends the user message and the assistant placeholder together,
+  // so detect the new user message by position rather than the last role.
+  if (userSent) {
     state.awaitingReply = true;
     state.suppressNextReply = false;
     state.newSinceScroll = 0;
@@ -88,12 +94,13 @@ export function updateBadgeState(
   }
 
   // Retry, undo, or clear removed messages; reset the badge and ignore the
-  // replacement assistant placeholder about to be appended.
+  // replacement assistant placeholder about to be appended. A retry jumps back
+  // to the bottom instead of offering a "Latest" chip for content that is gone.
   if (messages.length < prevMessages.length) {
     state.newSinceScroll = 0;
     state.suppressNextReply = true;
-    state.showJump = Boolean(last?.isStreaming);
-    return { scrollToBottom: false };
+    state.showJump = false;
+    return { scrollToBottom: Boolean(last?.isStreaming) };
   }
 
   if (atBottom) {

@@ -64,13 +64,18 @@ export function CenterPane() {
   useEffect(() => {
     const el = scrollContainerRef.current;
     if (!el) return;
+    const clearBadge = () => {
+      nearBottomRef.current = true;
+      badgeRef.current.showJump = false;
+      badgeRef.current.newSinceScroll = 0;
+      setShowJump(false);
+      setNewSinceScroll(0);
+    };
     const onScroll = () => {
       const top = el.scrollTop;
       const near = isNearBottom(el);
       if (near) {
-        nearBottomRef.current = true;
-        setShowJump(false);
-        setNewSinceScroll(0);
+        clearBadge();
       } else if (top < lastScrollTopRef.current - 2) {
         // Only an upward scroll means the reader intentionally left the bottom.
         // Content growing under a pinned view (tool steps, diffs) must not
@@ -80,8 +85,20 @@ export function CenterPane() {
       lastScrollTopRef.current = top;
     };
     el.addEventListener('scroll', onScroll, { passive: true });
+    // A viewport change (terminal, drawer, window resize) can make the whole
+    // thread fit again; never leave a "Latest" chip with nothing below it.
+    const resizeObserver =
+      typeof ResizeObserver === 'undefined'
+        ? null
+        : new ResizeObserver(() => {
+            if (isNearBottom(el)) clearBadge();
+          });
+    resizeObserver?.observe(el);
     onScroll();
-    return () => el.removeEventListener('scroll', onScroll);
+    return () => {
+      el.removeEventListener('scroll', onScroll);
+      resizeObserver?.disconnect();
+    };
   }, []);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reset counters to the newly selected thread's size only on thread change
@@ -121,6 +138,13 @@ export function CenterPane() {
       prevMessages: prevMessagesRef.current,
       atBottom: nearBottomRef.current,
     });
+    // The badge is only meaningful when there is actually content below the
+    // fold; a short thread (or one that just shrank) must not show "Latest".
+    const el = scrollContainerRef.current;
+    if (el && isNearBottom(el)) {
+      badgeRef.current.showJump = false;
+      badgeRef.current.newSinceScroll = 0;
+    }
     const grew = messages.length > prevMessagesRef.current.length;
     prevMessagesRef.current = messages;
     setShowJump(badgeRef.current.showJump);
@@ -203,11 +227,13 @@ export function CenterPane() {
       </div>
 
       <div className="relative">
-        {showJump && (
+        {showJump && messages.length > 0 && (
           <button
             type="button"
             onClick={() => {
               nearBottomRef.current = true;
+              badgeRef.current.showJump = false;
+              badgeRef.current.newSinceScroll = 0;
               setShowJump(false);
               setNewSinceScroll(0);
               scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
