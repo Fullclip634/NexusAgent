@@ -83,12 +83,12 @@ export function UsagePanel({
       id="usage-panel"
       role="region"
       aria-label="Usage and limits"
-      className="absolute bottom-full left-0 z-40 mb-2 w-[380px] max-w-[calc(100vw-2rem)] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-xl"
+      className="absolute bottom-full left-0 z-[var(--z-popover)] mb-2 w-[380px] max-w-[calc(100vw-2rem)] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-xl"
     >
       <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3.5 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
           <Gauge className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />
-          <span className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+          <span className="text-[13px] font-semibold text-[var(--text-primary)]">
             Usage &amp; limits
           </span>
           <span className="truncate text-[11px] text-[var(--text-muted)]">
@@ -98,7 +98,7 @@ export function UsagePanel({
         <button
           type="button"
           onClick={onClose}
-          className="rounded p-1 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]"
+          className="rounded-md p-1 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]"
           title="Close usage panel"
           aria-label="Close usage panel"
         >
@@ -113,7 +113,7 @@ export function UsagePanel({
             <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
               Context window
             </span>
-            <span className="font-mono text-[10.5px] text-[var(--text-secondary)]">
+            <span className="font-mono text-[11px] text-[var(--text-secondary)]">
               {contextStats.windowSize
                 ? `${formatTokenCount(contextStats.windowSize)} limit`
                 : 'Limit unknown'}
@@ -134,7 +134,7 @@ export function UsagePanel({
             {contextStats.label}
           </p>
           {reportedContext !== undefined && reportedContext > 0 && (
-            <p className="mt-0.5 text-[10.5px] text-[var(--text-muted)]">
+            <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
               Last request context:{' '}
               <span className="font-mono text-[var(--text-secondary)]">
                 {formatTokenCount(reportedContext)} tokens
@@ -142,7 +142,7 @@ export function UsagePanel({
               reported by the CLI
             </p>
           )}
-          <p className="mt-0.5 text-[10.5px] leading-snug text-[var(--text-muted)]">
+          <p className="mt-0.5 text-[11px] leading-snug text-[var(--text-muted)]">
             {contextNote}
           </p>
         </section>
@@ -154,7 +154,7 @@ export function UsagePanel({
               This thread
             </span>
             {totals.hasUsage && (
-              <span className="font-mono text-[10.5px] text-[var(--text-secondary)]">
+              <span className="font-mono text-[11px] text-[var(--text-secondary)]">
                 {formatTokenCount(totals.totalTokens)} total
               </span>
             )}
@@ -170,10 +170,10 @@ export function UsagePanel({
                   key={item.label}
                   className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1.5"
                 >
-                  <div className="text-[9.5px] uppercase tracking-wide text-[var(--text-muted)]">
+                  <div className="text-[10px] uppercase tracking-wide text-[var(--text-muted)]">
                     {item.label}
                   </div>
-                  <div className="font-mono text-[11.5px] text-[var(--text-primary)]">
+                  <div className="font-mono text-[12px] text-[var(--text-primary)]">
                     {formatTokenCount(item.value)}
                   </div>
                 </div>
@@ -193,17 +193,17 @@ export function UsagePanel({
               Cost (estimated)
             </span>
             {pricing?.free && (
-              <span className="rounded bg-[var(--success-soft)] px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wide text-[var(--success)]">
+              <span className="rounded-md bg-[var(--success-soft)] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--success)]">
                 Free model
               </span>
             )}
           </div>
           <div className="mt-1.5 grid grid-cols-2 gap-1.5">
             <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1.5">
-              <div className="text-[9.5px] uppercase tracking-wide text-[var(--text-muted)]">
+              <div className="text-[10px] uppercase tracking-wide text-[var(--text-muted)]">
                 This thread
               </div>
-              <div className="font-mono text-[11.5px] text-[var(--text-primary)]">
+              <div className="font-mono text-[12px] text-[var(--text-primary)]">
                 {threadCost !== undefined
                   ? formatUsd(threadCost)
                   : pricing?.free
@@ -212,15 +212,15 @@ export function UsagePanel({
               </div>
             </div>
             <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1.5">
-              <div className="text-[9.5px] uppercase tracking-wide text-[var(--text-muted)]">
+              <div className="text-[10px] uppercase tracking-wide text-[var(--text-muted)]">
                 This month
               </div>
-              <div className="font-mono text-[11.5px] text-[var(--text-primary)]">
+              <div className="font-mono text-[12px] text-[var(--text-primary)]">
                 {formatUsd(monthlySpend)}
               </div>
             </div>
           </div>
-          <p className="mt-1.5 text-[10.5px] leading-snug text-[var(--text-muted)]">
+          <p className="mt-1.5 text-[11px] leading-snug text-[var(--text-muted)]">
             {isCli
               ? 'Local apps bill through your own plan, so no per-token price is applied here.'
               : pricing
@@ -253,7 +253,7 @@ export function UsagePanel({
               </div>
               {budgetWarning && (
                 <p
-                  className={`mt-1 text-[10.5px] leading-snug ${
+                  className={`mt-1 text-[11px] leading-snug ${
                     budget === 'over' ? 'text-[var(--danger)]' : 'text-amber-500'
                   }`}
                 >
@@ -273,7 +273,7 @@ export function UsagePanel({
                   Account limits
                 </span>
                 {cliUsage?.plan && (
-                  <span className="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wide text-[var(--accent-text)]">
+                  <span className="rounded-md bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--accent-text)]">
                     {cliUsage.plan}
                   </span>
                 )}
@@ -283,13 +283,13 @@ export function UsagePanel({
                   type="button"
                   onClick={onRefresh}
                   disabled={usageLoading}
-                  className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--accent)]/60 hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
+                  className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--accent)]/60 hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
                   title={`Refresh ${cliLabel ?? 'CLI'} account limits`}
                 >
                   {usageLoading ? (
-                    <Loader2 className="h-2.5 w-2.5 animate-spin" aria-hidden="true" />
+                    <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
                   ) : (
-                    <RefreshCw className="h-2.5 w-2.5" aria-hidden="true" />
+                    <RefreshCw className="h-3 w-3" aria-hidden="true" />
                   )}
                   {usageLoading ? 'Checking…' : 'Refresh'}
                 </button>
@@ -345,7 +345,7 @@ export function UsagePanel({
                 )}
                 {cliUsage?.summaryText && (
                   <div>
-                    <div className="mb-1 text-[9.5px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                    <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
                       Latest CLI report
                     </div>
                     <pre className="max-h-28 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1.5 font-mono text-[10px] leading-snug text-[var(--text-secondary)]">
@@ -357,7 +357,7 @@ export function UsagePanel({
                   cliUsage &&
                   cliUsage.windows.length === 0 &&
                   !cliUsage.error && (
-                    <p className="text-[10.5px] leading-snug text-[var(--text-muted)]">
+                    <p className="text-[11px] leading-snug text-[var(--text-muted)]">
                       Claude Code reports its 5-hour and weekly limit windows while a reply
                       runs; they appear here automatically after the next Claude Code turn.
                     </p>

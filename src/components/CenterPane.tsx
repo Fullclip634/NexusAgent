@@ -141,13 +141,13 @@ export function CenterPane() {
       <div ref={scrollContainerRef} className="min-h-0 flex-1 overflow-y-auto px-5 py-6">
         {messages.length === 0 ? (
           <div className="mx-auto flex h-full max-w-3xl @container flex-col items-center justify-center py-8 text-center">
-            <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--bg-elevated)] ring-1 ring-[var(--border-strong)]">
-              <img src="/nexus-icon.svg" alt="NexusAgent" className="h-8 w-8 rounded" />
+            <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-[var(--bg-elevated)] ring-1 ring-[var(--border-strong)]">
+              <img src="/nexus-icon.svg" alt="NexusAgent" className="h-8 w-8 rounded-md" />
             </div>
             <h1 className="text-[26px] font-semibold tracking-tight text-[var(--text-primary)]">
               Start a new thread
             </h1>
-            <p className="mt-2 max-w-lg text-balance text-[13.5px] leading-relaxed text-[var(--text-secondary)]">
+            <p className="mt-2 max-w-lg text-balance text-[14px] leading-relaxed text-[var(--text-secondary)]">
               Open a project folder, pick a model, and describe what you need.
             </p>
 
@@ -164,7 +164,7 @@ export function CenterPane() {
                     className="flex items-start gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3.5 text-left transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated-hover)]"
                   >
                     <Icon className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" />
-                    <span className="text-[12.5px] font-medium leading-snug text-[var(--text-primary)]">
+                    <span className="text-[13px] font-medium leading-snug text-[var(--text-primary)]">
                       {item.label}
                     </span>
                   </button>
@@ -218,7 +218,7 @@ export function CenterPane() {
                 : 'Jump to latest'
             }
             title="Jump to latest"
-            className="absolute -top-11 left-1/2 z-10 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3 py-1.5 text-[12px] font-medium text-[var(--text-primary)] shadow-[var(--shadow-popover)] transition-colors hover:bg-[var(--bg-elevated-hover)]"
+            className="absolute -top-11 left-1/2 z-[var(--z-sticky)] inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3 py-1.5 text-[12px] font-medium text-[var(--text-primary)] shadow-[var(--shadow-popover)] transition-colors hover:bg-[var(--bg-elevated-hover)]"
           >
             <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
             {newSinceScroll > 0 ? `${newSinceScroll} new` : 'Latest'}

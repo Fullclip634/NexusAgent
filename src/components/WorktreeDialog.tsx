@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { ModalBackdrop } from './ModalBackdrop';
 import { GitBranchPlus, X } from 'lucide-react';
 import { useDialogA11y } from '../hooks/useDialogA11y';
 
@@ -49,14 +50,14 @@ export function WorktreeDialog({ open, onClose, onCreate }: WorktreeDialogProps)
   };
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]">
+    <ModalBackdrop layer="confirm">
       <div
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="worktree-dialog-title"
         tabIndex={-1}
-        className="flex w-full max-w-md flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in"
+        className="flex w-full max-w-md flex-col overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in"
       >
         <div className="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-5 py-3.5">
           <div className="flex items-center gap-2.5">
@@ -87,7 +88,7 @@ export function WorktreeDialog({ open, onClose, onCreate }: WorktreeDialogProps)
           </p>
           <label
             htmlFor="worktree-branch-input"
-            className="block text-[11.5px] font-medium text-[var(--text-secondary)]"
+            className="block text-[12px] font-medium text-[var(--text-secondary)]"
           >
             Branch name
           </label>
@@ -111,10 +112,10 @@ export function WorktreeDialog({ open, onClose, onCreate }: WorktreeDialogProps)
             placeholder="nexus/task"
             spellCheck={false}
             autoComplete="off"
-            className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)] disabled:opacity-60"
+            className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[13px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)] disabled:opacity-60"
           />
           {error && (
-            <p role="alert" className="text-[11.5px] text-[var(--danger)]">
+            <p role="alert" className="text-[12px] text-[var(--danger)]">
               {error}
             </p>
           )}
@@ -128,7 +129,7 @@ export function WorktreeDialog({ open, onClose, onCreate }: WorktreeDialogProps)
             type="button"
             onClick={handleClose}
             disabled={busy}
-            className="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-50"
+            className="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-1.5 text-[13px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-50"
           >
             Cancel
           </button>
@@ -136,12 +137,12 @@ export function WorktreeDialog({ open, onClose, onCreate }: WorktreeDialogProps)
             type="button"
             onClick={() => void submit()}
             disabled={busy}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-1.5 text-[12.5px] font-semibold text-white hover:bg-[var(--accent-hover)] disabled:opacity-60"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-1.5 text-[13px] font-semibold text-white hover:bg-[var(--accent-hover)] disabled:opacity-60"
           >
             {busy ? 'Creating…' : 'Create worktree'}
           </button>
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }

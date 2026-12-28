@@ -197,7 +197,7 @@ export function GitPanel() {
         <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--bg-elevated)] text-[var(--text-muted)]">
           <GitBranch className="h-4 w-4" />
         </div>
-        <h3 className="text-[13.5px] font-medium text-[var(--text-primary)]">Git</h3>
+        <h3 className="text-[14px] font-medium text-[var(--text-primary)]">Git</h3>
         <p className="mt-1.5 max-w-[240px] text-[12px] leading-relaxed text-[var(--text-muted)]">
           Open a workspace folder to see its branch, changes and commits.
         </p>
@@ -244,7 +244,7 @@ export function GitPanel() {
             </span>
           )}
           {(status.ahead > 0 || status.behind > 0) && (
-            <span className="shrink-0 font-mono text-[10.5px] text-[var(--text-muted)]">
+            <span className="shrink-0 font-mono text-[11px] text-[var(--text-muted)]">
               {status.ahead > 0 ? `↑${status.ahead}` : ''}
               {status.ahead > 0 && status.behind > 0 ? ' ' : ''}
               {status.behind > 0 ? `↓${status.behind}` : ''}
@@ -264,14 +264,14 @@ export function GitPanel() {
       </div>
 
       {error && (
-        <div className="border-b border-[var(--border-subtle)] px-3 py-2 text-[11.5px] leading-snug text-[var(--text-muted)]">
+        <div className="border-b border-[var(--border-subtle)] px-3 py-2 text-[12px] leading-snug text-[var(--text-muted)]">
           {error}
         </div>
       )}
 
       {status.isRepo && (
         <>
-          <div className="flex shrink-0 items-center justify-between gap-2 px-3 py-1.5 text-[10.5px] text-[var(--text-muted)]">
+          <div className="flex shrink-0 items-center justify-between gap-2 px-3 py-1.5 text-[11px] text-[var(--text-muted)]">
             <span>
               {changes.length === 0
                 ? 'Working tree clean'
@@ -283,7 +283,7 @@ export function GitPanel() {
                   type="button"
                   onClick={() => void stageAll()}
                   disabled={busyPath !== null}
-                  className="rounded px-1.5 py-0.5 font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-50"
+                  className="rounded-md px-1.5 py-0.5 font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-50"
                 >
                   Stage all
                 </button>
@@ -293,7 +293,7 @@ export function GitPanel() {
                   type="button"
                   onClick={() => void unstageAll()}
                   disabled={busyPath !== null}
-                  className="rounded px-1.5 py-0.5 font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-50"
+                  className="rounded-md px-1.5 py-0.5 font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-50"
                 >
                   Unstage all
                 </button>
@@ -303,7 +303,7 @@ export function GitPanel() {
 
           <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2">
             {changes.length === 0 ? (
-              <div className="flex h-full flex-col items-center justify-center px-4 text-center text-[11.5px] leading-relaxed text-[var(--text-muted)]">
+              <div className="flex h-full flex-col items-center justify-center px-4 text-center text-[12px] leading-relaxed text-[var(--text-muted)]">
                 <Check className="mb-1.5 h-4 w-4 text-[var(--success)]" />
                 No uncommitted changes.
               </div>
@@ -319,16 +319,16 @@ export function GitPanel() {
                     <button
                       type="button"
                       onClick={() => void openGitDiff(file.path, false)}
-                      className="flex min-w-0 flex-1 items-center gap-2 rounded px-1 py-0.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                      className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-0.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                       title={`View diff for ${file.path}`}
                     >
                       <span
-                        className={`flex h-4 w-4 shrink-0 items-center justify-center rounded font-mono text-[9.5px] font-bold ${statusTone(file.status)}`}
+                        className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-md font-mono text-[10px] font-bold ${statusTone(file.status)}`}
                       >
                         {statusLabel(file.status)}
                       </span>
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate font-mono text-[11.5px] text-[var(--text-primary)]">
+                        <span className="block truncate font-mono text-[12px] text-[var(--text-primary)]">
                           {file.path}
                         </span>
                         {file.oldPath && (
@@ -337,14 +337,14 @@ export function GitPanel() {
                           </span>
                         )}
                       </span>
-                      <span className="flex shrink-0 gap-1 text-[9.5px] font-medium uppercase tracking-wide">
+                      <span className="flex shrink-0 gap-1 text-[10px] font-medium uppercase tracking-wide">
                         {staged && (
-                          <span className="rounded bg-[var(--success-soft)] px-1 py-0.5 text-[var(--success)]">
+                          <span className="rounded-md bg-[var(--success-soft)] px-1 py-0.5 text-[var(--success)]">
                             staged
                           </span>
                         )}
                         {unstaged && (
-                          <span className="rounded bg-[var(--bg-canvas)] px-1 py-0.5 text-[var(--text-muted)]">
+                          <span className="rounded-md bg-[var(--bg-canvas)] px-1 py-0.5 text-[var(--text-muted)]">
                             {unstagedStatusLabel(file.status)}
                           </span>
                         )}
@@ -357,7 +357,7 @@ export function GitPanel() {
                         onClick={() => void runFileAction(file, 'stage')}
                         title={`Stage ${file.path}`}
                         aria-label={`Stage ${file.path}`}
-                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-canvas)] hover:text-[var(--success)] disabled:opacity-50"
+                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-canvas)] hover:text-[var(--success)] disabled:opacity-50"
                       >
                         <Plus className="h-3.5 w-3.5" />
                       </button>
@@ -369,7 +369,7 @@ export function GitPanel() {
                         onClick={() => void runFileAction(file, 'unstage')}
                         title={`Unstage ${file.path}`}
                         aria-label={`Unstage ${file.path}`}
-                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-canvas)] hover:text-amber-500 disabled:opacity-50"
+                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-canvas)] hover:text-amber-500 disabled:opacity-50"
                       >
                         <Minus className="h-3.5 w-3.5" />
                       </button>
@@ -389,7 +389,7 @@ export function GitPanel() {
               className="w-full resize-none rounded-lg bg-[var(--bg-input)] px-2.5 py-1.5 text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none ring-1 ring-[var(--border-subtle)] focus:ring-[var(--accent)]"
             />
             <div className="mt-1.5 flex items-center justify-between gap-2">
-              <span className="text-[10.5px] text-[var(--text-muted)]">
+              <span className="text-[11px] text-[var(--text-muted)]">
                 {stagedFiles.length === 0
                   ? 'Stage changes to commit'
                   : `${stagedFiles.length} file${stagedFiles.length === 1 ? '' : 's'} staged`}
@@ -398,7 +398,7 @@ export function GitPanel() {
                 type="button"
                 disabled={committing || stagedFiles.length === 0 || !commitMessage.trim()}
                 onClick={() => void handleCommit()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-2.5 py-1 text-[12px] font-medium text-white hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <GitCommitHorizontal className="h-3.5 w-3.5" />
                 {committing ? 'Committing…' : 'Commit'}

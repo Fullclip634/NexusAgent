@@ -43,6 +43,20 @@
   src: url("/fonts/jetbrains-mono-latin-500-normal.woff2") format("woff2");
 }
 
+/* Layering scale: every overlay uses one of these tokens. */
+:root {
+  --z-sticky: 10;
+  --z-overlay: 20;
+  --z-drawer: 30;
+  --z-popover: 40;
+  --z-toast: 50;
+  --z-modal: 60;
+  --z-confirm: 70;
+  --z-checkpoints: 70;
+  --z-palette: 80;
+  --z-floating: 85;
+}
+
 @theme {
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-serif: Georgia, "Iowan Old Style", "Palatino Linotype", "Book Antiqua", "Times New Roman", serif;
@@ -165,6 +179,14 @@ body,
   background: var(--text-muted);
   border: 2px solid transparent;
   background-clip: content-box;
+}
+
+
+/* Narrow drawers scroll their tab strip; fade the edge to signal more tabs. */
+@media (max-width: 639px) {
+  .tab-scroll-fade {
+    mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+  }
 }
 
 /* Resizable panel handle */

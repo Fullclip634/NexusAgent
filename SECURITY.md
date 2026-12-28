@@ -3,7 +3,7 @@
 ## Supported versions
 
 Security fixes are released for the latest minor line. As of this writing that
-is **0.6.x** (Windows, macOS, and Linux installers). Older versions may still
+is **0.11.x** (Windows, macOS, and Linux installers). Older versions may still
 work but will not receive fixes.
 
 ## Reporting a vulnerability
@@ -34,7 +34,8 @@ ask it to run.
   Keychain, Linux libsecret). They are not written to the app's JSON state or
   `localStorage`. On Linux the keyring needs `secret-tool` and an unlocked
   Secret Service keyring; without it, saving keys fails instead of falling back
-  to plaintext.
+  to plaintext. The browser preview used for UI development is the exception:
+  it has no keychain bridge and stores keys in `localStorage` only.
 - **Local CLIs** (`claude`, `codex`, `codebuddy`, `copilot`, `opencode`,
   `cline`, `agy`) are executed as subprocesses with the permissions of your
   user account. NexusAgent passes flags for the selected permission mode, but

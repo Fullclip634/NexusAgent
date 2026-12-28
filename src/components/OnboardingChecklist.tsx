@@ -32,7 +32,7 @@ function StepRow({
   return (
     <li className="flex items-start gap-2.5">
       <span
-        className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10.5px] font-semibold ${
+        className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ${
           done
             ? 'bg-[var(--accent)] text-white'
             : 'border border-[var(--border-strong)] text-[var(--text-muted)]'
@@ -121,11 +121,11 @@ export function OnboardingChecklist({
     <section
       id="onboarding-checklist"
       aria-label="Getting started"
-      className="mt-5 w-full max-w-xl rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 p-4 text-left"
+      className="mt-5 w-full max-w-xl rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 p-4 text-left"
     >
       <header className="flex items-start justify-between gap-3">
         <div>
-          <h2 className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+          <h2 className="text-[13px] font-semibold text-[var(--text-primary)]">
             Get started
           </h2>
           <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">

@@ -104,7 +104,7 @@ export function ActivityTimeline({ activities, isStreaming }: ActivityTimelinePr
               }`}
         </span>
         {latest?.detail && (
-          <span className="ml-auto min-w-0 truncate pl-3 font-mono text-[10.5px] font-normal text-[var(--text-muted)]">
+          <span className="ml-auto min-w-0 truncate pl-3 font-mono text-[11px] font-normal text-[var(--text-muted)]">
             {latest.detail}
           </span>
         )}
@@ -113,7 +113,7 @@ export function ActivityTimeline({ activities, isStreaming }: ActivityTimelinePr
       {expanded && (
         <div className="border-t border-[var(--border-subtle)] py-1">
           {hiddenCount > 0 && (
-            <div className="px-3 py-1 text-[10.5px] text-[var(--text-muted)]">
+            <div className="px-3 py-1 text-[11px] text-[var(--text-muted)]">
               {hiddenCount} earlier step{hiddenCount === 1 ? '' : 's'} — expand to see all
             </div>
           )}
@@ -138,11 +138,11 @@ export function ActivityTimeline({ activities, isStreaming }: ActivityTimelinePr
                 className="flex w-full items-start gap-2 px-3 py-1 text-left"
               >
                 {item.status === 'running' ? (
-                  <Loader2 className="mt-0.5 h-3 w-3 shrink-0 animate-spin text-[var(--accent)]" />
+                  <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-[var(--accent)]" />
                 ) : item.status === 'error' ? (
-                  <CircleAlert className="mt-0.5 h-3 w-3 shrink-0 text-[var(--danger)]" />
+                  <CircleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--danger)]" />
                 ) : (
-                  <Check className="mt-0.5 h-3 w-3 shrink-0 text-[var(--success)]" />
+                  <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--success)]" />
                 )}
                 {item.kind === 'mcp' ? (
                   <McpIcon
@@ -151,11 +151,11 @@ export function ActivityTimeline({ activities, isStreaming }: ActivityTimelinePr
                     className="mt-0.5 text-[var(--text-muted)]"
                   />
                 ) : (
-                  <Icon className="mt-0.5 h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+                  <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
                 )}
                 <div className="min-w-0 flex-1">
                   <div className="flex items-baseline gap-2">
-                    <span className="truncate text-[11.5px] font-medium text-[var(--text-secondary)]">
+                    <span className="truncate text-[12px] font-medium text-[var(--text-secondary)]">
                       {item.label}
                     </span>
                     {item.finishedAt && (
@@ -168,8 +168,8 @@ export function ActivityTimeline({ activities, isStreaming }: ActivityTimelinePr
                     <div
                       className={
                         isOpen
-                          ? 'mt-1 whitespace-pre-wrap break-words font-mono text-[10.5px] text-[var(--text-secondary)]'
-                          : 'truncate font-mono text-[10.5px] text-[var(--text-muted)]'
+                          ? 'mt-1 whitespace-pre-wrap break-words font-mono text-[11px] text-[var(--text-secondary)]'
+                          : 'truncate font-mono text-[11px] text-[var(--text-muted)]'
                       }
                       title={isOpen ? undefined : item.detail}
                     >
@@ -177,7 +177,7 @@ export function ActivityTimeline({ activities, isStreaming }: ActivityTimelinePr
                     </div>
                   )}
                   {item.status === 'error' && item.detail && !isOpen && (
-                    <div className="mt-0.5 text-[10.5px] text-[var(--danger)]">
+                    <div className="mt-0.5 text-[11px] text-[var(--danger)]">
                       Failed — click to see the reason
                     </div>
                   )}

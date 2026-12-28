@@ -29,7 +29,7 @@ export function RightDrawer() {
       className="flex h-full w-full min-w-0 flex-col bg-[var(--bg-drawer)]"
     >
       <div className="flex h-10 shrink-0 items-center gap-1 border-b border-[var(--border-subtle)] px-2">
-        <div role="tablist" aria-label="Right panel views" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
+        <div role="tablist" aria-label="Right panel views" className="tab-scroll-fade flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
         <button
           id="drawer-tab-preview"
           type="button"
@@ -106,7 +106,7 @@ export function RightDrawer() {
           <ListChecks className="h-3.5 w-3.5" />
           Tasks
           {runningTasks > 0 ? (
-            <span className="rounded-full bg-[var(--accent)] px-1.5 text-[9.5px] font-semibold text-white">
+            <span className="rounded-full bg-[var(--accent)] px-1.5 text-[10px] font-semibold text-white">
               {runningTasks}
             </span>
           ) : hasTasks ? (

@@ -53,7 +53,7 @@ function splitParent(relativePath: string): { parent: string; name: string } {
 }
 
 const rowActionClass =
-  'flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--text-muted)] opacity-0 transition-opacity hover:bg-[var(--bg-elevated-hover)] hover:text-[var(--text-primary)] focus-visible:opacity-100 group-hover:opacity-100';
+  'flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] opacity-0 transition-opacity hover:bg-[var(--bg-elevated-hover)] hover:text-[var(--text-primary)] focus-visible:opacity-100 group-hover:opacity-100';
 
 interface TreeRowProps {
   node: WorkspaceNode;
@@ -175,7 +175,7 @@ function TreeRow({ node, depth, onContextMenu, renameSignal }: TreeRowProps) {
             e.stopPropagation();
             onContextMenu(node, e.clientX, e.clientY);
           }}
-          className="group flex items-center rounded-md pr-1.5 text-[12.5px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+          className="group flex items-center rounded-md pr-1.5 text-[13px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
         >
           <button
             type="button"
@@ -222,7 +222,7 @@ function TreeRow({ node, depth, onContextMenu, renameSignal }: TreeRowProps) {
         e.stopPropagation();
         onContextMenu(node, e.clientX, e.clientY);
       }}
-      className={`group flex items-center justify-between rounded-md py-1 pr-1.5 text-[12.5px] transition-colors ${
+      className={`group flex items-center justify-between rounded-md py-1 pr-1.5 text-[13px] transition-colors ${
         isSelected
           ? 'bg-[var(--accent-soft)] text-[var(--text-primary)]'
           : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
@@ -243,7 +243,7 @@ function TreeRow({ node, depth, onContextMenu, renameSignal }: TreeRowProps) {
           e.stopPropagation();
           void attachFileFromTree(node);
         }}
-        className={`ml-1 flex h-5 w-5 shrink-0 items-center justify-center rounded transition-opacity ${
+        className={`ml-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-md transition-opacity ${
           isAttached
             ? 'text-[var(--accent)] opacity-100'
             : 'text-[var(--text-muted)] opacity-0 hover:bg-[var(--bg-elevated-hover)] hover:text-[var(--text-primary)] focus-visible:opacity-100 group-hover:opacity-100'
@@ -346,7 +346,7 @@ export function FileTree({ nodes }: FileTreeProps) {
           onChange={(e) => setFilter(e.target.value)}
           placeholder="Filter files…"
           aria-label="Filter workspace files"
-          className="min-w-0 flex-1 rounded-md bg-[var(--bg-canvas)] px-2 py-1 text-[11.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none ring-1 ring-[var(--border-subtle)] focus:ring-[var(--accent)]"
+          className="min-w-0 flex-1 rounded-md bg-[var(--bg-canvas)] px-2 py-1 text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none ring-1 ring-[var(--border-subtle)] focus:ring-[var(--accent)]"
         />
         <button
           type="button"
@@ -395,7 +395,7 @@ export function FileTree({ nodes }: FileTreeProps) {
             }}
             placeholder={creating.isDir ? 'folder/path' : 'path/to/file.ts'}
             aria-label={creating.isDir ? 'New folder path' : 'New file path'}
-            className="min-w-0 flex-1 rounded-md bg-[var(--bg-input)] px-2 py-1 font-mono text-[11.5px] text-[var(--text-primary)] outline-none ring-1 ring-[var(--accent)]"
+            className="min-w-0 flex-1 rounded-md bg-[var(--bg-input)] px-2 py-1 font-mono text-[12px] text-[var(--text-primary)] outline-none ring-1 ring-[var(--accent)]"
           />
           <button
             type="submit"
@@ -470,7 +470,7 @@ export function FileTree({ nodes }: FileTreeProps) {
             left: Math.max(8, Math.min(contextMenu.x, (typeof window !== 'undefined' ? window.innerWidth : 1200) - 216)),
             top: Math.max(8, Math.min(contextMenu.y, (typeof window !== 'undefined' ? window.innerHeight : 800) - 300)),
           }}
-          className="fixed z-[85] w-[208px] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-popover)] animate-fade-in"
+          className="fixed z-[var(--z-floating)] w-[208px] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-popover)] animate-fade-in"
         >
           {!contextMenu.node.isDir && (
             <button

@@ -33,7 +33,7 @@ export function CliStatusPanel() {
           onClick={() => setExpanded((v) => !v)}
           aria-expanded={expanded}
           aria-controls="cli-status-list"
-          className="flex min-w-0 flex-1 items-center gap-1 rounded text-left text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
+          className="flex min-w-0 flex-1 items-center gap-1 rounded-md text-left text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
           title={
             expanded
               ? 'Collapse CLI status'
@@ -48,7 +48,7 @@ export function CliStatusPanel() {
           <Terminal className="h-3 w-3 shrink-0 text-[var(--accent)]" aria-hidden="true" />
           <span className="truncate whitespace-nowrap">Local CLIs</span>
           <span
-            className={`ml-auto hidden shrink-0 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[9.5px] font-semibold normal-case tracking-normal @[240px]:inline-flex ${
+            className={`ml-auto hidden shrink-0 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] font-semibold normal-case tracking-normal @[240px]:inline-flex ${
               connectedCount > 0
                 ? 'bg-[var(--success)]/10 text-[var(--success)]'
                 : 'bg-[var(--bg-elevated)] text-[var(--text-muted)]'
@@ -61,7 +61,7 @@ export function CliStatusPanel() {
           id="refresh-cli-status-btn"
           type="button"
           onClick={() => void detectClis()}
-          className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+          className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
           title="Re-detect local CLIs and verify sign-in"
           aria-label="Re-detect local CLIs and verify sign-in"
         >
@@ -93,17 +93,17 @@ export function CliStatusPanel() {
                   <div className="flex min-w-0 items-center gap-2">
                     <ProviderBadge providerId={item.provider} size={22} />
                     <div className="min-w-0">
-                      <div className="truncate text-[11.5px] font-medium leading-tight text-[var(--text-primary)]">
+                      <div className="truncate text-[12px] font-medium leading-tight text-[var(--text-primary)]">
                         {CLI_TOOL_LABELS[item.provider] ?? item.provider}
                       </div>
                       <div className="mt-0.5 flex items-center gap-1.5">
                         <span
-                          className={`rounded border px-1 py-0.5 text-[9.5px] font-semibold leading-none ${cliStatusToneClass(connection.tone)}`}
+                          className={`rounded-md border px-1 py-0.5 text-[10px] font-semibold leading-none ${cliStatusToneClass(connection.tone)}`}
                         >
                           {connection.label}
                         </span>
                         {item.version && (
-                          <span className="truncate font-mono text-[9.5px] text-[var(--text-muted)]">
+                          <span className="truncate font-mono text-[10px] text-[var(--text-muted)]">
                             {item.version}
                           </span>
                         )}
@@ -116,10 +116,10 @@ export function CliStatusPanel() {
                       type="button"
                       disabled={isDetectingClis}
                       onClick={() => void launchLogin(item.provider)}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--accent)]/60 hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-45"
+                      className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--accent)]/60 hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-45"
                       title={`Launch \`${item.loginCommand}\` in an external terminal`}
                     >
-                      <LogIn className="h-2.5 w-2.5" aria-hidden="true" />
+                      <LogIn className="h-3 w-3" aria-hidden="true" />
                       Sign in
                     </button>
                   )}

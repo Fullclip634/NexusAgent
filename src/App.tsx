@@ -242,14 +242,14 @@ export function App() {
               <button
                 type="button"
                 aria-label="Close sidebar"
-                className="absolute inset-0 z-20 cursor-default bg-black/40"
+                className="absolute inset-0 z-[var(--z-overlay)] cursor-default bg-black/40"
                 onClick={() => setSidebarOpen(false)}
               />
               <div
                 id="sidebar-overlay"
                 role="dialog"
                 aria-label="Threads and workspace"
-                className="absolute inset-y-0 left-0 z-30 flex w-72 max-w-[85vw] shadow-[var(--shadow-popover)] animate-fade-in"
+                className="absolute inset-y-0 left-0 z-[var(--z-drawer)] flex w-72 max-w-[85vw] shadow-[var(--shadow-popover)] animate-fade-in"
               >
                 <LeftSidebar />
               </div>
@@ -257,13 +257,13 @@ export function App() {
           )}
 
           {isDrawerOpen && (
-            // Narrow layout keeps the conversation visible: the drawer docks
-            // beside the chat instead of covering it with a full-screen backdrop.
+            // Narrow layout docks the drawer beside the chat; below 640px it
+            // becomes a full-screen sheet so neither pane is squeezed.
             <div
               id="drawer-overlay"
               role="dialog"
               aria-label="Right panel"
-              className="flex w-[min(460px,46vw)] shrink-0 border-l border-[var(--border-subtle)] shadow-[var(--shadow-popover)] animate-fade-in"
+              className="flex w-[min(460px,46vw)] shrink-0 border-l border-[var(--border-subtle)] shadow-[var(--shadow-popover)] animate-fade-in max-sm:absolute max-sm:inset-0 max-sm:z-[var(--z-drawer)] max-sm:w-full max-sm:border-l-0 max-sm:shadow-none"
             >
               <RightDrawer />
             </div>

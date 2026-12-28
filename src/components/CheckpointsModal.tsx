@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { ModalBackdrop } from './ModalBackdrop';
 import {
   ChevronDown,
   ChevronRight,
@@ -67,8 +68,8 @@ export function CheckpointsModal() {
   const topRedo = redoStack[redoStack.length - 1];
 
   return (
-    <div
-      className="fixed inset-0 z-[75] flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
+    <ModalBackdrop
+      layer="checkpoints"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) close();
       }}
@@ -79,7 +80,7 @@ export function CheckpointsModal() {
         aria-modal="true"
         aria-label="Checkpoints and rewind"
         tabIndex={-1}
-        className="flex max-h-[82vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in"
+        className="flex max-h-[82vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in"
       >
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-5 py-3.5">
           <div className="flex min-w-0 items-center gap-2.5">
@@ -109,10 +110,10 @@ export function CheckpointsModal() {
               <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--bg-canvas)] text-[var(--text-muted)]">
                 <History className="h-4 w-4" />
               </div>
-              <p className="text-[12.5px] font-medium text-[var(--text-primary)]">
+              <p className="text-[13px] font-medium text-[var(--text-primary)]">
                 No checkpoints in this thread yet
               </p>
-              <p className="mt-1 max-w-[320px] text-[11.5px] leading-relaxed text-[var(--text-muted)]">
+              <p className="mt-1 max-w-[320px] text-[12px] leading-relaxed text-[var(--text-muted)]">
                 Each reply that edits workspace files records a checkpoint here. You can
                 preview the diff before restoring it, and redo a restore.
               </p>
@@ -152,20 +153,20 @@ export function CheckpointsModal() {
                             Reply #{index + 1}
                           </span>
                           <span
-                            className={`rounded px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wide ${status.tone}`}
+                            className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${status.tone}`}
                           >
                             {status.label}
                           </span>
-                          <span className="inline-flex items-center gap-1 text-[10.5px] text-[var(--text-muted)]">
-                            <Clock className="h-2.5 w-2.5" aria-hidden="true" />
+                          <span className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
+                            <Clock className="h-3 w-3" aria-hidden="true" />
                             {formatRelativeTime(message.createdAt)}
                           </span>
-                          <span className="text-[10.5px] text-[var(--text-muted)]">
+                          <span className="text-[11px] text-[var(--text-muted)]">
                             · {files.length} file{files.length === 1 ? '' : 's'}
                           </span>
                         </div>
                         {snippet && (
-                          <p className="mt-0.5 line-clamp-2 text-[11.5px] leading-snug text-[var(--text-secondary)]">
+                          <p className="mt-0.5 line-clamp-2 text-[12px] leading-snug text-[var(--text-secondary)]">
                             {snippet.slice(0, 160)}
                           </p>
                         )}
@@ -206,7 +207,7 @@ export function CheckpointsModal() {
                               className="flex items-center gap-2 rounded-lg px-1.5 py-1 hover:bg-[var(--bg-elevated)]"
                             >
                               <span
-                                className={`shrink-0 rounded px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide ${
+                                className={`shrink-0 rounded-md px-1 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
                                   file.isNew
                                     ? 'bg-[var(--success-soft)] text-[var(--success)]'
                                     : file.isDeleted
@@ -216,7 +217,7 @@ export function CheckpointsModal() {
                               >
                                 {fileBadge(file)}
                               </span>
-                              <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-[var(--text-primary)]">
+                              <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-[var(--text-primary)]">
                                 {file.relativePath}
                               </span>
                               {restored && (
@@ -230,7 +231,7 @@ export function CheckpointsModal() {
                                   void previewCheckpointDiff(message.id, file.relativePath);
                                   close();
                                 }}
-                                className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+                                className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
                                 title={`Preview the diff for ${file.relativePath}`}
                               >
                                 <Eye className="h-3 w-3" aria-hidden="true" />
@@ -248,7 +249,7 @@ export function CheckpointsModal() {
           )}
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] px-5 py-3 text-[10.5px] text-[var(--text-muted)]">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] px-5 py-3 text-[11px] text-[var(--text-muted)]">
           <span>
             Restoring reverts only that reply&apos;s files; later external edits are skipped
             safely.
@@ -265,6 +266,6 @@ export function CheckpointsModal() {
           )}
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }

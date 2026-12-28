@@ -187,27 +187,27 @@ export function LeftSidebar() {
                           if (e.key === 'Enter') commitRename();
                           if (e.key === 'Escape') setEditingId(null);
                         }}
-                        className="min-w-0 flex-1 rounded bg-[var(--bg-input)] px-1.5 py-0.5 text-[12.5px] text-[var(--text-primary)] outline-none ring-1 ring-[var(--accent)]"
+                        className="min-w-0 flex-1 rounded-md bg-[var(--bg-input)] px-1.5 py-0.5 text-[13px] text-[var(--text-primary)] outline-none ring-1 ring-[var(--accent)]"
                       />
                       <button
                         type="button"
                         onClick={commitRename}
-                        className="rounded p-1 text-[var(--success)] hover:bg-[var(--bg-canvas)]"
+                        className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--success)] hover:bg-[var(--bg-canvas)]"
                         title="Save title"
                       >
-                        <Check className="h-3 w-3" />
+                        <Check className="h-3.5 w-3.5" />
                       </button>
                       <button
                         type="button"
                         onClick={() => setEditingId(null)}
-                        className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-canvas)]"
+                        className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-canvas)]"
                         title="Cancel"
                       >
-                        <X className="h-3 w-3" />
+                        <X className="h-3.5 w-3.5" />
                       </button>
                     </div>
                   ) : (
-                    <div className="flex items-center justify-between px-2.5 py-2">
+                    <div className="flex items-center justify-between py-1.5 pl-2.5 pr-1.5">
                       <button
                         type="button"
                         onClick={() => void selectThread(thread.id)}
@@ -229,10 +229,10 @@ export function LeftSidebar() {
                         </div>
                         {thread.worktreeBranch && (
                           <div
-                            className="mt-0.5 flex items-center gap-1 text-[10.5px] font-medium text-[var(--accent-text)]"
+                            className="mt-0.5 flex items-center gap-1 text-[11px] font-medium text-[var(--accent-text)]"
                             title={`Git worktree branch: ${thread.worktreeBranch}`}
                           >
-                            <GitBranch className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                            <GitBranch className="h-3 w-3 shrink-0" aria-hidden="true" />
                             <span className="truncate">{thread.worktreeBranch}</span>
                           </div>
                         )}
@@ -251,13 +251,13 @@ export function LeftSidebar() {
                           </span>
                           {thread.muted && (
                             <BellOff
-                              className="h-2.5 w-2.5 shrink-0"
+                              className="h-3 w-3 shrink-0"
                               aria-label="Desktop notifications muted"
                             />
                           )}
                           {runningThreadIds.includes(thread.id) && (
                             <span className="inline-flex shrink-0 items-center gap-1 text-[var(--accent-text)]">
-                              <Loader2 className="h-2.5 w-2.5 animate-spin" aria-hidden="true" />
+                              <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
                               <span>
                                 {runStates[thread.id]?.status === 'waiting_approval'
                                   ? 'Approval'
@@ -269,7 +269,7 @@ export function LeftSidebar() {
                           )}
                           {(threadQueues[thread.id]?.length ?? 0) > 0 && (
                             <span className="inline-flex shrink-0 items-center gap-1 text-[var(--text-muted)]">
-                              <Clock className="h-2.5 w-2.5" aria-hidden="true" />
+                              <Clock className="h-3 w-3" aria-hidden="true" />
                               <span>{threadQueues[thread.id]!.length} queued</span>
                             </span>
                           )}
@@ -283,7 +283,7 @@ export function LeftSidebar() {
                             e.stopPropagation();
                             toggleThreadMuted(thread.id);
                           }}
-                          className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                          className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                           title={
                             thread.muted
                               ? 'Unmute desktop notifications for this thread'
@@ -297,9 +297,9 @@ export function LeftSidebar() {
                           aria-pressed={Boolean(thread.muted)}
                         >
                           {thread.muted ? (
-                            <BellOff className="h-3 w-3" />
+                            <BellOff className="h-3.5 w-3.5" />
                           ) : (
-                            <Bell className="h-3 w-3" />
+                            <Bell className="h-3.5 w-3.5" />
                           )}
                         </button>
                         <button
@@ -308,10 +308,10 @@ export function LeftSidebar() {
                             e.stopPropagation();
                             beginRename(thread.id, thread.title);
                           }}
-                          className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                          className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                           title="Rename thread"
                         >
-                          <Pencil className="h-3 w-3" />
+                          <Pencil className="h-3.5 w-3.5" />
                         </button>
                         {confirmDeleteId === thread.id ? (
                           <>
@@ -322,7 +322,7 @@ export function LeftSidebar() {
                                 void deleteThread(thread.id);
                                 setConfirmDeleteId(null);
                               }}
-                              className="rounded bg-[var(--danger-soft)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--danger)]"
+                              className="rounded-md bg-[var(--danger-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--danger)]"
                               title="Confirm delete thread"
                             >
                               Delete?
@@ -333,11 +333,11 @@ export function LeftSidebar() {
                                 e.stopPropagation();
                                 setConfirmDeleteId(null);
                               }}
-                              className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]"
+                              className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]"
                               title="Cancel delete"
                               aria-label="Cancel delete"
                             >
-                              <X className="h-3 w-3" />
+                              <X className="h-3.5 w-3.5" />
                             </button>
                           </>
                         ) : (
@@ -357,9 +357,9 @@ export function LeftSidebar() {
                                 current === thread.id ? null : current,
                               );
                             }}
-                            className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-40"
+                            className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-40"
                           >
-                            <Trash2 className="h-3 w-3" />
+                            <Trash2 className="h-3.5 w-3.5" />
                           </button>
                         )}
                       </div>
@@ -416,7 +416,7 @@ export function LeftSidebar() {
             {workspacePath ? (
               <>
                 <div
-                  className="mb-1 truncate px-1.5 font-mono text-[10.5px] text-[var(--text-muted)]"
+                  className="mb-1 truncate px-1.5 font-mono text-[11px] text-[var(--text-muted)]"
                   title={workspacePath}
                 >
                   {workspacePath}
@@ -448,7 +448,7 @@ export function LeftSidebar() {
           id="sidebar-settings-btn"
           type="button"
           onClick={() => setSettingsOpen(true)}
-          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-[12.5px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-[13px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
         >
           <Settings className="h-3.5 w-3.5 text-[var(--text-muted)]" />
           <span>Settings</span>

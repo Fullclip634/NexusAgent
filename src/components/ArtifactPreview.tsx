@@ -3,8 +3,9 @@ import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import ReactMarkdown from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import remarkGfm from 'remark-gfm';
-import { Check, Code2, Copy, Eye, Sparkles } from 'lucide-react';
+import { Check, Code2, Copy, Eye } from 'lucide-react';
 import { isTauriRuntime, openExternalUrlSafe } from '../lib/tauriBridge';
+import { readThemeToken } from '../lib/themeTokens';
 import { useAppStore } from '../store/useAppStore';
 import type { ArtifactItem } from '../types';
 
@@ -20,11 +21,12 @@ export function ArtifactPreviewBody({
   artifact: ArtifactItem;
   view?: 'preview' | 'source';
 }) {
-  const theme = useAppStore((s) => s.settings.theme);
+  // Subscribe to theme changes so the preview background is re-read on toggle.
+  useAppStore((s) => s.settings.theme);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewFailed, setPreviewFailed] = useState(false);
 
-  const previewBg = theme === 'light' ? '#f8fafc' : '#13151b';
+  const previewBg = readThemeToken('--bg-canvas');
 
   const srcDoc = useMemo(() => {
     if (artifact.type === 'svg') {
@@ -136,9 +138,9 @@ export function ArtifactPreview() {
     return (
       <div className="flex h-full flex-col items-center justify-center px-6 text-center">
         <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--bg-elevated)] text-[var(--text-muted)]">
-          <Sparkles className="h-4 w-4" />
+          <Eye className="h-4 w-4" />
         </div>
-        <h3 className="text-[13.5px] font-medium text-[var(--text-primary)]">
+        <h3 className="text-[14px] font-medium text-[var(--text-primary)]">
           No active artifact
         </h3>
         <p className="mt-1.5 max-w-[260px] text-[12px] leading-relaxed text-[var(--text-muted)]">
@@ -163,10 +165,10 @@ export function ArtifactPreview() {
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3 py-2">
         <div className="min-w-0">
-          <div className="truncate text-[12.5px] font-medium text-[var(--text-primary)]">
+          <div className="truncate text-[13px] font-medium text-[var(--text-primary)]">
             {artifact.title}
           </div>
-          <div className="text-[10.5px] uppercase tracking-wider text-[var(--text-muted)]">
+          <div className="text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
             {artifact.type}
           </div>
         </div>

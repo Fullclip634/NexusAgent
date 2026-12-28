@@ -1,4 +1,5 @@
 import { useCallback, useRef } from 'react';
+import { ModalBackdrop } from './ModalBackdrop';
 import { ShieldAlert, X } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import { useDialogA11y } from '../hooks/useDialogA11y';
@@ -14,20 +15,20 @@ export function ApprovalModal() {
   if (!pending) return null;
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]">
+    <ModalBackdrop layer="modal">
       <div
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label="Approve agent tool call"
         tabIndex={-1}
-        className="flex max-h-[80vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in"
+        className="flex max-h-[80vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in"
       >
         <div className="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-5 py-3.5">
           <div className="flex items-center gap-2.5">
             <ShieldAlert className="h-5 w-5 text-[var(--accent)]" />
             <div>
-              <h3 className="text-[14.5px] font-semibold text-[var(--text-primary)]">
+              <h3 className="text-[15px] font-semibold text-[var(--text-primary)]">
                 {pending.title}
               </h3>
               <p className="text-[11px] text-[var(--text-muted)]">
@@ -63,7 +64,7 @@ export function ApprovalModal() {
           <button
             type="button"
             onClick={() => resolveApproval('deny')}
-            className="order-2 shrink-0 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--danger)] sm:order-1"
+            className="order-2 shrink-0 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-1.5 text-[13px] font-medium text-[var(--text-secondary)] hover:text-[var(--danger)] sm:order-1"
           >
             Deny (Esc)
           </button>
@@ -72,7 +73,7 @@ export function ApprovalModal() {
               type="button"
               onClick={() => resolveApproval('always')}
               title={pending.grantScopeLabel ?? 'Allow for this session'}
-              className="order-1 w-full min-w-0 truncate rounded-lg border border-[var(--accent)] bg-[var(--bg-canvas)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--accent-text)] hover:bg-[var(--accent-soft)] sm:order-2 sm:w-auto sm:flex-1 sm:max-w-[320px]"
+              className="order-1 w-full min-w-0 truncate rounded-lg border border-[var(--accent)] bg-[var(--bg-canvas)] px-3 py-1.5 text-[13px] font-medium text-[var(--accent-text)] hover:bg-[var(--accent-soft)] sm:order-2 sm:w-auto sm:flex-1 sm:max-w-[320px]"
             >
               {pending.grantScopeLabel
                 ? `Allow: ${pending.grantScopeLabel}`
@@ -83,12 +84,12 @@ export function ApprovalModal() {
             type="button"
             data-autofocus
             onClick={() => resolveApproval('allow')}
-            className="order-3 shrink-0 rounded-lg bg-[var(--accent)] px-3.5 py-1.5 text-[12.5px] font-semibold text-white hover:bg-[var(--accent-hover)]"
+            className="order-3 shrink-0 rounded-lg bg-[var(--accent)] px-3.5 py-1.5 text-[13px] font-semibold text-white hover:bg-[var(--accent-hover)]"
           >
             Allow once
           </button>
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }

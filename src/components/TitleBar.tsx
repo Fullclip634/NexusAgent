@@ -84,7 +84,7 @@ export function TitleBar() {
           id="toggle-sidebar-btn"
           type="button"
           onClick={() => setSidebarOpen(!isSidebarOpen)}
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
           title={isSidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
           aria-label={isSidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
           aria-pressed={isSidebarOpen}
@@ -93,8 +93,8 @@ export function TitleBar() {
         </button>
 
         <div className="flex items-center gap-2 pl-0.5">
-          <div className="flex h-5 w-5 items-center justify-center rounded bg-[var(--bg-elevated)] ring-1 ring-[var(--border-strong)]">
-            <img src="/nexus-icon.svg" alt="" className="h-4 w-4 rounded-sm" />
+          <div className="flex h-5 w-5 items-center justify-center rounded-md bg-[var(--bg-elevated)] ring-1 ring-[var(--border-strong)]">
+            <img src="/nexus-icon.svg" alt="" className="h-4 w-4 rounded-md" />
           </div>
           <span className="text-[13px] font-semibold tracking-tight text-[var(--text-primary)]">
             NexusAgent
@@ -161,7 +161,7 @@ export function TitleBar() {
             {!usingCli && (
               <>
                 <span>·</span>
-                <span className="min-w-0 truncate font-mono text-[10.5px]">{activeThread.model}</span>
+                <span className="min-w-0 truncate font-mono text-[11px]">{activeThread.model}</span>
               </>
             )}
           </span>
@@ -212,7 +212,7 @@ export function TitleBar() {
             ) : (
               <ListChecks className="h-3.5 w-3.5" aria-hidden="true" />
             )}
-            <span className="font-mono text-[10.5px]">
+            <span className="font-mono text-[11px]">
               {runningTaskCount > 0 ? runningTaskCount : backgroundTasks.length}
             </span>
           </button>
@@ -222,7 +222,7 @@ export function TitleBar() {
           id="checkpoints-btn"
           type="button"
           onClick={() => setCheckpointsOpen(true)}
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
           title={`Checkpoints & rewind (${modKey}+Shift+H)`}
           aria-label="Checkpoints and rewind"
         >
@@ -233,7 +233,7 @@ export function TitleBar() {
           id="toggle-theme-btn"
           type="button"
           onClick={toggleTheme}
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
           title={settings.theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
           aria-label={settings.theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
         >
@@ -248,7 +248,7 @@ export function TitleBar() {
           id="header-settings-btn"
           type="button"
           onClick={() => setSettingsOpen(true)}
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
           title="Settings"
           aria-label="Settings"
         >
@@ -259,7 +259,7 @@ export function TitleBar() {
           id="toggle-terminal-btn"
           type="button"
           onClick={() => setTerminalOpen(!isTerminalOpen)}
-          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-md transition-colors ${
+          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-md transition-colors ${
             isTerminalOpen
               ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
               : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
@@ -278,7 +278,7 @@ export function TitleBar() {
           id="toggle-drawer-btn"
           type="button"
           onClick={() => setDrawerOpen(!isDrawerOpen)}
-          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-md transition-colors ${
+          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-md transition-colors ${
             isDrawerOpen
               ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
               : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
