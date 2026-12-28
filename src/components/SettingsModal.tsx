@@ -71,6 +71,7 @@ import {
   splitCustomArgs,
 } from '../providers';
 import { useAppStore } from '../store/useAppStore';
+import { McpBadge, McpIcon } from './McpIcon';
 import { ProviderBadge, ProviderIcon } from './ProviderIcon';
 import { CliInstallBox } from './CliInstallBox';
 import type {
@@ -1408,15 +1409,17 @@ export function SettingsModal() {
                       className="space-y-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <div className="flex min-w-0 items-center gap-2">
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <McpBadge server={server} size={26} />
+                          <span className="truncate text-[13px] font-semibold text-[var(--text-primary)]">
+                            {server.name}
+                          </span>
                           <span
                             className={`h-2 w-2 shrink-0 rounded-full ${
                               server.enabled ? 'bg-[var(--success)]' : 'bg-[var(--text-muted)]/50'
                             }`}
+                            title={server.enabled ? 'Enabled' : 'Disabled'}
                           />
-                          <span className="truncate text-[13px] font-semibold text-[var(--text-primary)]">
-                            {server.name}
-                          </span>
                         </div>
                         <div className="flex items-center gap-1.5">
                           <button
@@ -1512,8 +1515,20 @@ export function SettingsModal() {
                 })}
 
                 <div className="space-y-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] p-3.5">
-                  <div className="text-[12.5px] font-semibold text-[var(--text-primary)]">
-                    {editingMcpId ? 'Edit MCP Server' : 'Add MCP Server'}
+                  <div className="flex items-center gap-2">
+                    <McpIcon
+                      server={{
+                        name: mcpName,
+                        command: mcpCommand,
+                        args: mcpArgs.split(/\s+/).filter(Boolean),
+                        url: mcpUrl,
+                      }}
+                      size={15}
+                      className="text-[var(--text-secondary)]"
+                    />
+                    <span className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+                      {editingMcpId ? 'Edit MCP Server' : 'Add MCP Server'}
+                    </span>
                   </div>
                   <div className="grid gap-2 sm:grid-cols-2">
                     <input

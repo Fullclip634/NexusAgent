@@ -13,6 +13,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import type { ActivityItem, ActivityKind } from '../types';
+import { McpIcon } from './McpIcon';
 
 function iconForKind(kind: ActivityKind) {
   switch (kind) {
@@ -143,7 +144,15 @@ export function ActivityTimeline({ activities, isStreaming }: ActivityTimelinePr
                 ) : (
                   <Check className="mt-0.5 h-3 w-3 shrink-0 text-[var(--success)]" />
                 )}
-                <Icon className="mt-0.5 h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+                {item.kind === 'mcp' ? (
+                  <McpIcon
+                    server={item.label.split('/')[0]}
+                    size={12}
+                    className="mt-0.5 text-[var(--text-muted)]"
+                  />
+                ) : (
+                  <Icon className="mt-0.5 h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+                )}
                 <div className="min-w-0 flex-1">
                   <div className="flex items-baseline gap-2">
                     <span className="truncate text-[11.5px] font-medium text-[var(--text-secondary)]">
