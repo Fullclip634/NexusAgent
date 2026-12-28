@@ -1235,7 +1235,9 @@ export const useAppStore = create<AppState>((set, get) => {
                 isFirstMessage && t.messages.length === 0
                   ? deriveThreadTitle(trimmedInput)
                   : t.title,
-              messages: [...t.messages, userMsg, assistantMsg],
+              messages: options.skipUserMessage
+                ? [...t.messages, assistantMsg]
+                : [...t.messages, userMsg, assistantMsg],
               updatedAt: Date.now(),
             }
           : t,
