@@ -7,6 +7,7 @@ import {
   Blocks,
   CheckCircle2,
   ChevronRight,
+  CircleHelp,
   Eye,
   EyeOff,
   FolderOpen,
@@ -56,6 +57,7 @@ import {
   getPermissionModeSummary,
   PERMISSION_MODE_LABELS,
 } from '../lib/permissions';
+import { isProviderUsable } from '../lib/providerReadiness';
 import {
   cliStatusToneClass,
   CLI_TOOL_LABELS,
@@ -233,10 +235,11 @@ function renderInlineCode(text: string) {
   );
 }
 
-export function SettingsModal() {
+export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } = {}) {
   const isOpen = useAppStore((s) => s.isSettingsOpen);
   const hydrated = useAppStore((s) => s.hydrated);
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
+  const setHelpOpen = useAppStore((s) => s.setHelpOpen);
   const settings = useAppStore((s) => s.settings);
   const keychainBackend = useAppStore((s) => s.keychainBackend);
   const keychainAvailable = useAppStore((s) => s.keychainAvailable);
@@ -263,7 +266,7 @@ export function SettingsModal() {
     (s) => s.threads.find((t) => t.id === s.activeThreadId)?.providerId,
   );
 
-  const [selectedTab, setSelectedTab] = useState<string>('clis');
+  const [selectedTab, setSelectedTab] = useState<string>(initialTab);
   const [showKey, setShowKey] = useState<Record<string, boolean>>({});
   const [loadingModels, setLoadingModels] = useState(false);
   const [modelsError, setModelsError] = useState<string | null>(null);
@@ -418,6 +421,14 @@ export function SettingsModal() {
     selectedTab !== 'general' &&
     selectedTab !== '__new__';
   const activeProviderId = isApiTab ? (selectedTab as ApiProviderId) : null;
+  // True once at least one local CLI or API connection can actually run a turn;
+  // until then the content pane shows a short "pick one way to start" primer.
+  const hasUsableModel =
+    CLI_PROVIDER_ORDER.some((id) => isProviderUsable(id, settings, cliStatuses)) ||
+    (Object.keys(settings.providers) as ApiProviderId[]).some((id) =>
+      isProviderUsable(id, settings, cliStatuses),
+    );
+  const showStartHere = !hasUsableModel && (selectedTab === 'clis' || isApiTab);
   const activeProviderCfg = activeProviderId
     ? settings.providers[activeProviderId] ?? null
     : null;
@@ -987,6 +998,18 @@ export function SettingsModal() {
               </span>
             )}
             <button
+              type="button"
+              aria-label="Open help"
+              title="Help"
+              onClick={() => {
+                setSettingsOpen(false);
+                setHelpOpen(true);
+              }}
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]"
+            >
+              <CircleHelp className="h-4 w-4" />
+            </button>
+            <button
               id="close-settings-btn"
               type="button"
               aria-label="Close settings"
@@ -1163,6 +1186,70 @@ export function SettingsModal() {
 
           {/* Content */}
           <div className="min-w-0 flex-1 overflow-y-auto p-5">
+            {showStartHere && (
+              <div
+                id="settings-start-here"
+                className="mb-4 rounded-xl border border-[var(--accent)]/35 bg-[var(--accent-soft)] px-3.5 py-3"
+              >
+                <div className="text-[13px] font-semibold text-[var(--text-primary)]">
+                  No model connected yet — choose one way to start
+                </div>
+                <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                  You only need one. You can add others later and switch models per
+                  thread.
+                </p>
+                <div className="mt-2.5 grid gap-2 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    onClick={() => selectTab('clis')}
+                    className="flex items-start gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-left transition-colors hover:border-[var(--accent)]"
+                  >
+                    <Terminal
+                      className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+                      aria-hidden="true"
+                    />
+                    <span className="min-w-0">
+                      <span className="block text-[12px] font-semibold text-[var(--text-primary)]">
+                        Use a local AI app
+                      </span>
+                      <span className="mt-0.5 block text-[11px] leading-snug text-[var(--text-muted)]">
+                        Already signed in to Claude Code, Codex, CodeBuddy, or another
+                        CLI? Nothing to paste.
+                      </span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => selectTab(DEFAULT_DEEPSEEK_CONNECTION_ID)}
+                    className="flex items-start gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-left transition-colors hover:border-[var(--accent)]"
+                  >
+                    <Zap
+                      className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+                      aria-hidden="true"
+                    />
+                    <span className="min-w-0">
+                      <span className="block text-[12px] font-semibold text-[var(--text-primary)]">
+                        Use an API key
+                      </span>
+                      <span className="mt-0.5 block text-[11px] leading-snug text-[var(--text-muted)]">
+                        DeepSeek, OpenRouter, Groq, Anthropic, OpenAI, or a local server.
+                        Paste the key on the next screen.
+                      </span>
+                    </span>
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSettingsOpen(false);
+                    setHelpOpen(true);
+                  }}
+                  className="mt-2 text-[11px] font-medium text-[var(--accent-text)] hover:underline"
+                >
+                  Not sure which to pick? Open the setup guide
+                </button>
+              </div>
+            )}
             {selectedTab === 'clis' ? (
               <div className="space-y-4">
                 <div className="flex items-start justify-between gap-3">
@@ -1766,6 +1853,15 @@ export function SettingsModal() {
             ) : selectedTab === 'general' ? (
               <div className="space-y-5">
                 <div>
+                  <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">
+                    Agent &amp; Behavior
+                  </h3>
+                  <p className="mt-0.5 text-[12px] text-[var(--text-muted)]">
+                    Permissions, approvals, response style, notifications, and updates.
+                    Changes apply immediately.
+                  </p>
+                </div>
+                <div>
                   <div className="mb-1.5 block text-[13px] font-medium text-[var(--text-primary)]">
                     Permissions — how much the assistant can do without asking
                   </div>
@@ -2073,6 +2169,10 @@ export function SettingsModal() {
                       }
                       className="w-full accent-[var(--accent)]"
                     />
+                    <p className="mt-1 text-[11px] leading-snug text-[var(--text-muted)]">
+                      0 = focused and repeatable, 1 = more varied. 0.2–0.7 works well for
+                      coding.
+                    </p>
                   </div>
                   <div>
                     <div className="mb-1.5 block text-[13px] font-medium text-[var(--text-primary)]">
@@ -2091,6 +2191,10 @@ export function SettingsModal() {
                       }
                       className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 font-mono text-[13px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                     />
+                    <p className="mt-1 text-[11px] leading-snug text-[var(--text-muted)]">
+                      Longest reply the model may return, in tokens. 4096 is a safe
+                      default.
+                    </p>
                   </div>
                 </div>
 
@@ -2115,6 +2219,10 @@ export function SettingsModal() {
                         </option>
                       ))}
                     </select>
+                    <p className="mt-1 text-[11px] leading-snug text-[var(--text-muted)]">
+                      How long a reasoning model may think before answering. Higher is
+                      slower and usually better on hard tasks.
+                    </p>
                   </div>
                   <div>
                     <div className="mb-1.5 block text-[13px] font-medium text-[var(--text-primary)]">
@@ -2135,6 +2243,10 @@ export function SettingsModal() {
                       }
                       className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 font-mono text-[13px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                     />
+                    <p className="mt-1 text-[11px] leading-snug text-[var(--text-muted)]">
+                      Safety cap on tool steps per reply (read → edit → test). 20 is
+                      enough for most tasks.
+                    </p>
                   </div>
                 </div>
 
@@ -2151,6 +2263,10 @@ export function SettingsModal() {
                     placeholder="Optional coding conventions, preferred frameworks, or response style…"
                     className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
                   />
+                  <p className="mt-1 text-[11px] leading-snug text-[var(--text-muted)]">
+                    Added to every conversation. Good for house rules, frameworks, or a
+                    preferred response style.
+                  </p>
                 </div>
               </div>
             ) : selectedTab === '__new__' ? (
@@ -2187,6 +2303,10 @@ export function SettingsModal() {
                       </button>
                     ))}
                   </div>
+                  <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">
+                    Presets fill in the base URL and a typical model — you can change both
+                    below.
+                  </p>
                 </div>
 
                 <div className="grid gap-3 sm:grid-cols-2">
@@ -2303,8 +2423,8 @@ export function SettingsModal() {
                       </h3>
                       <p className="mt-0.5 text-[12px] text-[var(--text-muted)]">
                         {activeIsConnection
-                          ? 'OpenAI-compatible connection.'
-                          : 'Optional direct API mode.'}
+                          ? 'Direct API connection — requests go straight to this endpoint with the key below.'
+                          : 'Built-in provider — add an API key to use it directly.'}
                       </p>
                     </div>
                   </div>

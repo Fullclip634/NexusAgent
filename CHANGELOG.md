@@ -5,6 +5,18 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.11.8] - 2026-12-28
+
+### Added
+
+- **Help that works before you connect a model.** A new **Help & getting started** panel opens from the first-run checklist, the composer setup banner ("Not set up"), and the Settings header. It covers setup, API providers vs. local CLIs, permission modes and approvals, workspace panels and diffs, MCP servers, keyboard shortcuts, slash commands, **Settings tab by tab, a plain-language glossary**, and common problems — with no model, account, or network required.
+- **The assistant now knows NexusAgent itself.** The same guide is included in every system prompt (agent, chat, native tools, and local CLI runs), so questions like "How do I add an OpenRouter key?", "What does Plan mode do?", or "Why is send disabled?" get accurate, app-specific answers instead of guesses. `/help` also points to the panel.
+- **Settings that explain themselves.** Until a model is connected, Settings opens with a two-option starting point — use a local AI app you are already signed in to, or add an API key — instead of assuming you use a CLI. The Agent & Behavior tab has an intro line, and Temperature, Max Output Tokens, Reasoning effort, Max Tool Rounds, and Additional System Instructions each carry a one-line explanation. Provider tabs now describe the connection type instead of "Optional direct API mode."
+
+### Changed
+
+- **Dialog focus helper.** `useDialogA11y` now honors `data-autofocus` on the dialog container itself; the Help dialog opens with focus on the dialog (title announced) and Tab moves to Close.
+
 ## [0.11.7] - 2026-12-28
 
 ### Fixed

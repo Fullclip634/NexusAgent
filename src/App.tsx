@@ -7,6 +7,7 @@ import { CommandPalette } from './components/CommandPalette';
 import { LeftSidebar } from './components/LeftSidebar';
 import { RightDrawer } from './components/RightDrawer';
 import { SettingsModal } from './components/SettingsModal';
+import { HelpModal } from './components/HelpModal';
 import { ApprovalModal } from './components/ApprovalModal';
 import { ConfirmModal } from './components/ConfirmModal';
 import { TitleBar } from './components/TitleBar';
@@ -310,6 +311,7 @@ export function App() {
       )}
 
       <SettingsModal />
+      <HelpModal />
       <CheckpointsModal />
       <CommandPalette />
       <ApprovalModal />

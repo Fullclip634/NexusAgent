@@ -10,6 +10,7 @@ import {
   ArrowUp,
   Check,
   ChevronDown,
+  CircleHelp,
   ChevronRight,
   Clock,
   FileCode2,
@@ -174,6 +175,7 @@ export function ComposerBar() {
   const redoStack = useAppStore((s) => s.redoStack);
   const redoLastUndo = useAppStore((s) => s.redoLastUndo);
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
+  const setHelpOpen = useAppStore((s) => s.setHelpOpen);
 
   const currentProviderId: ProviderId = activeThread?.providerId ?? 'claude-cli';
   const currentProvider = getProvider(currentProviderId);
@@ -859,13 +861,24 @@ export function ComposerBar() {
                     : ' isn’t connected yet.'}
                 </span>
               </span>
-              <button
-                type="button"
-                onClick={() => setSettingsOpen(true)}
-                className="shrink-0 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-              >
-                Set up in Settings
-              </button>
+              <span className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setHelpOpen(true)}
+                  title="How NexusAgent works"
+                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                >
+                  <CircleHelp className="h-3 w-3 text-[var(--accent)]" aria-hidden="true" />
+                  Help
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(true)}
+                  className="shrink-0 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                >
+                  Set up in Settings
+                </button>
+              </span>
             </div>
           )}
 

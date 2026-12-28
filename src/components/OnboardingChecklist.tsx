@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useState } from 'react';
 import {
   ArrowRight,
   Check,
+  CircleHelp,
   FolderOpen,
   KeyRound,
   RefreshCw,
@@ -89,6 +90,7 @@ export function OnboardingChecklist({
   const isDetectingClis = useAppStore((s) => s.isDetectingClis);
   const selectWorkspaceFolder = useAppStore((s) => s.selectWorkspaceFolder);
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
+  const setHelpOpen = useAppStore((s) => s.setHelpOpen);
   const detectClis = useAppStore((s) => s.detectClis);
   const hasAnyMessage = useAppStore((s) => s.threads.some((t) => t.messages.length > 0));
   const [dismissed, setDismissed] = useState(() => isOnboardingDismissed());
@@ -200,17 +202,27 @@ export function OnboardingChecklist({
             Pick a provider in the composer and describe what you need.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            const input = document.getElementById('composer-input');
-            if (input instanceof HTMLTextAreaElement) input.focus();
-          }}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-        >
-          <Send className="h-3 w-3 text-[var(--accent)]" />
-          Focus composer
-        </button>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setHelpOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+          >
+            <CircleHelp className="h-3 w-3 text-[var(--accent)]" aria-hidden="true" />
+            Help
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const input = document.getElementById('composer-input');
+              if (input instanceof HTMLTextAreaElement) input.focus();
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+          >
+            <Send className="h-3 w-3 text-[var(--accent)]" />
+            Focus composer
+          </button>
+        </div>
       </div>
     </section>
   );

@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 const mockState = vi.hoisted(() => ({
   isSettingsOpen: true,
   setSettingsOpen: vi.fn(),
+  setHelpOpen: vi.fn(),
   settings: {
     theme: 'dark',
     promptMode: 'agentic',
@@ -89,5 +90,33 @@ describe('settings screen smoke test', () => {
     expect(html).not.toContain('Local Subscription CLI Wrappers');
     expect(html).not.toContain('Custom Args Override');
     expect(html).not.toContain('Custom Binary Path');
+  });
+
+  it('shows a plain-language starting point until a model is connected', () => {
+    const html = renderToStaticMarkup(<SettingsModal />);
+    expect(html).toContain('id="settings-start-here"');
+    expect(html).toContain('No model connected yet');
+    expect(html).toContain('Use a local AI app');
+    expect(html).toContain('Use an API key');
+    expect(html).toContain('Open the setup guide');
+  });
+
+  it('hides the starting point once an API key is configured', () => {
+    mockState.settings.providers.anthropic.apiKey = 'sk-test';
+    try {
+      const html = renderToStaticMarkup(<SettingsModal />);
+      expect(html).not.toContain('id="settings-start-here"');
+    } finally {
+      mockState.settings.providers.anthropic.apiKey = '';
+    }
+  });
+
+  it('explains the jargon fields in Agent & Behavior', () => {
+    const html = renderToStaticMarkup(<SettingsModal initialTab="general" />);
+    expect(html).toContain('response style, notifications, and updates');
+    expect(html).toContain('0 = focused and repeatable');
+    expect(html).toContain('Longest reply the model may return');
+    expect(html).toContain('Safety cap on tool steps per reply');
+    expect(html).toContain('Added to every conversation');
   });
 });
