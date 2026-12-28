@@ -44,4 +44,18 @@ describe('write_file approval diff preview', () => {
     expect(html).toContain('-1');
     expect(html).toContain('chars');
   });
+
+  it('keeps the secret-file warning visible above the diff', () => {
+    const warning =
+      'Writing to secret/credential files always requires explicit per-call consent (bypasses Auto-edit, session grants, and Full auto).';
+    Object.assign(mockState.pendingApproval, { warning });
+    try {
+      const html = renderToStaticMarkup(<ApprovalModal />);
+      expect(html).toContain('explicit per-call consent');
+      expect(html).toContain('const b = 3;');
+      expect(html).toContain('role="note"');
+    } finally {
+      delete (mockState.pendingApproval as { warning?: string }).warning;
+    }
+  });
 });

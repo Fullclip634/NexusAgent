@@ -23,7 +23,7 @@ import { flushPersistedWritesForTests } from '../lib/storage';
 import { useAppStore } from '../store/useAppStore';
 import type { Thread } from '../types';
 
-describe('H5 in-flight turns are persisted and marked interrupted', () => {
+describe('in-flight turns are persisted and marked interrupted', () => {
   const originalWindow = (globalThis as { window?: unknown }).window;
   const originalSend = getProvider('anthropic').sendMessage;
   const originalFetch = globalThis.fetch;
@@ -161,7 +161,7 @@ describe('H5 in-flight turns are persisted and marked interrupted', () => {
     const msgs = state.threads.find((t) => t.id === 't-persist')?.messages ?? [];
     expect(msgs).toHaveLength(2);
     expect(msgs[1].interrupted).toBe(true);
-    expect(msgs[1].stopped).toBe(true);
+    expect(msgs[1].stopped).toBeUndefined();
     expect(msgs[1].detectedFiles?.[0].relativePath).toBe('src/a.ts');
   });
 });

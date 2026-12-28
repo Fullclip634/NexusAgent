@@ -44,7 +44,7 @@ function baseCtx(): AgentToolContext {
   };
 }
 
-describe('M10 post-edit syntax check', () => {
+describe('post-edit syntax check', () => {
   it('routes supported file extensions to a checker', () => {
     expect(syntaxLanguageForPath('src/app.ts')).toBe('javascript');
     expect(syntaxLanguageForPath('src/App.tsx')).toBe('javascript');
@@ -121,7 +121,7 @@ describe('M10 post-edit syntax check', () => {
   });
 });
 
-describe('L5 short session-grant labels', () => {
+describe('short session-grant labels', () => {
   it('keeps the approval button label short for each tool category', () => {
     expect(describeGrantScopeShort('write_file', 'write')).toBe(
       'file edits for this session',
@@ -141,7 +141,7 @@ describe('L5 short session-grant labels', () => {
   });
 });
 
-describe('L9/L4 labels and grammar', () => {
+describe('labels and grammar', () => {
   it('capitalizes effort labels next to "Default"', () => {
     expect(capitalizeLabel('low')).toBe('Low');
     expect(capitalizeLabel('medium')).toBe('Medium');

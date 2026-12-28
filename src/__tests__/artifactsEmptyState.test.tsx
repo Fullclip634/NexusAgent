@@ -30,7 +30,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 
 import { ArtifactPreview } from '../components/ArtifactPreview';
 
-describe('M4 artifacts empty state links to the open file and Git', () => {
+describe('artifacts empty state links to the open file and Git', () => {
   it('names the open file and links to Git when they are available', () => {
     const html = renderToStaticMarkup(<ArtifactPreview />);
     expect(html).toContain('No artifacts yet');

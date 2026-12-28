@@ -2733,7 +2733,7 @@ export const useAppStore = create<AppState>((set, get) => {
       ...t,
       messages: t.messages.map((m) =>
         m.interrupted || m.isStreaming
-          ? { ...m, isStreaming: false, interrupted: true, stopped: true }
+          ? { ...m, isStreaming: false, interrupted: true }
           : m,
       ),
     }));

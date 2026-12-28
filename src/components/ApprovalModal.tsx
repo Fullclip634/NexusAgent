@@ -57,6 +57,15 @@ export function ApprovalModal() {
         </div>
 
         <div className="min-h-0 flex-1 overflow-auto p-5 space-y-3">
+          {pending.warning && (
+            <div
+              role="note"
+              className="flex items-start gap-2 rounded-lg border border-[var(--danger)]/40 bg-[var(--danger)]/10 px-3 py-2 text-[12px] leading-relaxed text-[var(--danger)]"
+            >
+              <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{pending.warning}</span>
+            </div>
+          )}
           {diff && diffPreview && diffStats ? (
             <div className="overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3 py-2">
