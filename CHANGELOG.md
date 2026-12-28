@@ -5,6 +5,12 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.11.1] - 2026-12-28
+
+### Fixed
+
+- **Retry no longer duplicates the user message.** Each retry previously appended another copy of the preceding user prompt to the thread; retries now replace the failed assistant reply while keeping the original user message intact.
+
 ## [0.11.0] - 2026-12-28
 
 ### Added
