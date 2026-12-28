@@ -5,6 +5,33 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.11.6] - 2026-12-28
+
+### Added
+
+- **Git worktree threads for parallel work.** The branch button next to **New Thread** opens a dialog for a branch name and creates a linked `git worktree` next to the main repository, then moves or creates the thread inside it. Worktree threads show a branch chip in the sidebar and title bar, run API tools and local CLIs in their own folder, and are cleaned up when deleted: a clean worktree is removed while the branch is kept, and worktrees with uncommitted changes (or still used by another thread) are kept with a notice. The Rust commands validate the repository, require at least one commit, refuse branches already checked out elsewhere, reject nested worktree paths, and only remove paths registered with the repository.
+- **One-click browser automation via MCP.** Settings → MCP Servers now has a **Browser automation** card that adds the open-source **Playwright Browser** (`@playwright/mcp`) or **Chrome DevTools** (`chrome-devtools-mcp`) stdio servers through `npx`. Both need no account or API key, start in the active thread's workspace, and their tools go through the existing approval prompt. Duplicate presets are detected and disabled.
+
+### Changed
+
+- **Thinking rows now follow the Claude / Codex / Antigravity disclosure pattern.** The collapsed row reads just **Thinking**, with a spinner while reasoning streams and a brain icon once it settles, plus a rotating chevron. Reasoning, retry notes, and agent notices appear only when expanded, so streamed `[Retry]` lines can no longer reflow the header or be cut off by a preview clamp. Long reasoning scrolls to the newest text while streaming.
+- **Thinking rows show how long the model reasoned.** Once a reply settles, the collapsed row shows **Thought for 4s** (or minutes for long runs), measured from the time thinking deltas arrive until the answer or a tool call starts.
+- **Agent and retry notices no longer blend into reasoning.** `[Agent]`, `[Retry]`, `[Info]`, `[MCP]`, and `[CLI]` lines plus tool-result lines render in muted monospace inside the expanded thinking body. Pressing **Escape** collapses an open row, and the chevron button is linked to its body with `aria-controls`.
+- **Cleaner composer toolbar.** The attach button is icon-only, so its label no longer wraps onto two lines while a reply is streaming, and the model switcher gains the freed width. The switcher label shows the model name alone (the provider icon already identifies the connection), so long model IDs stay readable.
+- **New installs ask before editing files.** The default permission mode is now **Ask before edits** instead of auto-applying file writes; existing saved settings keep their chosen mode.
+- **Consistent labels and platform-aware shortcuts.** Folder actions all read **Open project folder**, the title-bar chip reads **Mode: Agent / Mode: Chat**, shortcut hints show ⌘ on macOS and Ctrl elsewhere, and the setup checklist lists two numbered steps with the "send your first message" follow-up below the count. The empty state keeps one primary open-folder CTA until the checklist is dismissed. README version now matches `package.json`, which declares Node >=22.
+
+### Fixed
+
+- **Accessibility fixes in the model picker, command palette, and usage panel.** The model picker is now a dialog with valid pressed/current states instead of invalid listbox options, the command palette exposes a proper combobox/listbox relationship with active-descendant tracking, the custom-model input has an accessible label, and the usage popover is a labelled region instead of a dialog.
+- **Preview-mode folder picker notice is informational.** Trying to open a folder in browser preview now shows an info toast instead of an error toast.
+- **Fresh installs no longer pretend a CLI is ready.** When no API key or local CLI is connected, the composer marks the placeholder target **Not set up**, disables send, and offers **Set up in Settings**. Starter prompts open setup with a guidance toast instead of creating a failed turn, and an untouched thread moves to a provider as soon as one is configured.
+- **New Thread reuses an empty thread.** Clicking it while the active thread has no messages focuses the composer instead of stacking more "New Thread" entries.
+- **No more console errors in browser preview.** Terminal output/exit and CLI-install progress listeners now no-op outside the desktop app.
+- **Command palette returns focus on close.** Closing with Esc or selecting an item restores focus to the control that opened it.
+- **Sidebar header and thread rows stay readable at 1024 px.** The connected-count pill and relative timestamp hide below the narrow width instead of wrapping or clipping the provider name.
+- **Leaked `<|thinking|>` tags are parsed instead of shown raw.** Some reasoning models (for example Nemotron) emit `<|thinking|>…</|thinking|>` inside the reply text; those blocks now render as a collapsible thinking segment, including while streaming.
+
 ## [0.11.5] - 2026-12-28
 
 ### Changed

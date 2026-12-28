@@ -20,7 +20,7 @@ use cli_runner::{
 };
 use git_ops::{
     git_branches, git_checkout_branch, git_commit, git_file_diff, git_stage, git_status,
-    git_unstage,
+    git_unstage, git_worktree_add, git_worktree_list, git_worktree_remove,
 };
 use http_fetch::{api_http_fetch, cancel_api_http_fetch, set_allowed_api_origins, ApiHttpState};
 use keyring_store::{delete_api_key, get_api_key, get_keychain_status, set_api_key};
@@ -1216,6 +1216,9 @@ pub fn run() {
             git_commit,
             git_branches,
             git_checkout_branch,
+            git_worktree_add,
+            git_worktree_list,
+            git_worktree_remove,
         ])
         .build(tauri::generate_context!())
         .expect("error while building NexusAgent");

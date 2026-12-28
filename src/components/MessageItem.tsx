@@ -248,6 +248,7 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
           <ThinkingBlock
             content={message.thinking}
             isStreaming={message.isStreaming && !message.content}
+            durationMs={message.thinkingMs}
           />
         )}
 
@@ -294,6 +295,7 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
                 key={`think-${index}`}
                 content={segment.content}
                 isStreaming={segment.isOpen && message.isStreaming}
+                durationMs={message.thinking ? undefined : message.thinkingMs}
               />
             );
           }

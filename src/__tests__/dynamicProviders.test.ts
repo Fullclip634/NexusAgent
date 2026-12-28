@@ -340,6 +340,7 @@ describe('thread queue and activity state', () => {
       isCompacting: false,
       attachedFiles: [],
       pendingImages: [],
+      cliStatuses: [cliStatus({ auth: 'signed_in', checkedAt: Date.now() })],
     });
 
     const first = useAppStore.getState().sendMessage('first message');

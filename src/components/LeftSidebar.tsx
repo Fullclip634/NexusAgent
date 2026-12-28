@@ -5,6 +5,8 @@ import {
   Check,
   Clock,
   FolderOpen,
+  GitBranch,
+  GitBranchPlus,
   Loader2,
   MessageSquarePlus,
   Pencil,
@@ -21,6 +23,7 @@ import type { ProviderId } from '../types';
 import { CliStatusPanel } from './CliStatusPanel';
 import { FileTree } from './FileTree';
 import { ProviderIcon } from './ProviderIcon';
+import { WorktreeDialog } from './WorktreeDialog';
 
 function formatThreadModel(providerId: ProviderId, model: string): string {
   if (isCliProvider(providerId)) {
@@ -45,6 +48,7 @@ export function LeftSidebar() {
   const isCompacting = useAppStore((s) => s.isCompacting);
 
   const createThread = useAppStore((s) => s.createThread);
+  const createThreadInWorktree = useAppStore((s) => s.createThreadInWorktree);
   const selectThread = useAppStore((s) => s.selectThread);
   const renameThread = useAppStore((s) => s.renameThread);
   const toggleThreadMuted = useAppStore((s) => s.toggleThreadMuted);
@@ -57,6 +61,7 @@ export function LeftSidebar() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftTitle, setDraftTitle] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [worktreeDialogOpen, setWorktreeDialogOpen] = useState(false);
   const [activeSection, setActiveSection] = useState<'threads' | 'workspace'>('threads');
 
   const folderName = workspacePath?.split(/[\\/]/).filter(Boolean).pop();
@@ -82,19 +87,34 @@ export function LeftSidebar() {
   return (
     <aside
       id="left-sidebar"
-      className="flex h-full flex-col bg-[var(--bg-sidebar)] text-[var(--text-primary)]"
+      className="@container flex h-full w-full flex-col bg-[var(--bg-sidebar)] text-[var(--text-primary)]"
     >
       {/* Primary action */}
-      <div className="shrink-0 p-2.5 pb-2">
+      <div className="flex shrink-0 items-stretch gap-1.5 p-2.5 pb-2">
         <button
           id="new-thread-btn"
           type="button"
           onClick={() => void createThread()}
           title="Create a new thread (other threads keep running in the background)"
-          className="flex w-full items-center justify-center gap-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3 py-2 text-[13px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-elevated-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+          className="flex min-w-0 flex-1 items-center justify-center gap-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3 py-2 text-[13px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-elevated-hover)] disabled:cursor-not-allowed disabled:opacity-50"
         >
-          <MessageSquarePlus className="h-3.5 w-3.5 text-[var(--accent)]" />
-          New Thread
+          <MessageSquarePlus className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+          <span className="truncate">New Thread</span>
+        </button>
+        <button
+          id="new-worktree-thread-btn"
+          type="button"
+          disabled={!workspacePath}
+          onClick={() => setWorktreeDialogOpen(true)}
+          title={
+            workspacePath
+              ? 'New thread in a Git worktree (isolated branch and folder)'
+              : 'Open a project folder first to create a worktree'
+          }
+          aria-label="New thread in a Git worktree"
+          className="flex w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[var(--accent)] transition-colors hover:bg-[var(--bg-elevated-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <GitBranchPlus className="h-3.5 w-3.5" />
         </button>
       </div>
 
@@ -204,17 +224,28 @@ export function LeftSidebar() {
                         <div className="truncate text-[13px] font-medium leading-tight">
                           {thread.title}
                         </div>
+                        {thread.worktreeBranch && (
+                          <div
+                            className="mt-0.5 flex items-center gap-1 text-[10.5px] font-medium text-[var(--accent-text)]"
+                            title={`Git worktree branch: ${thread.worktreeBranch}`}
+                          >
+                            <GitBranch className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                            <span className="truncate">{thread.worktreeBranch}</span>
+                          </div>
+                        )}
                         <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
                           <ProviderIcon
                             providerId={thread.providerId}
                             model={thread.model}
                             size={12}
                           />
-                          <span className="truncate">
+                          <span className="min-w-0 truncate">
                             {formatThreadModel(thread.providerId, thread.model)}
                           </span>
-                          <span>·</span>
-                          <span className="shrink-0">{formatRelativeTime(thread.updatedAt)}</span>
+                          <span className="hidden shrink-0 @[250px]:inline">·</span>
+                          <span className="hidden shrink-0 @[250px]:inline">
+                            {formatRelativeTime(thread.updatedAt)}
+                          </span>
                           {thread.muted && (
                             <BellOff
                               className="h-2.5 w-2.5 shrink-0"
@@ -309,7 +340,11 @@ export function LeftSidebar() {
                         ) : (
                           <button
                             type="button"
-                            title="Delete thread (stops its run if active)"
+                            title={
+                              thread.worktreeBranch
+                                ? `Delete thread (removes its worktree when clean; branch ${thread.worktreeBranch} is kept)`
+                                : 'Delete thread (stops its run if active)'
+                            }
                             onClick={(e) => {
                               e.stopPropagation();
                               setConfirmDeleteId(thread.id);
@@ -344,7 +379,7 @@ export function LeftSidebar() {
               >
                 <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
                 <span className="truncate">
-                  {folderName ? `Switch: ${folderName}` : 'Open Project Folder'}
+                  {folderName ? `Switch: ${folderName}` : 'Open project folder'}
                 </span>
               </button>
               {workspacePath && (
@@ -413,6 +448,12 @@ export function LeftSidebar() {
           <span>Settings</span>
         </button>
       </div>
+
+      <WorktreeDialog
+        open={worktreeDialogOpen}
+        onClose={() => setWorktreeDialogOpen(false)}
+        onCreate={createThreadInWorktree}
+      />
     </aside>
   );
 }

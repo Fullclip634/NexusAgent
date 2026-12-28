@@ -1,8 +1,11 @@
 {
   "name": "nexus-agent",
   "private": true,
-  "version": "0.11.5",
+  "version": "0.11.6",
   "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",

@@ -80,7 +80,8 @@ export function UsagePanel({
 
   return (
     <div
-      role="dialog"
+      id="usage-panel"
+      role="region"
       aria-label="Usage and limits"
       className="absolute bottom-full left-0 z-40 mb-2 w-[380px] max-w-[calc(100vw-2rem)] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-xl"
     >

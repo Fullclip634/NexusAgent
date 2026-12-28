@@ -378,6 +378,18 @@ export interface GitBranch {
   current: boolean;
 }
 
+export interface GitWorktreeInfo {
+  path: string;
+  branch: string | null;
+  head: string | null;
+  isMain: boolean;
+  detached: boolean;
+  prunable: boolean;
+  bare: boolean;
+  /** Absolute path of the main working tree that owns this worktree. */
+  repoRoot: string;
+}
+
 export interface AttachedFile {
   path: string;
   relativePath: string;
@@ -491,6 +503,8 @@ export interface ChatMessage {
   role: 'user' | 'assistant' | 'system';
   content: string;
   thinking?: string;
+  /** Wall-clock time spent actively reasoning, for the collapsed "Thought for Ns" label. */
+  thinkingMs?: number;
   /** Live task checklist for this turn (from update_tasks or CLI todo events). */
   tasks?: TaskItem[];
   attachments?: AttachedFile[];
@@ -536,6 +550,12 @@ export interface Thread {
   openAiApiStyle?: OpenAIApiStyle;
   messages: ChatMessage[];
   workspacePath: string | null;
+  /** Set when this thread runs in a linked Git worktree; mirrors `workspacePath`. */
+  worktreePath?: string;
+  /** Branch checked out in the thread's worktree. */
+  worktreeBranch?: string;
+  /** Main repository folder that owns the worktree (used for cleanup). */
+  worktreeRepoPath?: string;
   cliSessionIds?: Partial<Record<ProviderId, string>>;
   /** Mute OS notifications for this thread only. */
   muted?: boolean;

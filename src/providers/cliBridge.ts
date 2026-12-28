@@ -65,7 +65,7 @@ export function formatCliCommandPreview(p: CliInvocationPreview): string {
  */
 export function getFallbackCliInvocationPreviews(
   provider: CliToolKey,
-  permissionMode: PermissionMode = 'auto_edit',
+  permissionMode: PermissionMode = 'ask',
   customBinary?: string,
   argsOverride?: string[],
 ): CliInvocationPreview[] {
@@ -438,6 +438,7 @@ export async function cancelCliInstall(installId: string): Promise<boolean> {
 export function listenCliInstallProgress(
   callback: (event: CliInstallProgressEvent) => void,
 ): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return Promise.resolve(() => {});
   return listen<CliInstallProgressEvent>('cli-install-progress', (event) =>
     callback(event.payload),
   );

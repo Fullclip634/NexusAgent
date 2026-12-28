@@ -48,7 +48,7 @@ export function CliStatusPanel() {
           <Terminal className="h-3 w-3 shrink-0 text-[var(--accent)]" aria-hidden="true" />
           <span className="truncate whitespace-nowrap">Local CLIs</span>
           <span
-            className={`ml-auto rounded-full px-1.5 py-0.5 text-[9.5px] font-semibold normal-case tracking-normal ${
+            className={`ml-auto hidden shrink-0 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[9.5px] font-semibold normal-case tracking-normal @[240px]:inline-flex ${
               connectedCount > 0
                 ? 'bg-[var(--success)]/10 text-[var(--success)]'
                 : 'bg-[var(--bg-elevated)] text-[var(--text-muted)]'

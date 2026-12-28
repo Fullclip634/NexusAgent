@@ -4,6 +4,7 @@ import type {
   GitBranch,
   GitDiffContent,
   GitStatus,
+  GitWorktreeInfo,
   LocalFileInput,
   WorkspaceNode,
 } from '../types';
@@ -685,6 +686,41 @@ export async function gitCheckoutBranch(
 ): Promise<void> {
   if (!isTauriRuntime()) return;
   await invoke('git_checkout_branch', { workspacePath, name });
+}
+
+/**
+ * Creates a linked Git worktree for `branch` next to the main repository (or
+ * at an explicit absolute path) and returns its location. If the branch does
+ * not exist it is created from HEAD; an existing branch is checked out as-is.
+ */
+export async function gitWorktreeAdd(
+  workspacePath: string,
+  branch: string,
+  path?: string,
+): Promise<GitWorktreeInfo> {
+  if (!isTauriRuntime()) {
+    throw new Error('Git worktrees require the NexusAgent desktop app.');
+  }
+  return invoke<GitWorktreeInfo>('git_worktree_add', {
+    workspacePath,
+    branch,
+    path: path ?? null,
+  });
+}
+
+export async function gitWorktreeList(workspacePath: string): Promise<GitWorktreeInfo[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<GitWorktreeInfo[]>('git_worktree_list', { workspacePath });
+}
+
+/** Removes a registered linked worktree. The branch itself is always kept. */
+export async function gitWorktreeRemove(
+  workspacePath: string,
+  worktreePath: string,
+  force = false,
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke('git_worktree_remove', { workspacePath, worktreePath, force });
 }
 
 export interface WorkspaceSearchMatch {

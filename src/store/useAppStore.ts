@@ -4,6 +4,7 @@ import { createStarterThread } from '../lib/starter';
 import { createId, detectLanguageFromPath } from '../lib/diffUtils';
 import { friendlyErrorMessage, toErrorMessage } from '../lib/errors';
 import { EMPTY_REPLY_MESSAGE, isBlankAssistantReply } from '../lib/replyStatus';
+import { isProviderUsable } from '../lib/providerReadiness';
 import { extractArtifacts, extractFileEdits } from '../lib/parser';
 import {
   buildMcpToolRegistry,
@@ -60,7 +61,12 @@ import {
 } from '../lib/cost';
 import { notifyTurnEnd } from '../lib/notifications';
 import { stripControlTags } from '../lib/controlTags';
-import { gitFileDiff } from '../lib/tauriBridge';
+import {
+  gitFileDiff,
+  gitStatus,
+  gitWorktreeAdd,
+  gitWorktreeRemove,
+} from '../lib/tauriBridge';
 import {
   buildCliApprovalRequest,
   resolveCliApproval,
@@ -129,6 +135,7 @@ import type {
   CliToolKey,
   DrawerTab,
   FileEditStatus,
+  GitWorktreeInfo,
   InspectorState,
   ModifiedWorkspaceFile,
   OpenAIApiStyle,
@@ -191,7 +198,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   temperature: 0.2,
   maxTokens: 16384,
   customSystemPrompt: '',
-  permissionMode: 'auto_edit',
+  permissionMode: 'ask',
   mcpServers: [],
   cliProviders: createDefaultCliProviders(),
   providers: createDefaultProviders(),
@@ -434,21 +441,6 @@ function defaultThreadTarget(
   return { providerId: 'claude-cli', model: '' };
 }
 
-function isThreadProviderUsable(
-  providerId: ProviderId,
-  settings: AppSettings,
-  cliStatuses: CliStatus[],
-): boolean {
-  if (isCliProvider(providerId)) {
-    const toolKey = getCliToolKey(providerId);
-    const status = cliStatuses.find((item) => item.provider === toolKey);
-    return Boolean(
-      status?.installed && status.auth !== 'signed_out' && status.auth !== 'error',
-    );
-  }
-  return isConnectionConfigured(providerId as ApiProviderId, settings.providers);
-}
-
 /**
  * An untouched "New Thread" should not keep pointing at a CLI that was not
  * detected. Once detection finishes, move it to the same target a fresh
@@ -460,7 +452,7 @@ function retargetUntouchedThread(
   cliStatuses: CliStatus[],
 ): Thread | null {
   if (thread.messages.length > 0) return null;
-  if (isThreadProviderUsable(thread.providerId, settings, cliStatuses)) return null;
+  if (isProviderUsable(thread.providerId, settings, cliStatuses)) return null;
   const target = defaultThreadTarget(settings, cliStatuses);
   if (target.providerId === thread.providerId && target.model === thread.model) return null;
   return { ...thread, providerId: target.providerId, model: target.model };
@@ -470,6 +462,15 @@ function applyThemeClass(theme: ThemeMode) {
   if (typeof document === 'undefined') return;
   document.documentElement.classList.toggle('dark', theme === 'dark');
   document.documentElement.classList.toggle('light', theme === 'light');
+}
+
+/** Moves keyboard focus into the composer after the next paint. */
+function focusComposerInput(): void {
+  if (typeof document === 'undefined') return;
+  window.requestAnimationFrame(() => {
+    const input = document.getElementById('composer-input');
+    if (input instanceof HTMLTextAreaElement) input.focus();
+  });
 }
 
 const SLASH_THREAD_TITLES: Record<string, string> = {
@@ -670,6 +671,8 @@ interface AppState {
   saveInspectorFile: () => Promise<void>;
 
   createThread: () => Promise<void>;
+  /** Creates a linked Git worktree for `branch` and opens a thread inside it. */
+  createThreadInWorktree: (branch: string) => Promise<boolean>;
   selectThread: (threadId: string) => Promise<void>;
   renameThread: (threadId: string, title: string) => void;
   toggleThreadMuted: (threadId: string) => void;
@@ -834,6 +837,54 @@ export const useAppStore = create<AppState>((set, get) => {
     approvalQueue.push(...kept);
     const head = approvalQueue[0];
     set({ pendingApproval: head ? head.request : null });
+  };
+
+  /**
+   * Removes a deleted thread's linked worktree when it is clean. Uncommitted
+   * changes, shared folders, or removal errors leave the worktree in place and
+   * tell the user; the branch itself is never deleted.
+   */
+  const cleanupThreadWorktree = async (thread: Thread) => {
+    const worktreePath = thread.worktreePath;
+    if (!worktreePath) return;
+    const repoPath = thread.worktreeRepoPath ?? thread.workspacePath ?? '';
+    const branchNote = thread.worktreeBranch
+      ? ` The branch "${thread.worktreeBranch}" was kept.`
+      : '';
+    if (get().threads.some((t) => t.workspacePath === worktreePath)) {
+      get().pushToast(
+        'info',
+        `Worktree kept at ${worktreePath} because another thread still uses it.${branchNote}`,
+      );
+      return;
+    }
+    let dirty = false;
+    try {
+      const status = await gitStatus(worktreePath);
+      dirty = status.isRepo && status.files.length > 0;
+    } catch {
+      // A missing worktree folder is fine: removal prunes the stale git entry.
+    }
+    if (dirty) {
+      get().pushToast(
+        'info',
+        `Worktree kept at ${worktreePath} because it has uncommitted changes.${branchNote}`,
+      );
+      return;
+    }
+    if (!repoPath) {
+      get().pushToast('info', `Worktree kept at ${worktreePath}.${branchNote}`);
+      return;
+    }
+    try {
+      await gitWorktreeRemove(repoPath, worktreePath, false);
+      get().pushToast('info', `Removed worktree at ${worktreePath}.${branchNote}`);
+    } catch (err) {
+      get().pushToast(
+        'info',
+        `Worktree kept at ${worktreePath}: ${toErrorMessage(err, 'removal failed')}.${branchNote}`,
+      );
+    }
   };
 
   const appendLocalMessage = (threadId: string, content: string, title?: string) => {
@@ -1119,6 +1170,36 @@ export const useAppStore = create<AppState>((set, get) => {
       ? activeThread.model
       : activeThread.model.trim() || apiCfg?.customModel.trim() || '';
 
+    // A fresh install starts on a placeholder CLI target. Wait for detection
+    // once, then refuse to create an empty failed turn for an unusable provider
+    // and point the user at setup instead.
+    if (isCli && (get().isDetectingClis || !cliStatus?.checkedAt)) {
+      await get().detectClis();
+      // Detection may have retargeted this untouched thread to another
+      // provider; restart the turn against the updated target.
+      const refreshed = get().threads.find((t) => t.id === threadId);
+      if (refreshed && refreshed.providerId !== activeThread.providerId) {
+        return startThreadRun(
+          threadId,
+          rawText,
+          queuedAttachments,
+          queuedImages,
+          options,
+        );
+      }
+    }
+    if (!isProviderUsable(providerId, settings, get().cliStatuses)) {
+      const providerName = getProvider(providerId).shortName;
+      get().pushToast(
+        'info',
+        isCli
+          ? `${providerName} isn’t installed or signed in yet. Finish setup in Settings to send messages.`
+          : `${providerName} isn’t connected yet. Add an API key in Settings to send messages.`,
+      );
+      get().setSettingsOpen(true);
+      return;
+    }
+
     // Auto-attach @mentioned workspace files so both API and CLI receive their contents.
     const knownRelPaths = flattenTreePaths(fileTree, 1200).filter((p) => !p.endsWith('/'));
     let mentionRels = workspacePath
@@ -1289,6 +1370,20 @@ export const useAppStore = create<AppState>((set, get) => {
     let bufferedText = '';
     let bufferedThinking = '';
     let flushTimer: ReturnType<typeof setTimeout> | null = null;
+    // Time spent actively reasoning: open while thinking deltas arrive, closed
+    // when the answer or a tool call starts, accumulated across tool rounds.
+    let thinkingStartedAt: number | null = null;
+    let thinkingMs = 0;
+    const openThinking = () => {
+      if (thinkingStartedAt === null) thinkingStartedAt = Date.now();
+    };
+    const closeThinking = () => {
+      if (thinkingStartedAt === null) return;
+      thinkingMs += Date.now() - thinkingStartedAt;
+      thinkingStartedAt = null;
+    };
+    const currentThinkingMs = () =>
+      thinkingMs + (thinkingStartedAt !== null ? Date.now() - thinkingStartedAt : 0);
     const flushBuffered = () => {
       if (flushTimer) {
         clearTimeout(flushTimer);
@@ -1299,10 +1394,12 @@ export const useAppStore = create<AppState>((set, get) => {
       const dth = bufferedThinking;
       bufferedText = '';
       bufferedThinking = '';
+      const elapsedThinking = currentThinkingMs();
       updateAssistant((m) => ({
         ...m,
         content: m.content + dt,
         thinking: (m.thinking ?? '') + dth,
+        thinkingMs: elapsedThinking > 0 ? elapsedThinking : m.thinkingMs,
       }));
       touchRun();
     };
@@ -1596,9 +1693,11 @@ export const useAppStore = create<AppState>((set, get) => {
           workspaceContext,
           (chunk) => {
             if (chunk.type === 'text' && chunk.delta) {
+              closeThinking();
               bufferedText += chunk.delta;
               scheduleFlush();
             } else if (chunk.type === 'thinking' && chunk.delta) {
+              openThinking();
               bufferedThinking += chunk.delta;
               scheduleFlush();
             } else if (chunk.type === 'session_id' && chunk.sessionId !== undefined) {
@@ -1615,6 +1714,7 @@ export const useAppStore = create<AppState>((set, get) => {
               }));
               if (workspacePath === get().workspacePath) void get().refreshWorkspaceTree();
             } else if (chunk.type === 'error' && chunk.error) {
+              closeThinking();
               flushBuffered();
               updateAssistant((m) => ({ ...m, error: chunk.error }));
             } else if (chunk.type === 'usage' && chunk.usage) {
@@ -1867,19 +1967,23 @@ export const useAppStore = create<AppState>((set, get) => {
               workspaceContext,
               (chunk) => {
                 if (chunk.type === 'text' && chunk.delta) {
+                  closeThinking();
                   roundText += chunk.delta;
                   bufferedText += chunk.delta;
                   scheduleFlush();
                 } else if (chunk.type === 'thinking' && chunk.delta) {
+                  openThinking();
                   roundThinking += chunk.delta;
                   bufferedThinking += chunk.delta;
                   scheduleFlush();
                 } else if (chunk.type === 'tool_calls' && chunk.toolCalls) {
+                  closeThinking();
                   roundToolCalls = [...roundToolCalls, ...chunk.toolCalls];
                   if (chunk.responseOutputItems?.length) {
                     roundResponseItems = [...chunk.responseOutputItems];
                   }
                 } else if (chunk.type === 'error' && chunk.error) {
+                  closeThinking();
                   roundHadError = true;
                   roundErrorMessage = chunk.error;
                   updateAssistant((m) => ({ ...m, error: chunk.error }));
@@ -2206,7 +2310,12 @@ export const useAppStore = create<AppState>((set, get) => {
         updateAssistant((m) => ({ ...m, error: message, isStreaming: false }));
       }
     } finally {
+      closeThinking();
       flushBuffered();
+      if (thinkingMs > 0) {
+        const totalThinkingMs = thinkingMs;
+        updateAssistant((m) => ({ ...m, thinkingMs: totalThinkingMs }));
+      }
       // Estimate this turn's cost from catalog pricing × reported tokens.
       const costThread = get().threads.find((t) => t.id === threadId);
       const costMessage = costThread?.messages.find((m) => m.id === assistantMsgId);
@@ -2394,7 +2503,7 @@ export const useAppStore = create<AppState>((set, get) => {
           ...savedSettings,
           cliProviders,
           providers: mergeProviders(savedSettings.providers),
-          permissionMode: savedSettings.permissionMode ?? 'auto_edit',
+          permissionMode: savedSettings.permissionMode ?? 'ask',
           mcpServers: Array.isArray(savedSettings.mcpServers)
             ? savedSettings.mcpServers
             : [],
@@ -2543,6 +2652,25 @@ export const useAppStore = create<AppState>((set, get) => {
     set({ settings: next });
     persistSettings(next);
     syncProviderOrigins(next);
+    // If the active thread is still untouched and pointed at an unusable
+    // provider (e.g. the fresh-install CLI placeholder), move it to the
+    // connection the user just configured.
+    const state = get();
+    const activeIndex = state.threads.findIndex((t) => t.id === state.activeThreadId);
+    if (activeIndex >= 0) {
+      const retargeted = retargetUntouchedThread(
+        state.threads[activeIndex],
+        next,
+        state.cliStatuses,
+      );
+      if (retargeted) {
+        const threads = state.threads.map((t, index) =>
+          index === activeIndex ? retargeted : t,
+        );
+        set({ threads });
+        persistThreads(threads, state.activeThreadId);
+      }
+    }
     if (partial.apiKey !== undefined) {
       scheduleApiKeyPersist(providerId, partial.apiKey, (message) =>
         get().pushToast('error', message),
@@ -2996,9 +3124,17 @@ export const useAppStore = create<AppState>((set, get) => {
         return;
       }
       const activeId = get().activeThreadId;
-      const nextThreads = get().threads.map((t) =>
-        t.id === activeId ? { ...t, workspacePath: selected } : t,
-      );
+      const nextThreads = get().threads.map((t) => {
+        if (t.id !== activeId) return t;
+        // Picking a folder detaches the thread from any worktree it used.
+        const {
+          worktreePath: _worktreePath,
+          worktreeBranch: _worktreeBranch,
+          worktreeRepoPath: _worktreeRepoPath,
+          ...rest
+        } = t;
+        return { ...rest, workspacePath: selected };
+      });
       sessionGrants.clear();
       set({
         workspacePath: selected,
@@ -3012,10 +3148,9 @@ export const useAppStore = create<AppState>((set, get) => {
       await get().refreshWorkspaceTree();
       get().pushToast('success', `Opened workspace: ${selected.split(/[\\/]/).pop()}`);
     } catch (err) {
-      get().pushToast(
-        'error',
-        toErrorMessage(err, 'Unable to open workspace folder.'),
-      );
+      const message = toErrorMessage(err, 'Unable to open workspace folder.');
+      const previewOnly = message.includes('requires the NexusAgent desktop app');
+      get().pushToast(previewOnly ? 'info' : 'error', message);
     }
   },
 
@@ -3057,9 +3192,16 @@ export const useAppStore = create<AppState>((set, get) => {
     }
     sessionGrants.clear();
     const activeId = get().activeThreadId;
-    const nextThreads = get().threads.map((t) =>
-      t.id === activeId ? { ...t, workspacePath: null } : t,
-    );
+    const nextThreads = get().threads.map((t) => {
+      if (t.id !== activeId) return t;
+      const {
+        worktreePath: _worktreePath,
+        worktreeBranch: _worktreeBranch,
+        worktreeRepoPath: _worktreeRepoPath,
+        ...rest
+      } = t;
+      return { ...rest, workspacePath: null };
+    });
     set({
       workspacePath: null,
       fileTree: [],
@@ -3619,7 +3761,114 @@ export const useAppStore = create<AppState>((set, get) => {
     }
   },
 
+  createThreadInWorktree: async (branch) => {
+    const branchName = branch.trim();
+    if (!branchName) {
+      get().pushToast('error', 'Enter a branch name for the worktree.');
+      return false;
+    }
+    const baseWorkspace = get().workspacePath;
+    if (!baseWorkspace) {
+      get().pushToast('error', 'Open a project folder first to create a worktree.');
+      return false;
+    }
+    if (get().inspector?.isDirty) {
+      const ok = await get().requestConfirm({
+        title: 'Discard unsaved edits?',
+        message:
+          'You have unsaved edits in the inspector. Discard them and create a new worktree thread?',
+        confirmLabel: 'Discard & Create',
+        danger: true,
+      });
+      if (!ok) return false;
+    }
+    let worktree: GitWorktreeInfo;
+    try {
+      worktree = await gitWorktreeAdd(baseWorkspace, branchName);
+    } catch (err) {
+      get().pushToast(
+        'error',
+        toErrorMessage(err, 'Could not create the Git worktree.'),
+      );
+      return false;
+    }
+    const current = get().threads.find((t) => t.id === get().activeThreadId);
+    const fallbackTarget = defaultThreadTarget(get().settings, get().cliStatuses);
+    const inheritCurrent = Boolean(
+      current &&
+        isProviderUsable(
+          current.providerId,
+          get().settings,
+          get().cliStatuses,
+        ),
+    );
+    const providerId: ProviderId = inheritCurrent
+      ? current!.providerId
+      : fallbackTarget.providerId;
+    const model = inheritCurrent ? current!.model : fallbackTarget.model;
+    const now = Date.now();
+    const worktreeFields = {
+      workspacePath: worktree.path,
+      worktreePath: worktree.path,
+      worktreeBranch: worktree.branch ?? branchName,
+      worktreeRepoPath: worktree.repoRoot || baseWorkspace,
+    };
+    // Move an untouched starter thread into the worktree instead of leaving a
+    // second empty "New Thread" behind. Threads already tied to a worktree are
+    // never repurposed, so their folder is not abandoned.
+    const reuseEmpty =
+      current &&
+      current.messages.length === 0 &&
+      !current.worktreePath &&
+      !activeRuns.has(current.id);
+    let nextThreads: Thread[];
+    let activeId: string;
+    if (reuseEmpty && current) {
+      const moved: Thread = { ...current, ...worktreeFields, updatedAt: now };
+      nextThreads = get().threads.map((t) => (t.id === current.id ? moved : t));
+      activeId = current.id;
+    } else {
+      const newThread: Thread = {
+        id: createId('thread'),
+        title: 'New Thread',
+        providerId,
+        model,
+        messages: [],
+        ...worktreeFields,
+        createdAt: now,
+        updatedAt: now,
+      };
+      nextThreads = [newThread, ...get().threads];
+      activeId = newThread.id;
+    }
+    sessionGrants.clear();
+    set({
+      threads: nextThreads,
+      activeThreadId: activeId,
+      workspacePath: worktree.path,
+      attachedFiles: [],
+      pendingImages: [],
+      inspector: null,
+      activeArtifact: null,
+      drawerTab: 'inspector',
+    });
+    void writePersistedValue<string | null>(STORAGE_KEY_WORKSPACE, worktree.path);
+    persistThreads(nextThreads, activeId);
+    await get().refreshWorkspaceTree();
+    get().pushToast(
+      'success',
+      `Created worktree on branch "${worktree.branch ?? branchName}".`,
+    );
+    return true;
+  },
+
   createThread: async () => {
+    const current = get().threads.find((t) => t.id === get().activeThreadId);
+    if (current && current.messages.length === 0) {
+      // Reuse the already-empty thread instead of stacking more "New Thread"s.
+      focusComposerInput();
+      return;
+    }
     if (get().inspector?.isDirty) {
       const ok = await get().requestConfirm({
         title: 'Discard unsaved edits?',
@@ -3630,11 +3879,10 @@ export const useAppStore = create<AppState>((set, get) => {
       });
       if (!ok) return;
     }
-    const current = get().threads.find((t) => t.id === get().activeThreadId);
     const fallbackTarget = defaultThreadTarget(get().settings, get().cliStatuses);
     const inheritCurrent = Boolean(
       current &&
-        isThreadProviderUsable(
+        isProviderUsable(
           current.providerId,
           get().settings,
           get().cliStatuses,
@@ -3840,23 +4088,30 @@ export const useAppStore = create<AppState>((set, get) => {
       return { threadQueues: restQueues };
     });
     const wasActive = get().activeThreadId === threadId;
+    const deletedThread = get().threads.find((t) => t.id === threadId);
     const remaining = get().threads.filter((t) => t.id !== threadId);
     if (remaining.length === 0) {
-      const deletedThread = get().threads.find((t) => t.id === threadId);
       const fallbackTarget = defaultThreadTarget(get().settings, get().cliStatuses);
+      const previousWorkspace = get().workspacePath;
+      const freshWorkspace = deletedThread?.worktreePath
+        ? (deletedThread.worktreeRepoPath ?? null)
+        : previousWorkspace;
       const fresh: Thread = {
         id: createId('thread'),
         title: 'New Thread',
         providerId: deletedThread?.providerId ?? fallbackTarget.providerId,
         model: deletedThread?.model ?? fallbackTarget.model,
         messages: [],
-        workspacePath: get().workspacePath,
+        workspacePath: freshWorkspace,
         createdAt: Date.now(),
         updatedAt: Date.now(),
       };
       set({
         threads: [fresh],
         activeThreadId: fresh.id,
+        ...(freshWorkspace !== previousWorkspace
+          ? { workspacePath: freshWorkspace }
+          : {}),
         ...(wasActive
           ? {
               attachedFiles: [],
@@ -3867,7 +4122,12 @@ export const useAppStore = create<AppState>((set, get) => {
             }
           : {}),
       });
+      if (freshWorkspace !== previousWorkspace) {
+        void writePersistedValue<string | null>(STORAGE_KEY_WORKSPACE, freshWorkspace);
+        void get().refreshWorkspaceTree();
+      }
       persistThreads([fresh], fresh.id);
+      if (deletedThread?.worktreePath) void cleanupThreadWorktree(deletedThread);
       return;
     }
     const nextActive = wasActive ? remaining[0].id : get().activeThreadId;
@@ -3899,6 +4159,7 @@ export const useAppStore = create<AppState>((set, get) => {
       void get().refreshWorkspaceTree();
     }
     persistThreads(remaining, nextActive);
+    if (deletedThread?.worktreePath) void cleanupThreadWorktree(deletedThread);
   },
 
   setThreadModel: (providerId, model, apiStyle) => {
@@ -4102,6 +4363,17 @@ export const useAppStore = create<AppState>((set, get) => {
     if (!prevUser) return;
     if (activeRuns.has(thread.id)) {
       get().pushToast('info', 'Stop the current reply before retrying.');
+      return;
+    }
+    if (!isProviderUsable(thread.providerId, get().settings, get().cliStatuses)) {
+      const providerName = getProvider(thread.providerId).shortName;
+      get().pushToast(
+        'info',
+        isCliProvider(thread.providerId)
+          ? `${providerName} isn’t installed or signed in yet. Finish setup in Settings to retry.`
+          : `${providerName} isn’t connected yet. Add an API key in Settings to retry.`,
+      );
+      get().setSettingsOpen(true);
       return;
     }
     const nextThreads: Thread[] = get().threads.map((t) =>
