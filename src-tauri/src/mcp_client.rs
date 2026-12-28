@@ -1735,4 +1735,63 @@ mod tests {
         assert_eq!(result["content"][0]["text"], "sse-ok");
         session.shutdown().await;
     }
+
+    #[tokio::test]
+    async fn stdio_transport_round_trips_tools_and_calls() {
+        // Real stdio server: a tiny Node process speaking newline-delimited JSON-RPC.
+        // Skipped only when Node is unavailable (it is present on GitHub runners).
+        if std::process::Command::new("node")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            eprintln!("skipping stdio MCP round-trip: node is not installed");
+            return;
+        }
+        let script = r#"
+const readline = require('readline');
+const rl = readline.createInterface({ input: process.stdin });
+rl.on('line', (line) => {
+  let msg;
+  try { msg = JSON.parse(line); } catch { return; }
+  if (msg.id === undefined) return;
+  const reply = (result) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result }) + '\n');
+  if (msg.method === 'initialize') {
+    reply({ protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'mock-stdio', version: '1.0.0' } });
+  } else if (msg.method === 'tools/list') {
+    reply({ tools: [{ name: 'echo', description: 'Echo text', inputSchema: { type: 'object', properties: { text: { type: 'string' } } } }] });
+  } else if (msg.method === 'tools/call') {
+    const text = (msg.params && msg.params.arguments && msg.params.arguments.text) || '';
+    reply({ content: [{ type: 'text', text: 'echo:' + text }] });
+  } else {
+    reply({});
+  }
+});
+"#;
+        let spec = McpServerSpec {
+            id: "stdio-mock".into(),
+            name: "stdio mock".into(),
+            transport: Some("stdio".into()),
+            command: "node".into(),
+            args: vec!["-e".into(), script.into()],
+            env: None,
+            url: None,
+            headers: None,
+            enabled: true,
+        };
+        let session = spawn_session(&spec, None).await.expect("stdio session");
+        let tools = session.list_all_tools().await.expect("tools");
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0].name, "echo");
+        let result = session
+            .request(
+                "tools/call",
+                json!({"name":"echo","arguments":{"text":"hi"}}),
+                5000,
+            )
+            .await
+            .expect("call");
+        assert_eq!(result["content"][0]["text"], "echo:hi");
+        session.shutdown().await;
+    }
 }

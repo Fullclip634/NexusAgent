@@ -18,8 +18,11 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run lint
-      - run: npm test
+      - name: Frontend tests (includes accessibility smoke)
+        run: npm test
       - run: npm run build
+      - name: Build smoke check
+        run: node .github/scripts/verify-frontend-build.mjs
 
   rust:
     name: Rust / Tauri (${{ matrix.os }})
