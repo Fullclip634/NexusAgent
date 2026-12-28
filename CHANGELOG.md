@@ -5,6 +5,12 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.11.5] - 2026-12-28
+
+### Changed
+
+- **Dependency and CI action updates.** Bumped `lucide-react` to 1.96.0, `vitest` to 5.1.2, Rust `base64` to 0.23.1, and GitHub Actions (`checkout@v7`, `setup-node@v7`, `upload-artifact@v7`, `download-artifact@v8`). Verified with lint, 355 frontend tests, production build, Rust tests, and formatting checks.
+
 ## [0.11.4] - 2026-12-28
 
 ### Fixed
