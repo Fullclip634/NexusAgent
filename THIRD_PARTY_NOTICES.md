@@ -32,3 +32,9 @@ The glyph geometry and colors are bundled inline in `src/components/icons/brandP
 | Hermes Agent | Hermes Agent CLI | [NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent) desktop `mono.png` | Trademark of Nous Research |
 
 Simple Icons files are released under CC0 1.0; the trademarks themselves remain the property of their owners. If you are a rights holder and want a mark changed or removed, please open an issue.
+## MCP server icons
+
+MCP servers are user-defined, so NexusAgent matches a configured server name (and, for generic names, its command, args, or URL) against a fixed set of well-known services. Matching marks are bundled inline in `src/components/icons/mcpBrandPaths.ts` and `src/components/McpIcon.tsx`; nothing is fetched at runtime. As with the provider marks above, these are **trademarks of their respective owners** and are used only to identify the server a user configured.
+
+All MCP marks are 24x24 single-path glyphs from [Simple Icons](https://simpleicons.org/) (CC0 1.0): GitHub, GitLab, Git, Slack, Notion, Linear, Sentry, Playwright, Puppeteer, PostgreSQL, SQLite, Redis, MongoDB, Docker, Kubernetes, AWS, Azure, Google Cloud, Google Drive, Google Calendar, Gmail, Jira, Atlassian, Confluence, Figma, Stripe, Supabase, Cloudflare, Grafana, Datadog, Vercel, Netlify, Neon, Perplexity, Obsidian, npm, Airtable, Asana, Trello, HubSpot, Shopify, Todoist, Discord, Telegram, YouTube, Spotify and Brave. Slack, AWS and Google Calendar come from Simple Icons 13.21.0, and Playwright and Azure from 12.4.0 — the last releases that still shipped those marks. Utility servers without a brand (filesystem, fetch, memory, sequential thinking, time) and unrecognized servers use generic icons from [Lucide](https://lucide.dev/) (ISC).
+

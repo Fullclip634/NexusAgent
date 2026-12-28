@@ -5,6 +5,12 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.11.0] - 2026-12-28
+
+### Added
+
+- **MCP server icons.** Each configured MCP server now gets its own mark, matched from its name (and from its command, args, or URL when the name is generic). 47 well-known brands are included — GitHub, GitLab, Git, Slack, Notion, Linear, Sentry, Playwright, Puppeteer, PostgreSQL, SQLite, Redis, MongoDB, Docker, Kubernetes, AWS, Azure, Google Cloud, Google Drive, Google Calendar, Gmail, Jira, Confluence, Figma, Stripe, Supabase, Cloudflare, Grafana, Datadog, Vercel, Netlify, Neon, Perplexity, Obsidian, npm, Airtable, Asana, Trello, HubSpot, Shopify, Todoist, Discord, Telegram, YouTube, Spotify, Brave Search, Atlassian — plus dedicated glyphs for the common utility servers (filesystem, fetch, memory, sequential thinking, time). Anything unrecognized keeps the generic plug. The icon appears on every server row in Settings, previews live in the Add/Edit form while typing the name, and replaces the generic plug in the activity timeline for MCP tool calls.
+
 ## [0.10.0] - 2026-12-28
 
 ### Added
