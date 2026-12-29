@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import * as XLSX from 'xlsx';
 
 vi.mock('../lib/tauriBridge', () => ({
+  listCustomAgents: async () => [],
   isTauriRuntime: () => false,
   resolveWorkspacePath: (root: string, rel: string) => `${root}/${rel}`,
   readWorkspaceFileByRelative: async () => null,

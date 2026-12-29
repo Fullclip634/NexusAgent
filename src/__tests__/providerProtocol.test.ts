@@ -4,6 +4,7 @@ import type { AppSettings } from '../types';
 const { apiFetchMock } = vi.hoisted(() => ({ apiFetchMock: vi.fn() }));
 
 vi.mock('../lib/tauriBridge', () => ({
+  listCustomAgents: async () => [],
   apiFetch: apiFetchMock,
   isTauriRuntime: () => false,
 }));

@@ -42,6 +42,7 @@ export function ApprovalModal() {
               </h3>
               <p className="text-[11px] text-[var(--text-muted)]">
                 Action: {pending.actionLabel ?? describeToolAction(pending.toolName)}
+                {pending.subagentLabel ? ` · Subagent: ${pending.subagentLabel}` : ''}
                 {pending.threadLabel ? ` · Thread: ${pending.threadLabel}` : ''}
               </p>
             </div>

@@ -283,6 +283,30 @@ export async function apiFetch(
   return withIdleTimeout(response, STREAM_IDLE_TIMEOUT_MS, transportController, signal);
 }
 
+/** One custom subagent definition file returned by the desktop shell. */
+export interface CustomAgentFile {
+  /** File stem or directory name (fallback when the frontmatter has no name). */
+  name: string;
+  path: string;
+  relativePath?: string | null;
+  source: 'project' | 'user';
+  content: string;
+}
+
+/** Lists custom subagent definitions from the workspace and user folders (desktop only). */
+export async function listCustomAgents(
+  workspacePath: string | null,
+): Promise<CustomAgentFile[]> {
+  if (!isTauriRuntime()) return [];
+  try {
+    return await invoke<CustomAgentFile[]>('list_custom_agents', {
+      workspacePath: workspacePath ?? null,
+    });
+  } catch {
+    return [];
+  }
+}
+
 export async function pickWorkspaceFolder(): Promise<string | null> {
   if (!isTauriRuntime()) {
     throw new Error(

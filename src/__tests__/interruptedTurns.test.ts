@@ -5,6 +5,7 @@ const { store } = vi.hoisted(() => ({
 }));
 
 vi.mock('../lib/tauriBridge', () => ({
+  listCustomAgents: async () => [],
   isTauriRuntime: () => false,
   resolveWorkspacePath: (root: string, rel: string) => `${root}/${rel}`,
   readWorkspaceFileByRelative: async () => null,

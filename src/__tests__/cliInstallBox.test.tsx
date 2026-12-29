@@ -18,6 +18,7 @@ vi.mock('../store/useAppStore', () => {
 });
 
 vi.mock('../lib/tauriBridge', () => ({
+  listCustomAgents: async () => [],
   openExternalUrlSafe: vi.fn(async () => undefined),
   isTauriRuntime: () => false,
 }));

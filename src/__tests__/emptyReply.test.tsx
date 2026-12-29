@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../lib/tauriBridge', () => ({
+  listCustomAgents: async () => [],
   isTauriRuntime: () => false,
   resolveWorkspacePath: (root: string, rel: string) => `${root}/${rel}`,
   readWorkspaceFileByRelative: async () => null,

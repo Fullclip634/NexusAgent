@@ -597,6 +597,17 @@ test.describe('standards (0.15.0)', () => {
     await seedStandards(page);
     await expect(await smallTargets(page), 'chat').toEqual([]);
 
+    // Mention picker (files + subagents) and slash command list stay touch sized.
+    await page.locator('#composer-input').fill('@');
+    await expect(
+      page.getByRole('listbox', { name: 'Workspace files and subagents' }),
+    ).toBeVisible();
+    await expect(await smallTargets(page), 'mention picker').toEqual([]);
+    await page.locator('#composer-input').fill('/');
+    await expect(page.getByRole('listbox', { name: 'Slash commands' })).toBeVisible();
+    await expect(await smallTargets(page), 'slash commands').toEqual([]);
+    await page.locator('#composer-input').fill('');
+
     await page.locator('#sidebar-tab-workspace').click();
     await page.waitForTimeout(300);
     await expect(await smallTargets(page), 'workspace tree').toEqual([]);
@@ -737,6 +748,47 @@ test.describe('standards (0.15.0)', () => {
     expect(await noOverflow(page)).toBe(0);
   });
 
+
+  test('backend failures show inline errors instead of crashing the app', async ({ page }) => {
+    await installMockDesktop(page);
+    await page.addInitScript(() => {
+      localStorage.setItem(
+        'nexus-agent:workspace_v1',
+        JSON.stringify('/home/user/projects/my-app'),
+      );
+      localStorage.setItem('nexus-agent:__fault_inject', 'scan_workspace');
+    });
+    await page.goto('/');
+    // Workspace scan rejects: the app stays usable and reports the failure.
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: /NexusAgent hit an unexpected UI error/ }),
+    ).toHaveCount(0);
+    await expect(page.getByText(/fault injection: scan_workspace/).first()).toBeVisible();
+
+    // Git status rejects: the Git tab shows the error inline.
+    await page.evaluate(() =>
+      localStorage.setItem('nexus-agent:__fault_inject', 'git_status'),
+    );
+    await page.locator('#toggle-drawer-btn').click();
+    await page.locator('#drawer-tab-git').click();
+    await expect(page.getByText(/fault injection: git_status/).first()).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: /NexusAgent hit an unexpected UI error/ }),
+    ).toHaveCount(0);
+
+    // Git status returns null (malformed backend response): guarded, no crash.
+    await page.evaluate(() =>
+      localStorage.setItem('nexus-agent:__fault_inject', 'git_status:null'),
+    );
+    await page.locator('#drawer-tab-inspector').click();
+    await page.locator('#drawer-tab-git').click();
+    await expect(
+      page.getByText('Git status returned an unexpected response.').first(),
+    ).toBeVisible();
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+  });
+
   test('light theme keeps targets, overflow and structure in parity', async ({ page }) => {
     await seedStandards(page, 'light');
     await expect(page.locator('html')).toHaveClass(/light/);
@@ -759,5 +811,295 @@ test.describe('standards (0.15.0)', () => {
     await page.waitForTimeout(250);
     await expect(await smallTargets(page), 'light: settings Agent & Behavior').toEqual([]);
     expect(await noOverflow(page)).toBe(0);
+  });
+});
+
+test.describe('subagents (0.16.0)', () => {
+  type ChatBody = {
+    tools?: Array<{
+      type?: string;
+      function?: {
+        name?: string;
+        parameters?: { properties?: { subagent_type?: { enum?: string[] } } };
+      };
+    }>;
+    messages?: Array<{ role?: string; content?: unknown }>;
+  };
+
+  async function seedDirectApi(page: Page, extraSettings: Record<string, unknown> = {}) {
+    await page.addInitScript((extra: Record<string, unknown>) => {
+      const now = Date.now();
+      localStorage.setItem(
+        'nexus-agent:settings_v1',
+        JSON.stringify({
+          theme: 'dark',
+          ...extra,
+          providers: {
+            'openai-compatible:seed': {
+              apiKey: 'sk-test',
+              baseUrl: 'https://example.test/v1',
+              customModel: 'test-model',
+              openAiApiStyle: 'chat_completions',
+              name: 'Seed',
+              preset: 'custom',
+              models: ['test-model'],
+              modelsFetchedAt: now,
+            },
+          },
+        }),
+      );
+      localStorage.setItem(
+        'nexus-agent:threads_v1',
+        JSON.stringify({
+          activeThreadId: 't-seed',
+          threads: [
+            {
+              id: 't-seed',
+              title: 'Seed',
+              providerId: 'openai-compatible:seed',
+              model: 'test-model',
+              messages: [],
+              workspacePath: '/home/user/projects/my-app',
+              createdAt: now - 1000,
+              updatedAt: now - 1000,
+            },
+          ],
+        }),
+      );
+      localStorage.setItem(
+        'nexus-agent:workspace_v1',
+        JSON.stringify('/home/user/projects/my-app'),
+      );
+    }, extraSettings);
+  }
+
+  const toolNames = (body: ChatBody) => (body.tools ?? []).map((t) => t.function?.name);
+  const systemText = (body: ChatBody) =>
+    (body.messages ?? [])
+      .filter((m) => m.role === 'system')
+      .map((m) => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content)))
+      .join('\n');
+
+  test('direct API: Agent tool is offered only with an @agent mention or /subagent by default', async ({
+    page,
+  }) => {
+    await seedDirectApi(page);
+    const bodies: ChatBody[] = [];
+    await page.route('https://example.test/v1/chat/completions', async (route) => {
+      try {
+        bodies.push(JSON.parse(route.request().postData() || '{}') as ChatBody);
+      } catch {
+        // ignore malformed fixture
+      }
+      await route.abort();
+    });
+    await page.goto('/');
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+
+    const sendAndSettle = async (text: string): Promise<ChatBody> => {
+      const before = bodies.length;
+      await page.locator('#composer-input').fill(text);
+      await page.locator('#send-message-btn').click();
+      await expect.poll(() => bodies.length, { timeout: 8000 }).toBeGreaterThan(before);
+      await expect(page.locator('#stop-stream-btn')).toHaveCount(0, { timeout: 8000 });
+      return bodies[bodies.length - 1];
+    };
+
+    // Plain message: no Agent tool, and the model is told how to enable subagents.
+    const plain = await sendAndSettle('hello');
+    expect(toolNames(plain)).not.toContain('Agent');
+    expect(toolNames(plain)).toEqual(expect.arrayContaining(['read_file', 'web_search']));
+    expect(systemText(plain)).toContain('Subagents are disabled for this message');
+
+    // @explore mention: Agent tool offered with the three built-ins; mention noted.
+    const mentioned = await sendAndSettle('@explore find the health route');
+    expect(toolNames(mentioned)).toContain('Agent');
+    const agentTool = (mentioned.tools ?? []).find((t) => t.function?.name === 'Agent');
+    // A mention restricts delegation to the mentioned agent(s).
+    expect(agentTool?.function?.parameters?.properties?.subagent_type?.enum).toEqual(['explore']);
+    expect(systemText(mentioned)).toContain('@explore');
+
+    // /subagent <agent> <task> is normalized to an @mention the model can see.
+    const slash = await sendAndSettle('/subagent plan outline the refactor');
+    expect(toolNames(slash)).toContain('Agent');
+    expect(
+      (slash.messages ?? [])
+        .map((m) => (typeof m.content === 'string' ? m.content : ''))
+        .join('\n'),
+    ).toContain('@plan outline the refactor');
+  });
+
+  test('direct API: automatic delegation is opt-in through Settings', async ({ page }) => {
+    await seedDirectApi(page, { subagentsAuto: true });
+    const bodies: ChatBody[] = [];
+    await page.route('https://example.test/v1/chat/completions', async (route) => {
+      try {
+        bodies.push(JSON.parse(route.request().postData() || '{}') as ChatBody);
+      } catch {
+        // ignore
+      }
+      await route.abort();
+    });
+    await page.goto('/');
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+    await page.locator('#composer-input').fill('hello');
+    await page.locator('#send-message-btn').click();
+    await expect.poll(() => bodies.length, { timeout: 8000 }).toBeGreaterThan(0);
+    const body = bodies[0];
+    expect(toolNames(body)).toContain('Agent');
+    const agentTool = (body.tools ?? []).find((t) => t.function?.name === 'Agent');
+    expect(agentTool?.function?.parameters?.properties?.subagent_type?.enum).toEqual([
+      'explore',
+      'plan',
+      'general',
+    ]);
+    expect(systemText(body)).toContain('subagents are enabled for this thread');
+    expect(systemText(body)).not.toContain('Subagents are disabled for this message');
+  });
+
+  test('activity row, @ picker, /subagent, composer chip and Settings list', async ({
+    page,
+  }, testInfo) => {
+    await installMockDesktop(page);
+    await page.addInitScript(() => {
+      const now = Date.now();
+      localStorage.setItem(
+        'nexus-agent:settings_v1',
+        JSON.stringify({
+          theme: 'dark',
+          providers: {
+            'openai-compatible:demo': {
+              apiKey: 'sk-demo',
+              baseUrl: 'https://example.test/v1',
+              customModel: 'demo-model',
+              openAiApiStyle: 'chat_completions',
+              name: 'Demo AI',
+              preset: 'custom',
+              models: ['demo-model'],
+              modelsFetchedAt: now,
+            },
+          },
+        }),
+      );
+      localStorage.setItem(
+        'nexus-agent:threads_v1',
+        JSON.stringify({
+          activeThreadId: 't-main',
+          threads: [
+            {
+              id: 't-main',
+              title: 'Security review',
+              providerId: 'openai-compatible:demo',
+              model: 'demo-model',
+              workspacePath: '/home/user/projects/my-app',
+              createdAt: now - 600_000,
+              updatedAt: now - 5_000,
+              messages: [
+                {
+                  id: 'm1',
+                  role: 'user',
+                  content: '@code-auditor review src/auth for security issues',
+                  createdAt: now - 60_000,
+                },
+                {
+                  id: 'm2',
+                  role: 'assistant',
+                  providerId: 'openai-compatible:demo',
+                  model: 'demo-model',
+                  createdAt: now - 5_000,
+                  content: 'The audit found two issues in `src/auth.ts`.',
+                  activities: [
+                    {
+                      id: 'tool-sub-1',
+                      kind: 'subagent',
+                      label: 'Subagent · code-auditor',
+                      detail: 'Review src/auth for security issues',
+                      status: 'done',
+                      startedAt: now - 4_000,
+                      finishedAt: now - 1_000,
+                      subagent: {
+                        name: 'code-auditor',
+                        model: 'demo-model',
+                        prompt: 'Review src/auth for security issues and missing tests.',
+                        summary: 'Found 2 issues in src/auth.ts: missing rate limiting and no test for expired tokens.',
+                        tokens: 1234,
+                      },
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+      );
+      localStorage.setItem(
+        'nexus-agent:workspace_v1',
+        JSON.stringify('/home/user/projects/my-app'),
+      );
+    });
+    await page.goto('/');
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+
+    // Activity row: Bot icon, expandable task + result + tokens.
+    // The timeline starts collapsed; expand the summary, then the subagent row.
+    await page
+      .locator('button[aria-expanded]')
+      .filter({ hasText: /Activity/ })
+      .first()
+      .click();
+    const subRow = page.getByRole('button', { name: /Subagent · code-auditor/ }).first();
+    await expect(subRow).toBeVisible();
+    await expect(subRow.locator('svg.lucide-bot').first()).toBeVisible();
+    await subRow.click();
+    await expect(subRow).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByText('Review src/auth for security issues and missing tests.')).toBeVisible();
+    await expect(page.getByText(/Found 2 issues in src\/auth\.ts/)).toBeVisible();
+    await expect(page.getByText(/1,234 tokens/)).toBeVisible();
+
+    // @ picker lists agents (custom agent comes from the mocked desktop bridge).
+    await page.locator('#composer-input').fill('@');
+    const picker = page.getByRole('listbox', { name: 'Workspace files and subagents' });
+    await expect(picker).toBeVisible();
+    await expect(picker.getByRole('option', { name: /@explore/ })).toBeVisible();
+    const customOption = picker.getByRole('option', { name: /@code-auditor/ });
+    await expect(customOption).toBeVisible();
+    await customOption.dispatchEvent('mousedown');
+    await expect(page.locator('#composer-input')).toHaveValue('@code-auditor ');
+
+    // /subagent slash command is suggested.
+    await page.locator('#composer-input').fill('/sub');
+    const slashList = page.getByRole('listbox', { name: 'Slash commands' });
+    await expect(slashList.getByRole('option', { name: /\/subagent/ })).toBeVisible();
+    await slashList.getByRole('option', { name: /\/subagent/ }).dispatchEvent('mousedown');
+    await expect(page.locator('#composer-input')).toHaveValue('/subagent ');
+
+    // Composer chip toggles the per-thread opt-in.
+    await page.locator('#composer-input').fill('');
+    const chip = page.locator('#composer-subagents-chip');
+    await expect(chip).toBeVisible();
+    await expect(chip).toHaveAttribute('aria-pressed', 'false');
+    await chip.click();
+    await expect(chip).toHaveAttribute('aria-pressed', 'true');
+    await chip.click();
+    await expect(chip).toHaveAttribute('aria-pressed', 'false');
+
+    // Settings → Agent & Behavior: Subagents card lists built-ins + custom agents.
+    await page.getByRole('button', { name: 'Settings' }).first().click();
+    await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible();
+    await page.locator('#settings-tab-general').click();
+    const card = page.locator('#settings-subagents-card');
+    await expect(card).toBeVisible();
+    const agentList = card.getByRole('list');
+    await expect(agentList.getByText('@explore', { exact: true })).toBeVisible();
+    await expect(agentList.getByText('@plan', { exact: true })).toBeVisible();
+    await expect(agentList.getByText('@general', { exact: true })).toBeVisible();
+    await expect(agentList.getByText('@code-auditor', { exact: true })).toBeVisible();
+    await expect(agentList.getByText('Project', { exact: true })).toBeVisible();
+    await expect(card.getByText('.agents/agents/code-auditor.md')).toBeVisible();
+    const autoSwitch = page.locator('#settings-subagents-auto');
+    await expect(autoSwitch).toHaveAttribute('aria-checked', 'false');
+    await autoSwitch.click();
+    await expect(autoSwitch).toHaveAttribute('aria-checked', 'true');
+    await capture(page, testInfo, 'subagents-settings');
   });
 });

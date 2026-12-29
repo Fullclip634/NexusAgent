@@ -12,6 +12,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 }));
 
 vi.mock('../lib/tauriBridge', () => ({
+  listCustomAgents: async () => [],
   isTauriRuntime: () => true,
   resolveWorkspacePath: (root: string, rel: string) => `${root}/${rel}`,
   readWorkspaceFileByRelative: async () => null,

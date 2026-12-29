@@ -66,6 +66,20 @@ export const APP_HELP_SECTIONS: HelpSection[] = [
     ],
   },
   {
+    id: 'subagents',
+    title: 'Subagents (direct API chats)',
+    summary: 'Delegate a focused task to a helper agent with its own context.',
+    points: [
+      'Trigger subagents explicitly: mention @explore, @plan, @general or a custom @agent-name in your message (an @mention restricts delegation to the mentioned agents), use /subagent <agent> <task>, or switch on the Subagents chip in the composer meta row for the whole thread.',
+      'Automatic delegation is off by default. Turn on Settings → Agent & Behavior → Subagents → "Let the model spawn subagents automatically" to let the model decide when to delegate.',
+      'Built-in agents: explore (read-only: read_file, list_files, search_files, web_search, web_fetch), plan (read-only planner), general (all workspace tools allowed by the permission mode).',
+      'Custom agents are Markdown files with YAML frontmatter (name, description, optional tools, model, permissionMode, maxTurns) in .agents/agents/<name>.md (project, shared with Antigravity) or ~/.nexus/agents/<name>.md (user). Project agents override user agents and built-ins with the same name; the available list is shown in Settings → Agent & Behavior.',
+      'Each subagent starts with a fresh context, inherits the thread workspace and permission mode, cannot spawn other subagents, and returns only a final summary. Up to 4 run in parallel. Its row in the activity timeline expands to show the task, result, model and tokens; running subagents appear above the composer with a Stop button.',
+      'Approvals raised inside a subagent show "Subagent: <name>" in the approval dialog. Subagent token usage counts toward the thread total.',
+      'Local AI apps (CLI providers) manage their own subagents. NexusAgent shows their subagent calls as "Subagent · <name>" rows in the activity timeline (Claude Code Task/Agent, Codex collab_tool_call, Antigravity invoke_subagent) without controlling them.',
+    ],
+  },
+  {
     id: 'workspace',
     title: 'Workspace, panels, and diffs',
     summary: 'What each part of the window is for.',
@@ -110,8 +124,10 @@ export const APP_HELP_SECTIONS: HelpSection[] = [
     points: [
       '/help — list commands; /clear — clear the current thread; /compact — summarize older turns to free context space',
       '/plan [task] — switch to Plan mode; /review, /explain, /test, and /fix — prompt templates for common tasks',
+      '/subagent <agent> <task> — run one task through a subagent (same as mentioning @<agent>; see the Subagents section)',
       '/skill-name [args] — run a skill from .agents/skills, .codex/skills, .claude/skills, .nexus/skills, or .gemini/skills',
       '@filename or @"path with spaces" — attach workspace files to the message',
+      '@explore, @plan, @general or @custom-agent — enable subagents for that message and restrict delegation to the mentioned agents',
     ],
   },
   {

@@ -40,6 +40,17 @@ const FETCH_TOOL_NAMES = new Set([
   'webpage_read',
 ]);
 
+const SUBAGENT_TOOL_NAMES = new Set([
+  'task',
+  'agent',
+  'subagent',
+  'spawn_agent',
+  'invoke_subagent',
+  'define_subagent',
+  'collab_tool_call',
+  'agent_tool',
+]);
+
 function pickInputString(input: unknown, keys: string[]): string {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return '';
   const record = input as Record<string, unknown>;
@@ -91,6 +102,24 @@ export function classifyToolActivity(name: string, input?: unknown): ClassifiedT
     tail === 'read_url' ||
     tail === 'browser_navigate';
 
+  const isSubagent = SUBAGENT_TOOL_NAMES.has(lower) || SUBAGENT_TOOL_NAMES.has(tail);
+  if (isSubagent && !isSearch && !isFetch) {
+    const name = pickInputString(input, [
+      'subagent_type',
+      'subagent',
+      'agent',
+      'agent_name',
+      'subagent_name',
+      'name',
+      'role',
+    ]);
+    const task = pickInputString(input, ['description', 'prompt', 'task', 'message', 'instructions']);
+    return {
+      kind: 'subagent',
+      label: name ? `Subagent · ${name}` : 'Subagent',
+      detail: truncateDetail(task),
+    };
+  }
   if (isSearch) {
     const query = pickInputString(input, ['query', 'q', 'pattern', 'search', 'term', 'prompt']);
     return {

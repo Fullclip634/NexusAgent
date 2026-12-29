@@ -11,6 +11,7 @@ vi.mock('@tauri-apps/plugin-process', () => ({
   relaunch: (...args: unknown[]) => relaunchMock(...args),
 }));
 vi.mock('../lib/tauriBridge', () => ({
+  listCustomAgents: async () => [],
   isTauriRuntime: () => isTauriRuntimeMock(),
 }));
 

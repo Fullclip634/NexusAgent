@@ -5,6 +5,31 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.16.0] - 2026-12-30
+
+### Added
+
+- **Subagents in direct API chats.** NexusAgent can now delegate a self-contained task to a subagent that works in its own fresh context and returns only a final summary:
+  - **Explicit by default.** The `Agent` tool is offered to the model only when the user mentions an `@agent` in the message (`@explore`, `@plan`, `@general` or a custom `@code-auditor`), uses `/subagent <agent> <task>`, or switches on the new **Subagents** chip in the composer meta row (per thread). An `@mention` also restricts delegation to the mentioned agent(s); without one, any registered agent may be chosen. Otherwise the model is told how to enable subagents instead of silently ignoring the request.
+  - **Opt-in automatic delegation.** Settings → Agent & Behavior → Subagents has a "Let the model spawn subagents automatically" switch (default off). In that mode the Agent tool is always available for direct API chats.
+  - **Built-in agents:** `explore` (read-only: `read_file`, `list_files`, `search_files`, `web_search`, `web_fetch`), `plan` (read-only planner), `general` (all workspace tools the permission mode allows, including MCP tools).
+  - **Custom agents:** Markdown files with YAML frontmatter (`name`, `description`, optional `tools`, `model`, `permissionMode`, `maxTurns`, `subagent: false` to opt out) in `.agents/agents/<name>.md` / `<name>/agent.md` (project — the same convention Antigravity uses) and `~/.nexus/agents/` (user). Project agents override user agents and built-ins with the same name. New Rust command `list_custom_agents` reads them; the Settings card lists every agent with source, model, tools and file path, plus validation errors for skipped files.
+  - **Execution & safety:** each subagent runs with a fresh context (task brief only), the thread's workspace and inherited permission mode (custom agents can request the stricter `plan` mode), cannot spawn other subagents, caps at 8 turns by default (max 12), runs up to 4 in parallel, and its tokens count toward the thread total. Tool approvals inside a subagent show **"Subagent: <name>"** in the approval dialog. Edits made by a subagent appear as normal pending diffs on the turn.
+  - **UI:** activity row `Subagent · <name>` with a Bot icon expands to show the task, result summary, model and tokens; running subagents appear above the composer in an **Active agents** strip with a per-subagent **Stop** button; parent Stop cancels children too. Failed runs show the error inline and return it to the parent model as a tool error.
+- **CLI subagent visibility.** Subagent calls made by local AI apps now render with the same Bot icon and wording instead of raw tool ids: Claude Code `Task`/`Agent` → "Subagent · <subagent_type>", Codex `collab_tool_call` → "Subagent · <tool>" with description and completion state, Antigravity `invoke_subagent`/`define_subagent` → "Subagent · <name>" with the task and the CLI's error message (for example a headless approval denial) as an error row.
+- **CI: macOS Rust job.** The CI matrix now runs the Rust checks/tests on macOS as well as Ubuntu and Windows (fmt/clippy stay Linux-only).
+- **Weekly dependency audits.** New `Dependency audits` workflow (Mondays + manual) runs a production `npm audit` gate (`.github/scripts/audit-deps.mjs`, allowlisting only the two documented `xlsx` advisories) and `cargo audit`. Dependabot already covered npm, cargo and GitHub Actions.
+
+### Fixed
+
+- **Resilience to backend failures.** Git panel now validates the `git_status` payload and shows an inline error ("Git status returned an unexpected response.") instead of crashing the app when the backend rejects or returns an unexpected shape; workspace scan failures already surfaced as a toast. Added a Playwright fault-injection test (throwing and `null` responses) to keep this covered.
+
+### Tests
+
+- New unit suite `subagents.test.ts` (17 tests): frontmatter parsing/validation, builtin + custom registry precedence, Agent tool schema, `@mention` extraction (files vs agents), agent resolution, subagent system prompt, CLI classification and Codex/Antigravity stream events.
+- New Playwright coverage: Agent tool gating in request bodies (`@mention` / `/subagent` / auto setting; mention restricts the enum), activity row + expanded task/result, `@` picker with agents, `/subagent` suggestion, composer chip, Settings agent list + auto switch, two end-to-end mocked flows (nested Agent call → tool → summary → parent answer; failing subagent → inline error + parent answer), and backend fault injection. 498 unit tests, 23 visual tests.
+- New UI audited in dark and light at 1440×900 and 390×844: 0 overflow, 0 controls under 24 px, 0 missing names, 0 AA contrast failures.
+
 ## [0.15.0] - 2026-12-30
 
 ### Changed

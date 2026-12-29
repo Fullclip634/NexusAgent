@@ -61,6 +61,8 @@ export interface ApprovalRequest {
   allowSessionGrant?: boolean;
   /** Title of the thread that triggered this prompt (shown when several runs are active). */
   threadLabel?: string;
+  /** Name of the subagent whose tool call triggered this prompt, when applicable. */
+  subagentLabel?: string;
 }
 
 export interface ToolExecutionOutput {

@@ -200,12 +200,21 @@ export function handleCodexStreamLine(
           },
         });
       } else if (itemType === 'collab_tool_call') {
+        const subName = String(
+          item.tool ?? item.name ?? item.agent ?? item.subagent_type ?? '',
+        )
+          .trim()
+          .slice(0, 60);
+        const subTask = String(item.description ?? item.prompt ?? item.message ?? '')
+          .trim()
+          .slice(0, 140);
         onChunk({
           type: 'activity',
           activity: {
             id,
-            kind: 'tool',
-            label: String(item.tool ?? item.name ?? 'Subagent tool').slice(0, 80),
+            kind: 'subagent',
+            label: subName ? `Subagent · ${subName}` : 'Subagent',
+            detail: subTask || undefined,
             status: 'running',
           },
         });
@@ -284,9 +293,28 @@ export function handleCodexStreamLine(
         });
       }
     } else if (itemType === 'collab_tool_call' && type === 'item.completed') {
+      const subName = String(
+        item.tool ?? item.name ?? item.agent ?? item.subagent_type ?? '',
+      )
+        .trim()
+        .slice(0, 60);
+      const subTask = String(item.description ?? item.prompt ?? item.message ?? '')
+        .trim()
+        .slice(0, 140);
+      const subError = item.error ? extractMessage(item.error, '').slice(0, 160) : '';
+      onChunk({
+        type: 'activity',
+        activity: {
+          id: typeof item.id === 'string' ? item.id : undefined,
+          kind: 'subagent',
+          label: subName ? `Subagent · ${subName}` : 'Subagent',
+          detail: subError || subTask || undefined,
+          status: subError ? 'error' : 'done',
+        },
+      });
       onChunk({
         type: 'thinking',
-        delta: `[Subagent tool] ${String(item.tool ?? item.name ?? '').slice(0, 80)}\n`,
+        delta: `[Subagent tool] ${subName}${subTask ? ` — ${subTask}` : ''}${subError ? ` -> ${subError}` : ''}\n`,
       });
     }
     return;

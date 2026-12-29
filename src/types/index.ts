@@ -351,6 +351,8 @@ export interface AppSettings {
   cliApprovalBridge?: boolean;
   /** Show a desktop notification when a turn finishes while the window is unfocused (default true). */
   notifyOnTurnEnd?: boolean;
+  /** Let the model spawn subagents on its own in direct API chats (default false = only via @mention, /subagent or the composer chip). */
+  subagentsAuto?: boolean;
   /** Monthly spend warning threshold in USD; 0 or unset turns the warning off. */
   monthlyBudgetUsd?: number;
   mcpServers: McpServerConfig[];
@@ -481,9 +483,23 @@ export type ActivityKind =
   | 'mcp'
   | 'search'
   | 'web'
+  | 'subagent'
   | 'task'
   | 'status';
-export type ActivityStatus = 'running' | 'done' | 'error' | 'denied' | 'blocked';
+export type ActivityStatus = 'running' | 'done' | 'error' | 'denied' | 'blocked' | 'stopped';
+
+export interface SubagentActivityInfo {
+  /** Agent name (built-in explore/plan/general or a custom agent). */
+  name: string;
+  model?: string;
+  /** The task prompt handed to the subagent. */
+  prompt?: string;
+  /** Final summary returned to the parent model. */
+  summary?: string;
+  /** Total tokens used by the subagent run. */
+  tokens?: number;
+  error?: string;
+}
 
 export interface ActivityItem {
   id: string;
@@ -495,6 +511,8 @@ export interface ActivityItem {
   finishedAt?: number;
   /** Milliseconds spent waiting on an approval prompt during this step. */
   approvalWaitMs?: number;
+  /** Details for kind === 'subagent' rows (prompt, summary, model, tokens). */
+  subagent?: SubagentActivityInfo;
 }
 
 /** A shell command started in the background by the agent (not tied to one turn). */
@@ -621,6 +639,8 @@ export interface Thread {
   /** Main repository folder that owns the worktree (used for cleanup). */
   worktreeRepoPath?: string;
   cliSessionIds?: Partial<Record<ProviderId, string>>;
+  /** Allow the model to spawn subagents on its own for this thread (composer Subagents chip). */
+  subagentsEnabled?: boolean;
   /** Mute OS notifications for this thread only. */
   muted?: boolean;
   createdAt: number;

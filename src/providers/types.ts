@@ -129,6 +129,8 @@ export interface ActivityUpdate {
   label?: string;
   detail?: string;
   status: ActivityStatus;
+  /** Present for kind === 'subagent' rows (prompt, summary, model, tokens). */
+  subagent?: import('../types').SubagentActivityInfo;
 }
 
 export interface StreamChunk {

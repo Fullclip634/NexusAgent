@@ -103,9 +103,17 @@ export function GitPanel() {
         gitStatus(workspacePath),
         gitBranches(workspacePath).catch(() => [] as GitBranchInfo[]),
       ]);
-      setStatus(nextStatus);
-      setBranches(nextBranches);
-      if (nextStatus.error && !nextStatus.isRepo) setError(nextStatus.error);
+      const safeStatus: GitStatus =
+        nextStatus && typeof nextStatus === 'object' && Array.isArray(nextStatus.files)
+          ? nextStatus
+          : {
+              ...EMPTY_STATUS,
+              isRepo: false,
+              error: 'Git status returned an unexpected response.',
+            };
+      setStatus(safeStatus);
+      setBranches(Array.isArray(nextBranches) ? nextBranches : []);
+      if (safeStatus.error && !safeStatus.isRepo) setError(safeStatus.error);
     } catch (err) {
       setError(toErrorMessage(err, 'Could not read Git status.'));
     } finally {
