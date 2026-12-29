@@ -13,7 +13,9 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "typecheck": "tsc -b",
-    "lint": "biome check src"
+    "lint": "biome check src",
+    "test:visual": "npm run build && playwright test",
+    "test:visual:report": "playwright show-report playwright-report"
   },
   "dependencies": {
     "@babel/parser": "^7.29.21",
@@ -43,6 +45,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.4",
+    "@playwright/test": "^1.66.1",
     "@tailwindcss/vite": "^4.1.0",
     "@tauri-apps/cli": "^2.4.0",
     "@types/node": "^26.6.12",

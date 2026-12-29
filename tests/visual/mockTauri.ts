@@ -1,0 +1,264 @@
+import type { Page } from '@playwright/test';
+
+/**
+ * Mock desktop state for screenshot tests. The real app talks to Rust through
+ * `window.__TAURI_INTERNALS__`; installing a stub before the bundle runs lets
+ * us drive connected-CLI states in a plain Chromium page. `plugin:store|load`
+ * rejects on purpose so settings/threads fall back to localStorage, which the
+ * init script seeds first.
+ */
+
+const NOW = Date.now();
+
+const EMPTY_CAPS = {
+  modelFlag: null,
+  effortFlag: null,
+  effortValues: [],
+  supportsStreamJson: false,
+  supportsModelListing: false,
+  rawHelpAvailable: false,
+};
+
+function status(overrides: Record<string, unknown>) {
+  return {
+    provider: 'claude',
+    binaryName: 'claude',
+    resolvedPath: '/usr/local/bin/claude',
+    installed: true,
+    version: '1.0.0',
+    loginCommand: 'claude auth login',
+    authHint: 'Run the CLI login command to sign in.',
+    auth: 'signed_in',
+    authDetail: 'Signed in (visual test mock)',
+    authMethod: 'Mock account',
+    loginExpiresAt: null,
+    models: [],
+    modelsError: null,
+    capabilities: EMPTY_CAPS,
+    checkedAt: NOW,
+    ...overrides,
+  };
+}
+
+export const MOCK_CLI_STATUSES = [
+  status({
+    provider: 'claude',
+    binaryName: 'claude',
+    version: '2.1.318',
+    loginCommand: 'claude auth login',
+    models: [{ id: 'claude-sonnet-5-5', label: 'claude-sonnet-5-5', effortLevels: [], defaultEffort: null }],
+    capabilities: {
+      ...EMPTY_CAPS,
+      modelFlag: '--model',
+      effortFlag: '--effort',
+      effortValues: ['low', 'medium', 'high', 'xhigh', 'max'],
+      supportsStreamJson: true,
+      supportsModelListing: true,
+      rawHelpAvailable: true,
+    },
+  }),
+  status({
+    provider: 'codex',
+    binaryName: 'codex',
+    version: '0.180.0',
+    loginCommand: 'codex login',
+    models: [
+      {
+        id: 'gpt-6.1-sol',
+        label: 'GPT-6.1 Sol',
+        effortLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
+        defaultEffort: 'low',
+      },
+    ],
+    capabilities: {
+      ...EMPTY_CAPS,
+      modelFlag: '--model',
+      effortFlag: '-c model_reasoning_effort={value}',
+      effortValues: [],
+      supportsStreamJson: true,
+      supportsModelListing: true,
+      rawHelpAvailable: true,
+    },
+  }),
+  status({
+    provider: 'antigravity',
+    binaryName: 'agy',
+    version: '1.6.4',
+    loginCommand: 'agy login',
+    models: [
+      {
+        id: 'gemini-4-neon',
+        label: 'Gemini 4 Neon',
+        effortLevels: ['low', 'medium', 'high', 'xhigh'],
+        defaultEffort: 'high',
+      },
+      { id: 'gemini-pro-orchestrator', label: 'Orchestrator (Neon)', effortLevels: [], defaultEffort: null },
+    ],
+    capabilities: {
+      ...EMPTY_CAPS,
+      modelFlag: '--model',
+      effortFlag: '--effort',
+      effortValues: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
+      supportsStreamJson: true,
+      supportsModelListing: true,
+      rawHelpAvailable: true,
+    },
+  }),
+  status({
+    provider: 'opencode',
+    binaryName: 'opencode',
+    version: '2.0.4',
+    loginCommand: 'opencode auth login',
+    models: [{ id: 'opencode/big-pickle', label: 'Big Pickle', effortLevels: [], defaultEffort: null }],
+    capabilities: {
+      ...EMPTY_CAPS,
+      modelFlag: '--model',
+      effortFlag: '--variant',
+      effortValues: [],
+      supportsStreamJson: true,
+      supportsModelListing: true,
+      rawHelpAvailable: true,
+    },
+  }),
+  status({
+    provider: 'gemini',
+    binaryName: 'gemini',
+    version: '0.34.0',
+    loginCommand: 'gemini',
+    auth: 'signed_out',
+    authDetail: 'Not signed in',
+    authMethod: null,
+  }),
+  ...['copilot', 'codebuddy', 'cline', 'kilo', 'pi', 'hermes'].map((provider) =>
+    status({
+      provider,
+      binaryName: provider,
+      installed: false,
+      resolvedPath: null,
+      version: null,
+      auth: 'unknown',
+      authDetail: 'Not installed',
+      authMethod: null,
+    }),
+  ),
+];
+
+export const MOCK_SETTINGS = {
+  theme: 'dark',
+  providers: {
+    'openai-compatible:deepseek': {
+      apiKey: 'sk-visual-mock',
+      baseUrl: 'https://api.deepseek.com/v1',
+      customModel: 'deepseek-flash',
+      openAiApiStyle: 'chat_completions',
+      name: 'DeepSeek',
+      preset: 'deepseek',
+      models: ['deepseek-flash', 'deepseek-v4-pro'],
+      modelsFetchedAt: NOW,
+      modelCatalog: {
+        'deepseek-flash': {
+          displayName: 'DeepSeek-V4.1-Flash',
+          contextLength: 1_048_576,
+          effortLevels: ['low', 'high', 'max'],
+          defaultEffort: 'high',
+        },
+        'deepseek-v4-pro': {
+          displayName: 'DeepSeek-V4-Pro',
+          contextLength: 1_048_576,
+          effortLevels: ['low', 'high', 'max'],
+          defaultEffort: 'high',
+        },
+      },
+    },
+    anthropic: {
+      apiKey: 'sk-ant-visual-mock',
+      baseUrl: 'https://api.anthropic.com',
+      customModel: 'claude-opus-5-6',
+      models: ['claude-opus-5-6'],
+      modelsFetchedAt: NOW,
+    },
+  },
+};
+
+export const MOCK_THREADS = {
+  activeThreadId: 'thread-visual',
+  threads: [
+    {
+      id: 'thread-visual',
+      title: 'Visual test thread',
+      providerId: 'antigravity-cli',
+      model: 'gemini-4-neon',
+      messages: [],
+      workspacePath: null,
+      createdAt: NOW - 60_000,
+      updatedAt: NOW - 60_000,
+    },
+  ],
+};
+
+export async function installMockDesktop(page: Page): Promise<void> {
+  await page.addInitScript(
+    (payload) => {
+      try {
+        window.localStorage.setItem('nexus-agent:settings_v1', JSON.stringify(payload.settings));
+        window.localStorage.setItem('nexus-agent:threads_v1', JSON.stringify(payload.threads));
+      } catch {
+        // localStorage unavailable (about:blank); the seed runs again on the app origin.
+      }
+      /* eslint-disable @typescript-eslint/no-explicit-any */
+      const callbacks = new Map<number, { callback: (payload: unknown) => void; once: boolean }>();
+      let nextCallbackId = 1;
+      const cliStatuses = payload.cliStatuses as any[];
+      const internals = {
+        metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
+        convertFileSrc: (filePath: string) => filePath,
+        transformCallback: (callback: (payload: unknown) => void, once = false) => {
+          const id = nextCallbackId++;
+          callbacks.set(id, { callback, once });
+          return id;
+        },
+        unregisterCallback: (id: number) => {
+          callbacks.delete(id);
+        },
+        invoke: async (cmd: string, args?: Record<string, any>) => {
+          switch (cmd) {
+            case 'detect_cli_tools':
+              return cliStatuses;
+            case 'detect_cli_status':
+              return cliStatuses.find((item) => item.provider === args?.provider) ?? null;
+            case 'plan_cli_installs':
+              return [];
+            case 'get_keychain_status':
+              return { available: true, backend: 'Mock OS keychain' };
+            case 'get_api_key':
+            case 'set_api_key':
+            case 'delete_api_key':
+            case 'set_allowed_api_origins':
+              return null;
+            case 'get_runtime_info':
+              return {
+                os: 'linux',
+                arch: 'x86_64',
+                version: '0.14.0',
+                cliWrappersSupported: false,
+                mcpSupported: true,
+              };
+            case 'plugin:event|listen':
+              return 1;
+            case 'plugin:event|unlisten':
+            case 'plugin:event|emit':
+              return null;
+            default:
+              // Reject plugin-store so the app uses its localStorage fallback.
+              if (cmd.startsWith('plugin:store|')) {
+                throw new Error('visual-test: plugin-store disabled for mocked screenshots');
+              }
+              return null;
+          }
+        },
+      };
+      (window as any).__TAURI_INTERNALS__ = internals;
+    },
+    { cliStatuses: MOCK_CLI_STATUSES, settings: MOCK_SETTINGS, threads: MOCK_THREADS },
+  );
+}
