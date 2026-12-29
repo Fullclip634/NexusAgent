@@ -5,7 +5,10 @@ import {
   formatContextWindowSize,
   getApiModelOptions,
   getEffortOptions,
+  resolveApiModelId,
+  resolveCliReasoningEffort,
   resolveContextWindow,
+  splitCliModelEffort,
 } from '../providers/registry';
 import {
   filterModelOptions,
@@ -393,5 +396,235 @@ describe('context usage label', () => {
 
     const estimated = describeContextUsage(1_938, '200k', false);
     expect(estimated.label).toBe('≈1.9k / 200.0k tokens (1%)');
+  });
+});
+
+describe('DeepSeek-style model catalogs and model name aliases', () => {
+  const deepseekCatalog = {
+    'deepseek-flash': {
+      displayName: 'DeepSeek-V4.1-Flash',
+      contextLength: 1_048_576,
+      effortLevels: ['low', 'high', 'max'],
+      defaultEffort: 'high',
+    },
+    'deepseek-v4-pro': {
+      displayName: 'DeepSeek-V4-Pro',
+      contextLength: 1_048_576,
+      effortLevels: ['low', 'high', 'max'],
+      defaultEffort: 'high',
+    },
+  };
+
+  it('reads display name, context window and effort tiers from DeepSeek /models', () => {
+    const catalog = parseCompatibleModelCatalog({
+      data: [
+        {
+          id: 'deepseek-flash',
+          name: 'DeepSeek-V4.1-Flash',
+          context_window: 1_048_576,
+          effort: { supported_levels: ['low', 'high', 'max'], default_level: 'high' },
+        },
+        {
+          id: 'deepseek-v4-pro',
+          name: 'DeepSeek-V4-Pro',
+          context_window: 1_048_576,
+          effort: { supported_levels: ['low', 'high', 'max'] },
+        },
+      ],
+    });
+    expect(catalog.ids).toEqual(['deepseek-flash', 'deepseek-v4-pro']);
+    expect(catalog.entries['deepseek-flash']).toMatchObject({
+      displayName: 'DeepSeek-V4.1-Flash',
+      contextLength: 1_048_576,
+      effortLevels: ['low', 'high', 'max'],
+      defaultEffort: 'high',
+    });
+    expect(catalog.entries['deepseek-v4-pro']?.defaultEffort).toBeUndefined();
+  });
+
+  it('labels models with their catalog display name and resolves typed aliases', () => {
+    const providers: ProviderSettingsMap = {
+      anthropic: provider({ apiKey: '' }),
+      openai: provider({ apiKey: '' }),
+      gemini: provider({ apiKey: '' }),
+      'openai-compatible:deepseek': provider({
+        preset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com/v1',
+        customModel: 'deepseek-flash',
+        models: ['deepseek-flash', 'deepseek-v4-pro'],
+        customModels: ['DeepSeek V4.1 Flash', 'deepseek-v4.1-flash'],
+        modelCatalog: deepseekCatalog,
+      }),
+    };
+    const options = getApiModelOptions('openai-compatible:deepseek', { providers });
+    expect(options.map((o) => o.id)).toEqual(['deepseek-flash', 'deepseek-v4-pro']);
+    expect(options[0]).toMatchObject({
+      label: 'DeepSeek-V4.1-Flash',
+      contextWindow: '1.05M',
+      effortLevels: ['low', 'high', 'max'],
+      defaultEffort: 'high',
+    });
+    expect(
+      resolveApiModelId('openai-compatible:deepseek', 'DeepSeek V4.1 Flash', { providers }),
+    ).toBe('deepseek-flash');
+    expect(
+      resolveApiModelId('openai-compatible:deepseek', 'deepseek-v4.1-flash', { providers }),
+    ).toBe('deepseek-flash');
+    expect(
+      resolveApiModelId('openai-compatible:deepseek', 'DeepSeek-V4.1-Flash-1214', { providers }),
+    ).toBe('deepseek-flash');
+    expect(
+      resolveApiModelId('openai-compatible:deepseek', 'some-unknown-model', { providers }),
+    ).toBe('some-unknown-model');
+  });
+
+  it('uses catalog effort tiers for DeepSeek models', () => {
+    const settings = {
+      providers: {
+        anthropic: provider({ apiKey: '' }),
+        openai: provider({ apiKey: '' }),
+        gemini: provider({ apiKey: '' }),
+        'openai-compatible:deepseek': provider({
+          preset: 'deepseek',
+          customModel: 'deepseek-flash',
+          models: ['deepseek-flash'],
+          modelCatalog: deepseekCatalog,
+        }),
+      },
+      cliProviders: emptyCli,
+    } as unknown as Parameters<typeof getEffortOptions>[2];
+    expect(
+      getEffortOptions('openai-compatible:deepseek', 'deepseek-flash', settings, []),
+    ).toEqual(['low', 'high', 'max']);
+  });
+});
+
+describe('CLI model/effort normalization', () => {
+  const cliStatus = (overrides: Record<string, unknown>) =>
+    ({
+      provider: 'antigravity',
+      installed: true,
+      checkedAt: 1,
+      auth: 'signed_in',
+      models: [],
+      capabilities: {
+        modelFlag: '--model',
+        effortFlag: '--effort',
+        effortValues: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
+        supportsStreamJson: true,
+        supportsModelListing: true,
+        rawHelpAvailable: true,
+      },
+      ...overrides,
+    }) as never;
+
+  const settingsWithCli = (reasoningEffort?: string) =>
+    ({
+      providers: {
+        anthropic: provider({ apiKey: '' }),
+        openai: provider({ apiKey: '' }),
+        gemini: provider({ apiKey: '' }),
+      },
+      cliProviders: emptyCli,
+      reasoningEffort,
+    }) as unknown as Parameters<typeof getEffortOptions>[2];
+
+  it('splits only Antigravity effort-suffixed slugs into base model + effort', () => {
+    expect(splitCliModelEffort('antigravity-cli', 'gemini-4-neon-high')).toEqual({
+      model: 'gemini-4-neon',
+      effort: 'high',
+    });
+    expect(splitCliModelEffort('antigravity-cli', 'gemini-pro-orchestrator')).toEqual({
+      model: 'gemini-pro-orchestrator',
+    });
+    expect(splitCliModelEffort('codex-cli', 'gpt-5.1-codex-max')).toEqual({
+      model: 'gpt-5.1-codex-max',
+    });
+  });
+
+  it('exposes catalog effort tiers even when the help text has no effort flag', () => {
+    const statuses = [
+      cliStatus({
+        provider: 'codex',
+        models: [
+          {
+            id: 'gpt-6.1-sol',
+            label: 'GPT-6.1 Sol',
+            effortLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
+            defaultEffort: 'low',
+          },
+        ],
+        capabilities: {
+          modelFlag: '--model',
+          effortFlag: '-c model_reasoning_effort={value}',
+          effortValues: [],
+          supportsStreamJson: true,
+          supportsModelListing: true,
+          rawHelpAvailable: true,
+        },
+      }),
+      cliStatus({
+        provider: 'antigravity',
+        models: [
+          {
+            id: 'gemini-4-neon',
+            label: 'Gemini 4 Neon',
+            effortLevels: ['low', 'medium', 'high', 'xhigh'],
+          },
+          { id: 'gemini-pro-orchestrator', label: 'Orchestrator (Neon)', effortLevels: [] },
+        ],
+      }),
+    ];
+    expect(getEffortOptions('codex-cli', 'gpt-6.1-sol', settingsWithCli(), statuses)).toEqual([
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+      'max',
+    ]);
+    // Legacy threads may still store a suffixed Antigravity slug.
+    expect(getEffortOptions('antigravity-cli', 'gemini-4-neon-high', settingsWithCli(), statuses)).toEqual([
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+    ]);
+  });
+
+  it('never sends an effort the selected model does not offer', () => {
+    const statuses = [
+      cliStatus({
+        models: [
+          {
+            id: 'gemini-4-neon',
+            effortLevels: ['low', 'medium', 'high', 'xhigh'],
+          },
+          { id: 'gemini-pro-orchestrator', effortLevels: [] },
+        ],
+      }),
+    ];
+    const settings = settingsWithCli('max');
+    // Suffix-derived effort wins over an unsupported global default.
+    expect(
+      resolveCliReasoningEffort('antigravity-cli', 'gemini-4-neon-high', undefined, settings, statuses),
+    ).toBe('high');
+    // Global default outside the model's tiers is dropped.
+    expect(
+      resolveCliReasoningEffort('antigravity-cli', 'gemini-4-neon', undefined, settings, statuses),
+    ).toBeUndefined();
+    // Fixed-effort models never receive --effort.
+    expect(
+      resolveCliReasoningEffort(
+        'antigravity-cli',
+        'gemini-pro-orchestrator',
+        undefined,
+        settingsWithCli('high'),
+        statuses,
+      ),
+    ).toBeUndefined();
+    // Explicit supported choice is kept.
+    expect(
+      resolveCliReasoningEffort('antigravity-cli', 'gemini-4-neon', 'medium', settings, statuses),
+    ).toBe('medium');
   });
 });

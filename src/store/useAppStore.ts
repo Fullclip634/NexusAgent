@@ -108,6 +108,7 @@ import {
   DEFAULT_CLI_SETTINGS,
   DEFAULT_DEEPSEEK_CONNECTION_ID,
   DEFAULT_PROVIDER_SETTINGS,
+  detectCliStatus,
   detectCliTools,
   fetchCliUsage,
   getCliToolKey,
@@ -122,6 +123,8 @@ import {
   listenCliInstallProgress,
   NATIVE_TOOLS_SYSTEM_PROMPT,
   planCliInstalls,
+  resolveApiModelId,
+  resolveCliReasoningEffort,
   splitCustomArgs,
   verifyProviderConnection,
 } from '../providers';
@@ -1110,7 +1113,13 @@ export const useAppStore = create<AppState>((set, get) => {
         buildCompactionProviderMessages(toSummarize),
         {
           providerId: thread.providerId,
-          model: thread.model,
+          model: isCli
+            ? thread.model
+            : resolveApiModelId(
+                thread.providerId as ApiProviderId,
+                thread.model,
+                state.settings,
+              ),
           apiKey: apiCfg?.apiKey ?? '',
           baseUrl: apiCfg?.baseUrl ?? '',
           temperature: 0.2,
@@ -1124,7 +1133,15 @@ export const useAppStore = create<AppState>((set, get) => {
           cliArgsOverride: splitCustomArgs(cliCfg?.customArgs),
           cliSessionId: undefined,
           sessionId: compactSessionId,
-          reasoningEffort: thread.effort ?? state.settings.reasoningEffort ?? undefined,
+          reasoningEffort: isCli
+            ? resolveCliReasoningEffort(
+                thread.providerId,
+                thread.model,
+                thread.effort,
+                state.settings,
+                state.cliStatuses,
+              )
+            : thread.effort ?? state.settings.reasoningEffort ?? undefined,
           reasoningMode: apiCfg?.reasoningMode,
           cliModelFlag: resolveCliFlag(
             cliCfg?.modelFlag,
@@ -1342,7 +1359,7 @@ export const useAppStore = create<AppState>((set, get) => {
       : undefined;
     const effectiveModel = isCli
       ? activeThread.model
-      : activeThread.model.trim() || apiCfg?.customModel.trim() || '';
+      : resolveApiModelId(providerId as ApiProviderId, activeThread.model, settings);
     // Providers that accept PDFs natively; every other API provider gets the
     // extracted text inlined instead.
     const usesOpenAiAdapter =
@@ -1920,7 +1937,13 @@ export const useAppStore = create<AppState>((set, get) => {
             approvalBridge: settings.cliApprovalBridge !== false,
             cliSessionId: cliResumeId,
             sessionId,
-            reasoningEffort: activeThread.effort ?? settings.reasoningEffort ?? undefined,
+            reasoningEffort: resolveCliReasoningEffort(
+              providerId,
+              activeThread.model,
+              activeThread.effort,
+              settings,
+              get().cliStatuses,
+            ),
             cliModelFlag: resolveCliFlag(
               cliCfg?.modelFlag,
               cliStatus?.capabilities?.modelFlag,
@@ -3241,15 +3264,37 @@ export const useAppStore = create<AppState>((set, get) => {
         'info',
         `${message} Finish signing in there — NexusAgent re-checks the connection automatically.`,
       );
-      // Login happens in an external terminal/browser; poll a couple of times so
-      // the Sign in button disappears without the user pressing Re-detect.
-      for (const delay of [5000, 15000, 30000]) {
-        setTimeout(() => {
-          if (get().cliStatuses.some((item) => item.provider === tool)) {
-            void get().detectClis();
+      // Login happens in an external terminal/browser and often takes longer
+      // than a few seconds. Poll only this CLI with a gentle backoff until it
+      // reports connected (up to ~5 minutes), so a slow sign-in is still picked
+      // up without the user pressing Re-detect or re-probing every other CLI.
+      let attempts = 0;
+      const maxAttempts = 24;
+      const delays = [4000, 4000, 7000, 10000];
+      const poll = async () => {
+        if (attempts >= maxAttempts) return;
+        attempts += 1;
+        try {
+          const status = await detectCliStatus(tool, customPath);
+          if (status) {
+            set((state) => ({
+              cliStatuses: state.cliStatuses.some((item) => item.provider === tool)
+                ? state.cliStatuses.map((item) => (item.provider === tool ? status : item))
+                : [...state.cliStatuses, status],
+            }));
+            if (status.installed && status.auth === 'signed_in') return;
           }
+        } catch {
+          // Keep polling; a transient probe failure should not end the watch.
+        }
+        const delay = delays[attempts - 1] ?? 15000;
+        setTimeout(() => {
+          void poll();
         }, delay);
-      }
+      };
+      setTimeout(() => {
+        void poll();
+      }, delays[0]);
     } catch (err) {
       get().pushToast(
         'error',

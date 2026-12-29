@@ -2,7 +2,7 @@
 
 A desktop app for working with AI coding assistants. It runs on Windows, macOS, and Linux (Tauri v2) and connects either to local CLI subscriptions you already have — Claude Code, Codex, GitHub Copilot, OpenCode, Kilo Code, CodeBuddy, Cline, Gemini, Pi, Hermes Agent, and Google Antigravity — or to direct API providers and local OpenAI-compatible servers.
 
-Version: 0.11.8 · License: MIT ([LICENSE](LICENSE)) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
+Version: 0.12.3 · License: MIT ([LICENSE](LICENSE)) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
 
 ## Screenshots
 
@@ -82,11 +82,13 @@ npm run tauri build    # build an installer/bundle
 ## Limits
 
 - Claude Code, CodeBuddy, and Codex route Ask and Auto-edit permission prompts to NexusAgent's approval dialog by default through a loopback bridge (MCP permission tool for Claude Code, `PreToolUse` hook for CodeBuddy, `PermissionRequest` hook for Codex). Turn the bridge off in Settings → General to restore headless auto-deny. Other local CLIs run headless, so their approval prompts are denied by the CLI and reported in chat. Direct API chats use the same approval dialog.
-- Antigravity CLI integration is verified against `agy` 1.6.4: stream-json stdin/stdout, `--mode accept-edits|auto|plan`, `--dangerously-skip-permissions`, and `--conversation` resume. Older builds fall back to `-p` prompt delivery.
+- Antigravity CLI integration is verified against `agy` 1.6.4: stream-json stdin/stdout, `--mode accept-edits|auto|plan`, `--dangerously-skip-permissions`, and `--conversation` resume. Older builds fall back to `-p` prompt delivery. `agy models` effort slugs (`<model>-<effort>`) are grouped into one model plus its effort tiers, and runs pass a base model with `--effort` so the two never conflict. Account limits read the grouped `agy usage --json` format (`command.data.groups[].buckets[]`) as well as legacy flat buckets, and sign-in checks fall back to stored credentials when the CLI probe times out.
 - Kilo Code CLI is an OpenCode fork: `kilo run --format json` shares OpenCode's event stream, `kilo models --verbose` its catalog (including `~` alias ids and reasoning variants), and `-s` / `--variant` / `--auto` its session, effort and permission flags.
 - Pi CLI runs as `pi -p --mode json`, with `--thinking` effort levels from `--help`, `pi --list-models` for the catalog, and `--session-id` resume. Pi has no permission system: every permission mode runs tools with your user permissions.
 - Hermes Agent CLI uses `hermes chat --format stream-json` when the installed build supports it and falls back to plain `-Q` output on builds without `--format`. Non-interactive runs set `HERMES_INTERACTIVE=1` so dangerous-command prompts fail closed (denied) instead of auto-approving; Full auto passes `--yolo`.
-- Gemini CLI models are read from `gemini --list-models -o json` (text-table fallback, then built-in aliases when the probe fails), and API effort tiers come from the model catalog (`reasoning.supported_efforts`) before falling back to family defaults.
+- Codex reasoning effort comes from `codex debug models` and is passed as `--effort` when `codex exec --help` lists it, otherwise as the `-c model_reasoning_effort=<level>` config override.
+- Gemini CLI models are read from `gemini --list-models -o json` (text-table fallback, then built-in aliases when the probe fails), and API effort tiers come from the model catalog (`reasoning.supported_efforts`, or DeepSeek's `effort.supported_levels`) before falling back to family defaults. Catalog display names are shown in pickers, and typed aliases such as `DeepSeek V4.1 Flash` resolve to the provider's API model id.
+- OpenCode sign-in is detected from `opencode auth list --format json`, the text table, the legacy `providers list`, or `auth.json`, so a terminal `opencode auth login` is recognized in the app.
 - CLI model/effort/flag discovery is best-effort against the installed version. When a CLI changes its flags or a model is not reported, set the flag overrides, custom models, or effort levels in Settings → Local CLIs. CLIs run without a default timeout; set a per-CLI timeout in minutes if you want one.
 - MCP supports local stdio servers and remote Streamable HTTP or legacy SSE endpoints. NexusAgent passes its servers to Claude Code, CodeBuddy, GitHub Copilot, Codex, and OpenCode; Antigravity (`agy mcp add`), Cline (`cline mcp`), Gemini, Kilo (`kilo mcp`), Pi (`pi mcp`), and Hermes (`hermes mcp`) keep their own MCP configuration.
 - Legacy SSE MCP servers are not bridged to Codex because Codex configures streamable HTTP only.

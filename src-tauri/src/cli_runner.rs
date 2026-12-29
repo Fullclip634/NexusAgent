@@ -517,12 +517,16 @@ pub(crate) async fn kill_process_tree(child: &mut Child) {
 }
 
 async fn probe_version(binary: &Path) -> Option<String> {
+    probe_version_with_timeout(binary, 2500).await
+}
+
+async fn probe_version_with_timeout(binary: &Path, timeout_ms: u64) -> Option<String> {
     let mut cmd = configure_command(binary, &["--version".to_string()]);
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
-    let output = tokio::time::timeout(Duration::from_millis(2500), cmd.output())
+    let output = tokio::time::timeout(Duration::from_millis(timeout_ms), cmd.output())
         .await
         .ok()?
         .ok()?;
@@ -1378,6 +1382,49 @@ fn parse_opencode_models(output: &str) -> Vec<CliModelInfo> {
     models
 }
 
+/// Effort tiers Antigravity CLI appends to model slugs (`<model>-<effort>`).
+const AGY_EFFORT_LEVELS: &[&str] = &["none", "low", "medium", "high", "xhigh", "max"];
+
+/// Splits an Antigravity model slug such as `gemini-4-neon-high` into its base
+/// model (`gemini-4-neon`) and effort tier (`high`). Returns the slug unchanged
+/// when it carries no effort suffix (e.g. fixed models like `gemini-pro-orchestrator`).
+fn split_agy_effort_slug(id: &str) -> (&str, Option<&str>) {
+    if let Some((base, suffix)) = id.rsplit_once('-') {
+        let lower = suffix.to_ascii_lowercase();
+        if !base.is_empty() && AGY_EFFORT_LEVELS.contains(&lower.as_str()) {
+            return (base, Some(suffix));
+        }
+    }
+    (id, None)
+}
+
+/// `Gemini 4 Neon (High)` → `Gemini 4 Neon`. Labels without an effort suffix are
+/// kept as-is.
+fn agy_variant_base_label(label: &str) -> String {
+    let trimmed = label.trim();
+    if let Some(open) = trimmed.rfind('(') {
+        if trimmed.ends_with(')') && open + 1 < trimmed.len() - 1 {
+            let inner = trimmed[open + 1..trimmed.len() - 1]
+                .trim()
+                .to_ascii_lowercase();
+            let normalized = inner.replace(['-', '_'], " ");
+            if AGY_EFFORT_LEVELS.contains(&normalized.as_str()) || normalized == "extra high" {
+                let base = trimmed[..open].trim();
+                if !base.is_empty() {
+                    return base.to_string();
+                }
+            }
+        }
+    }
+    trimmed.to_string()
+}
+
+/// Parses `agy models`, which lists `<model>-<effort>` slugs with a human label
+/// on each line (e.g. `gemini-4-neon-high   Gemini 4 Neon (High)`). Effort
+/// variants of the same model are grouped into one base model with its effort
+/// tiers, so the UI offers one model entry plus the effort dropdown instead of
+/// dozens of suffixed slugs (passing a suffixed slug and `--effort` together
+/// makes agy reject the run).
 fn parse_agy_models(output: &str) -> Vec<CliModelInfo> {
     let mut models: Vec<CliModelInfo> = Vec::new();
     for line in output.lines() {
@@ -1390,17 +1437,47 @@ fn parse_agy_models(output: &str) -> Vec<CliModelInfo> {
         {
             continue;
         }
-        let token = trimmed.split_whitespace().next().unwrap_or("");
+        let clean_line = trimmed.trim_start_matches(['●', '•', '-', ' ', '\t']);
+        let mut parts = clean_line.splitn(2, char::is_whitespace);
+        let token = parts.next().unwrap_or("");
         let clean = token.trim_matches(|c| c == '●' || c == '•' || c == '-');
+        let label = parts
+            .next()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from);
         let valid = !clean.is_empty()
             && clean.len() <= 80
             && clean.chars().all(|c| {
                 c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | ':' | '@')
             });
-        if valid && !models.iter().any(|m| m.id == clean) {
+        if !valid {
+            continue;
+        }
+        let (base, effort) = split_agy_effort_slug(clean);
+        if let Some(tier) = effort {
+            let tier = tier.to_ascii_lowercase();
+            let display = label.as_deref().map(agy_variant_base_label);
+            if let Some(existing) = models.iter_mut().find(|m| m.id == base) {
+                if !existing.effort_levels.contains(&tier) {
+                    existing.effort_levels.push(tier);
+                }
+                if existing.label.is_none() {
+                    existing.label = display;
+                }
+            } else {
+                models.push(CliModelInfo {
+                    id: base.to_string(),
+                    label: display,
+                    effort_levels: vec![tier],
+                    default_effort: None,
+                    context_window: None,
+                });
+            }
+        } else if !models.iter().any(|m| m.id == clean) {
             models.push(CliModelInfo {
                 id: clean.to_string(),
-                label: None,
+                label,
                 effort_levels: Vec::new(),
                 default_effort: None,
                 context_window: None,
@@ -1409,6 +1486,9 @@ fn parse_agy_models(output: &str) -> Vec<CliModelInfo> {
         if models.len() >= 200 {
             break;
         }
+    }
+    for model in &mut models {
+        sort_effort_levels(&mut model.effort_levels);
     }
     models
 }
@@ -1596,8 +1676,24 @@ async fn probe_codex_auth(bin: &Path) -> AuthInfo {
     AuthInfo::new("unknown").detail("Could not run `codex login status`.")
 }
 
+/// Antigravity CLI keeps its OAuth token in the OS keyring, with a file
+/// fallback (`~/.gemini/antigravity-cli/antigravity-oauth-token[-unified]`) in
+/// keyring-less environments. Used when `agy login --status` cannot answer in
+/// time so a slow probe never turns a signed-in CLI into "Sign in needed".
+fn agy_stored_credentials_exist() -> bool {
+    let Some(home) = home_dir() else {
+        return false;
+    };
+    let dir = home.join(".gemini").join("antigravity-cli");
+    ["antigravity-oauth-token-unified", "antigravity-oauth-token"]
+        .iter()
+        .any(|name| json_file_has_secret(&dir.join(name)))
+}
+
 async fn probe_agy_auth(bin: &Path) -> AuthInfo {
-    if let Some(out) = run_probe(bin, &["login", "--status"], 6000).await {
+    // agy is a large binary; answer through the keyring/network refresh can take
+    // several seconds on Windows and under antivirus scanning.
+    if let Some(out) = run_probe(bin, &["login", "--status"], 15000).await {
         let combined = out.combined();
         if out.success() {
             let detail =
@@ -1606,15 +1702,19 @@ async fn probe_agy_auth(bin: &Path) -> AuthInfo {
                 .detail(detail)
                 .method("Google Antigravity");
         }
-        if looks_like_unsupported_probe(&combined) {
-            return AuthInfo::new("unknown")
-                .detail("Could not verify sign-in status with `agy login --status`.");
+        if !looks_like_unsupported_probe(&combined) {
+            let detail =
+                first_meaningful_line(&combined).unwrap_or_else(|| "Not signed in".to_string());
+            return AuthInfo::new("signed_out").detail(detail);
         }
-        let detail =
-            first_meaningful_line(&combined).unwrap_or_else(|| "Not signed in".to_string());
-        return AuthInfo::new("signed_out").detail(detail);
     }
-    AuthInfo::new("unknown").detail("Could not run `agy login --status`.")
+    if agy_stored_credentials_exist() {
+        return AuthInfo::new("signed_in")
+            .detail("Stored Antigravity CLI credentials found")
+            .method("Google Antigravity");
+    }
+    AuthInfo::new("unknown")
+        .detail("Could not verify sign-in status yet. Run `agy login --status` in a terminal.")
 }
 
 fn parse_opencode_auth_output(output: &str) -> (Option<usize>, Vec<String>) {
@@ -1646,25 +1746,235 @@ fn parse_opencode_auth_output(output: &str) -> (Option<usize>, Vec<String>) {
     (count, providers)
 }
 
-async fn probe_opencode_auth(bin: &Path) -> AuthInfo {
-    let Some(out) = run_probe(bin, &["providers", "list"], 6000).await else {
-        return AuthInfo::new("unknown").detail("Could not run `opencode providers list`.");
-    };
-    let (count, providers) = parse_opencode_auth_output(&out.combined());
-    match count {
-        Some(0) => AuthInfo::new("signed_out").detail("No providers connected"),
-        Some(n) => {
-            let detail = if providers.is_empty() {
-                format!("{n} provider credential(s) configured")
-            } else {
-                format!("Connected providers: {}", providers.join(", "))
-            };
-            AuthInfo::new("signed_in")
-                .detail(detail)
-                .method("OpenCode provider credentials")
+fn opencode_auth_info(count: Option<usize>, providers: Vec<String>) -> AuthInfo {
+    if providers.is_empty() {
+        match count {
+            Some(0) | None => AuthInfo::new("signed_out")
+                .detail("No providers connected. Run `opencode auth login`."),
+            Some(n) => AuthInfo::new("signed_in")
+                .detail(format!("{n} provider credential(s) configured"))
+                .method("OpenCode provider credentials"),
         }
-        None => AuthInfo::new("unknown").detail("Could not read `opencode providers list` output."),
+    } else {
+        AuthInfo::new("signed_in")
+            .detail(format!("Connected providers: {}", providers.join(", ")))
+            .method("OpenCode provider credentials")
     }
+}
+
+/// Parses `opencode auth list --format json` (OpenCode 2.x), which returns an
+/// array of integrations with their `connections`.
+fn parse_opencode_auth_json(raw: &str) -> Option<(usize, Vec<String>)> {
+    let trimmed = raw.trim();
+    let start = trimmed.find('[').or_else(|| trimmed.find('{'))?;
+    let value: serde_json::Value = serde_json::from_str(&trimmed[start..]).ok()?;
+    let list: Vec<serde_json::Value> = match &value {
+        serde_json::Value::Array(items) => items.clone(),
+        serde_json::Value::Object(map) => map
+            .get("integrations")
+            .or_else(|| map.get("providers"))
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    let mut providers: Vec<String> = Vec::new();
+    let mut count = 0usize;
+    for item in &list {
+        let connections = item
+            .get("connections")
+            .and_then(|v| v.as_array())
+            .map(|a| a.len())
+            .unwrap_or(0);
+        if connections == 0 {
+            continue;
+        }
+        count += connections;
+        let name = item
+            .get("name")
+            .or_else(|| item.get("id"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.chars().take(60).collect::<String>());
+        if let Some(name) = name {
+            if !providers.contains(&name) {
+                providers.push(name);
+            }
+        }
+    }
+    Some((count, providers))
+}
+
+/// Parses the `opencode auth list` table (OpenCode 2.x): one row per
+/// connection, ending in `stored` or `environment`.
+fn parse_opencode_auth_table(raw: &str) -> Option<(usize, Vec<String>)> {
+    let lower = raw.to_lowercase();
+    if lower.contains("no authenticated") || lower.contains("no providers found") {
+        return Some((0, Vec::new()));
+    }
+    let mut providers: Vec<String> = Vec::new();
+    let mut count = 0usize;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let lower_line = trimmed.to_lowercase();
+        let is_row = lower_line.ends_with(" stored")
+            || lower_line.ends_with(" environment")
+            || lower_line.ends_with("\tstored")
+            || lower_line.ends_with("\tenvironment");
+        if !is_row {
+            continue;
+        }
+        count += 1;
+        let name = trimmed
+            .split("  ")
+            .next()
+            .unwrap_or("")
+            .trim()
+            .chars()
+            .take(60)
+            .collect::<String>();
+        if !name.is_empty() && !providers.contains(&name) {
+            providers.push(name);
+        }
+    }
+    if count > 0 {
+        Some((count, providers))
+    } else {
+        None
+    }
+}
+
+fn opencode_auth_file_candidates() -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = Vec::new();
+    if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
+        let trimmed = xdg.trim();
+        if !trimmed.is_empty() {
+            paths.push(PathBuf::from(trimmed).join("opencode").join("auth.json"));
+        }
+    }
+    if let Some(home) = home_dir() {
+        paths.push(
+            home.join(".local")
+                .join("share")
+                .join("opencode")
+                .join("auth.json"),
+        );
+        paths.push(home.join(".config").join("opencode").join("auth.json"));
+        #[cfg(target_os = "macos")]
+        paths.push(
+            home.join("Library")
+                .join("Application Support")
+                .join("opencode")
+                .join("auth.json"),
+        );
+    }
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        let trimmed = appdata.trim();
+        if !trimmed.is_empty() {
+            paths.push(PathBuf::from(trimmed).join("opencode").join("auth.json"));
+        }
+    }
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        let trimmed = local.trim();
+        if !trimmed.is_empty() {
+            paths.push(PathBuf::from(trimmed).join("opencode").join("auth.json"));
+        }
+    }
+    paths
+}
+
+/// Reads `auth.json` (`{ "<provider>": { "type": "...", "key"/"access": "..." } }`)
+/// directly, so a terminal login is recognized even when the CLI listing
+/// command changed or fails.
+fn opencode_auth_file_providers() -> Option<Vec<String>> {
+    for path in opencode_auth_file_candidates() {
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+            continue;
+        };
+        let Some(map) = value.as_object() else {
+            continue;
+        };
+        let providers: Vec<String> = map
+            .iter()
+            .filter(|(_, entry)| match entry {
+                serde_json::Value::String(s) => !s.trim().is_empty(),
+                serde_json::Value::Object(fields) => fields.iter().any(|(key, value)| {
+                    !key.eq_ignore_ascii_case("type")
+                        && value
+                            .as_str()
+                            .map(|s| !s.trim().is_empty())
+                            .unwrap_or(false)
+                }),
+                _ => false,
+            })
+            .map(|(name, _)| name.clone())
+            .collect();
+        return Some(providers);
+    }
+    None
+}
+
+async fn probe_opencode_auth(bin: &Path) -> AuthInfo {
+    // 1) OpenCode 2.x structured list.
+    if let Some(out) = run_probe(bin, &["auth", "list", "--format", "json"], 8000).await {
+        if let Some((count, providers)) = parse_opencode_auth_json(&out.stdout) {
+            return opencode_auth_info(Some(count), providers);
+        }
+    }
+    // 2) OpenCode 2.x text table (also covers older builds that ignore --format).
+    if let Some(out) = run_probe(bin, &["auth", "list"], 8000).await {
+        let combined = out.combined();
+        if let Some((count, providers)) = parse_opencode_auth_table(&combined) {
+            return opencode_auth_info(Some(count), providers);
+        }
+        let (count, providers) = parse_opencode_auth_output(&combined);
+        if let Some(n) = count {
+            return opencode_auth_info(Some(n), providers);
+        }
+        if !providers.is_empty() {
+            return opencode_auth_info(None, providers);
+        }
+    }
+    // 3) Legacy `opencode providers list`.
+    if let Some(out) = run_probe(bin, &["providers", "list"], 6000).await {
+        let combined = out.combined();
+        if let Some((count, providers)) = parse_opencode_auth_table(&combined) {
+            return opencode_auth_info(Some(count), providers);
+        }
+        let (count, providers) = parse_opencode_auth_output(&combined);
+        if let Some(n) = count {
+            return opencode_auth_info(Some(n), providers);
+        }
+        if !providers.is_empty() {
+            return opencode_auth_info(None, providers);
+        }
+    }
+    // 4) Credentials file written by `opencode auth login`.
+    if let Some(providers) = opencode_auth_file_providers() {
+        return opencode_auth_info(Some(providers.len()), providers);
+    }
+    if let Some(var) = first_env_auth(&[
+        "OPENCODE_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "OPENAI_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "OPENROUTER_API_KEY",
+        "DEEPSEEK_API_KEY",
+    ]) {
+        return AuthInfo::new("signed_in")
+            .detail(format!("Using {var} from the environment"))
+            .method(var);
+    }
+    AuthInfo::new("unknown")
+        .detail("Could not verify OpenCode sign-in. Run `opencode auth list` to check.")
 }
 
 async fn probe_copilot_auth() -> AuthInfo {
@@ -2054,7 +2364,12 @@ async fn probe_capabilities(bin: &Path, provider: &str) -> (CliCapabilities, Str
         "hermes" => &["chat", "--help"],
         _ => &["--help"],
     };
-    let help = match run_probe(bin, args, 5000).await {
+    let help_timeout_ms = if provider == "antigravity" {
+        10000
+    } else {
+        5000
+    };
+    let help = match run_probe(bin, args, help_timeout_ms).await {
         Some(out) => format!("{}{}", out.stdout, out.stderr),
         None => String::new(),
     };
@@ -2080,11 +2395,20 @@ async fn probe_capabilities(bin: &Path, provider: &str) -> (CliCapabilities, Str
         None
     };
     let effort_flag = match provider {
-        "claude" | "codex" | "antigravity" | "codebuddy" => {
+        "claude" | "antigravity" | "codebuddy" => {
             if help.contains("--effort") {
                 Some("--effort".to_string())
             } else {
                 None
+            }
+        }
+        "codex" => {
+            if help.contains("--effort") {
+                Some("--effort".to_string())
+            } else {
+                // Codex releases before 0.180 have no `--effort` flag; reasoning
+                // effort is a config override (`codex exec -c model_reasoning_effort=high`).
+                Some(CODEX_EFFORT_FLAG.to_string())
             }
         }
         "opencode" | "kilo" => {
@@ -2274,7 +2598,7 @@ async fn probe_models(
                     Some("Sign in to list available Antigravity models.".to_string()),
                 );
             }
-            match run_probe(bin, &["models"], 8000).await {
+            match run_probe(bin, &["models"], 15000).await {
                 Some(out) => {
                     let models = parse_agy_models(&out.stdout);
                     if models.is_empty() {
@@ -2323,7 +2647,11 @@ async fn detect_one(provider: &str, custom_path: Option<&str>) -> CliStatus {
         };
     };
 
-    let version = probe_version(&path).await;
+    let version = if provider == "antigravity" {
+        probe_version_with_timeout(&path, 8000).await
+    } else {
+        probe_version(&path).await
+    };
     let (capabilities, help) = probe_capabilities(&path, provider).await;
     let auth = probe_auth(&path, provider).await;
     let (models, models_error) = probe_models(&path, provider, &help, auth.state).await;
@@ -2352,7 +2680,7 @@ async fn detect_one(provider: &str, custom_path: Option<&str>) -> CliStatus {
 pub async fn detect_cli_tools(
     custom_paths: Option<HashMap<String, String>>,
 ) -> Result<Vec<CliStatus>, String> {
-    let map = custom_paths.unwrap_or_default();
+    let map = Arc::new(custom_paths.unwrap_or_default());
     let providers = [
         "claude",
         "codex",
@@ -2366,20 +2694,38 @@ pub async fn detect_cli_tools(
         "pi",
         "hermes",
     ];
-    let (a, b, c, d, e, f, g, h, i, j, k) = tokio::join!(
-        detect_one(providers[0], map.get(providers[0]).map(String::as_str)),
-        detect_one(providers[1], map.get(providers[1]).map(String::as_str)),
-        detect_one(providers[2], map.get(providers[2]).map(String::as_str)),
-        detect_one(providers[3], map.get(providers[3]).map(String::as_str)),
-        detect_one(providers[4], map.get(providers[4]).map(String::as_str)),
-        detect_one(providers[5], map.get(providers[5]).map(String::as_str)),
-        detect_one(providers[6], map.get(providers[6]).map(String::as_str)),
-        detect_one(providers[7], map.get(providers[7]).map(String::as_str)),
-        detect_one(providers[8], map.get(providers[8]).map(String::as_str)),
-        detect_one(providers[9], map.get(providers[9]).map(String::as_str)),
-        detect_one(providers[10], map.get(providers[10]).map(String::as_str)),
-    );
-    Ok(vec![a, b, c, d, e, f, g, h, i, j, k])
+    // Probing every CLI at once spawns dozens of short-lived processes (some are
+    // 200 MB binaries that take seconds to start); cap concurrency so probes do
+    // not slow each other into timeouts, while preserving the provider order.
+    let semaphore = Arc::new(tokio::sync::Semaphore::new(4));
+    let mut tasks = Vec::with_capacity(providers.len());
+    for provider in providers {
+        let map = Arc::clone(&map);
+        let semaphore = Arc::clone(&semaphore);
+        tasks.push(tokio::spawn(async move {
+            let _permit = semaphore.acquire_owned().await.ok()?;
+            let custom = map.get(provider).map(String::as_str);
+            Some(detect_one(provider, custom).await)
+        }));
+    }
+    let mut statuses = Vec::with_capacity(tasks.len());
+    for task in tasks {
+        if let Ok(Some(status)) = task.await {
+            statuses.push(status);
+        }
+    }
+    Ok(statuses)
+}
+
+/// Detects one local CLI. Used to poll a sign-in flow without re-probing every
+/// other CLI on each attempt.
+#[tauri::command]
+pub async fn detect_cli_status(
+    provider: String,
+    custom_path: Option<String>,
+) -> Result<CliStatus, String> {
+    provider_spec(&provider)?;
+    Ok(detect_one(&provider, custom_path.as_deref()).await)
 }
 
 pub const CLI_INSTALL_PROGRESS_EVENT: &str = "cli-install-progress";
@@ -3120,32 +3466,51 @@ fn parse_codex_rate_limits_response(provider: &str, raw: &serde_json::Value) -> 
     snapshot
 }
 
-fn agy_bucket_array(value: &serde_json::Value) -> Option<&Vec<serde_json::Value>> {
-    if let Some(arr) = value.get("buckets").and_then(|v| v.as_array()) {
-        return Some(arr);
-    }
-    if let Some(arr) = value.as_array() {
-        return Some(arr);
-    }
-    if let Some(obj) = value.as_object() {
-        for child in obj.values() {
-            if let Some(arr) = child.get("buckets").and_then(|v| v.as_array()) {
-                return Some(arr);
-            }
-            if let Some(arr) = child.as_array() {
-                let looks_like_buckets = arr.iter().any(|item| {
-                    item.get("remainingFraction").is_some()
-                        || item.get("remaining_fraction").is_some()
-                        || item.get("bucketId").is_some()
-                        || item.get("bucket_id").is_some()
-                });
-                if looks_like_buckets {
-                    return Some(arr);
+/// Collects quota buckets from every shape `agy usage --json` has used:
+/// a flat `{ "buckets": [...] }` object (pre-1.5.22), a top-level array, and
+/// the current `{ "command": { "data": { "groups": [{ "name", "buckets": [...] }] } } }`
+/// payload. Each bucket keeps the name of the group that owns it.
+fn collect_agy_buckets<'a>(
+    value: &'a serde_json::Value,
+    group: Option<&'a str>,
+    out: &mut Vec<(Option<&'a str>, &'a serde_json::Value)>,
+) {
+    match value {
+        serde_json::Value::Array(items) => {
+            for item in items {
+                let looks_like_bucket = item.get("remainingFraction").is_some()
+                    || item.get("remaining_fraction").is_some()
+                    || item.get("usedFraction").is_some()
+                    || item.get("used_fraction").is_some();
+                if looks_like_bucket {
+                    out.push((group, item));
+                } else if item.is_object() || item.is_array() {
+                    collect_agy_buckets(item, group, out);
                 }
             }
         }
+        serde_json::Value::Object(map) => {
+            if let Some(buckets) = value.get("buckets").and_then(|v| v.as_array()) {
+                let group_name = value
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                for bucket in buckets {
+                    out.push((group_name.or(group), bucket));
+                }
+            }
+            for (key, child) in map {
+                if key == "buckets" {
+                    continue;
+                }
+                if child.is_object() || child.is_array() {
+                    collect_agy_buckets(child, group, out);
+                }
+            }
+        }
+        _ => {}
     }
-    None
 }
 
 fn parse_agy_usage_output(provider: &str, raw: &str) -> CliUsageSnapshot {
@@ -3172,27 +3537,24 @@ fn parse_agy_usage_output(provider: &str, raw: &str) -> CliUsageSnapshot {
         let snippet: String = trimmed.chars().take(300).collect();
         return usage_error_snapshot(provider, snippet);
     };
-    if let Some(err) = value
-        .get("error")
-        .or_else(|| {
-            value
-                .get("message")
-                .filter(|_| value.get("buckets").is_none())
-        })
-        .and_then(|v| v.as_str())
-    {
+    let mut buckets: Vec<(Option<&str>, &serde_json::Value)> = Vec::new();
+    collect_agy_buckets(&value, None, &mut buckets);
+    if let Some(err) = value.get("error").and_then(|v| v.as_str()) {
         return usage_error_snapshot(provider, err.to_string());
     }
-
-    let mut snapshot = empty_usage_snapshot(provider);
-    let Some(buckets) = agy_bucket_array(&value) else {
+    if buckets.is_empty() {
+        if let Some(message) = value.get("message").and_then(|v| v.as_str()) {
+            return usage_error_snapshot(provider, message.to_string());
+        }
         return usage_error_snapshot(
             provider,
             "Antigravity CLI returned usage data in an unexpected format.",
         );
-    };
+    }
+
+    let mut snapshot = empty_usage_snapshot(provider);
     let mut windows = Vec::new();
-    for (index, bucket) in buckets.iter().enumerate() {
+    for (index, (group, bucket)) in buckets.iter().enumerate() {
         if bucket
             .get("disabled")
             .and_then(|v| v.as_bool())
@@ -3203,6 +3565,7 @@ fn parse_agy_usage_output(provider: &str, raw: &str) -> CliUsageSnapshot {
         let id = bucket
             .get("bucketId")
             .or_else(|| bucket.get("bucket_id"))
+            .or_else(|| bucket.get("id"))
             .and_then(|v| v.as_str())
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -3211,6 +3574,7 @@ fn parse_agy_usage_output(provider: &str, raw: &str) -> CliUsageSnapshot {
         let display = bucket
             .get("displayName")
             .or_else(|| bucket.get("display_name"))
+            .or_else(|| bucket.get("name"))
             .and_then(|v| v.as_str())
             .map(str::trim)
             .filter(|s| !s.is_empty());
@@ -3220,11 +3584,21 @@ fn parse_agy_usage_output(provider: &str, raw: &str) -> CliUsageSnapshot {
             .and_then(|v| v.as_str())
             .map(str::trim)
             .filter(|s| !s.is_empty());
-        let label = match (display, refresh) {
-            (Some(name), Some(window)) => format!("{name} · {window}"),
-            (Some(name), None) => name.to_string(),
-            (None, Some(window)) => format!("{} · {window}", id.replace(['_', '-'], " ")),
-            (None, None) => id.clone(),
+        let window_key = bucket
+            .get("window")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let base_label = match (display, refresh, window_key) {
+            (Some(name), Some(window), _) => format!("{name} · {window}"),
+            (Some(name), None, _) => name.to_string(),
+            (None, Some(window), _) => format!("{} · {window}", id.replace(['_', '-'], " ")),
+            (None, None, Some(window)) => format!("{} · {window}", id.replace(['_', '-'], " ")),
+            (None, None, None) => id.clone(),
+        };
+        let label = match group.filter(|g| g.to_lowercase() != base_label.to_lowercase()) {
+            Some(g) => format!("{g} · {base_label}"),
+            None => base_label,
         };
         let remaining_fraction = json_number(
             bucket
@@ -4544,6 +4918,10 @@ fn ensure_noninteractive_shape(provider: &str, mut args: Vec<String>) -> Vec<Str
     args
 }
 
+/// Codex reasoning-effort override used when `--effort` is not in `codex exec --help`.
+/// `{value}` is replaced with the selected level at launch time.
+const CODEX_EFFORT_FLAG: &str = "-c model_reasoning_effort={value}";
+
 fn default_model_flag(provider: &str) -> &'static str {
     match provider {
         "codex" | "opencode" | "cline" | "kilo" | "hermes" => "-m",
@@ -4580,6 +4958,28 @@ fn normalize_cli_model(provider: &str, model: Option<&str>) -> Option<String> {
 /// frontend supplies the flag names it discovered from `--help`, so a future
 /// CLI release that renames a flag can be configured without touching Rust.
 /// `Some("")` explicitly disables a flag; `None` falls back to the provider default.
+/// Antigravity CLI only accepts a base model name (or a suffixed slug), and
+/// rejects a suffixed slug combined with `--effort` as conflicting. Normalize
+/// any stored `<model>-<effort>` selection into base model + effort tier.
+fn normalize_agy_model_effort(
+    model: Option<&str>,
+    effort: Option<&str>,
+) -> (Option<String>, Option<String>) {
+    let effort = effort
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let Some(raw) = model.map(str::trim).filter(|s| !s.is_empty()) else {
+        return (None, effort);
+    };
+    let (base, suffix) = split_agy_effort_slug(raw);
+    if suffix.is_some() {
+        let resolved_effort = effort.or_else(|| suffix.map(|s| s.to_ascii_lowercase()));
+        return (Some(base.to_string()), resolved_effort);
+    }
+    (Some(raw.to_string()), effort)
+}
+
 fn build_managed_args(
     provider: &str,
     model: Option<&str>,
@@ -4587,8 +4987,23 @@ fn build_managed_args(
     model_flag: Option<&str>,
     effort_flag: Option<&str>,
 ) -> (Vec<String>, Vec<String>) {
+    let (agy_model, agy_effort) = if provider == "antigravity" {
+        normalize_agy_model_effort(model, effort)
+    } else {
+        (None, None)
+    };
+    let effective_model = if provider == "antigravity" {
+        agy_model.as_deref()
+    } else {
+        model
+    };
+    let effective_effort = if provider == "antigravity" {
+        agy_effort.as_deref()
+    } else {
+        effort
+    };
     let mut model_args: Vec<String> = Vec::new();
-    if let Some(value) = normalize_cli_model(provider, model) {
+    if let Some(value) = normalize_cli_model(provider, effective_model) {
         let flag = match model_flag {
             Some("") => None,
             Some(flag) => Some(flag.to_string()),
@@ -4600,7 +5015,7 @@ fn build_managed_args(
         }
     }
     let mut effort_args: Vec<String> = Vec::new();
-    if let Some(value) = effort.map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(value) = effective_effort.map(str::trim).filter(|s| !s.is_empty()) {
         let flag = match effort_flag {
             Some("") => None,
             Some(flag) => Some(flag.to_string()),
@@ -4614,8 +5029,16 @@ fn build_managed_args(
             }
         };
         if let Some(flag) = flag {
-            effort_args.push(flag);
-            effort_args.push(value.to_string());
+            if flag.contains("{value}") {
+                // Template flags such as `-c model_reasoning_effort={value}` expand
+                // to several argv tokens (`-c`, `model_reasoning_effort=high`), which
+                // is the form CLIs like Codex parse.
+                let rendered = flag.replace("{value}", value);
+                effort_args.extend(rendered.split_whitespace().map(String::from));
+            } else {
+                effort_args.push(flag);
+                effort_args.push(value.to_string());
+            }
         }
     }
     (model_args, effort_args)
@@ -4673,21 +5096,43 @@ fn insert_managed_args(provider: &str, args: &mut Vec<String>, managed: &[String
     args.splice(position..position, managed.iter().cloned());
 }
 
+/// True when the managed flag (or its config key) is already present in
+/// `args`, so custom launch options are never duplicated. Recognizes
+/// `-c key=value` / `--config key=value` pairs and `--flag=value` tokens in
+/// addition to the plain `--flag` / `-f` forms.
+fn has_managed_flag(args: &[String], managed: &[String]) -> bool {
+    let Some(flag) = managed.first() else {
+        return false;
+    };
+    if flag == "-c" || flag == "--config" {
+        let Some(kv) = managed.get(1) else {
+            return false;
+        };
+        let Some((key, _)) = kv.split_once('=') else {
+            return false;
+        };
+        let needle = format!("{key}=");
+        if args.iter().any(|a| a.starts_with(&needle)) {
+            return true;
+        }
+        return args.windows(2).any(|w| {
+            (w[0] == "-c" || w[0] == "--config") && (w[1].starts_with(&needle) || w[1] == key)
+        });
+    }
+    has_flag(args, flag)
+}
+
 fn apply_managed_args(
     provider: &str,
     args: &mut Vec<String>,
     model_args: &[String],
     effort_args: &[String],
 ) {
-    if let Some(flag) = model_args.first() {
-        if !has_flag(args, flag) {
-            insert_managed_args(provider, args, model_args);
-        }
+    if !model_args.is_empty() && !has_managed_flag(args, model_args) {
+        insert_managed_args(provider, args, model_args);
     }
-    if let Some(flag) = effort_args.first() {
-        if !has_flag(args, flag) {
-            insert_managed_args(provider, args, effort_args);
-        }
+    if !effort_args.is_empty() && !has_managed_flag(args, effort_args) {
+        insert_managed_args(provider, args, effort_args);
     }
 }
 

@@ -384,6 +384,18 @@ export async function detectCliTools(
   return invoke<CliStatus[]>('detect_cli_tools', { customPaths });
 }
 
+/** Detects a single CLI; lighter than `detectCliTools` for sign-in polling. */
+export async function detectCliStatus(
+  provider: CliToolKey,
+  customPath?: string,
+): Promise<CliStatus | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<CliStatus>('detect_cli_status', {
+    provider,
+    customPath: customPath?.trim() || null,
+  });
+}
+
 export async function launchCliLogin(
   provider: CliToolKey,
   customPath?: string,

@@ -74,7 +74,9 @@ import {
   isConnectionConfigured,
   OPENAI_COMPATIBLE_PREFIX,
   parseCustomList,
+  resolveApiModelId,
   resolveContextWindow,
+  splitCliModelEffort,
 } from '../providers';
 import {
   CLI_TOOL_LABELS,
@@ -752,7 +754,9 @@ export function ComposerBar() {
     settings,
     cliStatuses,
   );
-  const currentEffort = activeThread?.effort ?? '';
+  const currentEffort =
+    activeThread?.effort ??
+    (currentIsCli ? (splitCliModelEffort(currentProviderId, currentModel).effort ?? '') : '');
   const effectivePermissionMode = activeThread?.permissionMode ?? settings.permissionMode;
   const hasMessages = (activeThread?.messages.length ?? 0) > 0;
 
@@ -839,11 +843,14 @@ export function ComposerBar() {
     } else {
       const providerId = currentProviderId as ApiProviderId;
       const cfg = settings.providers[providerId];
-      const next = [...(cfg?.customModels ?? []), clean].filter(
+      // Typed display names / vendor-prefixed ids map onto the provider's
+      // catalog id when unambiguous (e.g. "DeepSeek-V4.1-Flash" → deepseek-flash).
+      const modelId = resolveApiModelId(providerId, clean, settings);
+      const next = [...(cfg?.customModels ?? []), modelId].filter(
         (id, index, arr) => arr.indexOf(id) === index,
       );
       updateProviderSettings(providerId, { customModels: next });
-      setThreadModel(providerId, clean, cfg?.openAiApiStyle);
+      setThreadModel(providerId, modelId, cfg?.openAiApiStyle);
     }
     setCustomModelInput('');
     setModelMenuOpen(false);
@@ -1703,7 +1710,9 @@ export function ComposerBar() {
                                     ? models
                                     : models.slice(0, 40)
                                   ).map((option) => {
-                                    const modelSelected = currentModel === option.id;
+                                    const modelSelected =
+                                      splitCliModelEffort(currentProviderId, currentModel).model ===
+                                      option.id;
                                     return (
                                       <button
                                         key={option.id || 'default'}
@@ -1732,7 +1741,12 @@ export function ComposerBar() {
                                         <span className="truncate">{option.label}</span>
                                         <span className="ml-2 flex shrink-0 items-center gap-1 text-[11px] text-[var(--text-secondary)]">
                                           {option.effortLevels?.length ? (
-                                            <span>{option.effortLevels.length} efforts</span>
+                                            <span
+                                              title={`Reasoning effort: ${option.effortLevels.join(', ')}`}
+                                            >
+                                              {option.effortLevels.length} effort
+                                              {option.effortLevels.length === 1 ? '' : 's'}
+                                            </span>
                                           ) : null}
                                           {modelSelected && (
                                             <Check className="h-3 w-3 text-[var(--accent)]" />
@@ -1884,7 +1898,8 @@ export function ComposerBar() {
                                 visibleModels.map((option) => {
                                   const selected =
                                     currentProviderId === providerId &&
-                                    modelForLabel === option.id;
+                                    resolveApiModelId(providerId, modelForLabel, settings) ===
+                                      option.id;
                                   return (
                                     <button
                                       key={`${providerId}-${option.id}`}
@@ -1932,7 +1947,12 @@ export function ComposerBar() {
                                           </span>
                                         ) : null}
                                         {option.effortLevels?.length ? (
-                                          <span>{option.effortLevels.length} efforts</span>
+                                          <span
+                                            title={`Reasoning effort: ${option.effortLevels.join(', ')}`}
+                                          >
+                                            {option.effortLevels.length} effort
+                                            {option.effortLevels.length === 1 ? '' : 's'}
+                                          </span>
                                         ) : null}
                                         {selected && (
                                           <Check
