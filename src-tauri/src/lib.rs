@@ -634,9 +634,9 @@ fn read_external_file(path: String, max_bytes: Option<u64>) -> Result<ExternalFi
     let limit = max_bytes.unwrap_or(2_000_000).min(20_000_000);
     let is_image = matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif");
     if is_image {
-        if size > 6_000_000 {
+        if size > 1_800_000 {
             return Err(format!(
-                "Image `{name}` is too large ({:.1} MB; max 6 MB).",
+                "Image `{name}` is too large ({:.1} MB; max 1.8 MB per image).",
                 size as f64 / 1_048_576.0
             ));
         }

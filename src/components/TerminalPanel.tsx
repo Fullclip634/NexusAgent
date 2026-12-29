@@ -452,7 +452,7 @@ export function TerminalPanel() {
         <button
           type="button"
           onClick={addTab}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-[12px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+          className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-[12px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
         >
           <Plus className="h-3.5 w-3.5" />
           New terminal
@@ -532,7 +532,7 @@ export function TerminalPanel() {
                   type="button"
                   aria-label={`Close ${tab.title}`}
                   onClick={() => closeTab(tab.key)}
-                  className="mr-1 rounded-md p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-elevated-hover)] hover:text-[var(--text-primary)]"
+                  className="mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-elevated-hover)] hover:text-[var(--text-primary)]"
                 >
                   <X className="h-3 w-3" />
                 </button>
@@ -546,7 +546,7 @@ export function TerminalPanel() {
               aria-label="New terminal"
               title="New terminal"
               onClick={addTab}
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
             >
               <Plus className="h-3.5 w-3.5" />
             </button>
@@ -558,7 +558,7 @@ export function TerminalPanel() {
             <button
               type="button"
               onClick={() => restartTab(activeTab.key)}
-              className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+              className="inline-flex min-h-7 items-center gap-1 rounded-md px-2 py-1 text-[11px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
             >
               <RotateCcw className="h-3 w-3" />
               Restart
@@ -569,7 +569,7 @@ export function TerminalPanel() {
             aria-label="Hide terminal panel"
             title={`Hide terminal panel (${modKey}+\`)`}
             onClick={() => setTerminalOpen(false)}
-            className="ml-1 inline-flex h-6 items-center gap-1 rounded-md border-l border-[var(--border-subtle)] pl-2 pr-1.5 text-[11px] font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+            className="ml-1 inline-flex h-7 items-center gap-1 rounded-md border-l border-[var(--border-subtle)] pl-2 pr-2 text-[11px] font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
           >
             <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
             <span className="hidden sm:inline">Hide</span>

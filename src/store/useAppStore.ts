@@ -3926,7 +3926,7 @@ export const useAppStore = create<AppState>((set, get) => {
     if (image.data.length > 2_500_000) {
       get().pushToast(
         'info',
-        `Skipped ${image.name}: image is too large (max ~1.8MB encoded).`,
+        `Skipped ${image.name}: image is too large (max 1.8 MB per image).`,
       );
       return;
     }

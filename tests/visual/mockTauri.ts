@@ -227,10 +227,65 @@ export async function installMockDesktop(page: Page): Promise<void> {
             case 'detect_cli_status':
               return cliStatuses.find((item) => item.provider === args?.provider) ?? null;
             case 'plan_cli_installs':
-            case 'scan_workspace':
-            case 'list_workspace_dir_children':
             case 'list_workspace_skills':
               return [];
+            case 'scan_workspace':
+            case 'list_workspace_dir_children':
+              return [
+                {
+                  name: 'src',
+                  path: '/home/user/projects/my-app/src',
+                  relativePath: 'src',
+                  isDir: true,
+                  children: [
+                    {
+                      name: 'server.ts',
+                      path: '/home/user/projects/my-app/src/server.ts',
+                      relativePath: 'src/server.ts',
+                      isDir: false,
+                    },
+                    {
+                      name: 'health.test.ts',
+                      path: '/home/user/projects/my-app/src/health.test.ts',
+                      relativePath: 'src/health.test.ts',
+                      isDir: false,
+                    },
+                  ],
+                },
+                {
+                  name: 'README.md',
+                  path: '/home/user/projects/my-app/README.md',
+                  relativePath: 'README.md',
+                  isDir: false,
+                },
+              ];
+            case 'git_status':
+              return {
+                isRepo: true,
+                branch: 'feat/health-endpoint',
+                upstream: 'origin/feat/health-endpoint',
+                ahead: 1,
+                behind: 0,
+                files: [
+                  { path: 'src/server.ts', status: 'M', staged: false, unstaged: true },
+                  { path: 'src/health.test.ts', status: 'A', staged: true, unstaged: false },
+                ],
+                error: null,
+              };
+            case 'git_branches':
+              return [
+                { name: 'feat/health-endpoint', current: true },
+                { name: 'main', current: false },
+              ];
+            case 'git_file_diff':
+              return {
+                original: 'app.get("/", (_req, res) => res.send("ok"));\n',
+                modified:
+                  'app.get("/", (_req, res) => res.send("ok"));\napp.get("/health", (_req, res) => res.json({ status: "ok" }));\n',
+                isBinary: false,
+                originalExists: true,
+                modifiedExists: true,
+              };
             case 'get_keychain_status':
               return { available: true, backend: 'Mock OS keychain' };
             case 'get_api_key':

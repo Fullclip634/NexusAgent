@@ -43,11 +43,11 @@ export const APP_HELP_SECTIONS: HelpSection[] = [
   },
   {
     id: 'providers',
-    title: 'API providers and local CLIs',
+    title: 'API providers and local AI apps',
     summary: 'Two ways to get an AI model. You only need one.',
     points: [
       'API providers: DeepSeek, OpenRouter, Groq, Ollama (local), LM Studio (local), and any custom OpenAI-compatible endpoint. On desktop, keys are stored in your OS keychain; browser preview uses local storage.',
-      'Local CLIs: Claude Code, OpenAI Codex, Antigravity, OpenCode, GitHub Copilot, CodeBuddy / WorkBuddy, Cline, Gemini, Kilo Code, Pi, and Hermes Agent. NexusAgent detects them and shows whether each is installed, signed in, or needs a sign-in.',
+      'Local AI apps: Claude Code, OpenAI Codex, Antigravity, OpenCode, GitHub Copilot, CodeBuddy / WorkBuddy, Cline, Gemini, Kilo Code, Pi, and Hermes Agent. NexusAgent detects them and shows whether each is installed, signed in, or needs a sign-in.',
       'Use "Test connection" to verify an API key. A red dot in Settings means the key failed to save or the last check failed.',
       'Model lists come from the provider and are cached for 24 hours. Add custom model IDs in Settings if a model is missing.',
     ],
@@ -70,11 +70,11 @@ export const APP_HELP_SECTIONS: HelpSection[] = [
     title: 'Workspace, panels, and diffs',
     summary: 'What each part of the window is for.',
     points: [
-      'Sidebar — threads, the workspace file tree, local CLI status, and Settings.',
+      'Sidebar — threads, the workspace file tree, local AI app status, and Settings.',
       'Chat — replies stream with thinking rows, tool steps, and diff cards. Accept & Write to Disk or Reject each proposed change; applied edits can be undone.',
-      'Right drawer — Preview (HTML/SVG/Markdown artifacts), Inspector (file editor with Monaco), Git (status, branches, worktrees), and Tasks (agent checklist).',
+      'Right panel — Preview (HTML/SVG/Markdown artifacts), Inspector (file editor with Monaco), Git (status, branches, worktrees), and Tasks (agent checklist).',
       'Terminal — a built-in shell in the workspace folder; toggle with Ctrl/Cmd + `.',
-      'Attachments — use the paperclip, drag and drop files anywhere in the window, or paste. Text files and Word/Excel/PowerPoint text are inlined; PDFs are sent natively to Claude and Gemini and as extracted text to other API models; images go to vision models; video and audio are passed to local CLI agents by path.',
+      'Attachments — use the paperclip (one picker: text, images up to 1.8 MB each, PDF and Office files up to 10 MB each; up to 4 images, 4 PDFs and 12 attachments per message), drag and drop files anywhere in the window, or paste. Text files and Word/Excel/PowerPoint text are inlined; PDFs are sent natively to Claude and Gemini and as extracted text to other API models; images go to vision models; video and audio are passed to local CLI agents by path.',
       'Checkpoints — per-turn file snapshots; open with Ctrl/Cmd + Shift + H to compare or restore.',
       'Git worktrees — the branch button next to New Thread creates a separate worktree for parallel work. Clean worktrees are removed when the thread is deleted; branches are kept.',
     ],
@@ -97,7 +97,7 @@ export const APP_HELP_SECTIONS: HelpSection[] = [
     points: [
       'Ctrl/Cmd + K — focus the composer',
       'Ctrl/Cmd + P — quick open files; Ctrl/Cmd + Shift + P — command palette; Ctrl/Cmd + Shift + F — search in files',
-      'Ctrl/Cmd + Shift + C — toggle the right drawer; Ctrl/Cmd + Shift + G — open the Git tab',
+      'Ctrl/Cmd + Shift + C — toggle the right panel; Ctrl/Cmd + Shift + G — open the Git tab',
       'Ctrl/Cmd + Shift + L — toggle the sidebar; Ctrl/Cmd + ` — toggle the terminal',
       'Ctrl/Cmd + Shift + H — checkpoints; Ctrl/Cmd + W — close the active editor tab',
       'Ctrl/Cmd + , — open Settings; Esc closes dialogs and collapses an open thinking row',

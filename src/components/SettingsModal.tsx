@@ -1123,7 +1123,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                 onClick={handleOpenNewConnection}
                 title="Add an OpenAI-compatible connection"
                 aria-label="Add OpenAI-compatible connection"
-                className="flex h-5 w-5 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+                className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
               >
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
@@ -1214,11 +1214,12 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
               }`}
             >
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Add connection…</span>
+              <span>Add OpenAI-compatible…</span>
             </button>
 
             <div className="my-2 border-t border-[var(--border-subtle)]" />
             <button
+              id="settings-tab-general"
               type="button"
               aria-current={selectedTab === 'general' ? 'page' : undefined}
               onClick={() => selectTab('general')}
@@ -1303,7 +1304,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">
-                      Local CLI assistants
+                      Local AI apps
                     </h3>
                     <p className="mt-0.5 text-[12px] text-[var(--text-muted)]">
                       Use the AI CLI tools you already have — no API key needed.
@@ -1434,7 +1435,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                       )}
 
                       <details className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/40 px-2.5 py-2">
-                        <summary className="flex cursor-pointer select-none items-center gap-1.5 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
+                        <summary className="flex min-h-7 cursor-pointer select-none items-center gap-1.5 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
                           <ChevronRight className="h-3 w-3" />
                           Advanced
                           <span className="font-normal text-[var(--text-muted)]">
@@ -1489,7 +1490,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                       </div>
 
                       <details className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/50 px-2.5 py-2 text-[11px] text-[var(--text-muted)]">
-                        <summary className="cursor-pointer select-none font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
+                        <summary className="flex min-h-7 cursor-pointer select-none items-center font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
                           Model &amp; runtime overrides (optional)
                         </summary>
                         <div className="mt-2 grid gap-2 sm:grid-cols-2">
@@ -1615,7 +1616,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                       </details>
 
                       <details className="text-[11px] text-[var(--text-muted)]">
-                        <summary className="cursor-pointer select-none hover:text-[var(--text-secondary)]">
+                        <summary className="inline-flex min-h-7 cursor-pointer select-none items-center hover:text-[var(--text-secondary)]">
                           Technical details
                         </summary>
                         <div className="mt-1 break-all font-mono">
@@ -1978,11 +1979,11 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                     thread from the composer. Changing it here resets per-thread overrides.
                   </p>
                   <details className="mb-2 text-[11px] leading-relaxed text-[var(--text-muted)]">
-                    <summary className="cursor-pointer select-none hover:text-[var(--text-secondary)]">
+                    <summary className="inline-flex min-h-7 cursor-pointer select-none items-center hover:text-[var(--text-secondary)]">
                       How this maps to each local app
                     </summary>
                     <p className="mt-1">
-                      Local CLI wrappers also receive this permission mode and map it to each provider’s native flags. With the approval bridge on (below), Claude Code, CodeBuddy, and Codex route their Ask and Auto-edit permission prompts to NexusAgent’s approval dialog through a loopback bridge; other CLIs still run headless (unapproved actions are denied). Custom args keep those flags enforced.
+                      Local AI app wrappers also receive this permission mode and map it to each provider’s native flags. With the approval bridge on (below), Claude Code, CodeBuddy, and Codex route their Ask and Auto-edit permission prompts to NexusAgent’s approval dialog through a loopback bridge; other CLIs still run headless (unapproved actions are denied). Custom args keep those flags enforced.
                     </p>
                   </details>
                   <div className="grid grid-cols-2 gap-2">
@@ -2015,7 +2016,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                               </div>
                             </button>
                             <details className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-muted)]">
-                              <summary className="cursor-pointer select-none hover:text-[var(--text-secondary)]">
+                              <summary className="inline-flex min-h-7 cursor-pointer select-none items-center hover:text-[var(--text-secondary)]">
                                 Details
                               </summary>
                               <div className="mt-1">
@@ -2050,7 +2051,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                         dialog instead of being blocked when they need permission.
                       </div>
                       <details className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">
-                        <summary className="cursor-pointer select-none hover:text-[var(--text-secondary)]">
+                        <summary className="inline-flex min-h-7 cursor-pointer select-none items-center hover:text-[var(--text-secondary)]">
                           Technical details
                         </summary>
                         <p className="mt-1">
@@ -2071,7 +2072,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                       onClick={() =>
                         updateSettings({ cliApprovalBridge: settings.cliApprovalBridge === false })
                       }
-                      className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
+                      className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${
                         settings.cliApprovalBridge !== false
                           ? 'bg-[var(--accent-solid)] shadow-[inset_0_0_0_1px_var(--accent-solid)]'
                           : 'bg-[var(--bg-elevated)] shadow-[inset_0_0_0_1px_var(--border-strong)]'
@@ -2111,7 +2112,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                           notifyOnTurnEnd: settings.notifyOnTurnEnd === false,
                         })
                       }
-                      className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
+                      className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${
                         settings.notifyOnTurnEnd !== false
                           ? 'bg-[var(--accent-solid)] shadow-[inset_0_0_0_1px_var(--accent-solid)]'
                           : 'bg-[var(--bg-elevated)] shadow-[inset_0_0_0_1px_var(--border-strong)]'
@@ -2219,7 +2220,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                   )}
                   {updateState.kind === 'available' && updateState.notes && (
                     <details className="mt-2 text-[11px] leading-relaxed text-[var(--text-secondary)]">
-                      <summary className="cursor-pointer select-none text-[var(--text-muted)] hover:text-[var(--text-secondary)]">
+                      <summary className="inline-flex min-h-7 cursor-pointer select-none items-center text-[var(--text-muted)] hover:text-[var(--text-secondary)]">
                         What&apos;s new
                       </summary>
                       <div className="mt-1 whitespace-pre-wrap">{updateState.notes}</div>
@@ -2287,7 +2288,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                       onChange={(e) =>
                         updateSettings({ temperature: Number.parseFloat(e.target.value) })
                       }
-                      className="w-full accent-[var(--accent)]"
+                      className="h-7 w-full accent-[var(--accent)]"
                     />
                     <p className="mt-1 text-[11px] leading-snug text-[var(--text-muted)]">
                       0 = focused and repeatable, 1 = more varied. 0.2–0.7 works well for
@@ -2397,7 +2398,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
               <div className="space-y-4">
                 <div>
                   <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">
-                    Add OpenAI-Compatible Connection
+                    Add OpenAI-compatible connection
                   </h3>
                   <p className="mt-0.5 text-[12px] leading-relaxed text-[var(--text-muted)]">
                     Connect DeepSeek, OpenRouter, Groq, Ollama, LM Studio, or any
@@ -2682,7 +2683,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                           [selectedTab]: !s[selectedTab],
                         }))
                       }
-                      className="absolute right-2 rounded-md p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      className="absolute right-1.5 flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                       title={showKey[selectedTab] ? 'Hide key' : 'Show key'}
                       aria-label={showKey[selectedTab] ? 'Hide API key' : 'Show API key'}
                     >
@@ -2722,7 +2723,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                         type="button"
                         disabled={testingConnection}
                         onClick={() => void handleTestConnection(activeProviderId)}
-                        className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[var(--accent-text)] hover:bg-[var(--accent-soft)] disabled:opacity-50"
+                        className="inline-flex min-h-7 items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[var(--accent-text)] hover:bg-[var(--accent-soft)] disabled:opacity-50"
                       >
                         {testingConnection ? (
                           <RefreshCw className="h-3 w-3 animate-spin" />
@@ -2735,7 +2736,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                         type="button"
                         disabled={loadingModels}
                         onClick={() => void handleFetchModels(activeProviderId)}
-                        className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[var(--accent-text)] hover:bg-[var(--accent-soft)] disabled:opacity-50"
+                        className="inline-flex min-h-7 items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[var(--accent-text)] hover:bg-[var(--accent-soft)] disabled:opacity-50"
                       >
                         <RefreshCw
                           className={`h-3 w-3 ${loadingModels ? 'animate-spin' : ''}`}
@@ -2996,7 +2997,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                 </div>
 
                 <details className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/50 px-3 py-2">
-                  <summary className="flex cursor-pointer select-none items-center gap-1.5 text-[12px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
+                  <summary className="flex min-h-7 cursor-pointer select-none items-center gap-1.5 py-1 text-[12px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
                     <ChevronRight className="h-3 w-3" />
                     Advanced settings
                     <span className="font-normal text-[var(--text-muted)]">
@@ -3162,7 +3163,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-5 py-2 text-[11px] text-[var(--text-muted)]">
           <span>Changes are saved automatically to this device.</span>
           <details className="text-[11px] text-[var(--text-muted)]">
-            <summary className="cursor-pointer select-none hover:text-[var(--text-secondary)]">
+            <summary className="inline-flex min-h-7 cursor-pointer select-none items-center hover:text-[var(--text-secondary)]">
               Technical details
             </summary>
             <span className="mt-1 block">

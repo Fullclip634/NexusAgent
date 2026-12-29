@@ -33,11 +33,11 @@ export function CliStatusPanel() {
           onClick={() => setExpanded((v) => !v)}
           aria-expanded={expanded}
           aria-controls="cli-status-list"
-          className="flex min-w-0 flex-1 items-center gap-1 rounded-md text-left text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
+          className="flex min-h-7 min-w-0 flex-1 items-center gap-1 rounded-md py-0.5 text-left text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
           title={
             expanded
               ? 'Collapse CLI status'
-              : `Show local CLI status (${connectedCount} connected, ${installedCount} installed)`
+              : `Show local AI apps status (${connectedCount} connected, ${installedCount} installed)`
           }
         >
           {expanded ? (
@@ -46,7 +46,7 @@ export function CliStatusPanel() {
             <ChevronRight className="h-3 w-3 shrink-0" aria-hidden="true" />
           )}
           <Terminal className="h-3 w-3 shrink-0 text-[var(--accent)]" aria-hidden="true" />
-          <span className="truncate whitespace-nowrap">Local CLIs</span>
+          <span className="truncate whitespace-nowrap">Local AI apps</span>
           <span className="ml-auto hidden shrink-0 items-center gap-1 whitespace-nowrap text-[10px] font-medium normal-case tracking-normal text-[var(--text-muted)] @[240px]:inline-flex">
             <span
               className={`h-1.5 w-1.5 rounded-full ${
@@ -61,9 +61,9 @@ export function CliStatusPanel() {
           id="refresh-cli-status-btn"
           type="button"
           onClick={() => void detectClis()}
-          className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
-          title="Re-detect local CLIs and verify sign-in"
-          aria-label="Re-detect local CLIs and verify sign-in"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+          title="Re-detect local AI apps and verify sign-in"
+          aria-label="Re-detect local AI apps and verify sign-in"
         >
           <RefreshCw
             className={`h-3 w-3 ${isDetectingClis ? 'animate-spin' : ''}`}

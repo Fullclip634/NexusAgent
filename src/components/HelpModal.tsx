@@ -123,7 +123,7 @@ export function HelpModal() {
           <button
             type="button"
             onClick={() => void openExternalUrlSafe(README_URL).catch(() => undefined)}
-            className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--accent-text)] hover:underline"
+            className="inline-flex min-h-7 items-center gap-1.5 py-1 text-[12px] font-medium text-[var(--accent-text)] hover:underline"
           >
             Read the full README on GitHub
             <ExternalLink className="h-3 w-3" aria-hidden="true" />

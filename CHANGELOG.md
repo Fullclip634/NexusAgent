@@ -5,6 +5,25 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.15.0] - 2026-12-30
+
+### Changed
+
+- **One attach entry.** The separate image button is gone; the paperclip menu's **Upload files from computer…** is the single picker for text, images, PDFs, Office files and other files (drag-and-drop and paste unchanged). Limits are now one documented set enforced everywhere (browser picker, desktop command and state): images up to **1.8 MB** each, PDF/Office up to **10 MB** each, text inlined up to 2 MB, max 4 images / 4 PDFs / 12 attachments per message. Menu copy, toasts, Help and README all state the same numbers.
+- **Compact composer on narrow windows.** At a composer width of 470 px or less (≈390 px phone viewport and below) the bottom bar stays on one row: **Attach · Model · More · Send**, with Send pinned to the trailing edge. Permissions and reasoning effort move into the **More** popover (`#composer-more-btn`); at 390 px the composer is 84 px tall instead of 120 px. The 430 px row still overflows nothing and keeps Send right-aligned.
+- **One name per concept.** Settings → **Local AI apps** is now used in the sidebar panel, Settings heading, model-picker hint, CLI timeout/auth errors, Help and README (previously "Local CLIs" / "Local CLI assistants" in several of those). README's stale "Settings → General" now reads **Agent & Behavior**, "Settings → Check for updates" reads **Agent & Behavior → Check for updates**, Help's "right drawer" reads **right panel**, and the "Add connection…" nav item is **Add OpenAI-compatible…** with matching aria-label and heading. The Agent & Behavior nav button gained `id="settings-tab-general"`.
+
+### Accessibility
+
+- **Every interactive control now meets the 24×24 px WCAG 2.5.8 AA target minimum** (many were 14–22 px): sidebar Local AI apps header and re-detect, code block Copy/Preview, workspace file rows and New file/folder, Git file rows, Stage/Unstage controls and Stage all/Unstage all, usage panel close, command palette input, Settings add-connection/Show key/Test connection/Fetch Models/Copy install/summaries, both toggle switches, the temperature slider, Help README link, and terminal tab close/New terminal/Restart/Hide.
+- New Playwright sweeps assert the target minimum on desktop chat, workspace tree, all four right-panel tabs, usage popover, command palette, every Settings tab, Help, terminal, the mobile More popover and the light theme.
+- **Light theme parity verified:** 26 states (19 desktop + 7 mobile) audited — 0 px horizontal overflow, 0 WCAG AA text-contrast failures, 0 controls under 24 px, 0 missing accessible names, 0 duplicate ids (same result as dark).
+
+### Tests
+
+- New `settingsTerminology` unit test (every "Settings → …" string must name a real tab; stale names fail the build).
+- New visual tests: single attach entry + unified 1.8 MB limit, desktop 24 px sweep, mobile 320–430 px composer row + 24 px sweep, light-theme parity (17 visual tests total; 481 unit tests).
+
 ## [0.14.4] - 2026-12-29
 
 ### Changed

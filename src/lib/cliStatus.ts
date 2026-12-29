@@ -109,8 +109,8 @@ export function getCliConnectionState(
       key: checking ? 'checking' : 'not_installed',
       label: checking ? 'Checking…' : 'Not detected',
       detail: checking
-        ? 'Detecting local CLIs in the background…'
-        : 'No detection result yet. Re-detect local CLIs.',
+        ? 'Detecting local AI apps in the background…'
+        : 'No detection result yet. Re-detect local AI apps.',
       tone: 'muted',
       canSignIn: false,
     };

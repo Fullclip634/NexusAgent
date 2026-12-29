@@ -28,7 +28,7 @@ export function RightDrawer() {
   return (
     <aside
       id="right-drawer"
-      aria-label="Workspace tools"
+      aria-label="Right panel"
       className="flex h-full w-full min-w-0 flex-col bg-[var(--bg-drawer)]"
     >
       <h2 className="sr-only">Workspace tools</h2>

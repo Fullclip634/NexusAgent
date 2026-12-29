@@ -107,7 +107,7 @@ export function OnboardingChecklist({
   if (dismissed || hasAnyMessage) return null;
 
   const status = getOnboardingStatus({ workspacePath, cliStatuses, providers });
-  const cliLabel = `${status.connectedClis} of ${status.totalClis} local CLI${
+  const cliLabel = `${status.connectedClis} of ${status.totalClis} local AI app${
     status.totalClis === 1 ? '' : 's'
   } connected`;
   const keyLabel = `${status.apiKeysConfigured} API key${
@@ -117,7 +117,7 @@ export function OnboardingChecklist({
     ? [status.connectedClis > 0 ? cliLabel : null, status.apiKeysConfigured > 0 ? keyLabel : null]
         .filter(Boolean)
         .join(' · ')
-    : 'Use a local CLI subscription you already have, or add an API key.';
+    : 'Use a local AI app subscription you already have, or add an API key.';
 
   return (
     <section
@@ -188,7 +188,7 @@ export function OnboardingChecklist({
             className="inline-flex min-h-8 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)] disabled:cursor-not-allowed disabled:opacity-50"
           >
             <RefreshCw className={`h-3 w-3 ${isDetectingClis ? 'animate-spin' : ''}`} />
-            {isDetectingClis ? 'Detecting…' : 'Detect local CLIs'}
+            {isDetectingClis ? 'Detecting…' : 'Detect local AI apps'}
           </button>
         </StepRow>
       </ol>

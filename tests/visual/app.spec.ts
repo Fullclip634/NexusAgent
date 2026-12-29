@@ -264,7 +264,7 @@ test.describe('narrow viewport and touch targets' , () => {
       dismiss,
       page.getByRole('button', { name: 'Open project folder' }),
       page.getByRole('button', { name: 'Add a key or CLI' }),
-      page.getByRole('button', { name: 'Detect local CLIs' }),
+      page.getByRole('button', { name: 'Detect local AI apps' }),
       page.getByRole('button', { name: 'Help' }),
       page.getByRole('button', { name: 'Focus composer' }),
     ]) {
@@ -280,7 +280,10 @@ test.describe('narrow viewport and touch targets' , () => {
     await page.goto('/');
     await expect(page.locator('#model-switcher-btn')).toBeVisible();
     for (const locator of [
-      page.getByRole('button', { name: 'What does this permission mode do?' }),
+      page.locator('#attach-context-btn'),
+      page.locator('#model-switcher-btn'),
+      page.locator('#composer-more-btn'),
+      page.locator('#send-message-btn'),
       page.locator('#context-meter-btn'),
       page.getByRole('button', { name: /^Mode:/ }),
       page.getByRole('button', { name: 'Compact', exact: true }),
@@ -290,6 +293,14 @@ test.describe('narrow viewport and touch targets' , () => {
       expect(box!.width).toBeGreaterThanOrEqual(24);
       expect(box!.height).toBeGreaterThanOrEqual(24);
     }
+    // Compact mode folds permissions/effort into the More popover; its controls must be touch sized too.
+    await page.locator('#composer-more-btn').click();
+    const popover = page.getByRole('dialog', { name: 'More composer options' });
+    await expect(popover).toBeVisible();
+    const perm = await popover.getByLabel('Permissions').boundingBox();
+    expect(perm).not.toBeNull();
+    expect(perm!.width).toBeGreaterThanOrEqual(24);
+    expect(perm!.height).toBeGreaterThanOrEqual(24);
   });
 });
 
@@ -385,5 +396,368 @@ test.describe('workspace clarity', () => {
     expect(layout.scrollWidth).toBeLessThanOrEqual(layout.innerWidth);
     expect(layout.chipLeft).toBeGreaterThanOrEqual(0);
     expect(layout.chipRight).toBeLessThanOrEqual(layout.innerWidth);
+  });
+});
+
+test.describe('standards (0.15.0)', () => {
+  async function seedStandards(page: Page, theme: 'dark' | 'light' = 'dark') {
+    await installMockDesktop(page);
+    await page.addInitScript((themeName: 'dark' | 'light') => {
+      const now = Date.now();
+      localStorage.setItem(
+        'nexus-agent:settings_v1',
+        JSON.stringify({
+          theme: themeName,
+          providers: {
+            'openai-compatible:demo': {
+              apiKey: 'sk-demo',
+              baseUrl: 'https://example.test/v1',
+              customModel: 'demo-model',
+              openAiApiStyle: 'chat_completions',
+              name: 'Demo AI',
+              preset: 'custom',
+              models: ['demo-model'],
+              modelsFetchedAt: now,
+            },
+          },
+        }),
+      );
+      localStorage.setItem(
+        'nexus-agent:threads_v1',
+        JSON.stringify({
+          activeThreadId: 't-main',
+          threads: [
+            {
+              id: 't-main',
+              title: 'Add health endpoint',
+              providerId: 'openai-compatible:demo',
+              model: 'demo-model',
+              workspacePath: '/home/user/projects/my-app',
+              createdAt: now - 600_000,
+              updatedAt: now - 6_000,
+              messages: [
+                {
+                  id: 'm1',
+                  role: 'user',
+                  content: 'Add a /health endpoint and a test for it.',
+                  createdAt: now - 60_000,
+                },
+                {
+                  id: 'm2',
+                  role: 'assistant',
+                  providerId: 'openai-compatible:demo',
+                  model: 'demo-model',
+                  createdAt: now - 5_000,
+                  content:
+                    'Added `GET /health`.\n\n```ts\napp.get(\'/health\', (_req, res) => res.json({ status: \'ok\' }));\n```\n\nRun `npm test -- health` to verify.',
+                  tasks: [
+                    { id: 'task-1', content: 'Inspect routes', status: 'done' },
+                    { id: 'task-2', content: 'Add /health', status: 'in_progress' },
+                  ],
+                  activities: [
+                    {
+                      id: 'a1',
+                      kind: 'file',
+                      label: 'read_file',
+                      detail: 'src/server.ts',
+                      status: 'done',
+                      startedAt: now - 4_000,
+                      finishedAt: now - 3_980,
+                    },
+                    {
+                      id: 'a2',
+                      kind: 'command',
+                      label: 'run_command',
+                      detail: 'npm test -- health',
+                      status: 'done',
+                      startedAt: now - 3_500,
+                      finishedAt: now - 1_360,
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              id: 't-other',
+              title: 'Billing export bug',
+              providerId: 'openai-compatible:demo',
+              model: 'demo-model',
+              workspacePath: '/home/user/projects/other-app',
+              createdAt: now - 900_000,
+              updatedAt: now - 360_000,
+              messages: [],
+            },
+          ],
+        }),
+      );
+      localStorage.setItem(
+        'nexus-agent:workspace_v1',
+        JSON.stringify('/home/user/projects/my-app'),
+      );
+    }, theme);
+    await page.goto('/');
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+    await expect(page.locator('#send-message-btn')).toBeVisible();
+    await page.waitForTimeout(400);
+  }
+
+  /** Visible controls smaller than 24x24 CSS px (WCAG 2.5.8 AA), with the inline/label exemptions. */
+  async function smallTargets(page: Page): Promise<string[]> {
+    return page.evaluate(() => {
+      const rendered = (el: Element) => {
+        const r = el.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) return false;
+        let cur: Element | null = el;
+        while (cur && cur !== document.documentElement) {
+          const s = getComputedStyle(cur);
+          if (s.display === 'none' || s.visibility === 'hidden' || Number(s.opacity) === 0) {
+            return false;
+          }
+          cur = cur.parentElement;
+        }
+        return true;
+      };
+      const labelOf = (el: Element) => {
+        const aria = el.getAttribute('aria-label');
+        if (aria && aria.trim()) return aria.trim();
+        const labelledby = el.getAttribute('aria-labelledby');
+        if (labelledby) {
+          const t = labelledby
+            .split(/\s+/)
+            .map((id) => document.getElementById(id)?.textContent ?? '')
+            .join(' ')
+            .trim();
+          if (t) return t;
+        }
+        const text = (el as HTMLElement).innerText?.replace(/\s+/g, ' ').trim() ?? '';
+        if (text) return text.slice(0, 48);
+        const title = el.getAttribute('title');
+        if (title && title.trim()) return title.trim();
+        if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+          return (el.getAttribute('placeholder') ?? el.value ?? '').trim().slice(0, 48);
+        }
+        return el.tagName.toLowerCase();
+      };
+      const selector =
+        'button, a[href], select, textarea, input:not([type="hidden"]), [role="button"], [role="tab"], [role="menuitem"], [role="switch"], [role="checkbox"], summary';
+      const out: string[] = [];
+      for (const el of document.querySelectorAll(selector)) {
+        if (!rendered(el) || el.closest('[aria-hidden="true"]')) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width >= 24 && r.height >= 24) continue;
+        if (el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio')) {
+          const label = el.closest('label');
+          const lr = label?.getBoundingClientRect();
+          if (label && lr && lr.width >= 24 && lr.height >= 24) continue;
+        }
+        if (el.tagName === 'A' && el.closest('.nexus-prose')) continue;
+        out.push(`${labelOf(el)} (${Math.round(r.width)}x${Math.round(r.height)})`);
+      }
+      return [...new Set(out)];
+    });
+  }
+
+  async function noOverflow(page: Page): Promise<number> {
+    return page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  }
+
+  test('attachments: one attach entry accepts images and enforces one documented size limit', async ({
+    page,
+  }) => {
+    await seedStandards(page);
+    await expect(page.locator('#attach-image-btn')).toHaveCount(0);
+    await expect(page.locator('#attach-context-btn')).toHaveCount(1);
+    await expect(page.locator('input[type="file"]')).toHaveCount(1);
+
+    await page.locator('#attach-context-btn').click();
+    const upload = page.getByRole('menuitem', { name: /Upload files from computer/ });
+    await expect(upload).toBeVisible();
+    await expect(upload).toContainText('up to 1.8 MB each');
+    await expect(upload).toContainText('up to 10 MB each');
+    await page.keyboard.press('Escape');
+
+    // An image under the documented 1.8 MB cap attaches through the unified picker.
+    await page.locator('input[type="file"]').setInputFiles({
+      name: 'shot.png',
+      mimeType: 'image/png',
+      buffer: Buffer.alloc(1_500_000, 7),
+    });
+    await expect(page.locator('button[title="Preview shot.png"]')).toBeVisible();
+
+    // Over the cap: rejected once, with the same 1.8 MB wording as the menu copy.
+    await page.locator('input[type="file"]').setInputFiles({
+      name: 'huge.png',
+      mimeType: 'image/png',
+      buffer: Buffer.alloc(3_000_000, 7),
+    });
+    await expect(page.getByText('huge.png is too large (max 1.8 MB per image).')).toBeVisible();
+  });
+
+  test('desktop panels meet the 24px target minimum', async ({ page }) => {
+    await seedStandards(page);
+    await expect(await smallTargets(page), 'chat').toEqual([]);
+
+    await page.locator('#sidebar-tab-workspace').click();
+    await page.waitForTimeout(300);
+    await expect(await smallTargets(page), 'workspace tree').toEqual([]);
+    await page.locator('#sidebar-tab-threads').click();
+
+    await page.locator('#toggle-drawer-btn').click();
+    await page.waitForTimeout(250);
+    for (const [tab, label] of [
+      ['inspector', 'right panel: code'],
+      ['git', 'right panel: git'],
+      ['tasks', 'right panel: tasks'],
+      ['preview', 'right panel: artifacts'],
+    ] as const) {
+      await page.locator(`#drawer-tab-${tab}`).click();
+      await page.waitForTimeout(250);
+      await expect(await smallTargets(page), label).toEqual([]);
+    }
+    await page.locator('#toggle-drawer-btn').click();
+
+    await page.locator('#context-meter-btn').click();
+    await page.waitForTimeout(250);
+    await expect(await smallTargets(page), 'usage popover').toEqual([]);
+    await page.keyboard.press('Escape');
+
+    await page.keyboard.press('Control+Shift+P');
+    await page.waitForTimeout(300);
+    await expect(await smallTargets(page), 'command palette').toEqual([]);
+    await page.keyboard.press('Escape');
+
+    await page.getByRole('button', { name: 'Settings' }).first().click();
+    const dialog = page.getByRole('dialog', { name: 'Settings' });
+    await expect(dialog).toBeVisible();
+    await page.waitForTimeout(250);
+    await expect(await smallTargets(page), 'settings: local AI apps').toEqual([]);
+    await page.locator('#settings-tab-mcp').click();
+    await page.waitForTimeout(250);
+    await expect(await smallTargets(page), 'settings: MCP servers').toEqual([]);
+    await dialog.getByRole('button', { name: /^Claude/ }).first().click();
+    await page.waitForTimeout(250);
+    await dialog.locator('summary', { hasText: 'Advanced settings' }).click();
+    await page.waitForTimeout(250);
+    await expect(await smallTargets(page), 'settings: Claude advanced').toEqual([]);
+    await page.locator('#settings-tab-general').click();
+    await page.waitForTimeout(250);
+    await expect(await smallTargets(page), 'settings: Agent & Behavior').toEqual([]);
+
+    await page.locator('[aria-label="Open help"]').first().click();
+    await page.waitForTimeout(300);
+    await expect(await smallTargets(page), 'help').toEqual([]);
+    await page.locator('[aria-label="Close help"]').first().click();
+    await page.waitForTimeout(200);
+    const closeSettings = page.locator('[aria-label="Close settings"]');
+    if (await closeSettings.count()) await closeSettings.first().click();
+
+    await page.locator('#toggle-terminal-btn').click();
+    await page.waitForTimeout(500);
+    await expect(await smallTargets(page), 'terminal panel').toEqual([]);
+    await expect.poll(() => noOverflow(page)).toBe(0);
+  });
+
+  test('mobile composer stays on one row at 320-430px and mobile panels meet 24px targets', async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await seedStandards(page);
+    for (const width of [320, 360, 390, 430]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.waitForTimeout(150);
+      const layout = await page.evaluate(() => {
+        const rect = (sel: string) => {
+          const el = document.querySelector(sel);
+          if (!el) return null;
+          const r = el.getBoundingClientRect();
+          return { l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width };
+        };
+        const composer = document
+          .querySelector('#composer-input')
+          ?.closest('.rounded-xl')
+          ?.getBoundingClientRect();
+        return {
+          composerRight: composer?.right ?? null,
+          attach: rect('#attach-context-btn'),
+          model: rect('#model-switcher-btn'),
+          more: rect('#composer-more-btn'),
+          send: rect('#send-message-btn'),
+          compact: getComputedStyle(document.querySelector('#composer-more-btn')!).display !== 'none',
+          overflow: document.documentElement.scrollWidth - window.innerWidth,
+        };
+      });
+      expect(layout.compact, `compact layout at ${width}px`).toBe(true);
+      expect(layout.overflow, `overflow at ${width}px`).toBe(0);
+      expect(layout.attach).not.toBeNull();
+      expect(layout.model).not.toBeNull();
+      expect(layout.more).not.toBeNull();
+      expect(layout.send).not.toBeNull();
+      // Single row: attach, model, more and send share the same vertical band.
+      expect(Math.abs(layout.attach!.t - layout.send!.t), `row at ${width}px`).toBeLessThanOrEqual(2);
+      // Send stays pinned to the composer's trailing padding (10px).
+      expect(layout.composerRight! - layout.send!.r, `send right edge at ${width}px`).toBeLessThanOrEqual(12);
+      // No overlap between the flex siblings.
+      expect(layout.attach!.r).toBeLessThanOrEqual(layout.model!.l + 1);
+      expect(layout.model!.r).toBeLessThanOrEqual(layout.more!.l + 1);
+      expect(layout.more!.r).toBeLessThanOrEqual(layout.send!.l + 1);
+    }
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('#composer-more-btn').click();
+    await page.waitForTimeout(250);
+    const popover = page.getByRole('dialog', { name: 'More composer options' });
+    await expect(popover).toBeVisible();
+    await expect(popover).toContainText('Permissions');
+    await expect(popover).toContainText('Settings → Agent & Behavior');
+    await expect(await smallTargets(page), 'mobile: more popover').toEqual([]);
+    await capture(page, testInfo, 'standards-mobile-more-popover');
+    await page.keyboard.press('Escape');
+    await expect(popover).toBeHidden();
+
+    await page.locator('#context-meter-btn').click();
+    await page.waitForTimeout(250);
+    await expect(await smallTargets(page), 'mobile: usage').toEqual([]);
+    await page.keyboard.press('Escape');
+
+    await page.keyboard.press('Control+Shift+P');
+    await page.waitForTimeout(300);
+    await expect(await smallTargets(page), 'mobile: palette').toEqual([]);
+    await page.keyboard.press('Escape');
+
+    await page.getByRole('button', { name: 'Settings' }).first().click();
+    await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible();
+    await page.waitForTimeout(250);
+    await expect(await smallTargets(page), 'mobile: settings Local AI apps').toEqual([]);
+    await page.locator('#settings-tab-general').click();
+    await page.waitForTimeout(250);
+    await expect(await smallTargets(page), 'mobile: settings Agent & Behavior').toEqual([]);
+    await page.locator('[aria-label="Open help"]').first().click();
+    await page.waitForTimeout(300);
+    await expect(await smallTargets(page), 'mobile: help').toEqual([]);
+    expect(await noOverflow(page)).toBe(0);
+  });
+
+  test('light theme keeps targets, overflow and structure in parity', async ({ page }) => {
+    await seedStandards(page, 'light');
+    await expect(page.locator('html')).toHaveClass(/light/);
+    await expect(await smallTargets(page), 'light: chat').toEqual([]);
+    expect(await noOverflow(page)).toBe(0);
+
+    await page.locator('#toggle-drawer-btn').click();
+    await page.waitForTimeout(250);
+    await page.locator('#drawer-tab-git').click();
+    await page.waitForTimeout(300);
+    await expect(await smallTargets(page), 'light: git').toEqual([]);
+    expect(await noOverflow(page)).toBe(0);
+    await page.locator('#toggle-drawer-btn').click();
+
+    await page.getByRole('button', { name: 'Settings' }).first().click();
+    await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible();
+    await page.waitForTimeout(250);
+    await expect(await smallTargets(page), 'light: settings Local AI apps').toEqual([]);
+    await page.locator('#settings-tab-general').click();
+    await page.waitForTimeout(250);
+    await expect(await smallTargets(page), 'light: settings Agent & Behavior').toEqual([]);
+    expect(await noOverflow(page)).toBe(0);
   });
 });
