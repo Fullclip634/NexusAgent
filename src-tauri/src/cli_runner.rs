@@ -4237,11 +4237,26 @@ fn clear_cli_credentials(provider: &str) -> Vec<String> {
     };
     let mut removed: Vec<String> = Vec::new();
     match provider {
-        // `claude auth logout` normally handles this.
-        "claude" => remove_file_tracked(
-            &home.join(".claude").join(".credentials.json"),
-            &mut removed,
-        ),
+        // `claude auth logout` normally handles this. On macOS Claude Code keeps
+        // its OAuth token in the Keychain ("Claude Code-credentials"), so the
+        // file fallback also deletes that item when the CLI could not.
+        "claude" => {
+            remove_file_tracked(
+                &home.join(".claude").join(".credentials.json"),
+                &mut removed,
+            );
+            #[cfg(target_os = "macos")]
+            {
+                let status = std::process::Command::new("security")
+                    .args(["delete-generic-password", "-s", "Claude Code-credentials"])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+                if status.map(|s| s.success()).unwrap_or(false) {
+                    removed.push("macOS Keychain: Claude Code-credentials".to_string());
+                }
+            }
+        }
         // `codex logout` normally handles this.
         "codex" => remove_file_tracked(&home.join(".codex").join("auth.json"), &mut removed),
         // `agy logout` normally handles this (keyring + fallback files).

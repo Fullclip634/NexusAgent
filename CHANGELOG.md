@@ -5,6 +5,18 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.13.1] - 2026-12-29
+
+### Changed
+
+- **Faster CI and release runs.** CI cancels superseded runs on the same branch/PR (`concurrency`), and `cargo fmt`/`clippy` run only on the Ubuntu leg (Windows still builds and tests). In the release workflow, frontend and Rust tests run only in the Linux build job instead of all three platform jobs, so the macOS/Windows build legs skip the duplicate debug test build.
+
+### Fixed
+
+- **Restored the effort picker for native API providers.** Anthropic, OpenAI and Google Gemini now show their documented effort tiers again (matching `output_config.effort`, `reasoning_effort` and `thinkingConfig.thinkingLevel`, which the request builders already send). Their `/models` catalogs do not advertise tiers, so the declared lists live in `NATIVE_API_EFFORT_LEVELS`; unknown OpenAI-compatible/custom endpoints remain catalog-only and show no guessing dropdown. Settings overrides still win.
+- **`web_fetch` blocks local and private targets.** `web_fetch_url` now refuses localhost, loopback, private, carrier-grade NAT, link-local, multicast and IPv4-mapped addresses (resolving the host before every request and each redirect hop, with manual redirect handling capped at 5 hops), so a page cannot probe the machine, LAN or cloud metadata endpoints.
+- **Claude Code sign-out on macOS.** The file fallback in `clear_cli_credentials` also deletes the `Claude Code-credentials` Keychain item when `claude auth logout` could not complete.
+
 ## [0.13.0] - 2026-12-29
 
 ### Added

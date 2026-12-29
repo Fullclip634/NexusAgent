@@ -2,7 +2,7 @@
 
 A desktop app for working with AI coding assistants. It runs on Windows, macOS, and Linux (Tauri v2) and connects either to local CLI subscriptions you already have — Claude Code, Codex, GitHub Copilot, OpenCode, Kilo Code, CodeBuddy, Cline, Gemini, Pi, Hermes Agent, and Google Antigravity — or to direct API providers and local OpenAI-compatible servers.
 
-Version: 0.13.0 · License: MIT ([LICENSE](LICENSE)) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
+Version: 0.13.1 · License: MIT ([LICENSE](LICENSE)) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
 
 ## Screenshots
 
@@ -28,7 +28,7 @@ Screenshots show a sample workspace and conversation.
 - Connection status is explicit: the sidebar and Settings show **Connected**, **Sign in needed**, **Installed** (unverified), **Check failed**, or **Not installed** for every CLI. A connected CLI shows **Sign out** and **Switch account** buttons with a progress indicator; sign-out runs the CLI's logout command (`claude auth logout`, `codex logout`, `agy logout`, `hermes logout`) or, for CLIs with only an interactive logout, clears its stored credential files, then re-probes auth, models and usage.
 - Install a missing CLI without leaving Settings: NexusAgent checks whether npm is available and, after you confirm, runs the official `npm install -g` command for Claude Code, Codex, OpenCode, Kilo Code, Copilot, CodeBuddy, Cline, Gemini, or Pi — streaming the npm output with a Cancel button, then re-detecting the CLI automatically. If npm is missing, the card links to Node.js; CLIs distributed as vendor install scripts (Antigravity, Hermes Agent) keep the copyable command and docs link instead of running a remote script.
 - Follow multi-step work with a live task checklist in the chat; it updates as the agent works and is saved with the thread.
-- Work in a project folder you choose. The assistant can read, search, edit, and run commands through built-in tools; direct API chats also get built-in `web_search` and `web_fetch` tools (keyless DuckDuckGo search and a Rust-side page fetcher with a 10s timeout, 2 MB cap and HTML-to-text) behind the same approval flow as `run_command`. Edits appear as reviewable diffs you can apply, undo, or edit by hand.
+- Work in a project folder you choose. The assistant can read, search, edit, and run commands through built-in tools; direct API chats also get built-in `web_search` and `web_fetch` tools (keyless DuckDuckGo search and a Rust-side page fetcher that blocks local/private addresses, with a 10s timeout, 2 MB cap and HTML-to-text) behind the same approval flow as `run_command`. Edits appear as reviewable diffs you can apply, undo, or edit by hand.
 - Choose how much the assistant may do without asking: Plan (read-only), Ask, Auto-edit, or Full auto (asks only for sensitive actions). Direct API chats, Claude Code, CodeBuddy, and Codex ask in the approval dialog; other local CLIs run headless and deny unapproved actions. Settings → General shows a plain summary for each mode, with per-CLI flags under Details.
 - Open a Preview panel on the right for live HTML/Markdown artifacts and a code/diff viewer for workspace files and proposed edits.
 - Open a built-in terminal at the bottom of the chat with the title-bar button or `Ctrl+Backquote`: a real PTY shell in the project folder (PowerShell on Windows, `$SHELL` on macOS/Linux) with tabs, restart, clickable links, and copy.
