@@ -1,4 +1,5 @@
 import {
+  FolderOpen,
   GitBranch,
   History,
   ListChecks,
@@ -44,6 +45,7 @@ export function TitleBar() {
     s.threads.find((t) => t.id === s.activeThreadId),
   );
   const workspacePath = useAppStore((s) => s.workspacePath);
+  const selectWorkspaceFolder = useAppStore((s) => s.selectWorkspaceFolder);
   const cliStatuses = useAppStore((s) => s.cliStatuses);
   const isDetectingClis = useAppStore((s) => s.isDetectingClis);
 
@@ -98,12 +100,12 @@ export function TitleBar() {
           <div className="flex h-5 w-5 items-center justify-center rounded-md bg-[var(--bg-elevated)] ring-1 ring-[var(--border-strong)]">
             <img src="/nexus-icon.svg" alt="" className="h-4 w-4 rounded-md" />
           </div>
-          <span className="text-[13px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
+          <span className="text-[13px] font-semibold tracking-[-0.01em] text-[var(--text-primary)] @max-[760px]:hidden">
             NexusAgent
           </span>
         </div>
 
-        <span className="text-[var(--text-muted)]">/</span>
+        <span className="text-[var(--text-muted)] @max-[760px]:hidden">/</span>
 
         <span
           className="truncate text-[13px] text-[var(--text-secondary)] max-w-[260px] @max-[1100px]:max-w-[160px]"
@@ -112,12 +114,32 @@ export function TitleBar() {
           {activeThread?.title ?? 'Untitled'}
         </span>
 
-        {folderName && (
-          <span className="hidden shrink-0 items-center gap-1 whitespace-nowrap text-[11px] font-medium text-[var(--text-muted)] sm:inline-flex @max-[1000px]:hidden">
-            <TerminalSquare className="h-3 w-3 text-[var(--text-muted)]" aria-hidden="true" />
-            {folderName}
-          </span>
-        )}
+        {/* Always-visible workspace indicator, like Codex/Claude/Cursor title bars:
+            shows which folder the active thread works in, and doubles as the
+            folder switcher. Never hidden at narrow widths. */}
+        <button
+          type="button"
+          id="workspace-chip"
+          onClick={() => void selectWorkspaceFolder()}
+          title={
+            workspacePath
+              ? `Workspace: ${workspacePath} — click to switch folder`
+              : 'No project folder open — file tools are off until you open one. Click to choose a folder.'
+          }
+          aria-label={
+            workspacePath
+              ? `Workspace folder: ${folderName ?? workspacePath}. Click to switch folder.`
+              : 'No project folder open. Click to open a folder.'
+          }
+          className={`inline-flex h-8 min-w-0 max-w-[150px] shrink-0 items-center gap-1 rounded-md border px-1.5 text-[11px] font-medium transition-colors @max-[600px]:max-w-[88px] ${
+            workspacePath
+              ? 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+              : 'border-dashed border-[var(--border-strong)] text-[var(--text-muted)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]'
+          }`}
+        >
+          <FolderOpen className="h-3 w-3 shrink-0 text-[var(--accent)]" aria-hidden="true" />
+          <span className="truncate">{folderName ?? 'No folder'}</span>
+        </button>
 
         {activeThread?.worktreeBranch && (
           <span

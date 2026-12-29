@@ -292,3 +292,91 @@ test.describe('narrow viewport and touch targets' , () => {
     }
   });
 });
+
+test.describe('workspace clarity', () => {
+  test('fresh preview makes "no folder open" explicit', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+    const titleChip = page.locator('#workspace-chip');
+    await expect(titleChip).toBeVisible();
+    await expect(titleChip).toHaveText('No folder');
+    await expect(titleChip).toHaveAttribute('aria-label', /No project folder open/i);
+    const composerChip = page.locator('#composer-workspace-chip');
+    await expect(composerChip).toBeVisible();
+    await expect(composerChip).toHaveText('Open folder');
+    await expect(page.getByText('Open a project folder, pick a model, and describe what you need.')).toBeVisible();
+  });
+
+  test('names the active folder in the title bar, composer, empty state and thread list', async ({
+    page,
+  }) => {
+    await installMockDesktop(page);
+    await page.addInitScript(() => {
+      const ws = '/home/user/projects/my-app';
+      const raw = localStorage.getItem('nexus-agent:threads_v1');
+      const payload = raw ? JSON.parse(raw) : { activeThreadId: 't', threads: [] };
+      payload.threads = payload.threads.map((thread: { id: string; [key: string]: unknown }) =>
+        thread.id === payload.activeThreadId ? { ...thread, workspacePath: ws } : thread,
+      );
+      payload.threads.push({
+        id: 'thread-other',
+        title: 'Older project thread',
+        providerId: 'antigravity-cli',
+        model: 'gemini-4-neon',
+        messages: [],
+        workspacePath: '/home/user/projects/other-app',
+        createdAt: Date.now() - 120_000,
+        updatedAt: Date.now() - 120_000,
+      });
+      localStorage.setItem('nexus-agent:threads_v1', JSON.stringify(payload));
+      localStorage.setItem('nexus-agent:workspace_v1', JSON.stringify(ws));
+    });
+    await page.goto('/');
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+
+    const titleChip = page.locator('#workspace-chip');
+    await expect(titleChip).toBeVisible();
+    await expect(titleChip).toHaveText('my-app');
+    await expect(titleChip).toHaveAttribute('title', /\/home\/user\/projects\/my-app/);
+    await expect(page.locator('#composer-workspace-chip')).toHaveText('my-app');
+    // Empty-state subtitle names the folder.
+    await expect(page.getByText('Working in my-app')).toBeVisible();
+    // A thread from a different folder shows its folder in the thread list.
+    const sidebar = page.locator('[aria-label="Threads and workspace"]');
+    await expect(sidebar.getByText('other-app')).toBeVisible();
+    // The active thread's own folder is not repeated in the list.
+    await expect(sidebar.getByText('my-app')).toHaveCount(0);
+  });
+
+  test('keeps the title bar and composer inside the viewport at 390px with a folder open', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await installMockDesktop(page);
+    await page.addInitScript(() => {
+      const ws = '/home/user/projects/very-long-project-name';
+      localStorage.setItem('nexus-agent:workspace_v1', JSON.stringify(ws));
+      const raw = localStorage.getItem('nexus-agent:threads_v1');
+      const payload = raw ? JSON.parse(raw) : { activeThreadId: 't', threads: [] };
+      payload.threads = payload.threads.map((thread: { id: string; [key: string]: unknown }) =>
+        thread.id === payload.activeThreadId ? { ...thread, workspacePath: ws } : thread,
+      );
+      localStorage.setItem('nexus-agent:threads_v1', JSON.stringify(payload));
+    });
+    await page.goto('/');
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+    await expect(page.locator('#workspace-chip')).toBeVisible();
+    const layout = await page.evaluate(() => {
+      const chip = document.querySelector('#workspace-chip')!.getBoundingClientRect();
+      return {
+        innerWidth: window.innerWidth,
+        scrollWidth: document.documentElement.scrollWidth,
+        chipLeft: chip.left,
+        chipRight: chip.right,
+      };
+    });
+    expect(layout.scrollWidth).toBeLessThanOrEqual(layout.innerWidth);
+    expect(layout.chipLeft).toBeGreaterThanOrEqual(0);
+    expect(layout.chipRight).toBeLessThanOrEqual(layout.innerWidth);
+  });
+});

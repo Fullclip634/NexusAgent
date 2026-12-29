@@ -278,6 +278,23 @@ export function LeftSidebar() {
                               </span>
                             </>
                           )}
+                          {thread.workspacePath && thread.workspacePath !== workspacePath && (
+                            <>
+                              <span className="shrink-0">·</span>
+                              <span
+                                className="inline-flex min-w-0 items-center gap-1"
+                                title={`Workspace: ${thread.workspacePath}`}
+                              >
+                                <FolderOpen
+                                  className="h-3 w-3 shrink-0"
+                                  aria-hidden="true"
+                                />
+                                <span className="truncate">
+                                  {thread.workspacePath.split(/[\\/]/).filter(Boolean).pop()}
+                                </span>
+                              </span>
+                            </>
+                          )}
                           <span className="hidden shrink-0 @[250px]:inline">·</span>
                           <span className="hidden shrink-0 @[250px]:inline">
                             {formatRelativeTime(thread.updatedAt)}

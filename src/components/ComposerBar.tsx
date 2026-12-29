@@ -16,6 +16,7 @@ import {
   Clock,
   FileCode2,
   FileText,
+  FolderOpen,
   Film,
   Gauge,
   ImagePlus,
@@ -262,6 +263,7 @@ export function ComposerBar() {
   const refreshCliUsage = useAppStore((s) => s.refreshCliUsage);
   const fileTree = useAppStore((s) => s.fileTree);
   const workspacePath = useAppStore((s) => s.workspacePath);
+  const workspaceFolderName = workspacePath?.split(/[\\/]/).filter(Boolean).pop();
   const attachedFiles = useAppStore((s) => s.attachedFiles);
   const pendingImages = useAppStore((s) => s.pendingImages);
   const pendingDocuments = useAppStore((s) => s.pendingDocuments);
@@ -2214,6 +2216,34 @@ export function ComposerBar() {
                   />
                 </span>
               )}
+            </button>
+            {/* Compact workspace indicator in the composer: names the active
+                folder, or offers to open one (file tools are off without it). */}
+            <button
+              type="button"
+              id="composer-workspace-chip"
+              onClick={() => void selectWorkspaceFolder()}
+              title={
+                workspacePath
+                  ? `Workspace: ${workspacePath} — click to switch folder`
+                  : 'No project folder open — file tools are off until you open one. Click to choose a folder.'
+              }
+              aria-label={
+                workspacePath
+                  ? `Workspace folder: ${workspaceFolderName}. Click to switch folder.`
+                  : 'No project folder open. Click to open a folder.'
+              }
+              className={`inline-flex min-h-8 min-w-0 max-w-[180px] items-center gap-1.5 rounded-md px-1.5 py-0.5 transition-colors hover:bg-[var(--bg-elevated)] @max-[620px]:max-w-[118px] ${
+                workspacePath
+                  ? 'hover:text-[var(--text-secondary)]'
+                  : 'text-amber-500'
+              }`}
+            >
+              <FolderOpen
+                className="h-3 w-3 shrink-0 text-[var(--accent)]"
+                aria-hidden="true"
+              />
+              <span className="truncate">{workspaceFolderName ?? 'Open folder'}</span>
             </button>
             {usagePanelOpen && (
               <UsagePanel
