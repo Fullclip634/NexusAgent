@@ -5,6 +5,12 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.14.3] - 2026-12-29
+
+### Fixed
+
+- **Thread rows now show their folder on its own line.** In 0.14.2 the folder label was squeezed into the provider/model meta line and truncated to a single letter (`o…`) at sidebar width. Threads in a different folder now show a dedicated second line with the folder icon and full folder name (path in the tooltip), keeping the model/date line intact. The workspace-clarity visual test now asserts the folder name is not truncated.
+
 ## [0.14.2] - 2026-12-29
 
 ### Changed

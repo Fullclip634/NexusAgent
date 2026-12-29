@@ -278,23 +278,6 @@ export function LeftSidebar() {
                               </span>
                             </>
                           )}
-                          {thread.workspacePath && thread.workspacePath !== workspacePath && (
-                            <>
-                              <span className="shrink-0">·</span>
-                              <span
-                                className="inline-flex min-w-0 items-center gap-1"
-                                title={`Workspace: ${thread.workspacePath}`}
-                              >
-                                <FolderOpen
-                                  className="h-3 w-3 shrink-0"
-                                  aria-hidden="true"
-                                />
-                                <span className="truncate">
-                                  {thread.workspacePath.split(/[\\/]/).filter(Boolean).pop()}
-                                </span>
-                              </span>
-                            </>
-                          )}
                           <span className="hidden shrink-0 @[250px]:inline">·</span>
                           <span className="hidden shrink-0 @[250px]:inline">
                             {formatRelativeTime(thread.updatedAt)}
@@ -324,6 +307,17 @@ export function LeftSidebar() {
                             </span>
                           )}
                         </div>
+                        {thread.workspacePath && thread.workspacePath !== workspacePath && (
+                          <div
+                            className="mt-0.5 flex min-w-0 items-center gap-1 text-[11px] text-[var(--text-muted)]"
+                            title={`Workspace folder: ${thread.workspacePath}`}
+                          >
+                            <FolderOpen className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            <span className="truncate">
+                              {thread.workspacePath.split(/[\\/]/).filter(Boolean).pop()}
+                            </span>
+                          </div>
+                        )}
                       </button>
 
                       <div

@@ -343,7 +343,14 @@ test.describe('workspace clarity', () => {
     await expect(page.getByText('Working in my-app')).toBeVisible();
     // A thread from a different folder shows its folder in the thread list.
     const sidebar = page.locator('[aria-label="Threads and workspace"]');
-    await expect(sidebar.getByText('other-app')).toBeVisible();
+    const folderLabel = sidebar.getByText('other-app');
+    await expect(folderLabel).toBeVisible();
+    // The folder label must be fully legible, not squeezed to an ellipsis by the model line.
+    const folderBox = await folderLabel.evaluate((el) => ({
+      scroll: el.scrollWidth,
+      client: el.clientWidth,
+    }));
+    expect(folderBox.scroll).toBeLessThanOrEqual(folderBox.client);
     // The active thread's own folder is not repeated in the list.
     await expect(sidebar.getByText('my-app')).toHaveCount(0);
   });
