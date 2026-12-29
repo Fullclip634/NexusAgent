@@ -358,12 +358,13 @@ export function connectionProbeModel(
   providerId: ApiProviderId,
   cfg: ProviderSettings,
 ): string {
-  return (
+  const raw =
     cfg.customModel.trim() ||
     cfg.models?.[0] ||
     getConnectionPreset(providerId, cfg)?.model ||
-    ''
-  );
+    '';
+  const normalized = normalizeDeepSeekModelId(raw, cfg.baseUrl);
+  return resolveCatalogModelId(normalized, cfg.modelCatalog);
 }
 
 /**
@@ -424,13 +425,6 @@ export interface ModelOption {
   /** Advertised input price in USD per token (OpenRouter reports per-token prices). */
   promptPricePerToken?: number;
 }
-
-const API_EFFORT_DEFAULTS: Record<string, string[]> = {
-  anthropic: ['low', 'medium', 'high', 'xhigh', 'max'],
-  openai: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
-  gemini: ['minimal', 'low', 'medium', 'high', 'xhigh'],
-  'openai-compatible': ['low', 'medium', 'high'],
-};
 
 /** Splits a user-editable comma/newline separated list into unique values. */
 export function parseCustomList(raw?: string): string[] {
@@ -502,7 +496,8 @@ export function getApiModelOptions(
   const push = (id?: string) => {
     const clean = id?.trim();
     if (!clean) return;
-    const resolved = resolveCatalogModelId(clean, cfg.modelCatalog);
+    const normalized = normalizeDeepSeekModelId(clean, cfg.baseUrl ?? '');
+    const resolved = resolveCatalogModelId(normalized, cfg.modelCatalog);
     if (!ids.includes(resolved)) ids.push(resolved);
   };
   push(cfg.customModel);
@@ -530,6 +525,38 @@ export function getApiModelOptions(
   });
 }
 
+/** True only for the official DeepSeek endpoint (OpenRouter/other hosts keep their own ids). */
+export function isDeepSeekOfficialBaseUrl(baseUrl: string): boolean {
+  const trimmed = baseUrl.trim();
+  if (!trimmed) return false;
+  try {
+    const host = new URL(trimmed).hostname.toLowerCase();
+    return host === 'api.deepseek.com' || host.endsWith('.api.deepseek.com');
+  } catch {
+    return /^https?:\/\/api\.deepseek\.com(\/|$)/i.test(trimmed);
+  }
+}
+
+/**
+ * DeepSeek serves its V4.1 Flash / V4 Pro models under short API ids
+ * (`deepseek-flash`, `deepseek-v4-pro`), while users often type older or
+ * vendor-prefixed names (`deepseek-chat`, `deepseek-v4.1-flash`, ...). Map
+ * those onto the official ids for the official endpoint only.
+ */
+const DEEPSEEK_MODEL_ALIASES: Record<string, string> = {
+  'deepseek-chat': 'deepseek-flash',
+  'deepseek-v4.1-flash': 'deepseek-flash',
+  'deepseek-v4-flash': 'deepseek-flash',
+  'deepseek-v4': 'deepseek-v4-pro',
+  'deepseek-v4.1-pro': 'deepseek-v4-pro',
+};
+
+export function normalizeDeepSeekModelId(model: string, baseUrl: string): string {
+  const clean = model.trim();
+  if (!clean || !isDeepSeekOfficialBaseUrl(baseUrl)) return clean;
+  return DEEPSEEK_MODEL_ALIASES[clean.toLowerCase()] ?? clean;
+}
+
 /** Resolves a stored API model name to the provider catalog id (display-name aliases included). */
 export function resolveApiModelId(
   providerId: ApiProviderId,
@@ -538,7 +565,8 @@ export function resolveApiModelId(
 ): string {
   const cfg = settings.providers[providerId];
   const clean = model.trim() || cfg?.customModel?.trim() || '';
-  return resolveCatalogModelId(clean, cfg?.modelCatalog);
+  const normalized = normalizeDeepSeekModelId(clean, cfg?.baseUrl ?? '');
+  return resolveCatalogModelId(normalized, cfg?.modelCatalog);
 }
 
 /** Effort tiers Antigravity CLI appends to model slugs (`<model>-<effort>`). */
@@ -592,10 +620,12 @@ export function resolveCliReasoningEffort(
     if (explicit) return options.includes(explicit) ? explicit : undefined;
     if (split.effort && options.includes(split.effort)) return split.effort;
     if (fallback) return options.includes(fallback) ? fallback : undefined;
+    // Nothing chosen: apply the model's catalog default (e.g. Antigravity's
+    // High tier) when the CLI advertises one.
+    const modelDefault = modelInfo?.defaultEffort?.trim();
+    if (modelDefault && options.includes(modelDefault)) return modelDefault;
     return undefined;
   }
-  // The catalog says this model has no adjustable effort (e.g. a fixed model).
-  if (modelInfo && !modelInfo.effortLevels?.length) return undefined;
   return explicit || split.effort || fallback || undefined;
 }
 
@@ -653,11 +683,8 @@ export function getEffortOptions(
     // A model catalog that advertises tiers is authoritative even when the
     // help text has no dedicated effort flag (e.g. Codex's config override).
     if (modelInfo?.effortLevels?.length) return modelInfo.effortLevels;
-    // The catalog lists this model with no tiers while others have them → the
-    // model has a fixed effort (e.g. Antigravity Orchestrator).
-    if (modelInfo && (status.models ?? []).some((item) => item.effortLevels?.length)) {
-      return [];
-    }
+    // No per-model tiers: fall back to the effort values the CLI's own help
+    // reports before giving up.
     if (caps?.rawHelpAvailable && !caps.effortFlag) return [];
     if (caps?.effortValues?.length) return caps.effortValues;
     const union: string[] = [];
@@ -669,17 +696,39 @@ export function getEffortOptions(
     return union;
   }
   const cfg = settings.providers[providerId as ApiProviderId];
+  // API effort options come only from what the provider (or the user) declares:
+  // a Settings override or the live model catalog. No hardcoded family guess,
+  // so a provider never shows an effort dropdown it cannot honor.
   if (cfg?.effortLevels?.length) return cfg.effortLevels;
-  const resolvedModel = model ? resolveCatalogModelId(model, cfg?.modelCatalog) : '';
-  const catalogLevels = resolvedModel ? cfg?.modelCatalog?.[resolvedModel]?.effortLevels : undefined;
+  const resolvedModel = model
+    ? resolveCatalogModelId(
+        normalizeDeepSeekModelId(model, cfg?.baseUrl ?? ''),
+        cfg?.modelCatalog,
+      )
+    : '';
+  const catalogLevels = resolvedModel
+    ? cfg?.modelCatalog?.[resolvedModel]?.effortLevels
+    : undefined;
   if (catalogLevels?.length) return catalogLevels;
-  if (providerId === 'anthropic') return API_EFFORT_DEFAULTS.anthropic;
-  if (providerId === 'openai') return API_EFFORT_DEFAULTS.openai;
-  if (providerId === 'gemini') return API_EFFORT_DEFAULTS.gemini;
-  if (providerId === 'custom' || isOpenAiCompatibleProviderId(providerId)) {
-    return API_EFFORT_DEFAULTS['openai-compatible'];
-  }
   return [];
+}
+
+/**
+ * Reasoning effort sent to an API provider: explicit thread choice, then the
+ * global default, then the catalog-declared default tier for the model.
+ */
+export function resolveApiReasoningEffort(
+  providerId: ApiProviderId,
+  model: string,
+  explicitEffort: string | undefined,
+  settings: { providers: ProviderSettingsMap; reasoningEffort?: string },
+): string | undefined {
+  const explicit = explicitEffort?.trim();
+  if (explicit) return explicit;
+  const globalDefault = settings.reasoningEffort?.trim();
+  if (globalDefault) return globalDefault;
+  const resolved = resolveApiModelId(providerId, model, settings);
+  return settings.providers[providerId]?.modelCatalog?.[resolved]?.defaultEffort?.trim() || undefined;
 }
 
 /** Formats a catalog token count as a compact window size ("200k", "1M"). */

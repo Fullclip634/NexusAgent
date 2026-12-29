@@ -5,6 +5,7 @@ import { toErrorMessage } from '../lib/errors';
 import type {
   CliInstallPlan,
   CliInstallResult,
+  CliLogoutResult,
   CliStatus,
   CliToolKey,
   CliUsageSnapshot,
@@ -391,6 +392,22 @@ export async function detectCliStatus(
 ): Promise<CliStatus | null> {
   if (!isTauriRuntime()) return null;
   return invoke<CliStatus>('detect_cli_status', {
+    provider,
+    customPath: customPath?.trim() || null,
+  });
+}
+
+/** Signs out of a local CLI (runs its logout command, or clears credential files). */
+export async function launchCliLogout(
+  provider: CliToolKey,
+  customPath?: string,
+): Promise<CliLogoutResult> {
+  if (!isTauriRuntime()) {
+    throw new Error(
+      'Signing out requires the NexusAgent desktop app. Run the CLI\'s logout command in your terminal instead.',
+    );
+  }
+  return invoke<CliLogoutResult>('launch_cli_logout', {
     provider,
     customPath: customPath?.trim() || null,
   });

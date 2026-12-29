@@ -1,5 +1,6 @@
 export * from './types';
 export * from './registry';
+export * from './toolActivity';
 export * from './prompts';
 export * from './cliBridge';
 export { claudeCliProvider } from './claudeCli';

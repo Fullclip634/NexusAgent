@@ -1,6 +1,7 @@
 import { createId } from '../lib/diffUtils';
 import { buildCliPrompt, cliModelRunOptions, executeCliStream } from './cliBridge';
 import { createChunkErrorGuard, extractErrorText } from './streamErrors';
+import { classifyToolActivity } from './toolActivity';
 import type {
   AgentProvider,
   ModelConfig,
@@ -228,12 +229,14 @@ export function handleClineStreamLine(
       if (contentType === 'tool') {
         const name = event.toolName ?? event.name;
         if (typeof name === 'string' && name) {
+          const classified = classifyToolActivity(name);
           onChunk({
             type: 'activity',
             activity: {
               id: `tool:${idx}`,
-              kind: 'tool',
-              label: name,
+              kind: classified.kind,
+              label: classified.label,
+              detail: classified.detail,
               status: 'running',
             },
           });
@@ -267,17 +270,30 @@ export function handleClineStreamLine(
         const outputText = formatToolOutput(
           event.output !== undefined ? event.output : event.result,
         );
+        let toolInput: unknown = event.input ?? event.arguments ?? event.args ?? event.parameters;
+        if (typeof toolInput === 'string') {
+          try {
+            toolInput = JSON.parse(toolInput);
+          } catch {
+            toolInput = undefined;
+          }
+        }
+        const classified = classifyToolActivity(toolLabel, toolInput);
+        const isWebTool =
+          classified.label === 'Searching the web' || classified.label === 'Reading page';
         onChunk({
           type: 'activity',
           activity: {
             id: `tool:${idx}`,
-            kind: 'tool',
-            label: toolLabel,
+            kind: isWebTool ? classified.kind : 'tool',
+            label: isWebTool ? classified.label : toolLabel,
             detail: errText
               ? errText.slice(0, 140)
-              : outputText
-                ? outputText.slice(0, 140)
-                : undefined,
+              : isWebTool
+                ? classified.detail
+                : outputText
+                  ? outputText.slice(0, 140)
+                  : undefined,
             status: errText
               ? 'error'
               : eventType === 'content_end'

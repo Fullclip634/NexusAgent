@@ -1,6 +1,7 @@
 import { createId } from '../lib/diffUtils';
 import { buildCliPrompt, cliModelRunOptions, executeCliStream } from './cliBridge';
 import { createChunkErrorGuard } from './streamErrors';
+import { classifyToolActivity } from './toolActivity';
 import type {
   AgentProvider,
   ModelConfig,
@@ -160,14 +161,20 @@ export function handleAntigravityStreamLine(
         (typeof s.tool_call_id === 'string' && s.tool_call_id) ||
         (typeof s.tool_info?.id === 'string' && s.tool_info.id) ||
         undefined;
+      const classified = classifyToolActivity(name, s.tool_info?.parameters);
+      const isWebTool =
+        classified.label === 'Searching the web' || classified.label === 'Reading page';
+      const activityKind = isWebTool ? classified.kind : 'tool';
+      const activityLabel = isWebTool ? classified.label : name;
+      const activityDetail = classified.detail ?? (params || undefined);
       if (stepState === 'DONE' || stepState === 'ERROR' || stepState === 'FAILED') {
         onChunk({
           type: 'activity',
           activity: {
             id: stepId,
-            kind: 'tool',
-            label: name,
-            detail: errMsg ? String(errMsg).slice(0, 160) : params || undefined,
+            kind: activityKind,
+            label: activityLabel,
+            detail: errMsg ? String(errMsg).slice(0, 160) : activityDetail,
             status: stepState === 'DONE' && !errMsg ? 'done' : 'error',
           },
         });
@@ -185,9 +192,9 @@ export function handleAntigravityStreamLine(
           type: 'activity',
           activity: {
             id: stepId,
-            kind: 'tool',
-            label: name,
-            detail: params || undefined,
+            kind: activityKind,
+            label: activityLabel,
+            detail: activityDetail,
             status: 'running',
           },
         });

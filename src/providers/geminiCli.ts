@@ -2,6 +2,7 @@ import { createId } from '../lib/diffUtils';
 import { buildCliPrompt, cliModelRunOptions, executeCliStream } from './cliBridge';
 import { createChunkErrorGuard } from './streamErrors';
 import type { ActivityKind } from '../types';
+import { classifyToolActivity } from './toolActivity';
 import type {
   AgentProvider,
   ModelConfig,
@@ -52,6 +53,18 @@ function activityKindForTool(toolName: string): ActivityKind {
     return 'file';
   }
   return 'tool';
+}
+
+/** Web search/page tools get the shared "search" activity; other tools keep Gemini's kind heuristics. */
+function geminiToolActivity(
+  toolName: string,
+  parameters?: unknown,
+): { kind: ActivityKind; label: string; detail?: string } {
+  const classified = classifyToolActivity(toolName, parameters);
+  if (classified.label === 'Searching the web' || classified.label === 'Reading page') {
+    return classified;
+  }
+  return { kind: activityKindForTool(toolName), label: toolName };
 }
 
 function asNumber(value: unknown): number | undefined {
@@ -124,13 +137,14 @@ export function handleGeminiStreamLine(
   if (type === 'tool_use') {
     const toolName = typeof obj.tool_name === 'string' ? obj.tool_name : 'tool';
     const detail = obj.parameters ? JSON.stringify(obj.parameters).slice(0, 180) : undefined;
+    const activity = geminiToolActivity(toolName, obj.parameters);
     onChunk({
       type: 'activity',
       activity: {
         id: typeof obj.tool_id === 'string' ? obj.tool_id : undefined,
-        kind: activityKindForTool(toolName),
-        label: toolName,
-        detail,
+        kind: activity.kind,
+        label: activity.label,
+        detail: activity.detail ?? detail,
         status: 'running',
       },
     });
@@ -147,13 +161,16 @@ export function handleGeminiStreamLine(
           ? obj.error
           : undefined;
     const output = typeof obj.output === 'string' ? obj.output : errorMessage ?? '';
+    const activity = geminiToolActivity(toolName);
+    const isWeb = activity.label === 'Searching the web' || activity.label === 'Reading page';
     onChunk({
       type: 'activity',
       activity: {
         id: typeof obj.tool_id === 'string' ? obj.tool_id : undefined,
-        kind: activityKindForTool(toolName),
-        label: toolName,
-        detail: output.slice(0, 180) || undefined,
+        kind: activity.kind,
+        label: activity.label,
+        // Keep the query/URL shown while running; only fall back to raw output.
+        detail: isWeb ? undefined : output.slice(0, 180) || undefined,
         status: failed ? 'error' : 'done',
       },
     });

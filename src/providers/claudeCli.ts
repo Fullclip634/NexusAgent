@@ -3,7 +3,8 @@ import { buildCliPrompt, cliModelRunOptions, executeCliStream } from './cliBridg
 import { createChunkErrorGuard } from './streamErrors';
 import { rateLimitLabel } from '../lib/cliUsage';
 import { countCompletedTasks, tasksFromClaudeTodoWrite } from '../lib/tasks';
-import type { RateLimitWindowInfo } from '../types';
+import { classifyToolActivity } from './toolActivity';
+import type { ActivityKind, RateLimitWindowInfo } from '../types';
 import type {
   AgentProvider,
   ModelConfig,
@@ -21,6 +22,8 @@ export interface ClaudeStreamState {
   lastError?: string;
   /** Last permission-denial notice already surfaced to the transcript. */
   lastDenied?: string;
+  /** Classified activity per tool-use id, reused when the tool result arrives. */
+  toolActivities?: Record<string, { kind: ActivityKind; label: string; detail?: string }>;
 }
 
 export function createClaudeStreamState(): ClaudeStreamState {
@@ -251,12 +254,15 @@ export function handleClaudeJsonLine(
       obj.event?.content_block?.type === 'tool_use'
     ) {
       const cb = obj.event.content_block as Record<string, any>;
+      const toolName = typeof cb.name === 'string' ? cb.name : 'Tool';
+      const classified = classifyToolActivity(toolName);
       onChunk({
         type: 'activity',
         activity: {
           id: typeof cb.id === 'string' ? cb.id : undefined,
-          kind: 'tool',
-          label: typeof cb.name === 'string' ? cb.name : 'Tool',
+          kind: classified.kind,
+          label: classified.label,
+          detail: classified.detail,
           status: 'running',
         },
       });
@@ -315,12 +321,15 @@ export function handleClaudeJsonLine(
       if (!block || typeof block !== 'object' || block.type !== 'tool_result') continue;
       const text = stringifyContent(block.content ?? block.text);
       if (!text) continue;
+      const toolId = typeof block.tool_use_id === 'string' ? block.tool_use_id : undefined;
+      const known = toolId ? state.toolActivities?.[toolId] : undefined;
       onChunk({
         type: 'activity',
         activity: {
-          id: typeof block.tool_use_id === 'string' ? block.tool_use_id : undefined,
-          kind: 'tool',
-          detail: text.slice(0, 140),
+          id: toolId,
+          kind: known?.kind ?? 'tool',
+          label: known?.label,
+          detail: known?.detail ?? text.slice(0, 140),
           status: block.is_error ? 'error' : 'done',
         },
       });
@@ -369,13 +378,21 @@ export function handleClaudeJsonLine(
           typeof block.input === 'object' && block.input !== null
             ? JSON.stringify(block.input).slice(0, 220)
             : '';
+        const classified = classifyToolActivity(block.name, block.input);
+        const toolId = typeof block.id === 'string' ? block.id : undefined;
+        if (toolId) {
+          state.toolActivities = {
+            ...(state.toolActivities ?? {}),
+            [toolId]: classified,
+          };
+        }
         onChunk({
           type: 'activity',
           activity: {
-            id: typeof block.id === 'string' ? block.id : undefined,
-            kind: 'tool',
-            label: block.name,
-            detail: inputPreview || undefined,
+            id: toolId,
+            kind: classified.kind,
+            label: classified.label,
+            detail: classified.detail ?? (inputPreview || undefined),
             status: 'running',
           },
         });

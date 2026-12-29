@@ -4,6 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import {
   AlertCircle,
+  ArrowLeftRight,
   Blocks,
   Check,
   CheckCircle2,
@@ -13,7 +14,9 @@ import {
   EyeOff,
   FolderOpen,
   Globe,
+  Loader2,
   LogIn,
+  LogOut,
   Plus,
   RefreshCw,
   Search,
@@ -267,6 +270,9 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
   const detectClis = useAppStore((s) => s.detectClis);
   const loadCliInstallPlans = useAppStore((s) => s.loadCliInstallPlans);
   const launchLogin = useAppStore((s) => s.launchLogin);
+  const launchLogout = useAppStore((s) => s.launchLogout);
+  const switchCliAccount = useAppStore((s) => s.switchCliAccount);
+  const cliAuthBusy = useAppStore((s) => s.cliAuthBusy) ?? {};
   const pushToast = useAppStore((s) => s.pushToast);
   const mcpStatus = useAppStore((s) => s.mcpStatus);
   const activeThreadProviderId = useAppStore((s) => {
@@ -1334,24 +1340,68 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                           )}
                         </div>
 
-                        {connection.canSignIn ? (
-                          <button
-                            type="button"
-                            disabled={!isTauriRuntime() || !status?.installed}
-                            title={
-                              !isTauriRuntime()
-                                ? 'Signing in opens an external terminal and requires the Tauri desktop app'
-                                : !status?.installed
-                                  ? 'CLI not detected — install it or set the binary path first'
-                                  : `Run ${status?.loginCommand ?? 'login'} in a terminal`
-                            }
-                            onClick={() => void launchLogin(key)}
-                            className="inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-1 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"
-                          >
-                            <LogIn className="h-3 w-3 text-[var(--accent)]" />
-                            Sign in
-                          </button>
-                        ) : null}
+                        {(() => {
+                          const busy = cliAuthBusy[key];
+                          if (busy) {
+                            return (
+                              <span
+                                role="status"
+                                aria-live="polite"
+                                className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-[12px] font-medium text-[var(--text-secondary)]"
+                              >
+                                <Loader2 className="h-3 w-3 animate-spin text-[var(--accent)]" />
+                                {busy === 'signing_in' ? 'Signing in…' : 'Signing out…'}
+                              </span>
+                            );
+                          }
+                          if (connection.canSignIn) {
+                            return (
+                              <button
+                                type="button"
+                                disabled={!isTauriRuntime() || !status?.installed}
+                                title={
+                                  !isTauriRuntime()
+                                    ? 'Signing in opens an external terminal and requires the Tauri desktop app'
+                                    : !status?.installed
+                                      ? 'CLI not detected — install it or set the binary path first'
+                                      : `Run ${status?.loginCommand ?? 'login'} in a terminal`
+                                }
+                                onClick={() => void launchLogin(key)}
+                                className="inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-1 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                <LogIn className="h-3 w-3 text-[var(--accent)]" />
+                                Sign in
+                              </button>
+                            );
+                          }
+                          if (connection.key === 'connected') {
+                            return (
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={!isTauriRuntime() || !status?.installed}
+                                  title="Sign out of this CLI and clear its stored credentials"
+                                  onClick={() => void launchLogout(key)}
+                                  className="inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-1 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"
+                                >
+                                  <LogOut className="h-3 w-3 text-[var(--text-muted)]" />
+                                  Sign out
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={!isTauriRuntime() || !status?.installed}
+                                  title="Sign out, then sign in with another account"
+                                  onClick={() => void switchCliAccount(key)}
+                                  className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 text-[12px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
+                                >
+                                  <ArrowLeftRight className="h-3 w-3" />
+                                  Switch account
+                                </button>
+                              </div>
+                            );
+                          }
+                          return null;
+                        })()}
                       </div>
 
                       {!status?.installed && (

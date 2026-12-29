@@ -1,6 +1,7 @@
 import { createId } from '../lib/diffUtils';
 import { buildCliPrompt, cliModelRunOptions, executeCliStream } from './cliBridge';
 import { createChunkErrorGuard, extractErrorText } from './streamErrors';
+import { classifyToolActivity } from './toolActivity';
 import type {
   AgentProvider,
   ModelConfig,
@@ -124,13 +125,20 @@ export function handleHermesStreamLine(
   if (type === 'tool_use') {
     const name = typeof obj.name === 'string' && obj.name ? obj.name : 'tool';
     const input = asRecord(obj.input);
+    const classified = classifyToolActivity(name, input);
+    const isWebTool =
+      classified.label === 'Searching the web' || classified.label === 'Reading page';
     onChunk({
       type: 'activity',
       activity: {
         id: typeof obj.tool_call_id === 'string' ? obj.tool_call_id : undefined,
-        kind: 'tool',
-        label: name,
-        detail: input ? JSON.stringify(input).slice(0, 140) : undefined,
+        kind: isWebTool ? classified.kind : 'tool',
+        label: isWebTool ? classified.label : name,
+        detail: isWebTool
+          ? classified.detail
+          : input
+            ? JSON.stringify(input).slice(0, 140)
+            : undefined,
         status: 'running',
       },
     });
@@ -142,13 +150,20 @@ export function handleHermesStreamLine(
     const name = typeof obj.name === 'string' && obj.name ? obj.name : 'tool';
     const isError = Boolean(obj.is_error);
     const output = typeof obj.output === 'string' ? obj.output : '';
+    const classified = classifyToolActivity(name, obj.input);
+    const isWebTool =
+      classified.label === 'Searching the web' || classified.label === 'Reading page';
     onChunk({
       type: 'activity',
       activity: {
         id: typeof obj.tool_call_id === 'string' ? obj.tool_call_id : undefined,
-        kind: 'tool',
-        label: name,
-        detail: output ? output.slice(0, 140) : undefined,
+        kind: isWebTool ? classified.kind : 'tool',
+        label: isWebTool ? classified.label : name,
+        detail: isWebTool
+          ? classified.detail
+          : output
+            ? output.slice(0, 140)
+            : undefined,
         status: isError ? 'error' : 'done',
       },
     });

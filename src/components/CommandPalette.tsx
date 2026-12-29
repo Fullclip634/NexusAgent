@@ -389,10 +389,11 @@ export function CommandPalette() {
         }}
         className="flex max-h-[70vh] w-[620px] max-w-full flex-col overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in"
       >
-        <div className="flex shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] px-3.5 py-2.5">
+        <div className="flex shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] px-3.5 py-2.5 ring-inset focus-within:ring-2 focus-within:ring-[var(--accent)]">
           <Search className="h-4 w-4 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
           <input
             ref={inputRef}
+            data-no-focus-ring
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);

@@ -1,6 +1,7 @@
 import { createId } from '../lib/diffUtils';
 import { buildCliPrompt, cliModelRunOptions, executeCliStream } from './cliBridge';
 import { createChunkErrorGuard, extractErrorText } from './streamErrors';
+import { classifyToolActivity } from './toolActivity';
 import { countCompletedTasks, tasksFromOpenCodeTodos } from '../lib/tasks';
 import type { CliToolKey } from '../types';
 import type {
@@ -157,17 +158,22 @@ export function handleOpenCodeStreamLine(
       (typeof part?.id === 'string' && part.id) ||
       (typeof part?.tool === 'string' && part.tool) ||
       undefined;
+    const classified = classifyToolActivity(name, input);
+    const isWebTool =
+      classified.label === 'Searching the web' || classified.label === 'Reading page';
     onChunk({
       type: 'activity',
       activity: {
         id: toolId,
-        kind: 'tool',
-        label: name,
+        kind: isWebTool ? classified.kind : 'tool',
+        label: isWebTool ? classified.label : name,
         detail: errText
           ? errText.slice(0, 140)
-          : input
-            ? JSON.stringify(input).slice(0, 140)
-            : undefined,
+          : isWebTool
+            ? classified.detail
+            : input
+              ? JSON.stringify(input).slice(0, 140)
+              : undefined,
         status: errText || status === 'error'
           ? 'error'
           : status === 'completed' || status === 'done' || status === 'success'

@@ -1,6 +1,7 @@
 import { createId } from '../lib/diffUtils';
 import { buildCliPrompt, cliModelRunOptions, executeCliStream } from './cliBridge';
 import { createChunkErrorGuard, extractErrorText } from './streamErrors';
+import { classifyToolActivity } from './toolActivity';
 import type {
   AgentProvider,
   ModelConfig,
@@ -172,9 +173,21 @@ export function handleCopilotStreamLine(
       (typeof data.toolExecutionId === 'string' && data.toolExecutionId) ||
       (typeof data.id === 'string' && data.id) ||
       undefined;
+    const classified = classifyToolActivity(
+      name,
+      data.input ?? data.arguments ?? data.args ?? data.parameters,
+    );
+    const isWebTool =
+      classified.label === 'Searching the web' || classified.label === 'Reading page';
     onChunk({
       type: 'activity',
-      activity: { id: toolId, kind: 'tool', label: name, status: 'running' },
+      activity: {
+        id: toolId,
+        kind: isWebTool ? classified.kind : 'tool',
+        label: isWebTool ? classified.label : name,
+        detail: classified.detail,
+        status: 'running',
+      },
     });
     onChunk({ type: 'thinking', delta: `[Tool] ${name}\n` });
     return;
@@ -191,13 +204,23 @@ export function handleCopilotStreamLine(
       (typeof data.toolExecutionId === 'string' && data.toolExecutionId) ||
       (typeof data.id === 'string' && data.id) ||
       undefined;
+    const classified = classifyToolActivity(
+      name || 'tool',
+      data.input ?? data.arguments ?? data.args ?? data.parameters,
+    );
+    const isWebTool =
+      classified.label === 'Searching the web' || classified.label === 'Reading page';
     onChunk({
       type: 'activity',
       activity: {
         id: toolId,
-        kind: 'tool',
-        label: name || 'Tool',
-        detail: errText ? errText.slice(0, 140) : detailRaw.slice(0, 140) || undefined,
+        kind: isWebTool ? classified.kind : 'tool',
+        label: isWebTool ? classified.label : name || 'Tool',
+        detail: errText
+          ? errText.slice(0, 140)
+          : isWebTool
+            ? classified.detail
+            : detailRaw.slice(0, 140) || undefined,
         status: errText ? 'error' : 'done',
       },
     });

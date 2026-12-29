@@ -5,7 +5,9 @@ import {
   formatContextWindowSize,
   getApiModelOptions,
   getEffortOptions,
+  normalizeDeepSeekModelId,
   resolveApiModelId,
+  resolveApiReasoningEffort,
   resolveCliReasoningEffort,
   resolveContextWindow,
   splitCliModelEffort,
@@ -275,21 +277,15 @@ describe('effort level precedence', () => {
       cliProviders: emptyCli,
     }) as unknown as Parameters<typeof getEffortOptions>[2];
 
-  it('falls back to family defaults without catalog metadata', () => {
+  it('shows no effort options when the provider catalog advertises none', () => {
     const settings = settingsFor({ models: ['acme/plain'] });
-    expect(getEffortOptions('openai-compatible:or1', 'acme/plain', settings, [])).toEqual([
-      'low',
-      'medium',
-      'high',
-    ]);
-    expect(getEffortOptions('openai', 'gpt-4o', settings, [])).toEqual([
-      'none',
-      'minimal',
-      'low',
-      'medium',
-      'high',
-      'xhigh',
-      'max',
+    expect(getEffortOptions('openai-compatible:or1', 'acme/plain', settings, [])).toEqual([]);
+    expect(getEffortOptions('openai', 'gpt-4o', settings, [])).toEqual([]);
+    // A Settings override is still honored without catalog metadata.
+    const custom = settingsFor({ models: ['acme/plain'], effortLevels: ['quick', 'deep'] });
+    expect(getEffortOptions('openai-compatible:or1', 'acme/plain', custom, [])).toEqual([
+      'quick',
+      'deep',
     ]);
   });
 
@@ -306,11 +302,8 @@ describe('effort level precedence', () => {
     expect(
       getEffortOptions('openai-compatible:or1', 'anthropic/claude-opus-5.6', settings, []),
     ).toEqual(['max', 'high', 'low']);
-    expect(getEffortOptions('openai-compatible:or1', 'acme/plain', settings, [])).toEqual([
-      'low',
-      'medium',
-      'high',
-    ]);
+    // A model the catalog does not describe gets no guessing dropdown.
+    expect(getEffortOptions('openai-compatible:or1', 'acme/plain', settings, [])).toEqual([]);
   });
 
   it('applies catalog tiers to native providers too', () => {
@@ -319,6 +312,37 @@ describe('effort level precedence', () => {
       modelCatalog: { 'gpt-x': { effortLevels: ['low', 'high'] } },
     });
     expect(getEffortOptions('openai', 'gpt-x', settings, [])).toEqual(['low', 'high']);
+  });
+
+  it('applies the catalog default effort when nothing is chosen', () => {
+    const settings = settingsFor({
+      models: ['anthropic/claude-opus-5.6'],
+      modelCatalog: {
+        'anthropic/claude-opus-5.6': {
+          effortLevels: ['low', 'high', 'max'],
+          defaultEffort: 'high',
+        },
+      },
+    });
+    expect(
+      resolveApiReasoningEffort(
+        'openai-compatible:or1',
+        'anthropic/claude-opus-5.6',
+        undefined,
+        settings,
+      ),
+    ).toBe('high');
+    // Explicit thread choice wins; unsupported explicit value is still passed as chosen.
+    expect(
+      resolveApiReasoningEffort('openai-compatible:or1', 'anthropic/claude-opus-5.6', 'low', settings),
+    ).toBe('low');
+    // Global default wins over the catalog default.
+    expect(
+      resolveApiReasoningEffort('openai-compatible:or1', 'anthropic/claude-opus-5.6', undefined, {
+        ...settings,
+        reasoningEffort: 'max',
+      }),
+    ).toBe('max');
   });
 
   it('lets the Settings override win over catalog tiers', () => {
@@ -478,6 +502,52 @@ describe('DeepSeek-style model catalogs and model name aliases', () => {
     ).toBe('some-unknown-model');
   });
 
+  it('normalizes DeepSeek aliases only for the official api.deepseek.com endpoint', () => {
+    expect(normalizeDeepSeekModelId('deepseek-chat', 'https://api.deepseek.com/v1')).toBe(
+      'deepseek-flash',
+    );
+    expect(normalizeDeepSeekModelId('deepseek-v4.1-flash', 'https://api.deepseek.com')).toBe(
+      'deepseek-flash',
+    );
+    expect(normalizeDeepSeekModelId('deepseek-v4-flash', 'https://api.deepseek.com/v1')).toBe(
+      'deepseek-flash',
+    );
+    expect(normalizeDeepSeekModelId('deepseek-v4', 'https://api.deepseek.com/v1')).toBe(
+      'deepseek-v4-pro',
+    );
+    expect(normalizeDeepSeekModelId('deepseek-v4.1-pro', 'https://api.deepseek.com/v1')).toBe(
+      'deepseek-v4-pro',
+    );
+    // Other hosts keep their own ids (OpenRouter uses vendor-prefixed model ids).
+    expect(
+      normalizeDeepSeekModelId('deepseek-v4.1-flash', 'https://openrouter.ai/api/v1'),
+    ).toBe('deepseek-v4.1-flash');
+    expect(normalizeDeepSeekModelId('deepseek-chat', '')).toBe('deepseek-chat');
+  });
+
+  it('resolves DeepSeek aliases through resolveApiModelId for the official endpoint', () => {
+    const providers: ProviderSettingsMap = {
+      anthropic: provider({ apiKey: '' }),
+      openai: provider({ apiKey: '' }),
+      gemini: provider({ apiKey: '' }),
+      'openai-compatible:deepseek': provider({
+        preset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com/v1',
+        customModel: 'deepseek-chat',
+        modelCatalog: deepseekCatalog,
+      }),
+    };
+    expect(resolveApiModelId('openai-compatible:deepseek', 'deepseek-chat', { providers })).toBe(
+      'deepseek-flash',
+    );
+    expect(
+      resolveApiModelId('openai-compatible:deepseek', 'deepseek-v4.1-flash', { providers }),
+    ).toBe('deepseek-flash');
+    expect(resolveApiModelId('openai-compatible:deepseek', 'deepseek-v4', { providers })).toBe(
+      'deepseek-v4-pro',
+    );
+  });
+
   it('uses catalog effort tiers for DeepSeek models', () => {
     const settings = {
       providers: {
@@ -591,40 +661,61 @@ describe('CLI model/effort normalization', () => {
     ]);
   });
 
-  it('never sends an effort the selected model does not offer', () => {
+  it('falls back to capabilities effort values and applies the model default', () => {
     const statuses = [
       cliStatus({
         models: [
           {
             id: 'gemini-4-neon',
             effortLevels: ['low', 'medium', 'high', 'xhigh'],
+            defaultEffort: 'high',
           },
           { id: 'gemini-pro-orchestrator', effortLevels: [] },
         ],
       }),
     ];
-    const settings = settingsWithCli('max');
-    // Suffix-derived effort wins over an unsupported global default.
-    expect(
-      resolveCliReasoningEffort('antigravity-cli', 'gemini-4-neon-high', undefined, settings, statuses),
-    ).toBe('high');
-    // Global default outside the model's tiers is dropped.
-    expect(
-      resolveCliReasoningEffort('antigravity-cli', 'gemini-4-neon', undefined, settings, statuses),
-    ).toBeUndefined();
-    // Fixed-effort models never receive --effort.
+    // No effort chosen -> the model's catalog default (High) is applied.
     expect(
       resolveCliReasoningEffort(
         'antigravity-cli',
-        'gemini-pro-orchestrator',
+        'gemini-4-neon',
         undefined,
-        settingsWithCli('high'),
+        settingsWithCli(),
+        statuses,
+      ),
+    ).toBe('high');
+    // A global default in the list wins over the model default.
+    expect(
+      resolveCliReasoningEffort(
+        'antigravity-cli',
+        'gemini-4-neon',
+        undefined,
+        settingsWithCli('low'),
+        statuses,
+      ),
+    ).toBe('low');
+    // Explicit supported choice is kept; an unsupported explicit choice is dropped.
+    expect(
+      resolveCliReasoningEffort(
+        'antigravity-cli',
+        'gemini-4-neon',
+        'medium',
+        settingsWithCli(),
+        statuses,
+      ),
+    ).toBe('medium');
+    expect(
+      resolveCliReasoningEffort(
+        'antigravity-cli',
+        'gemini-4-neon',
+        'max',
+        settingsWithCli(),
         statuses,
       ),
     ).toBeUndefined();
-    // Explicit supported choice is kept.
+    // A model without per-model tiers falls back to capabilities.effortValues.
     expect(
-      resolveCliReasoningEffort('antigravity-cli', 'gemini-4-neon', 'medium', settings, statuses),
-    ).toBe('medium');
+      getEffortOptions('antigravity-cli', 'gemini-pro-orchestrator', settingsWithCli(), statuses),
+    ).toEqual(['none', 'low', 'medium', 'high', 'xhigh', 'max']);
   });
 });

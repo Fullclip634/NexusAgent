@@ -8,6 +8,7 @@ mod keyring_store;
 mod mcp_client;
 mod skills;
 mod terminal;
+mod web_tools;
 mod workspace_diff;
 
 use agent_tools::{agent_run_command, agent_search_files, cancel_agent_shell, ShellRunnerState};
@@ -15,8 +16,8 @@ use artifact_preview::{publish_artifact_preview, ArtifactStore};
 use base64::Engine;
 use cli_runner::{
     cancel_agent_cli, cancel_cli_install, detect_cli_status, detect_cli_tools, fetch_cli_usage,
-    install_cli_tool, launch_cli_login, plan_cli_installs, preview_cli_invocations,
-    resolve_cli_approval, run_agent_cli, CliRunnerState,
+    install_cli_tool, launch_cli_login, launch_cli_logout, plan_cli_installs,
+    preview_cli_invocations, resolve_cli_approval, run_agent_cli, CliRunnerState,
 };
 use git_ops::{
     git_branches, git_checkout_branch, git_commit, git_file_diff, git_stage, git_status,
@@ -34,6 +35,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use tauri::Manager;
 use terminal::{terminal_kill, terminal_resize, terminal_spawn, terminal_write, TerminalState};
+use web_tools::{web_fetch_url, web_search_query};
 
 static TMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -1205,6 +1207,9 @@ pub fn run() {
             open_external_url_safe,
             detect_cli_tools,
             detect_cli_status,
+            launch_cli_logout,
+            web_fetch_url,
+            web_search_query,
             plan_cli_installs,
             install_cli_tool,
             cancel_cli_install,

@@ -1,6 +1,7 @@
 import { createId } from '../lib/diffUtils';
 import { buildCliPrompt, cliModelRunOptions, executeCliStream } from './cliBridge';
 import { createChunkErrorGuard, extractErrorText } from './streamErrors';
+import { classifyToolActivity } from './toolActivity';
 import type {
   AgentProvider,
   ModelConfig,
@@ -174,13 +175,20 @@ export function handlePiStreamLine(
     const toolName = typeof obj.toolName === 'string' ? obj.toolName : 'tool';
     const toolId = typeof obj.toolCallId === 'string' ? obj.toolCallId : undefined;
     const args = asRecord(obj.args);
+    const classified = classifyToolActivity(toolName, args);
+    const isWebTool =
+      classified.label === 'Searching the web' || classified.label === 'Reading page';
     onChunk({
       type: 'activity',
       activity: {
         id: toolId,
-        kind: 'tool',
-        label: toolName,
-        detail: args ? JSON.stringify(args).slice(0, 140) : undefined,
+        kind: isWebTool ? classified.kind : 'tool',
+        label: isWebTool ? classified.label : toolName,
+        detail: isWebTool
+          ? classified.detail
+          : args
+            ? JSON.stringify(args).slice(0, 140)
+            : undefined,
         status: 'running',
       },
     });
@@ -193,13 +201,20 @@ export function handlePiStreamLine(
     const toolId = typeof obj.toolCallId === 'string' ? obj.toolCallId : undefined;
     const isError = Boolean(obj.isError);
     const output = toolResultText(obj.result);
+    const classified = classifyToolActivity(toolName, obj.args);
+    const isWebTool =
+      classified.label === 'Searching the web' || classified.label === 'Reading page';
     onChunk({
       type: 'activity',
       activity: {
         id: toolId,
-        kind: 'tool',
-        label: toolName,
-        detail: output ? output.slice(0, 140) : undefined,
+        kind: isWebTool ? classified.kind : 'tool',
+        label: isWebTool ? classified.label : toolName,
+        detail: isWebTool
+          ? classified.detail
+          : output
+            ? output.slice(0, 140)
+            : undefined,
         status: isError ? 'error' : 'done',
       },
     });
