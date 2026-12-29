@@ -5,6 +5,23 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.14.1] - 2026-12-29
+
+### Fixed
+
+- **Fetch Models no longer marks an invalid API key as Verified.** `probeProviderModels` now only stores the refreshed catalog (`models` / `modelsFetchedAt`) and leaves the verified/error state to the authenticated **Test connection** probe. OpenRouter's `/models` is public, so a 200 there never proves the key works.
+- **Switching a preset renames the connection.** Changing a connection's preset (e.g. DeepSeek → OpenRouter) updates the connection name when it is empty or still the previous preset's default name, so Settings and the model picker no longer label an OpenRouter connection "DeepSeek". Custom names are kept.
+- **Built-in web tools work without an open project folder.** `web_search`, `web_fetch` and `update_tasks` are advertised to API models even when no workspace folder is selected; workspace tools (read/write/patch/run_command) still require a workspace. This stops models from emitting raw `<tool_call>` markup in empty threads.
+- **Friendly browser-preview error for web tools.** `web_search` / `web_fetch` in the browser preview now return "only available in the NexusAgent desktop app" instead of a raw `invoke` TypeError.
+- **Mobile layout fixes.** The model picker is clamped inside the viewport at 360–430 px widths (was clipped 14 px off the right edge); the composer shows a short one-line placeholder at ≤480 px (was clipped at 390 px); touch targets under 24 px were enlarged (getting-started dismiss/action buttons, permission help, context meter, mode chip, Compact, Redo).
+- **Accessible Settings navigation names.** Provider tabs expose only the provider name ("Claude", "DeepSeek") with the status sentence moved to `aria-describedby`, instead of a long status string inside the button name.
+- **Model chooser icon.** Replaced the generic Sparkles icon in "Choose a model" (composer, title bar, thread list) with a neutral Boxes icon; selected models keep their provider brand glyph.
+
+### Tests
+
+- New Playwright checks (10 visual/regression tests total): preset rename, Fetch Models vs failed 401 verification, tools offered without a workspace, model-picker viewport fit + mobile placeholder, and 24 px minimum touch targets.
+- Vitest: workspace-independent tool filtering and the browser-preview web-tool guard.
+
 ## [0.14.0] - 2026-12-29
 
 ### Added

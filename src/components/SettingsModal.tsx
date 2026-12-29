@@ -963,12 +963,22 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
   const handleApplyPreset = (providerId: ApiProviderId, presetKey: string) => {
     const preset = getApiConnectionPreset(presetKey);
     if (!preset) return;
+    const currentCfg = settings.providers[providerId];
+    const currentName = currentCfg?.name?.trim() ?? '';
+    const previousPreset = currentCfg
+      ? getConnectionPreset(providerId, currentCfg)
+      : undefined;
+    // Rename the connection when its name is empty or still the previous
+    // preset's default name, so switching DeepSeek → OpenRouter does not leave
+    // the connection labelled "DeepSeek". Custom user names are kept.
+    const shouldRename =
+      providerId === 'custom' || !currentName || currentName === previousPreset?.name;
     updateProviderSettings(providerId, {
       baseUrl: preset.baseUrl,
       customModel: preset.model,
       openAiApiStyle: preset.apiStyle,
       preset: preset.key,
-      ...(providerId === 'custom' ? { name: preset.name } : {}),
+      ...(shouldRename ? { name: preset.name } : {}),
     });
     applyModelToActiveThread(providerId, preset.model, preset.apiStyle);
   };
@@ -1135,6 +1145,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                     : check?.state === 'error'
                       ? 'error'
                       : 'unverified';
+              const statusId = `api-tab-status-${id.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
               const statusLabel = keyError
                 ? `Key not saved to the OS keychain: ${keyError}`
                 : state === 'verified'
@@ -1149,6 +1160,8 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                   key={id}
                   type="button"
                   aria-current={selectedTab === id ? 'page' : undefined}
+                  aria-label={label}
+                  aria-describedby={statusLabel ? statusId : undefined}
                   onClick={() => {
                     selectTab(id);
                     setDiscoveredModels([]);
@@ -1169,6 +1182,13 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                     <span className="truncate">{label}</span>
                   </span>
                   <span
+                    id={statusId}
+                    className="sr-only"
+                  >
+                    {statusLabel}
+                  </span>
+                  <span
+                    aria-hidden="true"
                     className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                       state === 'verified'
                         ? 'bg-[var(--success)]'
@@ -1178,8 +1198,6 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                             ? 'bg-amber-500'
                             : 'bg-[var(--border-strong)]'
                     }`}
-                    role="img"
-                    aria-label={statusLabel}
                     title={statusLabel}
                   />
                 </button>
