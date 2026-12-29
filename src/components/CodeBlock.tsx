@@ -54,7 +54,7 @@ export function CodeBlock({ language, rawCode, children }: CodeBlockProps) {
             <button
               type="button"
               onClick={handlePreview}
-              className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)]"
+              className="inline-flex min-h-7 items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)]"
               title="Open in Preview panel"
             >
               <Eye className="h-3 w-3" />
@@ -64,7 +64,7 @@ export function CodeBlock({ language, rawCode, children }: CodeBlockProps) {
           <button
             type="button"
             onClick={() => void handleCopy()}
-            className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated-hover)] hover:text-[var(--text-primary)]"
+            className="inline-flex min-h-7 items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated-hover)] hover:text-[var(--text-primary)]"
           >
             {copied ? (
               <>

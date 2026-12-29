@@ -427,7 +427,7 @@ export function CommandPalette() {
             aria-controls={itemCount > 0 ? 'palette-listbox' : undefined}
             aria-activedescendant={activeOptionId}
             aria-autocomplete="list"
-            className="min-w-0 flex-1 bg-transparent text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+            className="h-8 min-w-0 flex-1 bg-transparent text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
           />
           <span className="shrink-0 rounded-md border border-[var(--border-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
             {title}

@@ -19,7 +19,6 @@ import {
   FolderOpen,
   Film,
   Gauge,
-  ImagePlus,
   KeyRound,
   Loader2,
   MessageSquare,
@@ -29,6 +28,7 @@ import {
   Search,
   Boxes,
   Shield,
+  SlidersHorizontal,
   Square,
   Terminal,
   Upload,
@@ -138,6 +138,7 @@ export function ComposerBar() {
   const [mentionIndex, setMentionIndex] = useState(0);
   const [usagePanelOpen, setUsagePanelOpen] = useState(false);
   const [permissionHelpOpen, setPermissionHelpOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
 
   // Rate-limit errors can ask the composer to open the model picker filtered to
   // free models.
@@ -194,10 +195,10 @@ export function ComposerBar() {
   const attachMenuRef = useRef<HTMLDivElement>(null);
   const usagePanelRef = useRef<HTMLDivElement>(null);
   const permissionHelpRef = useRef<HTMLDivElement>(null);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
   const modelButtonRef = useRef<HTMLButtonElement>(null);
   const attachButtonRef = useRef<HTMLButtonElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const anyFileInputRef = useRef<HTMLInputElement>(null);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [previewAttachment, setPreviewAttachment] = useState<AttachmentPreview | null>(null);
   const dropHandlerRef = useRef<(files: File[]) => void>(() => undefined);
@@ -278,7 +279,6 @@ export function ComposerBar() {
   const updateCliSettings = useAppStore((s) => s.updateCliSettings);
   const attachFileFromTree = useAppStore((s) => s.attachFileFromTree);
   const removeAttachment = useAppStore((s) => s.removeAttachment);
-  const addPendingImage = useAppStore((s) => s.addPendingImage);
   const removePendingImage = useAppStore((s) => s.removePendingImage);
   const removePendingDocument = useAppStore((s) => s.removePendingDocument);
   const attachLocalFiles = useAppStore((s) => s.attachLocalFiles);
@@ -373,6 +373,9 @@ export function ComposerBar() {
       if (permissionHelpRef.current && !permissionHelpRef.current.contains(target)) {
         setPermissionHelpOpen(false);
       }
+      if (moreMenuRef.current && !moreMenuRef.current.contains(target)) {
+        setMoreMenuOpen(false);
+      }
     };
     const onEscape = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -392,6 +395,7 @@ export function ComposerBar() {
         }
         setUsagePanelOpen(false);
         setPermissionHelpOpen(false);
+        setMoreMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', onDocClick);
@@ -579,33 +583,6 @@ export function ComposerBar() {
       );
   };
 
-  const handleImageFiles = (files: FileList | null) => {
-    if (!files) return;
-    const images = Array.from(files).filter((file) => file.type.startsWith('image/'));
-    if (images.length === 0) return;
-    warnIfNoVision();
-    for (const file of images) {
-      if (file.size > 1_800_000) {
-        useAppStore
-          .getState()
-          .pushToast('info', `Skipped ${file.name}: image is too large (max ~1.8MB).`);
-        continue;
-      }
-      const reader = new FileReader();
-      reader.onload = () => {
-        const result = typeof reader.result === 'string' ? reader.result : '';
-        const idx = result.indexOf(',');
-        if (idx < 0) return;
-        addPendingImage({
-          name: file.name,
-          mimeType: file.type,
-          data: result.slice(idx + 1),
-        });
-      };
-      reader.readAsDataURL(file);
-    }
-  };
-
   /** Reads browser File objects (drag/drop, paste, or the web file picker). */
   const readBrowserFile = async (file: File): Promise<LocalFileInput> => {
     const base: LocalFileInput = {
@@ -617,8 +594,8 @@ export function ComposerBar() {
     };
     const imageMimes = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
     if (imageMimes.includes(file.type)) {
-      if (file.size > 6_000_000) {
-        throw new Error(`${file.name} is too large (max 6 MB for images).`);
+      if (file.size > 1_800_000) {
+        throw new Error(`${file.name} is too large (max 1.8 MB per image).`);
       }
       const dataUrl = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
@@ -714,7 +691,7 @@ export function ComposerBar() {
       }
       return;
     }
-    anyFileInputRef.current?.click();
+    fileInputRef.current?.click();
   };
   const currentApiCfg = currentIsCli
     ? null
@@ -1359,8 +1336,8 @@ export function ComposerBar() {
 
           {/* Bottom controls bar — a fixed single row so provider switches never
               move the textarea above it. */}
-          <div className="flex items-center gap-2 px-2.5 pb-2.5 pt-1 @max-[620px]:gap-1.5 @max-[420px]:flex-wrap">
-            <div className="flex min-w-0 flex-1 items-center gap-1.5 @max-[620px]:gap-1 @max-[420px]:w-full @max-[420px]:basis-full @max-[420px]:flex-wrap">
+          <div className="flex items-center gap-2 px-2.5 pb-2.5 pt-1 @max-[620px]:gap-1.5">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 @max-[620px]:gap-1">
               {/* Attach files button */}
               <div className="relative" ref={attachMenuRef}>
                 <button
@@ -1397,9 +1374,10 @@ export function ComposerBar() {
                             Upload files from computer…
                           </span>
                           <span className="block text-[11px] leading-snug text-[var(--text-muted)]">
-                            Text, images, PDFs, and Office files (Word, Excel,
-                            PowerPoint) are sent with the message. Video and audio are
-                            passed to local CLI agents by path.
+                            Text, images (PNG, JPEG, WebP, GIF · up to 1.8 MB each),
+                            PDFs and Office files (Word, Excel, PowerPoint · up to
+                            10 MB each) are sent with the message. Video and audio
+                            are passed to local CLI agents by path.
                           </span>
                         </span>
                       </button>
@@ -1475,17 +1453,6 @@ export function ComposerBar() {
               <input
                 ref={fileInputRef}
                 type="file"
-                accept="image/png,image/jpeg,image/webp,image/gif"
-                multiple
-                className="hidden"
-                onChange={(e) => {
-                  handleImageFiles(e.target.files);
-                  e.target.value = '';
-                }}
-              />
-              <input
-                ref={anyFileInputRef}
-                type="file"
                 multiple
                 className="hidden"
                 onChange={(e) => {
@@ -1494,18 +1461,8 @@ export function ComposerBar() {
                   void handleBrowserFiles(files);
                 }}
               />
-              <button
-                id="attach-image-btn"
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-transparent text-[var(--text-secondary)] transition-colors hover:border-[var(--border-subtle)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-50"
-                title="Attach images (PNG, JPEG, WebP, GIF · max 4, ~1.8MB each)"
-                aria-label="Attach images"
-              >
-                <ImagePlus className="h-3.5 w-3.5" />
-              </button>
-
-              {/* Permission mode for workspace tools */}
+              {/* Permission mode for workspace tools — moves into the More popover in compact mode */}
+              <div className="flex items-center @max-[470px]:hidden">
               <div
                 ref={permissionHelpRef}
                 className="relative flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5"
@@ -1578,14 +1535,15 @@ export function ComposerBar() {
                     </p>
                     <p className="mt-2 text-[11px] leading-snug text-[var(--text-muted)]">
                       Applies to this thread. Change the global default in Settings →
-                      Permissions.
+                      Agent & Behavior.
                     </p>
                   </div>
                 )}
               </div>
+              </div>
 
               {/* Unified Agent & Auth Switcher */}
-              <div className="relative min-w-[132px] flex-1 max-w-[260px] @max-[620px]:min-w-[104px] @max-[420px]:min-w-[96px]" ref={modelMenuRef}>
+              <div className="relative min-w-[132px] flex-1 max-w-[260px] @max-[620px]:min-w-[104px] @max-[470px]:min-w-[72px]" ref={modelMenuRef}>
                 <button
                   id="model-switcher-btn"
                   ref={modelButtonRef}
@@ -1829,7 +1787,7 @@ export function ComposerBar() {
                                   )}
                                   {connection.key === 'sign_in' && (
                                     <p className="px-2 py-1 text-[11px] leading-snug text-amber-500">
-                                      Installed but not signed in — open Settings → Local CLIs to sign in.
+                                      Installed but not signed in — open Settings → Local AI apps to sign in.
                                     </p>
                                   )}
                                   {connection.key === 'not_installed' && (
@@ -2093,7 +2051,7 @@ export function ComposerBar() {
 
             {/* Fixed-width effort slot: keeps the chip width (and therefore the
                 textarea above) identical whether the provider exposes effort or not. */}
-            <div className="flex h-8 w-[132px] shrink-0 items-center @max-[620px]:w-[92px]">
+            <div className="flex h-8 w-[132px] shrink-0 items-center @max-[620px]:w-[92px] @max-[470px]:hidden">
               {effortOptions.length > 0 && (
                 <div
                   className={`flex h-8 w-full items-center gap-1 rounded-lg border bg-[var(--bg-elevated)] px-1.5 ${
@@ -2151,8 +2109,113 @@ export function ComposerBar() {
               )}
             </div>
 
+            {/* Compact-mode overflow: permissions, reasoning effort. */}
+            <div className="relative hidden shrink-0 @max-[470px]:block" ref={moreMenuRef}>
+              <button
+                id="composer-more-btn"
+                type="button"
+                aria-label="More composer options"
+                aria-haspopup="dialog"
+                aria-expanded={moreMenuOpen}
+                onClick={() => setMoreMenuOpen((v) => !v)}
+                title="Permissions and reasoning effort"
+                className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-colors ${
+                  moreMenuOpen
+                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+              {moreMenuOpen && (
+                <div
+                  role="dialog"
+                  aria-label="More composer options"
+                  className="absolute right-0 bottom-10 z-[var(--z-popover)] w-[300px] max-w-[calc(100vw-2rem)] space-y-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-3 shadow-[var(--shadow-popover)] animate-fade-in"
+                >
+                  <div>
+                    <label
+                      htmlFor="composer-more-permissions"
+                      className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]"
+                    >
+                      Permissions
+                    </label>
+                    <select
+                      id="composer-more-permissions"
+                      aria-label="Permissions"
+                      value={effectivePermissionMode}
+                      onChange={(e) => {
+                        void handlePermissionChange(e.target.value as PermissionMode);
+                        setMoreMenuOpen(false);
+                      }}
+                      className="h-9 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 text-[12px] font-medium text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                    >
+                      {(Object.keys(PERMISSION_MODE_LABELS) as PermissionMode[]).map((mode) => (
+                        <option key={mode} value={mode}>
+                          {getShortPermissionModeLabel(
+                            mode,
+                            currentCliToolKey,
+                            settings.cliApprovalBridge !== false,
+                          )}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="mt-1.5 text-[11px] leading-snug text-[var(--text-secondary)]">
+                      {getPermissionModeDescription(
+                        effectivePermissionMode,
+                        currentCliToolKey,
+                        settings.cliApprovalBridge !== false,
+                      )}
+                    </p>
+                  </div>
+                  {effortOptions.length > 0 && (
+                    <div>
+                      <label
+                        htmlFor="composer-more-effort"
+                        className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]"
+                      >
+                        Reasoning effort{effortSelectionMissing ? ' *' : ''}
+                      </label>
+                      <select
+                        id="composer-more-effort"
+                        aria-label={
+                          antigravityEffortRequired
+                            ? 'Reasoning effort (required)'
+                            : 'Reasoning effort'
+                        }
+                        aria-required={effortSelectionMissing || undefined}
+                        value={effortOptions.includes(currentEffort) ? currentEffort : ''}
+                        onChange={(e) => {
+                          setThreadEffort(e.target.value || undefined);
+                          setMoreMenuOpen(false);
+                        }}
+                        className="h-9 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 text-[12px] font-medium text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                      >
+                        {effortSelectionMissing ? (
+                          <option value="" disabled>
+                            Choose effort…
+                          </option>
+                        ) : !antigravityEffortRequired ? (
+                          <option value="">Default</option>
+                        ) : null}
+                        {effortOptions.map((level) => (
+                          <option key={level} value={level}>
+                            {capitalizeLabel(level)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  <p className="text-[11px] leading-snug text-[var(--text-muted)]">
+                    Applies to this thread. Change the defaults in Settings → Agent &amp;
+                    Behavior.
+                  </p>
+                </div>
+              )}
+            </div>
+
             {/* Send / Stop buttons */}
-            <div className="flex shrink-0 items-center gap-1.5">
+            <div className="ml-auto flex shrink-0 items-center gap-1.5">
               {isRunning && (
                 <button
                   id="stop-stream-btn"
@@ -2173,7 +2236,7 @@ export function ComposerBar() {
                 title={
                   !canSend
                     ? providerChecking
-                      ? 'Checking local CLIs…'
+                      ? 'Checking local AI apps…'
                       : providerUnset
                         ? 'Choose a model to send messages'
                         : 'Connect a model to send messages'

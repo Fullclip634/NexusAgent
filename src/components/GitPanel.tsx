@@ -283,7 +283,7 @@ export function GitPanel() {
                   type="button"
                   onClick={() => void stageAll()}
                   disabled={busyPath !== null}
-                  className="rounded-md px-1.5 py-0.5 font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-50"
+                  className="inline-flex min-h-7 items-center rounded-md px-2 py-0.5 font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-50"
                 >
                   Stage all
                 </button>
@@ -293,7 +293,7 @@ export function GitPanel() {
                   type="button"
                   onClick={() => void unstageAll()}
                   disabled={busyPath !== null}
-                  className="rounded-md px-1.5 py-0.5 font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-50"
+                  className="inline-flex min-h-7 items-center rounded-md px-2 py-0.5 font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-50"
                 >
                   Unstage all
                 </button>
@@ -314,12 +314,12 @@ export function GitPanel() {
                 return (
                   <div
                     key={`${file.path}:${file.oldPath ?? ''}`}
-                    className="group flex items-center gap-1.5 rounded-lg px-1.5 py-1 hover:bg-[var(--bg-elevated)]"
+                    className="group flex min-h-7 items-center gap-1.5 rounded-lg px-1.5 py-1 hover:bg-[var(--bg-elevated)]"
                   >
                     <button
                       type="button"
                       onClick={() => void openGitDiff(file.path, false)}
-                      className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-0.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                      className="flex min-h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-0.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                       title={`View diff for ${file.path}`}
                     >
                       <span
@@ -357,7 +357,7 @@ export function GitPanel() {
                         onClick={() => void runFileAction(file, 'stage')}
                         title={`Stage ${file.path}`}
                         aria-label={`Stage ${file.path}`}
-                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-canvas)] hover:text-[var(--success)] disabled:opacity-50"
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-canvas)] hover:text-[var(--success)] disabled:opacity-50"
                       >
                         <Plus className="h-3.5 w-3.5" />
                       </button>
@@ -369,7 +369,7 @@ export function GitPanel() {
                         onClick={() => void runFileAction(file, 'unstage')}
                         title={`Unstage ${file.path}`}
                         aria-label={`Unstage ${file.path}`}
-                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-canvas)] hover:text-amber-500 disabled:opacity-50"
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-canvas)] hover:text-amber-500 disabled:opacity-50"
                       >
                         <Minus className="h-3.5 w-3.5" />
                       </button>
@@ -399,7 +399,7 @@ export function GitPanel() {
                 type="button"
                 disabled={committing || stagedFiles.length === 0 || !commitMessage.trim()}
                 onClick={() => void handleCommit()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-solid)] px-2.5 py-1 text-[12px] font-medium text-white hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex min-h-7 items-center gap-1.5 rounded-lg bg-[var(--accent-solid)] px-3 py-1 text-[12px] font-medium text-white hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <GitCommitHorizontal className="h-3.5 w-3.5" />
                 {committing ? 'Committing…' : 'Commit'}

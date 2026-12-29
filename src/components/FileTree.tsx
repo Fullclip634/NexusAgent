@@ -222,7 +222,7 @@ function TreeRow({ node, depth, onContextMenu, renameSignal }: TreeRowProps) {
         e.stopPropagation();
         onContextMenu(node, e.clientX, e.clientY);
       }}
-      className={`group flex items-center justify-between rounded-md py-1 pr-1.5 text-[13px] transition-colors ${
+      className={`group flex min-h-7 items-center justify-between rounded-md py-1 pr-1.5 text-[13px] transition-colors ${
         isSelected
           ? 'bg-[var(--accent-soft)] text-[var(--text-primary)]'
           : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
@@ -231,7 +231,7 @@ function TreeRow({ node, depth, onContextMenu, renameSignal }: TreeRowProps) {
       <button
         type="button"
         onClick={() => void openFileInInspector(node)}
-        className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+        className="flex min-h-7 min-w-0 flex-1 items-center gap-1.5 text-left"
         title={`Inspect ${node.relativePath}`}
       >
         {renderFileIcon(node.name)}
@@ -243,7 +243,7 @@ function TreeRow({ node, depth, onContextMenu, renameSignal }: TreeRowProps) {
           e.stopPropagation();
           void attachFileFromTree(node);
         }}
-        className={`ml-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-md transition-opacity ${
+        className={`ml-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-opacity ${
           isAttached
             ? 'text-[var(--accent)] opacity-100'
             : 'text-[var(--text-muted)] opacity-0 hover:bg-[var(--bg-elevated-hover)] hover:text-[var(--text-primary)] focus-visible:opacity-100 group-hover:opacity-100'
@@ -354,7 +354,7 @@ export function FileTree({ nodes }: FileTreeProps) {
             setCreating({ isDir: false });
             setCreateDraft('');
           }}
-          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
           title="New file"
           aria-label="New file"
         >
@@ -366,7 +366,7 @@ export function FileTree({ nodes }: FileTreeProps) {
             setCreating({ isDir: true });
             setCreateDraft('');
           }}
-          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
           title="New folder"
           aria-label="New folder"
         >
@@ -399,7 +399,7 @@ export function FileTree({ nodes }: FileTreeProps) {
           />
           <button
             type="submit"
-            className="rounded-md bg-[var(--accent-solid)] px-2 py-1 text-[11px] font-medium text-white hover:bg-[var(--accent-hover)]"
+            className="min-h-7 rounded-md bg-[var(--accent-solid)] px-2 py-1 text-[11px] font-medium text-white hover:bg-[var(--accent-hover)]"
           >
             Create
           </button>
@@ -409,7 +409,7 @@ export function FileTree({ nodes }: FileTreeProps) {
               setCreating(null);
               setCreateDraft('');
             }}
-            className="rounded-md px-1.5 py-1 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            className="min-h-7 rounded-md px-2 py-1 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
           >
             Cancel
           </button>
@@ -434,7 +434,7 @@ export function FileTree({ nodes }: FileTreeProps) {
                 onClick={() => {
                   if (!node.isDir) void openFileInInspector(node);
                 }}
-                className="flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+                className="flex min-h-7 w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
               >
                 {node.isDir ? (
                   <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />

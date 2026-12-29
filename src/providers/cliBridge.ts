@@ -859,7 +859,7 @@ export async function executeCliStream(params: {
           : ms > 0
             ? `${Math.round(ms / 1000)} s`
             : '';
-      const msg = `\`${params.cliKey}\` timed out${duration ? ` after ${duration}` : ''} and was stopped. Increase or disable the run timeout in Settings → Local CLIs.`;
+      const msg = `\`${params.cliKey}\` timed out${duration ? ` after ${duration}` : ''} and was stopped. Increase or disable the run timeout in Settings → Local AI apps.`;
       if (!emittedErrors.includes(msg)) emitChunk({ type: 'error', error: msg });
       return { ...result, shouldEmitDone: false };
     }
@@ -870,7 +870,7 @@ export async function executeCliStream(params: {
       const probe = `${specific}\n${stderrTail}`;
       const looksAuth =
         /not logged in|unauthorized|authentication failed|login required|invalid api key|401\b/i.test(probe);
-      const hint = looksAuth ? ' Open Local CLIs and click Sign in.' : '';
+      const hint = looksAuth ? ' Open Local AI apps and click Sign in.' : '';
       const errorText = specific
         ? `\`${params.cliKey}\` failed (exit ${result.exitCode}): ${specific}${hint}`
         : `\`${params.cliKey}\` exited with code ${result.exitCode}.${hint}`;

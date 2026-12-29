@@ -403,7 +403,7 @@ describe('CLI stream completion ordering and error dedupe', () => {
     const errors = chunks.filter((c) => c.type === 'error');
     expect(errors).toHaveLength(1);
     expect(errors[0].error).toContain('401 Unauthorized');
-    expect(errors[0].error).toContain('Open Local CLIs and click Sign in.');
+    expect(errors[0].error).toContain('Open Local AI apps and click Sign in.');
     expect(errors[0].error).not.toContain('unrecognized arguments');
   });
 });

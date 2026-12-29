@@ -107,7 +107,7 @@ export function UsagePanel({
         <button
           type="button"
           onClick={onClose}
-          className="rounded-md p-1 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]"
           title="Close usage panel"
           aria-label="Close usage panel"
         >

@@ -105,7 +105,7 @@ export function CliInstallBox({ tool, title }: CliInstallBoxProps) {
           onClick={() => void handleCopy()}
           title="Copy install command"
           aria-label={`Copy install command for ${title}`}
-          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]"
         >
           <Copy className="h-3 w-3" aria-hidden="true" />
         </button>
@@ -197,7 +197,7 @@ export function CliInstallBox({ tool, title }: CliInstallBoxProps) {
       <button
         type="button"
         onClick={() => void openExternalUrlSafe(CLI_INSTALL_INFO[tool].url)}
-        className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-medium text-[var(--accent-text)] hover:underline"
+        className="mt-1.5 inline-flex min-h-7 items-center gap-1 py-1 text-[11px] font-medium text-[var(--accent-text)] hover:underline"
       >
         <ExternalLink className="h-3 w-3" aria-hidden="true" />
         Installation docs
