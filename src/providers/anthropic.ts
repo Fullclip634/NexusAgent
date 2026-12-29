@@ -2,6 +2,7 @@ import { extractHttpError, readSseStream } from './sse';
 import { apiFetchWithRetry } from './retry';
 import type {
   AgentProvider,
+  AgentToolDefinition,
   ConnectionVerification,
   ModelConfig,
   ProviderMessage,
@@ -15,6 +16,19 @@ import {
   formatAnthropicMessages,
   toAnthropicToolDefs,
 } from './toolProtocol';
+
+/** Custom function tools plus (optionally) Anthropic's server-side web_search tool. */
+export function buildAnthropicTools(
+  tools: AgentToolDefinition[],
+  nativeWebSearch?: boolean,
+): Record<string, unknown>[] {
+  const defs: Record<string, unknown>[] =
+    tools.length > 0 ? [...(toAnthropicToolDefs(tools) as Record<string, unknown>[])] : [];
+  if (nativeWebSearch) {
+    defs.push({ type: 'web_search_20250305', name: 'web_search', max_uses: 5 });
+  }
+  return defs;
+}
 
 function normalizeBaseUrl(baseUrl: string): string {
   return (baseUrl.trim() || 'https://api.anthropic.com').replace(/\/+$/, '');
@@ -82,13 +96,10 @@ export const anthropicProvider: AgentProvider = {
             modelConfig.reasoningMode === 'on' ? 'on' : 'auto',
           );
 
-    const toolDefs = modelConfig.tools?.length
-      ? toAnthropicToolDefs(modelConfig.tools)
-      : [];
-    if (toolDefs.length > 0) {
-      (toolDefs[toolDefs.length - 1] as Record<string, unknown>).cache_control = {
-        type: 'ephemeral',
-      };
+    const toolDefs = buildAnthropicTools(modelConfig.tools ?? [], modelConfig.nativeWebSearch);
+    const lastCustomTool = (modelConfig.tools?.length ?? 0) - 1;
+    if (lastCustomTool >= 0) {
+      toolDefs[lastCustomTool].cache_control = { type: 'ephemeral' };
     }
 
     const body: Record<string, unknown> = {
@@ -152,6 +163,8 @@ export const anthropicProvider: AgentProvider = {
     const toolAcc = createAnthropicToolAccumulator();
     const thinkingAcc = new Map<number, { text: string; signature: string; data?: string; redacted?: boolean }>();
 
+    const serverToolBlocks = new Map<number, { id?: string; name: string; json: string }>();
+
     await readSseStream(
       response.body,
       (event) => {
@@ -209,6 +222,54 @@ export const anthropicProvider: AgentProvider = {
                 ? { data: cb.data ?? '', redacted: true }
                 : {}),
             });
+          } else if (cb?.type === 'server_tool_use') {
+            // Server-side tools (e.g. web_search) stream their JSON input like a
+            // tool_use block; surface them as search activity.
+            const serverBlock = cb as Record<string, unknown>;
+            const name = typeof serverBlock.name === 'string' ? serverBlock.name : '';
+            const id = typeof serverBlock.id === 'string' ? serverBlock.id : undefined;
+            serverToolBlocks.set(payload.index ?? 0, { id, name, json: '' });
+            if (name.toLowerCase().includes('web_search')) {
+              onChunk({
+                type: 'activity',
+                activity: {
+                  id,
+                  kind: 'search',
+                  label: 'Searching the web',
+                  status: 'running',
+                },
+              });
+            }
+          }
+        }
+
+        if (payload.type === 'content_block_stop') {
+          const stopEntry = serverToolBlocks.get(payload.index ?? 0);
+          if (stopEntry) {
+            serverToolBlocks.delete(payload.index ?? 0);
+            if (stopEntry.name.toLowerCase().includes('web_search')) {
+              let query: string | undefined;
+              try {
+                const parsed = stopEntry.json
+                  ? (JSON.parse(stopEntry.json) as { query?: unknown })
+                  : {};
+                if (typeof parsed.query === 'string' && parsed.query.trim()) {
+                  query = parsed.query.trim().slice(0, 140);
+                }
+              } catch {
+                query = undefined;
+              }
+              onChunk({
+                type: 'activity',
+                activity: {
+                  id: stopEntry.id,
+                  kind: 'search',
+                  label: 'Searching the web',
+                  detail: query,
+                  status: 'done',
+                },
+              });
+            }
           }
         }
 
@@ -227,6 +288,9 @@ export const anthropicProvider: AgentProvider = {
             const entry = thinkingAcc.get(idx) ?? { text: '', signature: '' };
             entry.signature += payload.delta.signature;
             thinkingAcc.set(idx, entry);
+          } else if (payload.delta.type === 'input_json_delta' && payload.delta.partial_json) {
+            const serverEntry = serverToolBlocks.get(idx);
+            if (serverEntry) serverEntry.json += payload.delta.partial_json;
           }
         }
 

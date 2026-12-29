@@ -220,10 +220,12 @@ struct ProviderSpec {
     id: &'static str,
     default_bin: &'static str,
     login_args: &'static [&'static str],
-    /// Non-interactive sign-out command. Empty when the CLI only offers an
-    /// interactive logout (TUI slash command / provider picker); those are
-    /// signed out by clearing their credential files instead.
+    /// Sign-out command. When `logout_interactive` is true this command needs a
+    /// terminal (provider picker / prompt) and the credential files are only
+    /// cleared if no terminal can be opened. Empty means the CLI has no logout
+    /// command and its credential files are cleared instead.
     logout_args: &'static [&'static str],
+    logout_interactive: bool,
     auth_hint: &'static str,
 }
 
@@ -240,6 +242,7 @@ fn provider_spec(provider: &str) -> Result<ProviderSpec, String> {
             default_bin: "claude",
             login_args: &["auth", "login"],
             logout_args: &["auth", "logout"],
+            logout_interactive: false,
             auth_hint: "Run `claude auth login` to sign in with your Claude subscription.",
         }),
         "codex" => Ok(ProviderSpec {
@@ -247,6 +250,7 @@ fn provider_spec(provider: &str) -> Result<ProviderSpec, String> {
             default_bin: "codex",
             login_args: &["login"],
             logout_args: &["logout"],
+            logout_interactive: false,
             auth_hint: "Run `codex login` to sign in with your ChatGPT / Codex subscription.",
         }),
         "antigravity" => Ok(ProviderSpec {
@@ -254,13 +258,15 @@ fn provider_spec(provider: &str) -> Result<ProviderSpec, String> {
             default_bin: "agy",
             login_args: &["login"],
             logout_args: &["logout"],
+            logout_interactive: false,
             auth_hint: "Run `agy login` (or configure custom CLI path in Settings).",
         }),
         "opencode" => Ok(ProviderSpec {
             id: "opencode",
             default_bin: "opencode",
             login_args: &["auth", "login"],
-            logout_args: &[],
+            logout_args: &["auth", "logout"],
+            logout_interactive: true,
             auth_hint: "Run `opencode auth login` to connect your OpenCode provider account.",
         }),
         "copilot" => Ok(ProviderSpec {
@@ -268,6 +274,7 @@ fn provider_spec(provider: &str) -> Result<ProviderSpec, String> {
             default_bin: "copilot",
             login_args: &["login"],
             logout_args: &[],
+            logout_interactive: false,
             auth_hint: "Run `copilot login` to sign in with your GitHub Copilot subscription.",
         }),
         "codebuddy" => Ok(ProviderSpec {
@@ -275,6 +282,7 @@ fn provider_spec(provider: &str) -> Result<ProviderSpec, String> {
             default_bin: "codebuddy",
             login_args: &[],
             logout_args: &[],
+            logout_interactive: false,
             auth_hint: "Run `codebuddy`, then use `/login` (or set CODEBUDDY_API_KEY / CODEBUDDY_AUTH_TOKEN).",
         }),
         "cline" => Ok(ProviderSpec {
@@ -282,6 +290,7 @@ fn provider_spec(provider: &str) -> Result<ProviderSpec, String> {
             default_bin: "cline",
             login_args: &["auth"],
             logout_args: &[],
+            logout_interactive: false,
             auth_hint: "Run `cline auth` to sign in with your Cline provider account.",
         }),
         "gemini" => Ok(ProviderSpec {
@@ -289,20 +298,23 @@ fn provider_spec(provider: &str) -> Result<ProviderSpec, String> {
             default_bin: "gemini",
             login_args: &[],
             logout_args: &[],
+            logout_interactive: false,
             auth_hint: "Run `gemini` and choose a Google account, or set GEMINI_API_KEY.",
         }),
         "kilo" => Ok(ProviderSpec {
             id: "kilo",
             default_bin: "kilo",
             login_args: &["auth", "login"],
-            logout_args: &[],
+            logout_args: &["auth", "logout"],
+            logout_interactive: true,
             auth_hint: "Run `kilo auth login` to connect your Kilo Code provider account.",
         }),
         "pi" => Ok(ProviderSpec {
             id: "pi",
             default_bin: "pi",
             login_args: &[],
-            logout_args: &[],
+            logout_args: &["auth", "logout"],
+            logout_interactive: true,
             auth_hint: "Run `pi` and use `/login`, or `pi auth login <provider>` to connect a provider.",
         }),
         "hermes" => Ok(ProviderSpec {
@@ -310,6 +322,7 @@ fn provider_spec(provider: &str) -> Result<ProviderSpec, String> {
             default_bin: "hermes",
             login_args: &["auth"],
             logout_args: &["logout"],
+            logout_interactive: false,
             auth_hint: "Run `hermes setup` or `hermes model` to connect a provider and choose a model.",
         }),
         other => Err(format!("Unsupported CLI provider: {other}")),
@@ -666,25 +679,81 @@ fn first_meaningful_line(text: &str) -> Option<String> {
         .map(|line| line.chars().take(180).collect())
 }
 
+fn is_json_secret_key(key: &str) -> bool {
+    let lower = key.to_lowercase();
+    lower.contains("token")
+        || lower.contains("apikey")
+        || lower.contains("api_key")
+        || lower.contains("oauth")
+        || lower.contains("credential")
+        || lower.contains("secret")
+        || lower.contains("password")
+        || lower == "key"
+        || lower.ends_with("key")
+}
+
 fn json_has_secret(value: &serde_json::Value) -> bool {
     match value {
         serde_json::Value::Object(map) => map.iter().any(|(key, val)| {
-            let lower = key.to_lowercase();
-            let secret_key = lower.contains("token")
-                || lower.contains("apikey")
-                || lower.contains("api_key")
-                || lower.contains("oauth")
-                || lower.contains("credential")
-                || lower.contains("secret")
-                || lower.contains("password")
-                || lower == "key"
-                || lower.ends_with("key");
             let non_empty = val.as_str().map(|s| !s.trim().is_empty()).unwrap_or(false);
-            (secret_key && non_empty) || json_has_secret(val)
+            (is_json_secret_key(key) && non_empty) || json_has_secret(val)
         }),
         serde_json::Value::Array(items) => items.iter().any(json_has_secret),
         _ => false,
     }
+}
+
+/// Removes secret-looking string fields from a JSON document in place.
+/// Returns true when anything was removed. Used to sign out of Cline without
+/// deleting its model/provider configuration.
+fn scrub_json_secrets(value: &mut serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Object(map) => {
+            let mut changed = false;
+            let keys: Vec<String> = map.keys().cloned().collect();
+            for key in keys {
+                let is_secret_value = matches!(
+                    map.get(&key),
+                    Some(serde_json::Value::String(text)) if !text.trim().is_empty()
+                );
+                if is_secret_value && is_json_secret_key(&key) {
+                    map.remove(&key);
+                    changed = true;
+                } else if let Some(child) = map.get_mut(&key) {
+                    if scrub_json_secrets(child) {
+                        changed = true;
+                    }
+                }
+            }
+            changed
+        }
+        serde_json::Value::Array(items) => {
+            let mut changed = false;
+            for item in items.iter_mut() {
+                if scrub_json_secrets(item) {
+                    changed = true;
+                }
+            }
+            changed
+        }
+        _ => false,
+    }
+}
+
+fn scrub_cline_providers_file(path: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return false;
+    };
+    if !scrub_json_secrets(&mut value) {
+        return false;
+    }
+    let Ok(rendered) = serde_json::to_string_pretty(&value) else {
+        return false;
+    };
+    std::fs::write(path, rendered).is_ok()
 }
 
 fn json_file_has_secret(path: &Path) -> bool {
@@ -4066,31 +4135,15 @@ fn posix_login_wait_script(full_cmd: &str) -> String {
     format!("{full_cmd}; echo; printf 'Press Enter to close...'; read -r _nexus_close")
 }
 
-/// Launches the provider CLI login flow in an external terminal window so the
-/// user can complete interactive subscription / OAuth sign-in.
-#[tauri::command]
-pub async fn launch_cli_login(
-    provider: String,
-    custom_path: Option<String>,
-) -> Result<String, String> {
-    let spec = provider_spec(&provider)?;
-    let bin_path = resolve_provider_binary(&provider, spec.default_bin, custom_path.as_deref())
-        .ok_or_else(|| {
-            let label = custom_path
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or(spec.default_bin);
-            format!(
-                "`{label}` was not found as an executable CLI on this system. Install it first or set a valid custom binary path in Settings."
-            )
-        })?;
-    let bin = bin_path.to_string_lossy().to_string();
+/// Opens an external terminal window running `bin` with `args` (login and
+/// interactive logout flows). Returns a human-readable note on success.
+fn open_terminal_for_cli(bin: &Path, args: &[&str]) -> Result<String, String> {
+    let bin = bin.to_string_lossy().to_string();
 
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
-        let script_path = write_windows_login_script(&bin, spec.login_args)?;
+        let script_path = write_windows_login_script(&bin, args)?;
         let mut cmd = std::process::Command::new("cmd");
         // `raw_arg` hands cmd.exe the exact command line (no Rust CRT double-quote
         // mangling). First quoted string after `start` is the window title.
@@ -4118,11 +4171,7 @@ pub async fn launch_cli_login(
 
     #[cfg(not(target_os = "windows"))]
     {
-        let quoted_args: Vec<String> = spec
-            .login_args
-            .iter()
-            .map(|a| quote_posix_shell(a))
-            .collect();
+        let quoted_args: Vec<String> = args.iter().map(|a| quote_posix_shell(a)).collect();
         let full_cmd = if quoted_args.is_empty() {
             quote_posix_shell(&bin)
         } else {
@@ -4172,6 +4221,28 @@ pub async fn launch_cli_login(
     }
 }
 
+/// Launches the provider CLI login flow in an external terminal window so the
+/// user can complete interactive subscription / OAuth sign-in.
+#[tauri::command]
+pub async fn launch_cli_login(
+    provider: String,
+    custom_path: Option<String>,
+) -> Result<String, String> {
+    let spec = provider_spec(&provider)?;
+    let bin_path = resolve_provider_binary(&provider, spec.default_bin, custom_path.as_deref())
+        .ok_or_else(|| {
+            let label = custom_path
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(spec.default_bin);
+            format!(
+                "`{label}` was not found as an executable CLI on this system. Install it first or set a valid custom binary path in Settings."
+            )
+        })?;
+    open_terminal_for_cli(&bin_path, spec.login_args)
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CliLogoutResult {
@@ -4180,6 +4251,9 @@ pub struct CliLogoutResult {
     /// Credential files that were removed by the file fallback.
     pub removed: Vec<String>,
     pub used_command: bool,
+    /// True when the logout opened an external terminal; the frontend polls the
+    /// CLI status until it reports signed out.
+    pub interactive: bool,
 }
 
 fn remove_file_tracked(path: &Path, removed: &mut Vec<String>) {
@@ -4314,15 +4388,18 @@ fn clear_cli_credentials(provider: &str) -> Vec<String> {
                 remove_file_tracked(&path, &mut removed);
             }
         }
-        // Cline CLI has no logout subcommand; provider credentials live in providers.json.
-        "cline" => remove_file_tracked(
-            &home
+        // Cline CLI has no logout subcommand; scrub only the credential fields
+        // from providers.json so the user's model/provider configuration stays.
+        "cline" => {
+            let path = home
                 .join(".cline")
                 .join("data")
                 .join("settings")
-                .join("providers.json"),
-            &mut removed,
-        ),
+                .join("providers.json");
+            if scrub_cline_providers_file(&path) {
+                removed.push(format!("{} (credentials removed)", path.to_string_lossy()));
+            }
+        }
         // Gemini CLI only exposes `/auth logout` in the TUI; remove the OAuth files.
         "gemini" => {
             for name in ["oauth_creds.json", "google_accounts.json"] {
@@ -4355,12 +4432,30 @@ pub async fn launch_cli_logout(
     custom_path: Option<String>,
 ) -> Result<CliLogoutResult, String> {
     let spec = provider_spec(&provider)?;
+    let bin = resolve_provider_binary(&provider, spec.default_bin, custom_path.as_deref());
+
+    // Interactive logout (provider picker / prompt): open a terminal and let the
+    // frontend poll the connection state until it reports signed out.
+    if spec.logout_interactive && !spec.logout_args.is_empty() {
+        if let Some(bin) = bin.as_deref() {
+            if let Ok(message) = open_terminal_for_cli(bin, spec.logout_args) {
+                return Ok(CliLogoutResult {
+                    ok: true,
+                    message: format!(
+                        "{message} Finish signing out there — NexusAgent re-checks the connection automatically."
+                    ),
+                    removed: Vec::new(),
+                    used_command: true,
+                    interactive: true,
+                });
+            }
+        }
+    }
+
     let mut command_error: Option<String> = None;
-    if !spec.logout_args.is_empty() {
-        if let Some(bin) =
-            resolve_provider_binary(&provider, spec.default_bin, custom_path.as_deref())
-        {
-            if let Some(out) = run_probe(&bin, spec.logout_args, 20_000).await {
+    if !spec.logout_interactive && !spec.logout_args.is_empty() {
+        if let Some(bin) = bin.as_deref() {
+            if let Some(out) = run_probe(bin, spec.logout_args, 20_000).await {
                 if out.success() {
                     let detail = first_meaningful_line(&out.combined())
                         .unwrap_or_else(|| format!("Signed out of {}.", spec.id));
@@ -4369,6 +4464,7 @@ pub async fn launch_cli_logout(
                         message: detail,
                         removed: Vec::new(),
                         used_command: true,
+                        interactive: false,
                     });
                 }
                 command_error = first_meaningful_line(&out.combined())
@@ -4387,6 +4483,7 @@ pub async fn launch_cli_logout(
             ),
             removed,
             used_command: false,
+            interactive: false,
         });
     }
     match command_error {

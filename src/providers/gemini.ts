@@ -3,6 +3,7 @@ import { apiFetchWithRetry } from './retry';
 import type { ModelCatalogEntry } from '../types';
 import type {
   AgentProvider,
+  AgentToolDefinition,
   ConnectionVerification,
   ModelCatalogResult,
   ModelConfig,
@@ -21,6 +22,18 @@ import {
   formatGeminiContents,
   toGeminiToolDefs,
 } from './toolProtocol';
+
+/** Function declarations plus (optionally) Google Search grounding. */
+export function buildGeminiTools(
+  tools: AgentToolDefinition[],
+  nativeWebSearch?: boolean,
+): unknown[] | undefined {
+  const defs: unknown[] = [];
+  const fn = toGeminiToolDefs(tools);
+  if (fn) defs.push(...fn);
+  if (nativeWebSearch) defs.push({ googleSearch: {} });
+  return defs.length > 0 ? defs : undefined;
+}
 
 function normalizeBaseUrl(baseUrl: string): string {
   return (
@@ -59,7 +72,7 @@ export const geminiProvider: AgentProvider = {
     const url = `${baseUrl}/models/${encodeURIComponent(modelPath)}:streamGenerateContent?alt=sse`;
 
     const contents = formatGeminiContents(messages);
-    const geminiTools = toGeminiToolDefs(modelConfig.tools ?? []);
+    const geminiTools = buildGeminiTools(modelConfig.tools ?? [], modelConfig.nativeWebSearch);
 
     const response = await apiFetchWithRetry(
       url,
@@ -118,6 +131,7 @@ export const geminiProvider: AgentProvider = {
     let lastThoughtSignature: string | undefined;
     const allToolCalls: ToolCallRequest[] = [];
 
+    let emittedGroundingSearch = false;
     await readSseStream(
       response.body,
       (event) => {
@@ -178,6 +192,29 @@ export const geminiProvider: AgentProvider = {
         }
 
         const candidate = payload.candidates?.[0];
+        const grounding = (
+          candidate as { groundingMetadata?: { webSearchQueries?: unknown } } | undefined
+        )?.groundingMetadata;
+        if (modelConfig.nativeWebSearch && grounding && !emittedGroundingSearch) {
+          const queries = Array.isArray(grounding.webSearchQueries)
+            ? grounding.webSearchQueries.filter(
+                (value): value is string => typeof value === 'string' && value.trim().length > 0,
+              )
+            : [];
+          if (queries.length > 0) {
+            emittedGroundingSearch = true;
+            onChunk({
+              type: 'activity',
+              activity: {
+                id: 'gemini-web-search',
+                kind: 'search',
+                label: 'Searching the web',
+                detail: queries.join(', ').slice(0, 140),
+                status: 'done',
+              },
+            });
+          }
+        }
         const fr = candidate?.finishReason;
         if (fr) finishReason = fr;
         if (

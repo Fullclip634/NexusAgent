@@ -1856,27 +1856,203 @@ fn cline_models_merge_models_json_and_providers_json() {
 
 #[test]
 fn provider_specs_declare_logout_commands_and_fallbacks() {
-    let with_command = [
+    // Non-interactive logout commands run directly.
+    let direct = [
         ("claude", vec!["auth", "logout"]),
         ("codex", vec!["logout"]),
         ("antigravity", vec!["logout"]),
         ("hermes", vec!["logout"]),
     ];
-    for (provider, expected) in with_command {
+    for (provider, expected) in direct {
         let spec = provider_spec(provider).unwrap();
         assert_eq!(spec.logout_args, expected.as_slice(), "{provider}");
+        assert!(!spec.logout_interactive, "{provider}");
     }
-    // Interactive-only / no CLI logout: credentials are cleared from files.
-    for provider in [
-        "opencode",
-        "copilot",
-        "codebuddy",
-        "cline",
-        "gemini",
-        "kilo",
-        "pi",
-    ] {
+    // Interactive logout commands open a terminal (file fallback if no terminal).
+    let interactive = [
+        ("opencode", vec!["auth", "logout"]),
+        ("kilo", vec!["auth", "logout"]),
+        ("pi", vec!["auth", "logout"]),
+    ];
+    for (provider, expected) in interactive {
+        let spec = provider_spec(provider).unwrap();
+        assert_eq!(spec.logout_args, expected.as_slice(), "{provider}");
+        assert!(spec.logout_interactive, "{provider}");
+    }
+    // No CLI logout command: credentials are cleared from files.
+    for provider in ["copilot", "codebuddy", "cline", "gemini"] {
         let spec = provider_spec(provider).unwrap();
         assert!(spec.logout_args.is_empty(), "{provider}");
+        assert!(!spec.logout_interactive, "{provider}");
     }
+}
+
+#[test]
+fn scrubs_only_secret_fields_from_cline_providers_json() {
+    let dir = make_temp_dir("cline_scrub");
+    let path = dir.join("providers.json");
+    let original = r#"{
+      "providers": {
+        "anthropic": {
+          "settings": {
+            "apiKey": "sk-ant-secret",
+            "model": "claude-sonnet-5-5",
+            "baseUrl": "https://api.anthropic.com"
+          }
+        },
+        "openrouter": {
+          "settings": {
+            "apiKey": "",
+            "model": "deepseek/deepseek-chat",
+            "awsAccessKey": "AKIA-secret"
+          }
+        }
+      }
+    }"#;
+    std::fs::write(&path, original).unwrap();
+    assert!(scrub_cline_providers_file(&path));
+    let after: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let anthropic = &after["providers"]["anthropic"]["settings"];
+    assert!(anthropic.get("apiKey").is_none());
+    assert_eq!(anthropic["model"], "claude-sonnet-5-5");
+    assert_eq!(anthropic["baseUrl"], "https://api.anthropic.com");
+    let openrouter = &after["providers"]["openrouter"]["settings"];
+    assert!(openrouter.get("awsAccessKey").is_none());
+    assert_eq!(openrouter["model"], "deepseek/deepseek-chat");
+    // Nothing left to scrub the second time.
+    assert!(!scrub_cline_providers_file(&path));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+fn write_fake_cli(dir: &Path, name: &str, body: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join(name);
+    std::fs::write(&path, body).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn opencode_auth_probe_reads_json_list_and_no_integrations_output() {
+    let dir = make_temp_dir("opencode_auth");
+    let signed_in = write_fake_cli(
+        &dir,
+        "opencode",
+        r#"#!/bin/sh
+if [ "$1" = "auth" ] && [ "$2" = "list" ] && [ "$3" = "--format" ]; then
+  printf '%s\n' '[{"id":"anthropic","name":"Anthropic","connections":[{"type":"credential","label":"API key"}]}]'
+  exit 0
+fi
+if [ "$1" = "auth" ] && [ "$2" = "list" ]; then
+  echo 'No authenticated integrations'
+  exit 0
+fi
+exit 1
+"#,
+    );
+    let info = probe_opencode_auth(&signed_in).await;
+    assert_eq!(info.state, "signed_in");
+    assert!(info.detail.unwrap_or_default().contains("Anthropic"));
+
+    let signed_out = write_fake_cli(
+        &dir,
+        "opencode-out",
+        r#"#!/bin/sh
+if [ "$1" = "auth" ] && [ "$2" = "list" ]; then
+  echo 'No authenticated integrations'
+  exit 0
+fi
+exit 1
+"#,
+    );
+    let info = probe_opencode_auth(&signed_out).await;
+    assert_eq!(info.state, "signed_out");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn agy_auth_probe_treats_sign_in_wording_as_signed_out_even_on_exit_zero() {
+    let dir = make_temp_dir("agy_auth");
+    let signed_out = write_fake_cli(
+        &dir,
+        "agy-please-sign-in",
+        r#"#!/bin/sh
+if [ "$1" = "login" ] && [ "$2" = "--status" ]; then
+  echo "Please sign in to continue."
+  exit 0
+fi
+exit 1
+"#,
+    );
+    assert_eq!(probe_agy_auth(&signed_out).await.state, "signed_out");
+
+    let not_logged_in = write_fake_cli(
+        &dir,
+        "agy-not-logged-in",
+        r#"#!/bin/sh
+if [ "$1" = "login" ] && [ "$2" = "--status" ]; then
+  echo "Not logged in"
+  exit 0
+fi
+exit 1
+"#,
+    );
+    assert_eq!(probe_agy_auth(&not_logged_in).await.state, "signed_out");
+
+    let signed_in = write_fake_cli(
+        &dir,
+        "agy-signed-in",
+        r#"#!/bin/sh
+if [ "$1" = "login" ] && [ "$2" = "--status" ]; then
+  echo "Signed in as dev@example.com"
+  exit 0
+fi
+exit 1
+"#,
+    );
+    let info = probe_agy_auth(&signed_in).await;
+    assert_eq!(info.state, "signed_in");
+    assert!(info.detail.unwrap_or_default().contains("dev@example.com"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn launch_cli_logout_runs_non_interactive_logout_command() {
+    let dir = make_temp_dir("cli_logout");
+    let claude = write_fake_cli(
+        &dir,
+        "claude",
+        r#"#!/bin/sh
+if [ "$1" = "auth" ] && [ "$2" = "logout" ]; then
+  echo "Successfully logged out."
+  exit 0
+fi
+exit 1
+"#,
+    );
+    let result = launch_cli_logout(
+        "claude".to_string(),
+        Some(claude.to_string_lossy().to_string()),
+    )
+    .await
+    .unwrap();
+    assert!(result.ok);
+    assert!(result.used_command);
+    assert!(!result.interactive);
+    assert!(result.removed.is_empty());
+    assert!(result.message.to_lowercase().contains("logged out"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn launch_cli_logout_rejects_unknown_provider() {
+    let err = launch_cli_logout("not-a-cli".to_string(), None)
+        .await
+        .unwrap_err();
+    assert!(err.contains("Unsupported CLI provider"));
 }

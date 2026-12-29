@@ -5,6 +5,20 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.14.0] - 2026-12-29
+
+### Added
+
+- **Provider-native web search toggle (Anthropic, OpenAI Responses, Gemini).** Settings → API connection → Advanced settings gains a **Use provider-native web search** checkbox. When enabled, Anthropic requests include the `web_search_20250305` server tool, OpenAI Responses requests include the built-in `web_search` tool, and Gemini requests include Google Search grounding; the built-in `web_search` / `web_fetch` tools are dropped for those runs so the model uses the provider's search. When the toggle is off, or the provider/API style does not support it (Chat Completions, DeepSeek, OpenRouter, custom endpoints), the built-in tools are used as before. Plan mode never uses native search. Native search calls appear as "Searching the web" activity (Anthropic `server_tool_use`, OpenAI `web_search_call`, Gemini grounding queries).
+- **Interactive terminal logout for OpenCode, Kilo Code and Pi.** Their real logout commands (`opencode auth logout`, `kilo auth logout`, `pi auth logout`) now open in an external terminal; NexusAgent polls the CLI until it reports signed out, then refreshes models and usage. The credential-file fallback still runs if no terminal can be opened.
+- **Parallel macOS release builds.** The macOS release job now builds Intel (`x86_64`) and Apple silicon (`aarch64`) on two runners at once, each producing its own dmg and updater bundle, instead of one universal build. Releases now ship `NexusAgent_<version>_x64.dmg` and `NexusAgent_<version>_aarch64.dmg` (the updater manifest lists both architectures).
+
+### Changed
+
+- **Safer Cline sign-out.** Clearing Cline credentials now removes only secret-looking fields (API keys, tokens, secrets, passwords) from `providers.json` and keeps the model/provider configuration instead of deleting the file.
+- **Broader web-tool coverage.** Added more web search/page aliases (`web_search_tool`, `open_page`, `fetch_webpage`, `webpage_fetch`, `read_page`, `browse_url`, `get_url`) and per-provider stream tests for OpenCode/Kilo, Copilot, Pi, Hermes, Cline and Antigravity web-tool activity.
+- **CLI QA coverage.** Added fake-CLI tests for the OpenCode `auth list` JSON/"No authenticated integrations" probes, Antigravity `login --status` wording (Please sign in / Not logged in → signed out), and a non-interactive `claude auth logout` run.
+
 ## [0.13.1] - 2026-12-29
 
 ### Changed
