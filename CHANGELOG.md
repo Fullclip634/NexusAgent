@@ -5,6 +5,21 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.14.2] - 2026-12-29
+
+### Changed
+
+- **The active workspace folder is always visible and named** (standard title-bar / composer context, like Codex, Claude and Cursor):
+  - The title bar now has an always-visible workspace chip with a folder icon and the folder name (full path in the tooltip, "No folder" when none). Clicking it opens the folder picker to switch folders. It is no longer hidden on narrower windows.
+  - The composer status row adds a matching folder chip (folder name, or a highlighted "Open folder" action when none is open).
+  - The empty-thread message names the folder: "Working in `<folder>` — describe what you need." When no folder is open it says "No project folder open — chat works, file tools are off…" instead of implying everything is ready.
+  - Thread list rows show the folder name for threads that belong to a different folder, so switching threads no longer silently changes the workspace.
+  - The brand wordmark in the title bar collapses below 760 px so the folder chip never overlaps the window controls on narrow screens.
+
+### Tests
+
+- Three new Playwright checks (13 total): explicit "no folder" state, folder names in title bar / composer / empty state / thread list, and a 390 px layout check with a long folder name.
+
 ## [0.14.1] - 2026-12-29
 
 ### Fixed

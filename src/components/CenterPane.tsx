@@ -50,13 +50,17 @@ export function CenterPane() {
   });
   const onboarding = getOnboardingStatus({ workspacePath, cliStatuses, providers });
   const modelReady = !activeProviderUnset || onboarding.modelReady;
+  const workspaceFolderName = workspacePath?.split(/[\\/]/).filter(Boolean).pop();
+  const workspaceLabel = workspaceFolderName ?? 'your project folder';
+  // Name the active folder right in the empty state so the user always knows
+  // where the thread works (or that no folder is open and file tools are off).
   const emptySubtitle =
     onboarding.workspaceReady && modelReady
-      ? 'Workspace and model are ready — describe what you need.'
+      ? `Working in ${workspaceLabel} — describe what you need.`
       : onboarding.workspaceReady
-        ? 'Workspace ready. Pick a model, then describe what you need.'
+        ? `Working in ${workspaceLabel}. Pick a model, then describe what you need.`
         : modelReady
-          ? 'Model ready. Open a project folder, then describe what you need.'
+          ? 'No project folder open — chat works, file tools are off. Open a folder to give NexusAgent workspace access.'
           : 'Open a project folder, pick a model, and describe what you need.';
   const [onboardingDismissed, setOnboardingDismissed] = useState(() =>
     isOnboardingDismissed(),
@@ -265,7 +269,7 @@ export function CenterPane() {
                   className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
                 >
                   <FolderOpen className="h-3.5 w-3.5 text-[var(--accent)]" />
-                  Open project folder
+                  {workspacePath ? 'Switch project folder' : 'Open project folder'}
                 </button>
                 <button
                   type="button"

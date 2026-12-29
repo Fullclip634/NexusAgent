@@ -227,6 +227,9 @@ export async function installMockDesktop(page: Page): Promise<void> {
             case 'detect_cli_status':
               return cliStatuses.find((item) => item.provider === args?.provider) ?? null;
             case 'plan_cli_installs':
+            case 'scan_workspace':
+            case 'list_workspace_dir_children':
+            case 'list_workspace_skills':
               return [];
             case 'get_keychain_status':
               return { available: true, backend: 'Mock OS keychain' };
