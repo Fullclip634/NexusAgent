@@ -149,8 +149,7 @@ describe('updater manifest tooling', () => {
     const notes = readFileSync(join(dir, 'notes.md'), 'utf8');
     expect(notes).toContain('Cross-platform installers.');
     expect(notes).not.toContain('Old entry.');
-    expect(notes).toContain('NexusAgent_0.6.0_aarch64.dmg');
-    expect(notes).toContain('NexusAgent_0.6.0_x64.dmg');
+    expect(notes).toContain('NexusAgent_0.6.0_universal.dmg');
     expect(notes).toContain('NexusAgent_0.6.0_amd64.AppImage');
     expect(notes).toContain('SHA256SUMS.txt');
   });

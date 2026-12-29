@@ -37,9 +37,9 @@ function readSignature(artifactPath) {
 }
 
 /**
- * Builds the `platforms` fragment for one or more updater platform keys.
- * A single fragment may map several keys to one artifact; the macOS release
- * builds one fragment per architecture (each with its own `.app.tar.gz`).
+ * Builds the `platforms` fragment for one or more updater platform keys that
+ * share the same updater artifact (macOS universal builds map both
+ * `darwin-aarch64` and `darwin-x86_64` to the same `.app.tar.gz`).
  */
 export function buildPlatformEntries({ version, repo, platforms }) {
   if (!version) throw new ManifestError('version is required');
@@ -125,8 +125,7 @@ export function withInstallFooter(notes, version) {
 | Platform | File | Notes |
 | --- | --- | --- |
 | Windows (x64) | \`NexusAgent_${version}_x64-setup.exe\` | NSIS installer; signed when a certificate secret is configured |
-| macOS (Apple silicon) | \`NexusAgent_${version}_aarch64.dmg\` | Apple silicon build; unsigned, so right-click → Open the first time |
-| macOS (Intel) | \`NexusAgent_${version}_x64.dmg\` | Intel build; unsigned, so right-click → Open the first time |
+| macOS (Apple silicon + Intel) | \`NexusAgent_${version}_universal.dmg\` | Universal app; unsigned, so right-click → Open the first time |
 | Linux (x64) | \`NexusAgent_${version}_amd64.AppImage\` | Portable AppImage; also \`.deb\` for Debian/Ubuntu |
 
 Every asset has a matching \`.sha256\` file and all hashes are collected in \`SHA256SUMS.txt\`.

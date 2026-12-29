@@ -138,24 +138,11 @@ jobs:
           if-no-files-found: error
 
   macos:
-    name: macOS (${{ matrix.arch }})
+    name: macOS universal (dmg)
     needs: preflight
-    # Build the Intel and Apple silicon apps on two runners in parallel instead
-    # of one universal build. Each arch publishes its own dmg + updater bundle.
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: x64
-            target: x86_64-apple-darwin
-            updater: darwin-x86_64
-            runner: macos-15-intel
-          - arch: aarch64
-            target: aarch64-apple-darwin
-            updater: darwin-aarch64
-            # macos-14 was retired in Nov 2026; macos-15 is the arm64 image.
-            runner: macos-15
-    runs-on: ${{ matrix.runner }}
+    # Universal builds install both aarch64 and x86_64 Rust targets, so an
+    # Intel host works and avoids the often-congested arm64 runner pool.
+    runs-on: macos-15-intel
     env:
       VERSION: ${{ needs.preflight.outputs.version }}
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -170,12 +157,11 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
-          key: macos-${{ matrix.arch }}
 
       - name: Install frontend dependencies
         run: npm ci
@@ -222,8 +208,8 @@ jobs:
           echo "signed=true" >> "$GITHUB_OUTPUT"
           echo "Developer ID signing + notarization configured."
 
-      - name: Build macOS app and dmg (${{ matrix.arch }})
-        run: npm run tauri build -- --target ${{ matrix.target }} --bundles app,dmg
+      - name: Build macOS universal app and dmg
+        run: npm run tauri build -- --target universal-apple-darwin --bundles app,dmg
 
       - name: Stage macOS assets and updater fragment
         shell: bash
@@ -234,8 +220,7 @@ jobs:
             exit 1
           fi
           mkdir -p dist
-          ARCH="${{ matrix.arch }}"
-          BUNDLE="src-tauri/target/${{ matrix.target }}/release/bundle"
+          BUNDLE="src-tauri/target/universal-apple-darwin/release/bundle"
           APP_TAR=$(find "$BUNDLE/macos" -maxdepth 1 -name '*.app.tar.gz' | head -1)
           DMG=$(find "$BUNDLE/dmg" -maxdepth 1 -name '*.dmg' | head -1)
           if [ -z "$APP_TAR" ] || [ ! -f "$APP_TAR.sig" ]; then
@@ -248,16 +233,15 @@ jobs:
             ls -la "$BUNDLE/dmg" || true
             exit 1
           fi
-          # Per-arch updater bundle names stay unique when both jobs merge into dist/.
-          cp "$APP_TAR" "dist/NexusAgent_${VERSION}_${ARCH}.app.tar.gz"
-          cp "$APP_TAR.sig" "dist/NexusAgent_${VERSION}_${ARCH}.app.tar.gz.sig"
-          cp "$DMG" dist/
+          cp "$APP_TAR" "$APP_TAR.sig" "$DMG" dist/
           (cd dist && shasum -a 256 "$(basename "$DMG")" > "$(basename "$DMG").sha256")
+          # A universal .app.tar.gz serves both Apple silicon and Intel Macs.
           node .github/scripts/updater-manifest.mjs fragment \
             --version "$VERSION" \
             --repo "$GITHUB_REPOSITORY" \
-            --platform "${{ matrix.updater }}=dist/NexusAgent_${VERSION}_${ARCH}.app.tar.gz" \
-            --out "dist/updater-fragment-macos-${ARCH}.json"
+            --platform "darwin-aarch64=dist/$(basename "$APP_TAR")" \
+            --platform "darwin-x86_64=dist/$(basename "$APP_TAR")" \
+            --out dist/updater-fragment-macos.json
           ls -la dist
 
       - name: Smoke-check macOS disk image
@@ -266,7 +250,7 @@ jobs:
           set -euo pipefail
           DMG=$(find dist -maxdepth 1 -name '*.dmg' | head -1)
           test -n "$DMG" || { echo "::error::No dmg staged"; exit 1; }
-          # Per-arch dmgs are smaller than the old universal image (~9-10 MB vs ~18 MB).
+          # Sanity floor (the universal dmg is ~18 MB).
           test "$(stat -f%z "$DMG")" -gt 5000000 || { echo "::error::dmg is unexpectedly small"; exit 1; }
           hdiutil imageinfo "$DMG" >/dev/null
           test -s "$(find dist -maxdepth 1 -name '*.app.tar.gz.sig' | head -1)" || { echo "::error::Updater signature is empty"; exit 1; }
@@ -281,7 +265,7 @@ jobs:
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: release-macos-${{ matrix.arch }}
+          name: release-macos
           path: dist/
           if-no-files-found: error
 
