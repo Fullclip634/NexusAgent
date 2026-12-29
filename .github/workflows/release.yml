@@ -153,7 +153,8 @@ jobs:
           - arch: aarch64
             target: aarch64-apple-darwin
             updater: darwin-aarch64
-            runner: macos-14
+            # macos-14 was retired in Nov 2026; macos-15 is the arm64 image.
+            runner: macos-15
     runs-on: ${{ matrix.runner }}
     env:
       VERSION: ${{ needs.preflight.outputs.version }}
