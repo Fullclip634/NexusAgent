@@ -37,11 +37,25 @@ export function isOpenAiReasoningModel(model: string): boolean {
 export interface CompatibleModelPayload {
   data?: Array<{
     id?: string;
+    name?: string;
     context_length?: number;
     context_window?: number;
     pricing?: { prompt?: unknown; completion?: unknown };
     reasoning?: { mandatory?: unknown; supported_efforts?: unknown; default_effort?: unknown };
+    effort?: {
+      supported_levels?: unknown;
+      supported_efforts?: unknown;
+      default_level?: unknown;
+      default_effort?: unknown;
+    };
   }>;
+}
+
+function cleanUniqueStrings(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((item) => (typeof item === 'string' ? item.trim() : ''))
+    .filter((item, index, all) => item !== '' && all.indexOf(item) === index);
 }
 
 function parsePrice(value: unknown): number {
@@ -52,9 +66,11 @@ function parsePrice(value: unknown): number {
 
 /**
  * Extracts model ids plus the metadata OpenAI-compatible catalogs advertise:
- * `context_length` (OpenRouter), `context_window` (Groq), per-token pricing
- * (OpenRouter), from which zero-cost models are derived, and reasoning effort
- * tiers (`reasoning.supported_efforts` / `reasoning.default_effort`, OpenRouter).
+ * display `name`, `context_length` (OpenRouter), `context_window` (Groq,
+ * DeepSeek), per-token pricing (OpenRouter), from which zero-cost models are
+ * derived, and reasoning effort tiers (`reasoning.supported_efforts` /
+ * `reasoning.default_effort` on OpenRouter, `effort.supported_levels` /
+ * `effort.default_level` on DeepSeek).
  */
 export function parseCompatibleModelCatalog(
   json: CompatibleModelPayload,
@@ -66,6 +82,8 @@ export function parseCompatibleModelCatalog(
     if (!id) continue;
     ids.push(id);
     const entry: ModelCatalogEntry = {};
+    const displayName = typeof model.name === 'string' ? model.name.trim() : '';
+    if (displayName && displayName !== id) entry.displayName = displayName;
     const contextLength =
       typeof model.context_length === 'number'
         ? model.context_length
@@ -88,16 +106,18 @@ export function parseCompatibleModelCatalog(
       entry.promptPricePerToken = 0;
       entry.completionPricePerToken = 0;
     }
-    const supportedEfforts = Array.isArray(model.reasoning?.supported_efforts)
-      ? model.reasoning.supported_efforts
-          .map((value) => (typeof value === 'string' ? value.trim() : ''))
-          .filter((value, index, all) => value !== '' && all.indexOf(value) === index)
-      : [];
+    // OpenRouter uses `reasoning.supported_efforts` / `reasoning.default_effort`;
+    // DeepSeek and other compatible catalogs use `effort.supported_levels` /
+    // `effort.default_level`. Accept both shapes.
+    const rawEfforts =
+      model.reasoning?.supported_efforts ??
+      model.effort?.supported_levels ??
+      model.effort?.supported_efforts;
+    const supportedEfforts = cleanUniqueStrings(rawEfforts);
     if (supportedEfforts.length > 0) entry.effortLevels = supportedEfforts;
-    const defaultEffort =
-      typeof model.reasoning?.default_effort === 'string'
-        ? model.reasoning.default_effort.trim()
-        : '';
+    const rawDefault =
+      model.reasoning?.default_effort ?? model.effort?.default_level ?? model.effort?.default_effort;
+    const defaultEffort = typeof rawDefault === 'string' ? rawDefault.trim() : '';
     if (defaultEffort) entry.defaultEffort = defaultEffort;
     if (Object.keys(entry).length > 0) entries[id] = entry;
   }

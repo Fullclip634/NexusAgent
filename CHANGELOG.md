@@ -5,6 +5,22 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.12.3] - 2026-12-29
+
+### Fixed
+
+- **Antigravity models and effort no longer conflict.** `agy models` lists effort-suffixed slugs (`gemini-4-neon-high`, `gemini-4-neon-low`, …); they are now grouped into one base model with its effort tiers, and runs pass `--model <base> --effort <level>` (or normalize an old suffixed selection) instead of sending a suffixed slug and `--effort` together, which agy rejected.
+- **Antigravity usage limits read the current `agy usage --json` shape.** Quota buckets nested under `command.data.groups[]` with `id`/`name`/`window`/`remaining_fraction`/`reset_time` are parsed (legacy flat buckets still work), so the usage panel no longer reports "unexpected format".
+- **Antigravity connection checks survive slow probes.** CLI detection caps concurrent probes, waits longer for large binaries, and falls back to stored Antigravity credentials, so a signed-in CLI is less likely to drop back to "Installed" with a Sign in button when other CLIs are checked or signed in.
+- **Codex effort levels are selectable.** When `codex exec --help` has no `--effort` flag, the model catalog's reasoning tiers still appear in the effort dropdown and are passed as `codex exec -c model_reasoning_effort=<level>`. Effort levels a model does not offer are never sent.
+- **DeepSeek and OpenAI-compatible catalogs keep display names and effort tiers.** `/models` entries with `name`, `context_window`, and `effort.supported_levels` / `default_level` (DeepSeek) are read alongside OpenRouter's `reasoning.*` fields. Model pickers show "DeepSeek-V4.1-Flash" instead of `deepseek-flash`, the DeepSeek preset defaults to `deepseek-flash`, and typed aliases such as `DeepSeek V4.1 Flash` or `deepseek-v4.1-flash` resolve to the API id instead of being rejected.
+- **OpenCode sign-in is detected after a terminal login.** Auth detection reads `opencode auth list --format json`, the text table, the legacy `providers list`, and `auth.json`, so a successful `opencode auth login` no longer shows as signed out in NexusAgent.
+
+### Changed
+
+- The composer's model rows show the effort count with a tooltip listing the levels ("Reasoning effort: low, high, max").
+- CLI detection probes at most four CLIs at a time to avoid probe timeouts on slower machines.
+
 ## [0.12.2] - 2026-12-29
 
 ### Added

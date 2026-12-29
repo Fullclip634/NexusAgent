@@ -362,7 +362,7 @@ describe('Named OpenAI-compatible connections', () => {
     expect(created).toMatchObject({
       name: 'DeepSeek Work 2',
       baseUrl: 'https://api.deepseek.com/v1',
-      customModel: 'deepseek-chat',
+      customModel: 'deepseek-flash',
       openAiApiStyle: 'chat_completions',
       preset: 'deepseek',
     });

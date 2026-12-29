@@ -1,6 +1,7 @@
 import type {
   ContextWindowSource,
   ApiProviderId,
+  ModelCatalogEntry,
   CliProviderSettings,
   CliProviderId,
   CliStatus,
@@ -151,7 +152,7 @@ export const API_CONNECTION_PRESETS: ApiConnectionPreset[] = [
     label: 'DeepSeek',
     name: 'DeepSeek',
     baseUrl: 'https://api.deepseek.com/v1',
-    model: 'deepseek-chat',
+    model: 'deepseek-flash',
     apiStyle: 'chat_completions',
     requiresKey: true,
     keyPlaceholder: 'sk-...',
@@ -294,7 +295,7 @@ export const DEFAULT_PROVIDER_SETTINGS: ProviderSettingsMap = {
   [DEFAULT_DEEPSEEK_CONNECTION_ID]: {
     apiKey: '',
     baseUrl: 'https://api.deepseek.com/v1',
-    customModel: 'deepseek-chat',
+    customModel: 'deepseek-flash',
     openAiApiStyle: 'chat_completions',
     name: 'DeepSeek',
     preset: 'deepseek',
@@ -445,6 +446,51 @@ export function parseCustomList(raw?: string): string[] {
   return out;
 }
 
+/** Loose comparison key for model ids and display names ("DeepSeek-V4.1 Flash" → "deepseekv41flash"). */
+function modelKey(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, '');
+}
+
+/**
+ * Maps a typed model name onto the provider's catalog id. Provider catalogs
+ * often serve a marketing name and a shorter API id (DeepSeek: name
+ * "DeepSeek-V4.1-Flash" → id "deepseek-flash"), so a user who pastes the
+ * display name or an OpenRouter-style id should still hit the listed model
+ * instead of sending an id the API rejects. Only unambiguous matches are used.
+ */
+export function resolveCatalogModelId(
+  rawId: string,
+  catalog?: Record<string, ModelCatalogEntry>,
+): string {
+  const id = rawId.trim();
+  if (!id || !catalog) return id;
+  if (catalog[id]) return id;
+  const key = modelKey(id);
+  if (!key) return id;
+  const entries = Object.entries(catalog);
+  // Exact matches on catalog id or advertised display name.
+  const direct: string[] = [];
+  for (const [catalogId, entry] of entries) {
+    if (modelKey(catalogId) === key || (entry.displayName && modelKey(entry.displayName) === key)) {
+      if (!direct.includes(catalogId)) direct.push(catalogId);
+    }
+  }
+  if (direct.length === 1) return direct[0];
+  // Unique prefix match either way (e.g. "DeepSeek-V4.1-Flash-1214" → "deepseek-flash").
+  if (key.length >= 5) {
+    const prefixed: string[] = [];
+    for (const [catalogId, entry] of entries) {
+      const nameKey = entry.displayName ? modelKey(entry.displayName) : '';
+      if (!nameKey || nameKey.length < 5) continue;
+      if (nameKey.startsWith(key) || key.startsWith(nameKey)) {
+        if (!prefixed.includes(catalogId)) prefixed.push(catalogId);
+      }
+    }
+    if (prefixed.length === 1) return prefixed[0];
+  }
+  return id;
+}
+
 /** Models discovered from the provider endpoint plus user-added models. */
 export function getApiModelOptions(
   providerId: ApiProviderId,
@@ -455,7 +501,9 @@ export function getApiModelOptions(
   const ids: string[] = [];
   const push = (id?: string) => {
     const clean = id?.trim();
-    if (clean && !ids.includes(clean)) ids.push(clean);
+    if (!clean) return;
+    const resolved = resolveCatalogModelId(clean, cfg.modelCatalog);
+    if (!ids.includes(resolved)) ids.push(resolved);
   };
   push(cfg.customModel);
   for (const id of cfg.customModels ?? []) push(id);
@@ -464,7 +512,7 @@ export function getApiModelOptions(
     const entry = cfg.modelCatalog?.[id];
     const option: ModelOption = {
       id,
-      label: id,
+      label: entry?.displayName?.trim() || id,
       defaultApiStyle: cfg.openAiApiStyle,
     };
     if (entry?.contextLength && entry.contextLength > 0) {
@@ -480,6 +528,75 @@ export function getApiModelOptions(
     if (entry?.defaultEffort) option.defaultEffort = entry.defaultEffort;
     return option;
   });
+}
+
+/** Resolves a stored API model name to the provider catalog id (display-name aliases included). */
+export function resolveApiModelId(
+  providerId: ApiProviderId,
+  model: string,
+  settings: { providers: ProviderSettingsMap },
+): string {
+  const cfg = settings.providers[providerId];
+  const clean = model.trim() || cfg?.customModel?.trim() || '';
+  return resolveCatalogModelId(clean, cfg?.modelCatalog);
+}
+
+/** Effort tiers Antigravity CLI appends to model slugs (`<model>-<effort>`). */
+const CLI_EFFORT_SUFFIXES = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
+
+/**
+ * Splits a CLI model selection that embeds its effort tier (Antigravity lists
+ * `<model>-<effort>` slugs like `gemini-4-neon-high`) into base model + effort.
+ * Only Antigravity uses this convention, so real model names such as Codex's
+ * `gpt-5.1-codex-max` are left untouched.
+ */
+export function splitCliModelEffort(
+  providerId: ProviderId,
+  model: string,
+): { model: string; effort?: string } {
+  const trimmed = model.trim();
+  if (providerId !== 'antigravity-cli' || !trimmed) return { model: trimmed };
+  const match = /^(.*)-([a-z]+)$/i.exec(trimmed);
+  if (match && match[1] && CLI_EFFORT_SUFFIXES.includes(match[2].toLowerCase())) {
+    return { model: match[1], effort: match[2].toLowerCase() };
+  }
+  return { model: trimmed };
+}
+
+/**
+ * Effort to send for this CLI turn. Honours an explicit thread choice, then an
+ * effort embedded in the model slug, then the global default — but never sends
+ * a level the selected model does not offer (which CLIs reject at launch).
+ */
+export function resolveCliReasoningEffort(
+  providerId: ProviderId,
+  model: string,
+  explicitEffort: string | undefined,
+  settings: {
+    providers: ProviderSettingsMap;
+    cliProviders: Record<CliToolKey, CliProviderSettings>;
+    reasoningEffort?: string;
+  },
+  cliStatuses: CliStatus[],
+): string | undefined {
+  if (!isCliProvider(providerId)) return explicitEffort?.trim() || undefined;
+  const toolKey = getCliToolKey(providerId);
+  if (!toolKey) return explicitEffort?.trim() || undefined;
+  const split = splitCliModelEffort(providerId, model);
+  const explicit = explicitEffort?.trim();
+  const fallback = settings.reasoningEffort?.trim();
+  const status = cliStatuses.find((item) => item.provider === toolKey);
+  const modelInfo = status?.models?.find((item) => item.id === split.model);
+  const options = getEffortOptions(providerId, split.model, settings, cliStatuses);
+  if (options.length > 0) {
+    if (explicit) return options.includes(explicit) ? explicit : undefined;
+    if (split.effort && options.includes(split.effort)) return split.effort;
+    if (fallback) return options.includes(fallback) ? fallback : undefined;
+    return undefined;
+  }
+  // The catalog says this model has no adjustable effort (e.g. a fixed model).
+  if (modelInfo && !modelInfo.effortLevels?.length) return undefined;
+  return explicit || split.effort || fallback || undefined;
 }
 
 /**
@@ -529,9 +646,19 @@ export function getEffortOptions(
     const status = cliStatuses.find((item) => item.provider === toolKey);
     if (!status) return [];
     const caps = status.capabilities;
-    if (caps?.rawHelpAvailable && !caps.effortFlag) return [];
-    const modelInfo = status.models?.find((item) => item.id === model);
+    const split = splitCliModelEffort(providerId, model);
+    const modelInfo =
+      status.models?.find((item) => item.id === model) ??
+      status.models?.find((item) => item.id === split.model);
+    // A model catalog that advertises tiers is authoritative even when the
+    // help text has no dedicated effort flag (e.g. Codex's config override).
     if (modelInfo?.effortLevels?.length) return modelInfo.effortLevels;
+    // The catalog lists this model with no tiers while others have them → the
+    // model has a fixed effort (e.g. Antigravity Orchestrator).
+    if (modelInfo && (status.models ?? []).some((item) => item.effortLevels?.length)) {
+      return [];
+    }
+    if (caps?.rawHelpAvailable && !caps.effortFlag) return [];
     if (caps?.effortValues?.length) return caps.effortValues;
     const union: string[] = [];
     for (const item of status.models ?? []) {
@@ -543,7 +670,8 @@ export function getEffortOptions(
   }
   const cfg = settings.providers[providerId as ApiProviderId];
   if (cfg?.effortLevels?.length) return cfg.effortLevels;
-  const catalogLevels = model ? cfg?.modelCatalog?.[model]?.effortLevels : undefined;
+  const resolvedModel = model ? resolveCatalogModelId(model, cfg?.modelCatalog) : '';
+  const catalogLevels = resolvedModel ? cfg?.modelCatalog?.[resolvedModel]?.effortLevels : undefined;
   if (catalogLevels?.length) return catalogLevels;
   if (providerId === 'anthropic') return API_EFFORT_DEFAULTS.anthropic;
   if (providerId === 'openai') return API_EFFORT_DEFAULTS.openai;
@@ -573,7 +701,9 @@ function apiFamilyContextWindow(model: string): string | undefined {
   if (!clean) return undefined;
   if (clean.includes('claude')) return '200k';
   if (clean.includes('gemini')) return '1M';
-  if (clean.includes('deepseek')) return '128k';
+  if (clean.includes('deepseek')) {
+    return clean.includes('v4') || clean.includes('flash') ? '1M' : '128k';
+  }
   if (/^(?:gpt-(?:4\.1|5)|o[3-9])/.test(clean)) return clean.startsWith('o') ? '200k' : '1M';
   if (clean.startsWith('qwen') || clean.includes('llama-3') || clean.includes('llama3')) {
     return '128k';
@@ -650,7 +780,9 @@ export function resolveContextWindow(
   const cfg = settings.providers[providerId as ApiProviderId];
   const configured = cfg?.contextWindow?.trim();
   if (configured) return { value: configured, source: 'settings' };
-  const catalogLength = cfg?.modelCatalog?.[model.trim()]?.contextLength;
+  const catalogLength =
+    cfg?.modelCatalog?.[model.trim()]?.contextLength ??
+    cfg?.modelCatalog?.[resolveCatalogModelId(model.trim(), cfg?.modelCatalog)]?.contextLength;
   if (catalogLength && catalogLength > 0) {
     return { value: formatContextWindowSize(catalogLength), source: 'catalog' };
   }
@@ -697,14 +829,19 @@ export function getModelLabel(
   cliStatuses: CliStatus[],
 ): string {
   if (isCliProvider(providerId)) {
-    const option = getCliModelOptions(providerId, settings, cliStatuses).find(
-      (item) => item.id === model,
-    );
+    const split = splitCliModelEffort(providerId, model);
+    const options = getCliModelOptions(providerId, settings, cliStatuses);
+    const option =
+      options.find((item) => item.id === model) ??
+      options.find((item) => item.id === split.model);
     if (option) return option.label;
   } else {
     const cfg = settings.providers[providerId as ApiProviderId];
-    const clean = model.trim() || cfg?.customModel.trim() || '';
-    if (clean) return clean;
+    const clean = resolveApiModelId(providerId as ApiProviderId, model, settings);
+    if (clean) {
+      const display = cfg?.modelCatalog?.[clean]?.displayName?.trim();
+      return display || clean;
+    }
   }
   return getPresetLabel(providerId, model);
 }

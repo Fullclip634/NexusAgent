@@ -241,6 +241,8 @@ export interface ModelPreset {
 }
 
 export interface ModelCatalogEntry {
+  /** Human display name advertised by the provider's model catalog (e.g. "DeepSeek-V4.1-Flash"). */
+  displayName?: string;
   /** Context window advertised by the provider's model catalog. */
   contextLength?: number;
   /** True when the provider lists the model at zero prompt and completion price. */

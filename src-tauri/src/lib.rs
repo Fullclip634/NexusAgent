@@ -14,9 +14,9 @@ use agent_tools::{agent_run_command, agent_search_files, cancel_agent_shell, She
 use artifact_preview::{publish_artifact_preview, ArtifactStore};
 use base64::Engine;
 use cli_runner::{
-    cancel_agent_cli, cancel_cli_install, detect_cli_tools, fetch_cli_usage, install_cli_tool,
-    launch_cli_login, plan_cli_installs, preview_cli_invocations, resolve_cli_approval,
-    run_agent_cli, CliRunnerState,
+    cancel_agent_cli, cancel_cli_install, detect_cli_status, detect_cli_tools, fetch_cli_usage,
+    install_cli_tool, launch_cli_login, plan_cli_installs, preview_cli_invocations,
+    resolve_cli_approval, run_agent_cli, CliRunnerState,
 };
 use git_ops::{
     git_branches, git_checkout_branch, git_commit, git_file_diff, git_stage, git_status,
@@ -1204,6 +1204,7 @@ pub fn run() {
             reveal_workspace_path_in_os,
             open_external_url_safe,
             detect_cli_tools,
+            detect_cli_status,
             plan_cli_installs,
             install_cli_tool,
             cancel_cli_install,

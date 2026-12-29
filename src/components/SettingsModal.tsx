@@ -85,6 +85,7 @@ import {
   isOpenAiCompatibleProviderId,
   OPENAI_COMPATIBLE_PREFIX,
   parseCustomList,
+  resolveApiModelId,
   splitCustomArgs,
 } from '../providers';
 import { useAppStore } from '../store/useAppStore';
@@ -1500,6 +1501,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                             <input
                               aria-label="Effort flag override"
                               type="text"
+                              title="Flag used to pass the effort level. Use {value} where the level goes, for example -c model_reasoning_effort={value}."
                               value={cfg.effortFlag ?? ''}
                               onChange={(e) =>
                                 updateCliSettings(key, { effortFlag: e.target.value })
@@ -2718,7 +2720,10 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                     onBlur={(e) => {
                       const clean = e.target.value.trim();
                       if (clean && activeThreadProviderId === activeProviderId) {
-                        applyModelToActiveThread(activeProviderId, clean);
+                        applyModelToActiveThread(
+                          activeProviderId,
+                          resolveApiModelId(activeProviderId, clean, settings),
+                        );
                       }
                     }}
                     placeholder="Model ID (applied to active thread when it uses this provider)"
@@ -2733,7 +2738,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                       );
                       return {
                         id,
-                        label: id,
+                        label: meta?.displayName?.trim() || fallback?.label || id,
                         free: meta?.free ?? fallback?.free,
                         contextLength: meta?.contextLength ?? fallback?.contextLength,
                         contextWindow:

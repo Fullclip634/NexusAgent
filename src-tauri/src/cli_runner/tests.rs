@@ -1641,3 +1641,170 @@ async fn manual_npm_fallback_finds_nvm_install_without_path() {
     assert!(version.is_some());
     assert!(dir.is_some());
 }
+
+#[test]
+fn parse_agy_usage_output_reads_grouped_command_data_buckets() {
+    let raw = r#"{"command":{"name":"usage","data":{"description":"Model quota","groups":[
+      {"name":"Gemini Models","description":"Gemini family","buckets":[
+        {"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.69,"reset_time":"2026-12-16T12:16:58Z"},
+        {"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.97,"reset_time":"2026-12-16T01:24:32Z"}
+      ]},
+      {"name":"Claude and GPT models","description":"Third-party models","buckets":[
+        {"id":"3p-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":1}
+      ]}
+    ]}}}"#;
+    let snapshot = parse_agy_usage_output("antigravity", raw);
+    assert!(snapshot.error.is_none());
+    assert_eq!(snapshot.windows.len(), 3);
+    assert_eq!(snapshot.windows[0].id, "gemini-weekly");
+    assert_eq!(
+        snapshot.windows[0].label,
+        "Gemini Models · Weekly Limit Remaining"
+    );
+    assert!((snapshot.windows[0].used_percent - 31.0).abs() < 0.01);
+    assert_eq!(snapshot.windows[0].remaining_percent, Some(69.0));
+    assert_eq!(
+        snapshot.windows[0].resets_at_text.as_deref(),
+        Some("2026-12-16T12:16:58Z")
+    );
+    assert_eq!(snapshot.windows[1].id, "gemini-5h");
+    assert!((snapshot.windows[1].used_percent - 3.0).abs() < 0.01);
+    assert_eq!(snapshot.windows[2].id, "3p-weekly");
+    assert_eq!(snapshot.windows[2].used_percent, 0.0);
+    assert_eq!(snapshot.windows[2].remaining_percent, Some(100.0));
+}
+
+#[test]
+fn parse_agy_usage_output_still_reads_legacy_flat_buckets() {
+    let raw = r#"{"buckets":[{"bucketId":"gemini","displayName":"Gemini","refreshWindowLabel":"5 hours","remainingFraction":0.5}]}"#;
+    let snapshot = parse_agy_usage_output("antigravity", raw);
+    assert!(snapshot.error.is_none());
+    assert_eq!(snapshot.windows.len(), 1);
+    assert_eq!(snapshot.windows[0].label, "Gemini · 5 hours");
+}
+
+#[test]
+fn parse_agy_models_groups_effort_variants_into_base_models() {
+    let raw = "\
+gemini-4-neon-high             Gemini 4 Neon (High)
+gemini-4-neon-xhigh            Gemini 4 Neon (XHigh)
+gemini-4-neon-medium           Gemini 4 Neon (Medium)
+gemini-4-neon-low              Gemini 4 Neon (Low)
+gemini-pro-orchestrator-neon   Orchestrator (Neon)
+gemini-pro-orchestrator        Orchestrator (Carbon)
+gemini-pro-orchestrator-argon  Orchestrator (Argon)
+";
+    let models = parse_agy_models(raw);
+    assert_eq!(models.len(), 4);
+    assert_eq!(models[0].id, "gemini-4-neon");
+    assert_eq!(models[0].label.as_deref(), Some("Gemini 4 Neon"));
+    assert_eq!(
+        models[0].effort_levels,
+        vec!["low", "medium", "high", "xhigh"]
+    );
+    // Fixed models keep their own id and expose no effort tiers.
+    let orchestrator = models
+        .iter()
+        .find(|m| m.id == "gemini-pro-orchestrator-neon")
+        .expect("orchestrator neon listed");
+    assert_eq!(orchestrator.label.as_deref(), Some("Orchestrator (Neon)"));
+    assert!(orchestrator.effort_levels.is_empty());
+}
+
+#[test]
+fn managed_args_use_config_override_for_codex_when_effort_flag_is_a_template() {
+    let (model_args, effort_args) = build_managed_args(
+        "codex",
+        Some("gpt-6.1-sol"),
+        Some("high"),
+        None,
+        Some(CODEX_EFFORT_FLAG),
+    );
+    assert_eq!(model_args, vec!["-m", "gpt-6.1-sol"]);
+    assert_eq!(effort_args, vec!["-c", "model_reasoning_effort=high"]);
+
+    let (_, effort_args) = build_managed_args("codex", None, Some("low"), None, Some("--effort"));
+    assert_eq!(effort_args, vec!["--effort", "low"]);
+}
+
+#[test]
+fn managed_args_never_combine_antigravity_suffixed_model_with_effort_flag() {
+    let (model_args, effort_args) =
+        build_managed_args("antigravity", Some("gemini-4-neon-high"), None, None, None);
+    assert_eq!(model_args, vec!["--model", "gemini-4-neon"]);
+    assert_eq!(effort_args, vec!["--effort", "high"]);
+
+    let (model_args, effort_args) = build_managed_args(
+        "antigravity",
+        Some("gemini-4-neon-high"),
+        Some("low"),
+        None,
+        None,
+    );
+    assert_eq!(model_args, vec!["--model", "gemini-4-neon"]);
+    assert_eq!(effort_args, vec!["--effort", "low"]);
+
+    let (model_args, effort_args) = build_managed_args(
+        "antigravity",
+        Some("gemini-pro-orchestrator"),
+        None,
+        None,
+        None,
+    );
+    assert_eq!(model_args, vec!["--model", "gemini-pro-orchestrator"]);
+    assert!(effort_args.is_empty());
+}
+
+#[test]
+fn apply_managed_args_does_not_duplicate_codex_effort_override() {
+    let mut args = vec![
+        "exec".to_string(),
+        "-c".to_string(),
+        "model_reasoning_effort=low".to_string(),
+        "-".to_string(),
+    ];
+    let effort_args = vec!["-c".to_string(), "model_reasoning_effort=high".to_string()];
+    apply_managed_args("codex", &mut args, &[], &effort_args);
+    assert_eq!(
+        args.iter()
+            .filter(|a| a.contains("model_reasoning_effort"))
+            .count(),
+        1
+    );
+
+    let mut args = vec!["exec".to_string(), "-".to_string()];
+    apply_managed_args("codex", &mut args, &[], &effort_args);
+    assert_eq!(
+        args,
+        vec![
+            "exec".to_string(),
+            "-c".to_string(),
+            "model_reasoning_effort=high".to_string(),
+            "-".to_string()
+        ]
+    );
+}
+
+#[test]
+fn parse_opencode_auth_json_and_table() {
+    let json = r#"[
+      {"id":"anthropic","name":"Anthropic","connections":[{"type":"credential","label":"API key"}]},
+      {"id":"openai","name":"OpenAI","connections":[]}
+    ]"#;
+    let (count, providers) = parse_opencode_auth_json(json).unwrap();
+    assert_eq!(count, 1);
+    assert_eq!(providers, vec!["Anthropic"]);
+
+    assert_eq!(parse_opencode_auth_json("[]").unwrap(), (0, vec![]));
+
+    let table = "Anthropic   API key   stored\nOpenAI      env       environment\n";
+    let (count, providers) = parse_opencode_auth_table(table).unwrap();
+    assert_eq!(count, 2);
+    assert_eq!(providers, vec!["Anthropic", "OpenAI"]);
+
+    assert_eq!(
+        parse_opencode_auth_table("No authenticated integrations").unwrap(),
+        (0, vec![])
+    );
+    assert!(parse_opencode_auth_table("some unrelated error").is_none());
+}
