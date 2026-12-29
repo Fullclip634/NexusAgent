@@ -74,6 +74,13 @@ import {
   type CliApprovalEvent,
 } from '../lib/cliApprovals';
 import { mergeRateLimitWindows } from '../lib/cliUsage';
+import { extractPdfText } from '../lib/pdfText';
+import {
+  extractOfficeText,
+  officeKindFromMime,
+  officeKindFromName,
+  officeMime,
+} from '../lib/officeText';
 import { readPersistedValue, writePersistedValue } from '../lib/storage';
 import {
   createWorkspaceEntry,
@@ -110,6 +117,7 @@ import {
   installCliTool,
   isCliProvider,
   isConnectionConfigured,
+  isOpenAiCompatibleProviderId,
   launchCliLogin,
   listenCliInstallProgress,
   NATIVE_TOOLS_SYSTEM_PROMPT,
@@ -124,6 +132,7 @@ import type {
   ApiProviderId,
   AppSettings,
   ArtifactItem,
+  AttachedDocument,
   AttachedFile,
   BackgroundTask,
   ChatMessage,
@@ -141,6 +150,7 @@ import type {
   InspectorState,
   ModifiedWorkspaceFile,
   OpenAIApiStyle,
+  PendingDocumentAttachment,
   PendingImageAttachment,
   PermissionMode,
   ProviderId,
@@ -157,7 +167,7 @@ import type {
   ToolTranscriptMessage,
   WorkspaceNode,
 } from '../types';
-export type { PendingImageAttachment } from '../types';
+export type { PendingDocumentAttachment, PendingImageAttachment } from '../types';
 
 function createDefaultCliProviders(): Record<CliToolKey, CliProviderSettings> {
   const entries = CLI_TOOL_KEYS.map((key) => [
@@ -401,6 +411,14 @@ function normalizeConversationMessages(messages: ProviderMessage[]): ProviderMes
               ],
             }
           : {}),
+        ...(m.attachedDocuments || prev.attachedDocuments
+          ? {
+              attachedDocuments: [
+                ...(prev.attachedDocuments ?? []),
+                ...(m.attachedDocuments ?? []),
+              ],
+            }
+          : {}),
       };
     } else {
       out.push(m);
@@ -623,6 +641,7 @@ interface AppState {
   isLoadingTree: boolean;
   attachedFiles: AttachedFile[];
   pendingImages: PendingImageAttachment[];
+  pendingDocuments: PendingDocumentAttachment[];
 
   cliStatuses: CliStatus[];
   isDetectingClis: boolean;
@@ -729,6 +748,11 @@ interface AppState {
   addPendingImage: (image: { name: string; mimeType: string; data: string }) => void;
   removePendingImage: (id: string) => void;
   clearPendingImages: () => void;
+  addPendingDocument: (
+    doc: Omit<PendingDocumentAttachment, 'id'>,
+  ) => void;
+  removePendingDocument: (id: string) => void;
+  clearPendingDocuments: () => void;
   attachLocalFiles: (files: LocalFileInput[]) => Promise<void>;
 
   openFileInInspector: (node: WorkspaceNode) => Promise<void>;
@@ -893,6 +917,20 @@ function persistThreads(threads: Thread[], activeThreadId: string) {
           delete cleaned.attachedImages;
         }
       }
+      if (m.attachedDocuments?.length) {
+        const kept: AttachedDocument[] = [];
+        for (const doc of m.attachedDocuments) {
+          const cost =
+            estimateSerializedBytes(doc.data) +
+            (doc.text ? estimateSerializedBytes(doc.text) : 0);
+          if (cost <= mediaBudget) {
+            mediaBudget -= cost;
+            kept.push(doc);
+          }
+        }
+        if (kept.length > 0) cleaned.attachedDocuments = kept;
+        else delete cleaned.attachedDocuments;
+      }
       if (m.attachments?.length) {
         cleaned.attachments = m.attachments.map((a) => {
           if (!a.content) return { ...a, content: '' };
@@ -1020,6 +1058,7 @@ export const useAppStore = create<AppState>((set, get) => {
             inspector: null,
             drawerTab: 'inspector' as DrawerTab,
             pendingImages: [],
+            pendingDocuments: [],
           }
         : {}),
     });
@@ -1150,7 +1189,13 @@ export const useAppStore = create<AppState>((set, get) => {
         set((state) => ({
           threadQueues: { ...state.threadQueues, [threadId]: rest },
         }));
-        void startThreadRun(threadId, next.text, next.attachments, next.images);
+        void startThreadRun(
+          threadId,
+          next.text,
+          next.attachments,
+          next.images,
+          next.documents ?? [],
+        );
       }
     }
   };
@@ -1161,6 +1206,7 @@ export const useAppStore = create<AppState>((set, get) => {
     rawText: string,
     queuedAttachments: AttachedFile[] = [],
     queuedImages: PendingImageAttachment[] = [],
+    queuedDocuments: PendingDocumentAttachment[] = [],
     options: { skipUserMessage?: boolean } = {},
   ): Promise<void> => {
     const trimmedInput = rawText.trim();
@@ -1170,6 +1216,7 @@ export const useAppStore = create<AppState>((set, get) => {
     const { threads, settings } = state;
     const attachedFiles = queuedAttachments;
     const pendingImages = queuedImages;
+    const pendingDocuments = queuedDocuments;
     const activeThread = threads.find((t) => t.id === threadId);
     if (!activeThread) return;
     // A run always uses its own thread's workspace, even when it starts from
@@ -1277,6 +1324,7 @@ export const useAppStore = create<AppState>((set, get) => {
         rawText,
         queuedAttachments,
         queuedImages,
+        queuedDocuments,
         options,
       );
     }
@@ -1295,6 +1343,18 @@ export const useAppStore = create<AppState>((set, get) => {
     const effectiveModel = isCli
       ? activeThread.model
       : activeThread.model.trim() || apiCfg?.customModel.trim() || '';
+    // Providers that accept PDFs natively; every other API provider gets the
+    // extracted text inlined instead.
+    const usesOpenAiAdapter =
+      providerId === 'openai' ||
+      providerId === 'custom' ||
+      isOpenAiCompatibleProviderId(providerId);
+    const nativePdf =
+      !isCli &&
+      (providerId === 'anthropic' ||
+        providerId === 'gemini' ||
+        (usesOpenAiAdapter &&
+          (activeThread.openAiApiStyle ?? apiCfg?.openAiApiStyle) === 'responses'));
 
     // A fresh install starts on a placeholder CLI target. Wait for detection
     // once, then refuse to create an empty failed turn for an unusable provider
@@ -1314,6 +1374,7 @@ export const useAppStore = create<AppState>((set, get) => {
           rawText,
           queuedAttachments,
           queuedImages,
+          queuedDocuments,
           options,
         );
       }
@@ -1392,12 +1453,27 @@ export const useAppStore = create<AppState>((set, get) => {
       data: img.data,
       mimeType: img.mimeType,
     }));
+    const userDocuments: AttachedDocument[] = pendingDocuments.map((doc) => ({
+      name: doc.name,
+      mimeType: doc.mimeType,
+      data: doc.data,
+      ...(doc.pages !== undefined ? { pages: doc.pages } : {}),
+      ...(doc.text ? { text: doc.text } : {}),
+      ...(doc.truncated ? { truncated: true } : {}),
+    }));
+    if (!nativePdf && userDocuments.some((doc) => !doc.text?.trim())) {
+      get().pushToast(
+        'info',
+        'A PDF has no selectable text (it may be scanned images). Switch to Claude, Gemini, or a local CLI agent to read it.',
+      );
+    }
     const userMsg: ChatMessage = {
       id: createId('msg'),
       role: 'user',
       content: trimmedInput,
       attachments: combinedAttachments.length > 0 ? combinedAttachments : undefined,
       attachedImages: userImages.length > 0 ? userImages : undefined,
+      attachedDocuments: userDocuments.length > 0 ? userDocuments : undefined,
       createdAt: Date.now(),
     };
 
@@ -1758,6 +1834,11 @@ export const useAppStore = create<AppState>((set, get) => {
                 .map((a) => a.relativePath)
                 .join(', ')}]`;
             }
+            if (m.id !== userMsg.id && m.role === 'user' && m.attachedDocuments?.length) {
+              content += `\n\n[Previously attached PDFs: ${m.attachedDocuments
+                .map((doc) => doc.name)
+                .join(', ')}]`;
+            }
             return {
               role: m.role,
               content,
@@ -1789,6 +1870,34 @@ export const useAppStore = create<AppState>((set, get) => {
             get().pushToast(
               'info',
               'Image attachments need the NexusAgent desktop app when using a local CLI.',
+            );
+          }
+        }
+
+        if (pendingDocuments.length > 0) {
+          if (isTauriRuntime()) {
+            const documentPaths: string[] = [];
+            for (const doc of pendingDocuments) {
+              try {
+                documentPaths.push(
+                  await saveTempAttachment(doc.name || 'document.pdf', doc.data),
+                );
+              } catch (err) {
+                get().pushToast(
+                  'error',
+                  toErrorMessage(err, `Could not prepare ${doc.name}.`),
+                );
+              }
+            }
+            if (documentPaths.length > 0) {
+              effectivePrompt += `\n\n[Attached PDFs — saved locally; open them with your file tools if the task needs them]\n${documentPaths
+                .map((path) => `- ${path}`)
+                .join('\n')}`;
+            }
+          } else {
+            get().pushToast(
+              'info',
+              'PDF attachments need the NexusAgent desktop app when using a local CLI.',
             );
           }
         }
@@ -1942,15 +2051,45 @@ export const useAppStore = create<AppState>((set, get) => {
                 .join(', ')}]`;
             }
           }
+          if (m.role === 'user' && m.attachedDocuments?.length) {
+            if (isCurrentUser) {
+              content += m.attachedDocuments
+                .map((doc) => {
+                  const pages = doc.pages
+                    ? ` (${doc.pages} page${doc.pages === 1 ? '' : 's'})`
+                    : '';
+                  const label = `[Attached PDF: ${doc.name}${pages}]`;
+                  if (nativePdf) return `\n\n${label}`;
+                  const body = doc.text?.trim()
+                    ? doc.text.trim()
+                    : 'No selectable text could be extracted from this PDF (it may be scanned images).';
+                  return `\n\n${label}\n\`\`\`\n${body}\n\`\`\``;
+                })
+                .join('');
+            } else {
+              content += `\n\n[Previously attached PDFs: ${m.attachedDocuments
+                .map((doc) => doc.name)
+                .join(', ')}]`;
+            }
+          }
           const images =
             isCurrentUser && userImages.length > 0 && adapter.capabilities.supportsVision
               ? userImages
+              : undefined;
+          const documents =
+            isCurrentUser && nativePdf && userDocuments.length > 0
+              ? userDocuments.map((doc) => ({
+                  name: doc.name,
+                  mimeType: doc.mimeType,
+                  data: doc.data,
+                }))
               : undefined;
           mappedHistory.push({
             role: m.role,
             content,
             ...(m.isCompactSummary ? { isCompactSummary: true } : {}),
             ...(images ? { attachedImages: images } : {}),
+            ...(documents ? { attachedDocuments: documents } : {}),
           });
         }
         let conversationMessages: ProviderMessage[] =
@@ -2552,7 +2691,13 @@ export const useAppStore = create<AppState>((set, get) => {
         set((state) => ({
           threadQueues: { ...state.threadQueues, [threadId]: rest },
         }));
-        void startThreadRun(threadId, next.text, next.attachments, next.images);
+        void startThreadRun(
+          threadId,
+          next.text,
+          next.attachments,
+          next.images,
+          next.documents ?? [],
+        );
       }
     }
   };
@@ -2570,6 +2715,7 @@ export const useAppStore = create<AppState>((set, get) => {
   isLoadingTree: false,
   attachedFiles: [],
   pendingImages: [],
+  pendingDocuments: [],
 
   cliStatuses: CLI_TOOL_KEYS.map((key) => ({
     provider: key,
@@ -3394,6 +3540,7 @@ export const useAppStore = create<AppState>((set, get) => {
         threads: nextThreads,
         attachedFiles: [],
         pendingImages: [],
+        pendingDocuments: [],
         inspector: null,
       });
       persistThreads(nextThreads, activeId);
@@ -3460,6 +3607,7 @@ export const useAppStore = create<AppState>((set, get) => {
       fileTree: [],
       attachedFiles: [],
       pendingImages: [],
+      pendingDocuments: [],
       inspector: null,
       threads: nextThreads,
     });
@@ -3627,6 +3775,26 @@ export const useAppStore = create<AppState>((set, get) => {
 
   clearPendingImages: () => set({ pendingImages: [] }),
 
+  addPendingDocument: (doc) => {
+    if (get().pendingDocuments.length >= 4) {
+      get().pushToast('info', 'PDF limit reached (max 4 PDFs per message).');
+      return;
+    }
+    set((state) => ({
+      pendingDocuments: [
+        ...state.pendingDocuments,
+        { id: createId('doc'), ...doc },
+      ],
+    }));
+  },
+
+  removePendingDocument: (id) =>
+    set((state) => ({
+      pendingDocuments: state.pendingDocuments.filter((doc) => doc.id !== id),
+    })),
+
+  clearPendingDocuments: () => set({ pendingDocuments: [] }),
+
   attachLocalFiles: async (files) => {
     if (files.length === 0) return;
     const activeThread = get().threads.find((t) => t.id === get().activeThreadId);
@@ -3642,6 +3810,94 @@ export const useAppStore = create<AppState>((set, get) => {
           continue;
         }
         get().addPendingImage({ name: file.name, mimeType: mime, data: file.base64 });
+        continue;
+      }
+      // PDFs and Office documents are read here for API models; local CLI
+      // agents get the original file by path instead (below).
+      if (file.kind === 'document' && file.base64 && !cliActive) {
+        const officeKind =
+          officeKindFromName(file.name) ?? officeKindFromMime(file.mimeType);
+        if (officeKind) {
+          if (get().attachedFiles.some((item) => item.path === file.path)) {
+            get().pushToast('info', `${file.name} is already attached.`);
+            continue;
+          }
+          if (get().attachedFiles.length >= 12) {
+            get().pushToast(
+              'info',
+              'Attachment limit reached (12 files). Remove a file before attaching more.',
+            );
+            continue;
+          }
+          try {
+            const { text } = await extractOfficeText(
+              file.name,
+              file.mimeType,
+              file.base64,
+            );
+            const clipped =
+              text.length > 100_000
+                ? `${text.slice(0, 100_000)}\n...[truncated at 100KB]`
+                : text;
+            if (!clipped.trim()) {
+              get().pushToast('info', `${file.name} has no readable text.`);
+              continue;
+            }
+            set((state) => ({
+              attachedFiles: [
+                ...state.attachedFiles,
+                {
+                  path: file.path,
+                  relativePath: file.name,
+                  name: file.name,
+                  content: clipped,
+                  size: new TextEncoder().encode(clipped).length,
+                  mimeType: file.mimeType ?? officeMime(officeKind),
+                  source: 'upload',
+                },
+              ],
+            }));
+            get().pushToast('info', `Attached ${file.name}`);
+          } catch (err) {
+            get().pushToast(
+              'error',
+              toErrorMessage(err, `Could not read ${file.name}.`),
+            );
+          }
+          continue;
+        }
+        if (get().pendingDocuments.some((doc) => doc.name === file.name)) {
+          get().pushToast('info', `${file.name} is already attached.`);
+          continue;
+        }
+        if (get().pendingDocuments.length >= 4) {
+          get().pushToast('info', 'PDF limit reached (max 4 PDFs per message).');
+          continue;
+        }
+        try {
+          const extracted = await extractPdfText(file.base64);
+          get().addPendingDocument({
+            name: file.name,
+            mimeType: file.mimeType ?? 'application/pdf',
+            data: file.base64,
+            pages: extracted.pages,
+            text: extracted.text,
+            ...(extracted.truncated ? { truncated: true } : {}),
+          });
+          get().pushToast(
+            'info',
+            extracted.text.trim()
+              ? `Attached ${file.name} (${extracted.pages} page${
+                  extracted.pages === 1 ? '' : 's'
+                })`
+              : `${file.name} has no selectable text (scanned?). Claude, Gemini, and CLI agents can still read it.`,
+          );
+        } catch (err) {
+          get().pushToast(
+            'error',
+            toErrorMessage(err, `Could not read ${file.name}.`),
+          );
+        }
         continue;
       }
       if (get().attachedFiles.some((item) => item.path === file.path)) {
@@ -4104,6 +4360,7 @@ export const useAppStore = create<AppState>((set, get) => {
       workspacePath: worktree.path,
       attachedFiles: [],
       pendingImages: [],
+      pendingDocuments: [],
       inspector: null,
       activeArtifact: null,
       drawerTab: 'inspector',
@@ -4168,6 +4425,7 @@ export const useAppStore = create<AppState>((set, get) => {
       activeThreadId: newThread.id,
       attachedFiles: [],
       pendingImages: [],
+      pendingDocuments: [],
       inspector: null,
       activeArtifact: null,
       drawerTab: 'inspector',
@@ -4200,6 +4458,7 @@ export const useAppStore = create<AppState>((set, get) => {
       activeThreadId: threadId,
       attachedFiles: [],
       pendingImages: [],
+      pendingDocuments: [],
       activeArtifact: artifact,
       drawerTab: artifact ? 'preview' : 'inspector',
       ...(shouldSwitchWorkspace
@@ -4382,6 +4641,7 @@ export const useAppStore = create<AppState>((set, get) => {
           ? {
               attachedFiles: [],
               pendingImages: [],
+              pendingDocuments: [],
               inspector: null,
               activeArtifact: null,
               drawerTab: 'inspector' as DrawerTab,
@@ -4413,6 +4673,7 @@ export const useAppStore = create<AppState>((set, get) => {
         ? {
             attachedFiles: [],
             pendingImages: [],
+            pendingDocuments: [],
             inspector: null,
             activeArtifact: artifact,
             drawerTab: (artifact ? 'preview' : 'inspector') as DrawerTab,
@@ -4671,6 +4932,7 @@ export const useAppStore = create<AppState>((set, get) => {
       text: trimmedInput,
       attachments: [...state.attachedFiles],
       images: [...state.pendingImages],
+      documents: [...state.pendingDocuments],
       createdAt: Date.now(),
     };
     if (
@@ -4687,6 +4949,7 @@ export const useAppStore = create<AppState>((set, get) => {
         },
         attachedFiles: [],
         pendingImages: [],
+        pendingDocuments: [],
       }));
       get().pushToast(
         'info',
@@ -4694,12 +4957,13 @@ export const useAppStore = create<AppState>((set, get) => {
       );
       return;
     }
-    set({ attachedFiles: [], pendingImages: [] });
+    set({ attachedFiles: [], pendingImages: [], pendingDocuments: [] });
     await startThreadRun(
       activeThreadId,
       trimmedInput,
       queued.attachments,
       queued.images,
+      queued.documents ?? [],
     );
   },
 
@@ -4752,11 +5016,23 @@ export const useAppStore = create<AppState>((set, get) => {
         data: img.data,
       }),
     );
+    const documents: PendingDocumentAttachment[] = (
+      prevUser.attachedDocuments ?? []
+    ).map((doc, i) => ({
+      id: `${messageId}-retry-document-${i}`,
+      name: doc.name,
+      mimeType: doc.mimeType,
+      data: doc.data,
+      ...(doc.pages !== undefined ? { pages: doc.pages } : {}),
+      ...(doc.text !== undefined ? { text: doc.text } : {}),
+      ...(doc.truncated ? { truncated: true } : {}),
+    }));
     await startThreadRun(
       thread.id,
       prevUser.content,
       prevUser.attachments ?? [],
       images,
+      documents,
       { skipUserMessage: true },
     );
   },

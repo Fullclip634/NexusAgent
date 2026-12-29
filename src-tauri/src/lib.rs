@@ -557,7 +557,8 @@ struct ExternalFileInfo {
     path: String,
     size: u64,
     mime_type: Option<String>,
-    /// "text" (inlined), "image" (base64 for vision input), or "binary" (path reference only).
+    /// "text" (inlined), "image" (base64 for vision input), "document" (base64 PDF/Office
+    /// bytes for text extraction or native model input), or "binary" (path reference only).
     kind: String,
     text: Option<String>,
     base64: Option<String>,
@@ -580,6 +581,9 @@ fn mime_from_extension(ext: &str) -> Option<&'static str> {
         "m4a" => Some("audio/mp4"),
         "flac" => Some("audio/flac"),
         "pdf" => Some("application/pdf"),
+        "docx" => Some("application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+        "xlsx" => Some("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+        "pptx" => Some("application/vnd.openxmlformats-officedocument.presentationml.presentation"),
         "zip" => Some("application/zip"),
         "json" => Some("application/json"),
         "md" => Some("text/markdown"),
@@ -601,9 +605,11 @@ fn mime_from_extension(ext: &str) -> Option<&'static str> {
 }
 
 /// Reads a user-picked file from anywhere on disk so it can be attached to a
-/// prompt. Text and small images are returned inline; everything else (video,
-/// audio, archives, large binaries) only returns metadata so the caller can
-/// pass the absolute path to a local CLI agent instead of loading it in memory.
+/// prompt. Text, small images, and PDF/Office documents (up to 10 MB, returned
+/// as base64 for extraction or native model input) are returned inline;
+/// everything else (video, audio, archives, large binaries) only returns
+/// metadata so the caller can pass the absolute path to a local CLI agent
+/// instead of loading it in memory.
 #[tauri::command]
 fn read_external_file(path: String, max_bytes: Option<u64>) -> Result<ExternalFileInfo, String> {
     let p = PathBuf::from(&path);
@@ -639,6 +645,25 @@ fn read_external_file(path: String, max_bytes: Option<u64>) -> Result<ExternalFi
             size,
             mime_type: mime,
             kind: "image".to_string(),
+            text: None,
+            base64: Some(base64::engine::general_purpose::STANDARD.encode(bytes)),
+        });
+    }
+    let is_document = matches!(ext.as_str(), "pdf" | "docx" | "xlsx" | "pptx");
+    if is_document {
+        if size > 10_000_000 {
+            return Err(format!(
+                "`{name}` is too large ({:.1} MB; max 10 MB for PDF and Office files).",
+                size as f64 / 1_048_576.0
+            ));
+        }
+        let bytes = std::fs::read(&p).map_err(|e| format!("Failed to read `{name}`: {e}"))?;
+        return Ok(ExternalFileInfo {
+            name,
+            path,
+            size,
+            mime_type: mime,
+            kind: "document".to_string(),
             text: None,
             base64: Some(base64::engine::general_purpose::STANDARD.encode(bytes)),
         });
@@ -1269,6 +1294,22 @@ mod tests {
         assert_eq!(info.kind, "image");
         assert!(info.base64.is_some());
         assert_eq!(info.mime_type.as_deref(), Some("image/png"));
+
+        let pdf_path = dir.join("report.pdf");
+        std::fs::write(&pdf_path, b"%PDF-1.4\n%test\n").unwrap();
+        let info = read_external_file(pdf_path.to_string_lossy().to_string(), None).unwrap();
+        assert_eq!(info.kind, "document");
+        assert!(info.base64.is_some());
+        assert_eq!(info.mime_type.as_deref(), Some("application/pdf"));
+
+        let docx_path = dir.join("memo.docx");
+        std::fs::write(&docx_path, [0x50u8, 0x4b, 3, 4]).unwrap();
+        let info = read_external_file(docx_path.to_string_lossy().to_string(), None).unwrap();
+        assert_eq!(info.kind, "document");
+        assert_eq!(
+            info.mime_type.as_deref(),
+            Some("application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+        );
 
         let video_path = dir.join("clip.mp4");
         std::fs::write(&video_path, [0u8, 0, 0, 1, 2, 3]).unwrap();

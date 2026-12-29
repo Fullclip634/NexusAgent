@@ -7,6 +7,7 @@ import {
   Copy,
   ExternalLink,
   FileCode2,
+  FileText,
   Layers,
   MessageSquare,
   Paperclip,
@@ -182,6 +183,24 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
                   alt={`Attachment ${idx + 1}`}
                   className="max-h-40 max-w-[180px] rounded-lg border border-[var(--border-subtle)] object-cover"
                 />
+              ))}
+            </div>
+          )}
+          {message.attachedDocuments && message.attachedDocuments.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {message.attachedDocuments.map((doc, idx) => (
+                <span
+                  key={`${message.id}-pdf-${idx}`}
+                  className="inline-flex items-center gap-1 rounded-md bg-[var(--bg-canvas)] px-2 py-0.5 font-mono text-[11px] text-[var(--text-secondary)]"
+                >
+                  <FileText className="h-3 w-3 text-[var(--accent)]" aria-hidden="true" />
+                  {doc.name}
+                  {doc.pages ? (
+                    <span className="text-[10px] text-[var(--text-muted)]">
+                      · {doc.pages} {doc.pages === 1 ? 'page' : 'pages'}
+                    </span>
+                  ) : null}
+                </span>
               ))}
             </div>
           )}

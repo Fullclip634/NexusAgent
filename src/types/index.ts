@@ -409,7 +409,7 @@ export interface LocalFileInput {
   path: string;
   size: number;
   mimeType?: string | null;
-  kind: 'text' | 'image' | 'binary';
+  kind: 'text' | 'image' | 'binary' | 'document';
   text?: string | null;
   base64?: string | null;
 }
@@ -421,11 +421,37 @@ export interface PendingImageAttachment {
   data: string;
 }
 
+/** A PDF attached to a prompt; sent natively to models that accept documents. */
+export interface PendingDocumentAttachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  /** Base64 bytes of the original file. */
+  data: string;
+  /** Page count reported by the extractor, when known. */
+  pages?: number;
+  /** Text extracted for providers without native document input. */
+  text?: string;
+  /** True when extraction stopped at the page or character cap. */
+  truncated?: boolean;
+}
+
+/** A PDF stored on a sent user message so it can be retried or resent. */
+export interface AttachedDocument {
+  name: string;
+  mimeType: string;
+  data: string;
+  pages?: number;
+  text?: string;
+  truncated?: boolean;
+}
+
 export interface QueuedMessage {
   id: string;
   text: string;
   attachments: AttachedFile[];
   images: PendingImageAttachment[];
+  documents?: PendingDocumentAttachment[];
   createdAt: number;
 }
 
@@ -531,6 +557,7 @@ export interface ChatMessage {
   modifiedFilesTruncated?: boolean;
   rolledBackPaths?: string[];
   attachedImages?: Array<{ data: string; mimeType: string }>;
+  attachedDocuments?: AttachedDocument[];
   contextMessages?: ToolTranscriptMessage[];
   /** Live tool/command activity timeline for this assistant turn. */
   activities?: ActivityItem[];

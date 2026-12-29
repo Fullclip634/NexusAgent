@@ -210,15 +210,25 @@ export function formatResponsesInput(
       }
       continue;
     }
-    if (m.role === 'user' && supportsVision && m.attachedImages?.length) {
+    if (
+      m.role === 'user' &&
+      (m.attachedDocuments?.length || (supportsVision && m.attachedImages?.length))
+    ) {
       out.push({
         role: 'user',
         content: [
           ...(m.content ? [{ type: 'input_text', text: m.content }] : []),
-          ...m.attachedImages.map((img) => ({
-            type: 'input_image',
-            image_url: `data:${img.mimeType};base64,${img.data}`,
+          ...(m.attachedDocuments ?? []).map((doc) => ({
+            type: 'input_file',
+            filename: doc.name,
+            file_data: `data:${doc.mimeType};base64,${doc.data}`,
           })),
+          ...(supportsVision
+            ? (m.attachedImages ?? []).map((img) => ({
+                type: 'input_image',
+                image_url: `data:${img.mimeType};base64,${img.data}`,
+              }))
+            : []),
         ],
       });
       continue;
@@ -318,13 +328,18 @@ export function formatAnthropicMessages(
       out.push({ role: 'assistant', content: blocks.length ? blocks : [{ type: 'text', text: '' }] });
       continue;
     }
-    // Include user-attached images (vision) for multimodal turns.
-    if (m.role === 'user' && m.attachedImages?.length) {
+    // Include user-attached PDFs and images for multimodal turns.
+    if (m.role === 'user' && (m.attachedImages?.length || m.attachedDocuments?.length)) {
       out.push({
         role: 'user',
         content: [
           ...(m.content ? [{ type: 'text', text: m.content }] : []),
-          ...m.attachedImages.map((img) => ({
+          ...(m.attachedDocuments ?? []).map((doc) => ({
+            type: 'document',
+            source: { type: 'base64', media_type: doc.mimeType, data: doc.data },
+            ...(doc.name ? { title: doc.name } : {}),
+          })),
+          ...(m.attachedImages ?? []).map((img) => ({
             type: 'image',
             source: { type: 'base64', media_type: img.mimeType, data: img.data },
           })),
@@ -569,6 +584,9 @@ export function formatGeminiContents(messages: ProviderMessage[]) {
         textPart.thoughtSignature = thoughtSig;
       }
       parts.push(textPart);
+    }
+    for (const doc of m.attachedDocuments ?? []) {
+      parts.push({ inlineData: { mimeType: doc.mimeType, data: doc.data } });
     }
     for (const img of m.attachedImages ?? []) {
       parts.push({ inlineData: { mimeType: img.mimeType, data: img.data } });

@@ -14,6 +14,7 @@ import {
   ChevronRight,
   Clock,
   FileCode2,
+  FileText,
   Film,
   Gauge,
   ImagePlus,
@@ -51,6 +52,12 @@ import {
   isGroupCollapsed,
   sortApiProviderIds,
 } from '../lib/modelPicker';
+import { bytesToBase64 } from '../lib/base64';
+import {
+  officeKindFromMime,
+  officeKindFromName,
+  officeMime,
+} from '../lib/officeText';
 import type { LocalFileInput, PermissionMode } from '../types';
 import {
   API_PROVIDER_ORDER,
@@ -108,6 +115,10 @@ function flattenFiles(nodes: WorkspaceNode[]): WorkspaceNode[] {
   return files;
 }
 
+type AttachmentPreview =
+  | { kind: 'image'; name: string; src: string }
+  | { kind: 'text'; name: string; content: string };
+
 export function ComposerBar() {
   const [draft, setDraft] = useState('');
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
@@ -136,6 +147,44 @@ export function ComposerBar() {
     return () => window.removeEventListener('nexus:open-model-picker', onOpenPicker);
   }, []);
 
+  // Accept files dropped anywhere in the window, not only on the composer box.
+  useEffect(() => {
+    let depth = 0;
+    const hasFiles = (event: DragEvent) =>
+      Array.from(event.dataTransfer?.types ?? []).includes('Files');
+    const onDragEnter = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      depth += 1;
+      setIsDraggingFiles(true);
+    };
+    const onDragOver = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+    };
+    const onDragLeave = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) setIsDraggingFiles(false);
+    };
+    const onDrop = (event: DragEvent) => {
+      if (!event.dataTransfer?.files?.length) return;
+      event.preventDefault();
+      depth = 0;
+      setIsDraggingFiles(false);
+      dropHandlerRef.current(Array.from(event.dataTransfer.files));
+    };
+    window.addEventListener('dragenter', onDragEnter);
+    window.addEventListener('dragover', onDragOver);
+    window.addEventListener('dragleave', onDragLeave);
+    window.addEventListener('drop', onDrop);
+    return () => {
+      window.removeEventListener('dragenter', onDragEnter);
+      window.removeEventListener('dragover', onDragOver);
+      window.removeEventListener('dragleave', onDragLeave);
+      window.removeEventListener('drop', onDrop);
+    };
+  }, []);
+
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const modelMenuRef = useRef<HTMLDivElement>(null);
   const attachMenuRef = useRef<HTMLDivElement>(null);
@@ -146,6 +195,8 @@ export function ComposerBar() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const anyFileInputRef = useRef<HTMLInputElement>(null);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const [previewAttachment, setPreviewAttachment] = useState<AttachmentPreview | null>(null);
+  const dropHandlerRef = useRef<(files: File[]) => void>(() => undefined);
 
   const activeThread = useAppStore((s) =>
     s.threads.find((t) => t.id === s.activeThreadId),
@@ -172,6 +223,7 @@ export function ComposerBar() {
   const workspacePath = useAppStore((s) => s.workspacePath);
   const attachedFiles = useAppStore((s) => s.attachedFiles);
   const pendingImages = useAppStore((s) => s.pendingImages);
+  const pendingDocuments = useAppStore((s) => s.pendingDocuments);
 
   const sendMessage = useAppStore((s) => s.sendMessage);
   const stopStreaming = useAppStore((s) => s.stopStreaming);
@@ -185,6 +237,7 @@ export function ComposerBar() {
   const removeAttachment = useAppStore((s) => s.removeAttachment);
   const addPendingImage = useAppStore((s) => s.addPendingImage);
   const removePendingImage = useAppStore((s) => s.removePendingImage);
+  const removePendingDocument = useAppStore((s) => s.removePendingDocument);
   const attachLocalFiles = useAppStore((s) => s.attachLocalFiles);
   const selectWorkspaceFolder = useAppStore((s) => s.selectWorkspaceFolder);
   const updateSettings = useAppStore((s) => s.updateSettings);
@@ -472,10 +525,22 @@ export function ComposerBar() {
   const currentCliConnection = currentIsCli
     ? getCliConnectionState(currentCliStatus, isDetectingClis)
     : null;
+  const warnIfNoVision = () => {
+    if (currentIsCli || currentProvider.capabilities.supportsVision) return;
+    useAppStore
+      .getState()
+      .pushToast(
+        'info',
+        `${currentProvider.shortName} doesn’t accept image input — attached images will be ignored when you send.`,
+      );
+  };
+
   const handleImageFiles = (files: FileList | null) => {
     if (!files) return;
-    for (const file of Array.from(files)) {
-      if (!file.type.startsWith('image/')) continue;
+    const images = Array.from(files).filter((file) => file.type.startsWith('image/'));
+    if (images.length === 0) return;
+    warnIfNoVision();
+    for (const file of images) {
       if (file.size > 1_800_000) {
         useAppStore
           .getState()
@@ -524,6 +589,20 @@ export function ComposerBar() {
         base64: idx >= 0 ? dataUrl.slice(idx + 1) : '',
       };
     }
+    const officeKind = officeKindFromName(file.name) ?? officeKindFromMime(file.type);
+    const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+    if (isPdf || officeKind) {
+      if (file.size > 10_000_000) {
+        throw new Error(`${file.name} is too large (max 10 MB for PDF and Office files).`);
+      }
+      const buffer = await file.arrayBuffer();
+      return {
+        ...base,
+        mimeType: isPdf ? 'application/pdf' : officeKind ? officeMime(officeKind) : file.type,
+        kind: 'document',
+        base64: bytesToBase64(new Uint8Array(buffer)),
+      };
+    }
     if (file.size <= 2_000_000) {
       const buffer = await file.arrayBuffer();
       const bytes = new Uint8Array(buffer);
@@ -554,7 +633,11 @@ export function ComposerBar() {
           );
       }
     }
+    if (inputs.some((input) => input.kind === 'image')) warnIfNoVision();
     await attachLocalFiles(inputs);
+  };
+  dropHandlerRef.current = (files) => {
+    void handleBrowserFiles(files);
   };
 
   const handleUploadFiles = async () => {
@@ -693,8 +776,12 @@ export function ComposerBar() {
       if (m.attachments) {
         for (const a of m.attachments) tokens += estimateTextTokens(a.content);
       }
+      for (const doc of m.attachedDocuments ?? []) {
+        tokens += estimateTextTokens(doc.text ?? '');
+      }
     }
     for (const a of attachedFiles) tokens += estimateTextTokens(a.content);
+    for (const doc of pendingDocuments) tokens += estimateTextTokens(doc.text ?? '');
     // Providers and CLIs report the real prompt size of their latest request;
     // prefer it over the local text estimate so the meter reflects system
     // prompts, tool output and cached context too.
@@ -706,6 +793,7 @@ export function ComposerBar() {
   }, [
     activeThread?.messages,
     attachedFiles,
+    pendingDocuments,
     contextWindowResolution.value,
   ]);
 
@@ -841,21 +929,6 @@ export function ComposerBar() {
               ? 'border-[var(--accent)] ring-2 ring-[var(--accent)]/25'
               : 'border-[var(--border-strong)]'
           }`}
-          onDragOver={(e) => {
-            if (!e.dataTransfer.types.includes('Files')) return;
-            e.preventDefault();
-            setIsDraggingFiles(true);
-          }}
-          onDragLeave={(e) => {
-            if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
-            setIsDraggingFiles(false);
-          }}
-          onDrop={(e) => {
-            if (!e.dataTransfer.files || e.dataTransfer.files.length === 0) return;
-            e.preventDefault();
-            setIsDraggingFiles(false);
-            void handleBrowserFiles(Array.from(e.dataTransfer.files));
-          }}
         >
           {isDraggingFiles && (
             <div className="pointer-events-none absolute inset-0 z-[var(--z-overlay)] flex items-center justify-center rounded-xl bg-[var(--bg-input)]/90 text-[13px] font-medium text-[var(--accent-text)]">
@@ -877,14 +950,32 @@ export function ComposerBar() {
                         : file.relativePath
                   }
                 >
-                  {file.referenceOnly ? (
-                    <Film className="h-3 w-3 text-[var(--accent)]" />
-                  ) : file.source === 'upload' ? (
-                    <Upload className="h-3 w-3 text-[var(--accent)]" />
-                  ) : (
-                    <FileCode2 className="h-3 w-3 text-[var(--accent)]" />
-                  )}
-                  <span className="max-w-[180px] truncate">{file.name}</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPreviewAttachment({
+                        kind: 'text',
+                        name: file.name,
+                        content: file.content,
+                      })
+                    }
+                    disabled={file.referenceOnly || !file.content}
+                    className="inline-flex items-center gap-1.5 text-left disabled:cursor-default"
+                    title={
+                      file.referenceOnly || !file.content
+                        ? undefined
+                        : `Preview ${file.name}`
+                    }
+                  >
+                    {file.referenceOnly ? (
+                      <Film className="h-3 w-3 text-[var(--accent)]" />
+                    ) : file.source === 'upload' ? (
+                      <Upload className="h-3 w-3 text-[var(--accent)]" />
+                    ) : (
+                      <FileCode2 className="h-3 w-3 text-[var(--accent)]" />
+                    )}
+                    <span className="max-w-[180px] truncate">{file.name}</span>
+                  </button>
                   {file.referenceOnly && (
                     <span className="rounded-md bg-[var(--accent-soft)] px-1 text-[10px] font-semibold text-[var(--accent-text)]">
                       path
@@ -1010,6 +1101,49 @@ export function ComposerBar() {
             </div>
           )}
 
+          {pendingDocuments.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 border-b border-[var(--border-subtle)] px-3.5 py-2">
+              {pendingDocuments.map((doc) => (
+                <span
+                  key={doc.id}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-1 pr-2 text-[11px] text-[var(--text-secondary)]"
+                >
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPreviewAttachment({
+                        kind: 'text',
+                        name: doc.name,
+                        content: doc.text?.trim()
+                          ? doc.text
+                          : 'No selectable text could be extracted from this PDF (it may be scanned images).',
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 text-left"
+                    title={`Preview ${doc.name}`}
+                  >
+                    <FileText className="h-4 w-4 shrink-0 text-[var(--accent)]" aria-hidden="true" />
+                    <span className="max-w-[160px] truncate">{doc.name}</span>
+                    {doc.pages ? (
+                      <span className="rounded-md bg-[var(--accent-soft)] px-1 text-[10px] font-semibold text-[var(--accent-text)]">
+                        {doc.pages} {doc.pages === 1 ? 'page' : 'pages'}
+                      </span>
+                    ) : null}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => removePendingDocument(doc.id)}
+                    className="rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    title="Remove PDF"
+                    aria-label={`Remove PDF ${doc.name}`}
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+
           {pendingImages.length > 0 && (
             <div className="flex flex-wrap gap-1.5 border-b border-[var(--border-subtle)] px-3.5 py-2">
               {pendingImages.map((img) => (
@@ -1017,11 +1151,24 @@ export function ComposerBar() {
                   key={img.id}
                   className="relative inline-flex items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-1 pr-2 text-[11px] text-[var(--text-secondary)]"
                 >
-                  <img
-                    src={`data:${img.mimeType};base64,${img.data}`}
-                    alt={img.name}
-                    className="h-8 w-8 rounded-md object-cover"
-                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPreviewAttachment({
+                        kind: 'image',
+                        name: img.name,
+                        src: `data:${img.mimeType};base64,${img.data}`,
+                      })
+                    }
+                    className="shrink-0"
+                    title={`Preview ${img.name}`}
+                  >
+                    <img
+                      src={`data:${img.mimeType};base64,${img.data}`}
+                      alt={img.name}
+                      className="h-8 w-8 rounded-md object-cover"
+                    />
+                  </button>
                   <span className="max-w-[120px] truncate">{img.name}</span>
                   <button
                     type="button"
@@ -1034,6 +1181,38 @@ export function ComposerBar() {
                   </button>
                 </span>
               ))}
+            </div>
+          )}
+
+          {previewAttachment && (
+            <div className="absolute inset-x-2 bottom-full z-[var(--z-overlay)] mb-2 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)]">
+              <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3 py-1.5">
+                <span className="truncate text-[12px] font-medium text-[var(--text-primary)]">
+                  {previewAttachment.name}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setPreviewAttachment(null)}
+                  className="rounded-md p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  title="Close preview"
+                  aria-label="Close attachment preview"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              {previewAttachment.kind === 'image' ? (
+                <div className="flex max-h-64 items-center justify-center overflow-auto p-2">
+                  <img
+                    src={previewAttachment.src}
+                    alt={previewAttachment.name}
+                    className="max-h-60 max-w-full rounded-md object-contain"
+                  />
+                </div>
+              ) : (
+                <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words px-3 py-2 font-mono text-[11px] leading-snug text-[var(--text-secondary)]">
+                  {previewAttachment.content}
+                </pre>
+              )}
             </div>
           )}
 
@@ -1155,8 +1334,9 @@ export function ComposerBar() {
                             Upload files from computer…
                           </span>
                           <span className="block text-[11px] leading-snug text-[var(--text-muted)]">
-                            Text and images are sent with the message. Video, audio, and PDF
-                            are passed to local CLI agents by path.
+                            Text, images, PDFs, and Office files (Word, Excel,
+                            PowerPoint) are sent with the message. Video and audio are
+                            passed to local CLI agents by path.
                           </span>
                         </span>
                       </button>

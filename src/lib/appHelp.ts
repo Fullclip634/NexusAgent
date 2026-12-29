@@ -74,6 +74,7 @@ export const APP_HELP_SECTIONS: HelpSection[] = [
       'Chat — replies stream with thinking rows, tool steps, and diff cards. Accept & Write to Disk or Reject each proposed change; applied edits can be undone.',
       'Right drawer — Preview (HTML/SVG/Markdown artifacts), Inspector (file editor with Monaco), Git (status, branches, worktrees), and Tasks (agent checklist).',
       'Terminal — a built-in shell in the workspace folder; toggle with Ctrl/Cmd + `.',
+      'Attachments — use the paperclip, drag and drop files anywhere in the window, or paste. Text files and Word/Excel/PowerPoint text are inlined; PDFs are sent natively to Claude and Gemini and as extracted text to other API models; images go to vision models; video and audio are passed to local CLI agents by path.',
       'Checkpoints — per-turn file snapshots; open with Ctrl/Cmd + Shift + H to compare or restore.',
       'Git worktrees — the branch button next to New Thread creates a separate worktree for parallel work. Clean worktrees are removed when the thread is deleted; branches are kept.',
     ],
