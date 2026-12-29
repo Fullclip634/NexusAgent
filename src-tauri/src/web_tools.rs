@@ -3,6 +3,7 @@
 //! and the API provider origin allowlist in `http_fetch` are not involved.
 
 use serde::Serialize;
+use std::net::IpAddr;
 use std::time::Duration;
 use url::Url;
 
@@ -339,11 +340,82 @@ pub fn parse_search_results(html: &str, limit: usize) -> Vec<WebSearchHit> {
     hits
 }
 
+/// True for loopback, private, carrier-grade NAT, link-local, unspecified and
+/// multicast addresses (including IPv4-mapped IPv6). `web_fetch_url` refuses
+/// hosts that resolve to any of these so a page cannot probe the local machine,
+/// the LAN or cloud metadata endpoints.
+fn is_blocked_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let octets = v4.octets();
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_multicast()
+                || v4.is_broadcast()
+                || (octets[0] == 100 && (64..128).contains(&octets[1]))
+        }
+        IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_blocked_ip(IpAddr::V4(mapped));
+            }
+            let segments = v6.segments();
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (segments[0] & 0xfe00) == 0xfc00
+                || (segments[0] & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+fn host_literal_blocked(host: &str) -> bool {
+    let lower = host
+        .trim_matches(['[', ']'])
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    lower == "localhost"
+        || lower.ends_with(".localhost")
+        || lower.parse::<IpAddr>().map(is_blocked_ip).unwrap_or(false)
+}
+
+/// Rejects local/private targets before every request and redirect hop.
+async fn ensure_public_target(url: &Url) -> Result<(), String> {
+    let Some(host) = url.host_str() else {
+        return Err("The URL has no host.".to_string());
+    };
+    if host_literal_blocked(host) {
+        return Err(
+            "Refusing to fetch a local, private-network or metadata address. Use a public http(s) URL."
+                .to_string(),
+        );
+    }
+    let port = url
+        .port_or_known_default()
+        .unwrap_or(if url.scheme() == "https" { 443 } else { 80 });
+    let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host, port))
+        .await
+        .map_err(|e| format!("Could not resolve host {host}: {e}"))?
+        .collect();
+    if addrs.is_empty() {
+        return Err(format!("Could not resolve host {host}."));
+    }
+    if addrs.iter().any(|addr| is_blocked_ip(addr.ip())) {
+        return Err(
+            "Refusing to fetch a host that resolves to a local or private address.".to_string(),
+        );
+    }
+    Ok(())
+}
+
 fn build_client() -> Result<reqwest::Client, String> {
+    // Redirects are followed manually in `web_fetch_url` so each hop is checked
+    // by `ensure_public_target` before it is requested.
     reqwest::Client::builder()
         .timeout(REQUEST_TIMEOUT)
         .connect_timeout(Duration::from_secs(8))
-        .redirect(reqwest::redirect::Policy::limited(MAX_REDIRECTS))
+        .redirect(reqwest::redirect::Policy::none())
         .user_agent(USER_AGENT)
         .build()
         .map_err(|e| format!("Could not create HTTP client: {e}"))
@@ -383,19 +455,44 @@ pub async fn web_fetch_url(
     if !matches!(parsed.scheme(), "http" | "https") {
         return Err("Only http:// and https:// URLs can be fetched.".to_string());
     }
-    let response = build_client()?
-        .get(parsed)
-        .header(
-            "Accept",
-            "text/html,application/xhtml+xml,application/json;q=0.9,text/plain;q=0.8,*/*;q=0.5",
-        )
-        .send()
-        .await
-        .map_err(|e| format!("Could not fetch {target}: {e}"))?;
-    let final_url = response.url().clone();
-    if !matches!(final_url.scheme(), "http" | "https") {
-        return Err("The page redirected to an unsupported URL scheme.".to_string());
-    }
+    let client = build_client()?;
+    let mut current = parsed;
+    let mut hops = 0usize;
+    let response = loop {
+        ensure_public_target(&current).await?;
+        let response = client
+            .get(current.clone())
+            .header(
+                "Accept",
+                "text/html,application/xhtml+xml,application/json;q=0.9,text/plain;q=0.8,*/*;q=0.5",
+            )
+            .send()
+            .await
+            .map_err(|e| format!("Could not fetch {current}: {e}"))?;
+        if matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+            if hops >= MAX_REDIRECTS {
+                return Err("Too many redirects.".to_string());
+            }
+            let Some(location) = response
+                .headers()
+                .get("location")
+                .and_then(|value| value.to_str().ok())
+            else {
+                return Err("The page returned a redirect without a Location header.".to_string());
+            };
+            let next = current
+                .join(location)
+                .map_err(|e| format!("Invalid redirect URL: {e}"))?;
+            if !matches!(next.scheme(), "http" | "https") {
+                return Err("The page redirected to an unsupported URL scheme.".to_string());
+            }
+            current = next;
+            hops += 1;
+            continue;
+        }
+        break response;
+    };
+    let final_url = current;
     let status = response.status().as_u16();
     let content_type = response
         .headers()
@@ -522,6 +619,56 @@ mod tests {
         assert_eq!(hits[0].url, "https://rust-lang.org/");
         assert_eq!(hits[0].snippet, "A language empowering everyone.");
         assert_eq!(hits[1].url, "https://docs.rs/");
+    }
+
+    #[test]
+    fn blocks_loopback_private_link_local_and_mapped_ips() {
+        for ip in [
+            "127.0.0.1",
+            "10.1.2.3",
+            "172.16.0.1",
+            "192.168.0.5",
+            "169.254.169.254",
+            "0.0.0.0",
+            "100.64.0.1",
+            "255.255.255.255",
+            "::1",
+            "fe80::1",
+            "fc00::1",
+            "::ffff:127.0.0.1",
+        ] {
+            assert!(is_blocked_ip(ip.parse().unwrap()), "{ip} should be blocked");
+        }
+        for ip in [
+            "8.8.8.8",
+            "1.1.1.1",
+            "93.184.216.34",
+            "2606:4700:4700::1111",
+        ] {
+            assert!(
+                !is_blocked_ip(ip.parse().unwrap()),
+                "{ip} should be allowed"
+            );
+        }
+        assert!(host_literal_blocked("localhost"));
+        assert!(host_literal_blocked("foo.localhost"));
+        assert!(host_literal_blocked("127.0.0.1"));
+        assert!(!host_literal_blocked("example.com"));
+    }
+
+    #[tokio::test]
+    async fn web_fetch_refuses_local_and_private_targets() {
+        for url in [
+            "http://127.0.0.1/",
+            "http://localhost:8080/",
+            "http://[::1]/",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://192.168.1.1/",
+            "http://10.0.0.5/",
+        ] {
+            let parsed = Url::parse(url).unwrap();
+            assert!(ensure_public_target(&parsed).await.is_err(), "{url}");
+        }
     }
 
     #[test]

@@ -696,9 +696,12 @@ export function getEffortOptions(
     return union;
   }
   const cfg = settings.providers[providerId as ApiProviderId];
-  // API effort options come only from what the provider (or the user) declares:
-  // a Settings override or the live model catalog. No hardcoded family guess,
-  // so a provider never shows an effort dropdown it cannot honor.
+  // API effort options come from (in order): a Settings override, the live
+  // model catalog (OpenRouter `reasoning.supported_efforts`, DeepSeek
+  // `effort.supported_levels`), or a declared list for the three native
+  // providers whose request builders actually send an effort parameter.
+  // Unknown OpenAI-compatible/custom endpoints stay catalog-only so they never
+  // show an effort dropdown they cannot honor.
   if (cfg?.effortLevels?.length) return cfg.effortLevels;
   const resolvedModel = model
     ? resolveCatalogModelId(
@@ -710,7 +713,8 @@ export function getEffortOptions(
     ? cfg?.modelCatalog?.[resolvedModel]?.effortLevels
     : undefined;
   if (catalogLevels?.length) return catalogLevels;
-  return [];
+  const declared = NATIVE_API_EFFORT_LEVELS[providerId as ApiProviderId];
+  return declared ? [...declared] : [];
 }
 
 /**
@@ -730,6 +734,20 @@ export function resolveApiReasoningEffort(
   const resolved = resolveApiModelId(providerId, model, settings);
   return settings.providers[providerId]?.modelCatalog?.[resolved]?.defaultEffort?.trim() || undefined;
 }
+
+/**
+ * Declared effort tiers for the three native API providers whose request
+ * builders actually send an effort parameter (Anthropic `output_config.effort`,
+ * OpenAI `reasoning_effort`, Gemini `thinkingConfig.thinkingLevel`). Their
+ * `/models` catalogs do not advertise tiers, so they are declared here.
+ * OpenAI-compatible/custom endpoints stay catalog-only: no dropdown unless the
+ * endpoint catalog or the user declares which tiers are valid.
+ */
+const NATIVE_API_EFFORT_LEVELS: Partial<Record<ApiProviderId, readonly string[]>> = {
+  anthropic: ['low', 'medium', 'high', 'xhigh', 'max'],
+  openai: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
+  gemini: ['minimal', 'low', 'medium', 'high', 'xhigh'],
+};
 
 /** Formats a catalog token count as a compact window size ("200k", "1M"). */
 export function formatContextWindowSize(tokens: number): string {

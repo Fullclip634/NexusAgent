@@ -277,13 +277,49 @@ describe('effort level precedence', () => {
       cliProviders: emptyCli,
     }) as unknown as Parameters<typeof getEffortOptions>[2];
 
-  it('shows no effort options when the provider catalog advertises none', () => {
+  it('keeps declared effort tiers for native providers and catalog-only for compatible endpoints', () => {
     const settings = settingsFor({ models: ['acme/plain'] });
+    // Unknown OpenAI-compatible/custom endpoints show no guessing dropdown.
     expect(getEffortOptions('openai-compatible:or1', 'acme/plain', settings, [])).toEqual([]);
-    expect(getEffortOptions('openai', 'gpt-4o', settings, [])).toEqual([]);
-    // A Settings override is still honored without catalog metadata.
+    // Anthropic, OpenAI and Google are native providers whose request builders
+    // send effort (output_config.effort / reasoning_effort / thinkingLevel).
+    expect(getEffortOptions('anthropic', 'claude-opus-5.6', settings, [])).toEqual([
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+      'max',
+    ]);
+    expect(getEffortOptions('openai', 'gpt-6.1-sol', settings, [])).toEqual([
+      'none',
+      'minimal',
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+      'max',
+    ]);
+    expect(getEffortOptions('gemini', 'gemini-4-pro', settings, [])).toEqual([
+      'minimal',
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+    ]);
+    // A Settings override is still honored, including for compatible endpoints.
     const custom = settingsFor({ models: ['acme/plain'], effortLevels: ['quick', 'deep'] });
     expect(getEffortOptions('openai-compatible:or1', 'acme/plain', custom, [])).toEqual([
+      'quick',
+      'deep',
+    ]);
+    const nativeOverride = {
+      ...settings,
+      providers: {
+        ...settings.providers,
+        anthropic: { ...settings.providers.anthropic, effortLevels: ['quick', 'deep'] },
+      },
+    } as unknown as Parameters<typeof getEffortOptions>[2];
+    expect(getEffortOptions('anthropic', 'claude-opus-5.6', nativeOverride, [])).toEqual([
       'quick',
       'deep',
     ]);
