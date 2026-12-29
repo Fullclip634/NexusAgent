@@ -46,8 +46,7 @@ Download the file for your platform from [Releases](https://github.com/Fullclip6
 | Platform | Download | Notes |
 | --- | --- | --- |
 | Windows (x64) | `NexusAgent_<version>_x64-setup.exe` | NSIS installer. The WebView2 bootstrapper is embedded and only downloads the runtime if it is missing. |
-| macOS (Apple silicon) | `NexusAgent_<version>_aarch64.dmg` | Apple silicon build. Not Developer ID signed, so right-click → **Open** the first time. |
-| macOS (Intel) | `NexusAgent_<version>_x64.dmg` | Intel build. Not Developer ID signed, so right-click → **Open** the first time. |
+| macOS (Apple silicon + Intel) | `NexusAgent_<version>_universal.dmg` | Universal app. Not Developer ID signed, so right-click → **Open** the first time. |
 | Linux (x64) | `NexusAgent_<version>_amd64.AppImage` or `.deb` | AppImage is portable; the `.deb` installs on Debian/Ubuntu. |
 
 Verify the download before running it:
@@ -61,7 +60,7 @@ Get-FileHash .\NexusAgent_*_x64-setup.exe -Algorithm SHA256
 # Linux
 sha256sum -c NexusAgent_*_amd64.AppImage.sha256
 # macOS
-shasum -a 256 -c NexusAgent_*_aarch64.dmg.sha256
+shasum -a 256 -c NexusAgent_*_universal.dmg.sha256
 ```
 
 Compare the output with the matching `.sha256` file or `SHA256SUMS.txt`.
@@ -99,7 +98,7 @@ npm run tauri build    # build an installer/bundle
 - The built-in terminal is a full shell running as your user, not a sandbox: commands you type there are not filtered by the permission mode or the agent shell guards. Switching or clearing the workspace closes its terminals, and all shells are killed when the app exits.
 - The Linux keyring needs `secret-tool` and an unlocked Secret Service keyring. Without it, saving keys fails with an error instead of writing plaintext.
 - Paid APIs and real CLI binaries are not exercised in CI; tests use fixtures and loopback servers.
-- Linux packages are built on Ubuntu 22.04 (glibc 2.35) so the AppImage and `.deb` run on distributions at least that recent. macOS builds are architecture-specific (Apple silicon / Intel) and unsigned and not notarized.
+- Linux packages are built on Ubuntu 22.04 (glibc 2.35) so the AppImage and `.deb` run on distributions at least that recent. macOS builds are universal but unsigned and not notarized.
 
 ## Brand icons
 
@@ -122,5 +121,5 @@ CI runs lint, tests (including the accessibility smoke test), the production bui
 
 1. Update the version in `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, and `src-tauri/Cargo.lock`, and add the matching `## [x.y.z]` section to `CHANGELOG.md`.
 2. Commit, then push a tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
-3. The **Build & Release** workflow builds the Windows NSIS installer, the macOS dmgs (Intel and Apple silicon in parallel), and the Linux AppImage/deb, smoke-checks each package, merges their updater fragments into `latest.json`, and publishes the GitHub Release. The tag must match the version in `package.json`.
+3. The **Build & Release** workflow builds the Windows NSIS installer, the macOS universal dmg, and the Linux AppImage/deb, smoke-checks each package, merges their updater fragments into `latest.json`, and publishes the GitHub Release. The tag must match the version in `package.json`.
 4. Signing is optional and driven by repository secrets. Windows Authenticode uses `WINDOWS_CERTIFICATE_BASE64` and `WINDOWS_CERTIFICATE_PASSWORD`; macOS Developer ID signing and notarization use `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`, and `APPLE_TEAM_ID`. Without them the workflow builds unsigned installers and prints a warning explaining what users will see.
