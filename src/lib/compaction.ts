@@ -37,7 +37,26 @@ export function buildCompactionProviderMessages(
   const transcript = toSummarize
     .map((m) => {
       const role = m.role === 'assistant' ? 'Assistant' : m.role === 'user' ? 'User' : 'System';
-      return `${role}:\n${m.content.slice(0, 6000)}`;
+      const extras: string[] = [];
+      for (const file of m.attachments ?? []) {
+        extras.push(
+          file.content
+            ? `[Attached file: ${file.name}]\n${file.content.slice(0, 2000)}`
+            : `[Attached file: ${file.name} (${file.relativePath})]`,
+        );
+      }
+      for (const doc of m.attachedDocuments ?? []) {
+        const pages = doc.pages
+          ? ` (${doc.pages} page${doc.pages === 1 ? '' : 's'})`
+          : '';
+        extras.push(
+          doc.text?.trim()
+            ? `[Attached PDF: ${doc.name}${pages}]\n${doc.text.slice(0, 2000)}`
+            : `[Attached PDF: ${doc.name}${pages}]`,
+        );
+      }
+      const body = [m.content.slice(0, 6000), ...extras].join('\n');
+      return `${role}:\n${body}`;
     })
     .join('\n\n');
   return [

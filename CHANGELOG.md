@@ -5,6 +5,20 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.12.2] - 2026-12-29
+
+### Added
+
+- **PDF attachments.** Attach PDFs with the paperclip, drag and drop, or paste (up to 10 MB each, 4 per message). Claude, Gemini, and OpenAI-compatible endpoints using the Responses API receive the original PDF natively; every other API provider gets the extracted text inlined with page markers, capped at 200 pages or 100,000 characters. PDF chips show the page count and open a text preview, and scanned PDFs with no selectable text are called out with a hint to use Claude, Gemini, or a local CLI agent. Local CLI agents receive the PDF saved to a temporary file path.
+- **Word, Excel, and PowerPoint attachments.** `.docx`, `.xlsx`, and `.pptx` files (up to 10 MB) are converted to readable text locally — Word paragraphs, each spreadsheet as CSV per sheet, and each slide's text — and inlined into the prompt like text files, with the same 100,000-character cap and a preview on click.
+- **Attachment previews and window-wide drop.** Click any attached file, PDF, or image chip to preview its content, and drop files anywhere in the window instead of only on the composer box.
+- **Attach-time vision warning.** Adding an image while the selected model has no vision support now warns immediately instead of only at send time.
+- **PDFs in the context meter and compaction.** Extracted PDF text counts toward the local context estimate, and conversation compaction includes attached files and PDF excerpts so summaries keep what documents said.
+
+### Changed
+
+- **Clearer attachment guidance.** The attach menu and Help panel now describe exactly which files are sent with the message (text, images, PDFs, Office documents) and which are passed to local CLI agents by path (video and audio).
+
 ## [0.12.1] - 2026-12-29
 
 ### Fixed

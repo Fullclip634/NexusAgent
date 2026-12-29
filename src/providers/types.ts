@@ -53,6 +53,8 @@ export interface ProviderMessage {
   thinking?: string;
   thinkingBlocks?: ThinkingBlockData[];
   attachedImages?: Array<{ data: string; mimeType: string }>;
+  /** PDFs sent natively (Anthropic document blocks, Gemini inline data, OpenAI Responses input_file). */
+  attachedDocuments?: Array<{ name: string; mimeType: string; data: string }>;
   toolCalls?: ToolCallRequest[];
   toolResults?: ToolResultMessage[];
   /** Marks a `/compact` summary turn so CLI prompt builders never truncate it. */
