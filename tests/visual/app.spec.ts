@@ -561,6 +561,46 @@ test.describe('standards (0.15.0)', () => {
     return page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   }
 
+  test('every prompt and reply has a copy button that copies the message text', async ({
+    page,
+    context,
+  }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await seedStandards(page);
+
+    // Copy buttons are quiet icons: hidden until the message is hovered (or focused).
+    const replyCopy = page.getByRole('button', { name: 'Copy reply' }).first();
+    const promptCopy = page.getByRole('button', { name: 'Copy message' }).first();
+    await expect(replyCopy).toHaveCSS('opacity', '0');
+    await expect(promptCopy).toHaveCSS('opacity', '0');
+
+    // Assistant reply: hover reveals the icon; it copies the raw Markdown (fenced code included).
+    await page.locator('article').first().hover();
+    await expect(replyCopy).toHaveCSS('opacity', '1');
+    await replyCopy.click();
+    await expect(replyCopy.locator('svg.lucide-check')).toBeVisible();
+    const copiedReply = await page.evaluate(() => navigator.clipboard.readText());
+    expect(copiedReply).toContain('Added `GET /health`.');
+    expect(copiedReply).toContain('```ts');
+
+    // User prompt: hovering the sent bubble reveals its copy icon.
+    await page.getByText('Add a /health endpoint and a test for it.').first().hover();
+    await expect(promptCopy).toHaveCSS('opacity', '1');
+    await promptCopy.click();
+    await expect(promptCopy.locator('svg.lucide-check')).toBeVisible();
+    const copiedPrompt = await page.evaluate(() => navigator.clipboard.readText());
+    expect(copiedPrompt).toBe('Add a /health endpoint and a test for it.');
+
+    // Code block copy is icon-only too (no visible text, accessible name only).
+    const codeCopy = page.getByRole('button', { name: 'Copy code' }).first();
+    await expect(codeCopy).toBeVisible();
+    await expect(codeCopy).toHaveText('');
+    await codeCopy.click();
+    await expect(codeCopy.locator('svg.lucide-check')).toBeVisible();
+    const copiedCode = await page.evaluate(() => navigator.clipboard.readText());
+    expect(copiedCode).toContain("app.get('/health'");
+  });
+
   test('attachments: one attach entry accepts images and enforces one documented size limit', async ({
     page,
   }) => {

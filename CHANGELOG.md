@@ -5,6 +5,17 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.16.1] - 2026-12-30
+
+### Added
+
+- **Copy buttons on every prompt and reply.** Each assistant reply has a quiet Copy icon button in its header and each sent user message has one under its bubble — matching the Codex / Claude / ChatGPT pattern where the action row is hidden until you hover the message, then reveals (it also appears on keyboard focus and is always visible on touch devices where hover is unavailable; `@media (hover: none)`). Clicking copies the raw Markdown (user prompts with their original text, replies with fenced code blocks) and briefly shows a check mark plus a "Copied" status for screen readers; a textarea fallback covers environments without the async clipboard API, with an error toast if both fail. The code block Copy button is icon-only as well (aria-label "Copy code"). All copy buttons are 24.5 px targets with a focus-visible ring and pass the light/dark target sweeps.
+
+### Fixed
+
+- **Active agents strip now shows the model and live elapsed time**, matching the T6 spec ("name, model, elapsed, state, Stop"). Each running subagent chip above the composer shows the model (hidden on very narrow windows), a per-second timer (`12s`, `1m 05s`), the spinner as the running state, and the Stop button.
+- Added Playwright coverage for the strip while a subagent is running, for **Stop** cancelling one subagent (activity row shows "Stopped by you", parent receives the stopped tool result and finishes normally), for the inline failure path, and for the prompt/reply copy buttons (clipboard content + check-mark feedback).
+
 ## [0.16.0] - 2026-12-30
 
 ### Added

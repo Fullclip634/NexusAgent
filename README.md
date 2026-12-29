@@ -2,7 +2,7 @@
 
 A desktop app for working with AI coding assistants. It runs on Windows, macOS, and Linux (Tauri v2) and connects either to the local AI apps you already have — Claude Code, Codex, GitHub Copilot, OpenCode, Kilo Code, CodeBuddy, Cline, Gemini, Pi, Hermes Agent, and Google Antigravity — or to direct API providers and local OpenAI-compatible servers.
 
-Version: 0.16.0 · License: MIT ([LICENSE](LICENSE)) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
+Version: 0.16.1 · License: MIT ([LICENSE](LICENSE)) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
 
 ## Screenshots
 
@@ -18,7 +18,7 @@ Screenshots show a sample workspace and conversation.
 
 ## What it does
 
-- Chat in threads with streaming replies, Markdown, code blocks, file and image attachments, and a context-window meter. Attach files from your computer with the attach menu (one picker for text, images up to 1.8 MB each, PDF and Office files up to 10 MB each, and other files; up to 4 images, 4 PDFs and 12 attachments per message), drag and drop anywhere in the window, or paste: text files and Word/Excel/PowerPoint text are inlined, images are sent as vision input, PDFs are sent natively to Claude and Gemini (and as extracted text to other API providers), and video/audio files are passed to local AI apps by path.
+- Chat in threads with streaming replies, Markdown, code blocks, **copy buttons on every prompt and reply** (hover a message to reveal the copy icon; always visible on touch), file and image attachments, and a context-window meter. Attach files from your computer with the attach menu (one picker for text, images up to 1.8 MB each, PDF and Office files up to 10 MB each, and other files; up to 4 images, 4 PDFs and 12 attachments per message), drag and drop anywhere in the window, or paste: text files and Word/Excel/PowerPoint text are inlined, images are sent as vision input, PDFs are sent natively to Claude and Gemini (and as extracted text to other API providers), and video/audio files are passed to local AI apps by path.
 - Run threads independently: start a task in one thread, switch to another and keep working, or send follow-up messages while the current turn is still running. Follow-ups are queued (and can be removed before they run); **Stop** cancels the active turn and clears its queue.
 - Run a thread in its own Git worktree: the branch button next to **New Thread** creates a linked worktree (and branch) next to the repository so parallel threads edit separate folders. The thread list and title bar show the worktree branch, and deleting the thread removes the worktree when it is clean while always keeping the branch.
 - Pick a model or CLI from a switcher that shows each provider's official mark — Claude, Claude Code, OpenAI/Codex, Gemini, DeepSeek, Antigravity, OpenCode, Kilo Code, Copilot, CodeBuddy, Cline, Pi, Hermes Agent, Groq, OpenRouter, Ollama, LM Studio, and more. The same icons carry through Settings, the sidebar CLI panel, message headers, and the thread list.

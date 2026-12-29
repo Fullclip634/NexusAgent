@@ -6,6 +6,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { installMockDesktop } from './mockTauri';
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const sse = (events: unknown[]) =>
   events.map((e) => (typeof e === 'string' ? e : JSON.stringify(e))).join('\n') +
   '\n\n';
@@ -197,7 +198,8 @@ test.describe('subagent end-to-end flow', () => {
         });
       }
       if (n === 3) {
-        // Subagent turn 2: final summary.
+        // Subagent turn 2: final summary (delayed so the running strip is observable).
+        await sleep(1800);
         return route.fulfill({
           status: 200,
           headers,
@@ -221,7 +223,16 @@ test.describe('subagent end-to-end flow', () => {
     await page.locator('#composer-input').fill('@explore find the health route');
     await page.locator('#send-message-btn').click();
 
+    // While the subagent runs, the Active agents strip shows name, model, elapsed time and Stop.
+    const strip = page.locator('#active-subagents-strip');
+    await expect(strip).toBeVisible({ timeout: 8000 });
+    await expect(strip).toContainText('Subagent · explore');
+    await expect(strip).toContainText('demo-model');
+    await expect(strip).toContainText(/\d+s/);
+    await expect(strip.getByRole('button', { name: 'Stop Subagent · explore' })).toBeVisible();
+
     await expect(page.getByText('The /health route is defined in src/server.ts (line 3).')).toBeVisible({ timeout: 12000 });
+    await expect(strip).toHaveCount(0);
 
     // 1. Parent turn 1 offered the Agent tool restricted to the mentioned agent.
     const parentTools = (bodies[0].tools ?? []).map((t) => t.function?.name);
@@ -265,6 +276,72 @@ test.describe('subagent end-to-end flow', () => {
     await expect(page.getByText('Find the /health route in src/server.ts and report the file and line.')).toBeVisible();
     await expect(page.getByText(/Found the \/health route in src\/server\.ts at line 3\./)).toBeVisible();
     expect(errs).toEqual([]);
+  });
+
+  test('Stop cancels one running subagent and the parent continues with the stopped result', async ({ page }) => {
+    await setup(page);
+    const bodies: CapturedBody[] = [];
+    await page.route('https://example.test/**', async (route) => {
+      const req = route.request();
+      if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+      if (!req.url().endsWith('/chat/completions')) return route.abort();
+      bodies.push(JSON.parse(req.postData() || '{}') as CapturedBody);
+      const n = bodies.length;
+      const headers = { ...CORS, 'content-type': 'text/event-stream' };
+      if (n === 1) {
+        return route.fulfill({
+          status: 200,
+          headers,
+          body: toolCallSSE('call-agent-stop', 'Agent', {
+            subagent_type: 'explore',
+            description: 'Long research',
+            prompt: 'Search the whole repository.',
+          }),
+        });
+      }
+      if (n === 2) {
+        // Subagent first turn hangs long enough for the user to stop it.
+        await sleep(5000);
+        return route.fulfill({ status: 200, headers, body: textSSE('too late') }).catch(() => undefined);
+      }
+      if (n === 3) {
+        return route.fulfill({
+          status: 200,
+          headers,
+          body: textSSE('Okay, I stopped the subagent and continued without it.'),
+        });
+      }
+      return route.abort();
+    });
+    await page.goto('/');
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+    await page.waitForTimeout(400);
+    await page.locator('#composer-input').fill('@explore research everything');
+    await page.locator('#send-message-btn').click();
+
+    const strip = page.locator('#active-subagents-strip');
+    await expect(strip).toBeVisible({ timeout: 8000 });
+    await strip.getByRole('button', { name: 'Stop Subagent · explore' }).click();
+    await expect(page.getByText('Okay, I stopped the subagent and continued without it.')).toBeVisible({ timeout: 12000 });
+    await expect(strip).toHaveCount(0);
+
+    // The parent received the stopped result as a tool error.
+    const parentTurn2 = bodies[bodies.length - 1];
+    const agentResult = (parentTurn2.messages ?? []).find((m) => m.role === 'tool');
+    expect(String(agentResult?.content ?? '')).toContain('Subagent was stopped by the user');
+
+    await page
+      .locator('button[aria-expanded]')
+      .filter({ hasText: /Activity/ })
+      .first()
+      .click();
+    const subRow = page
+      .locator('button[aria-expanded]')
+      .filter({ hasText: /Subagent · explore/ })
+      .filter({ hasNotText: /Activity ·/ })
+      .first();
+    await expect(subRow).toBeVisible();
+    await expect(subRow).toContainText('Stopped by you');
   });
 
   test('a failing subagent surfaces an error row and the parent still answers', async ({ page }) => {

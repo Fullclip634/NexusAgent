@@ -321,17 +321,42 @@ export function ComposerBar() {
   const registeredAgents = useMemo(() => getRegisteredSubagents(customAgents), [customAgents]);
   const runningSubagents = useMemo(() => {
     if (!activeThread) return [];
-    const out: Array<{ id: string; label: string }> = [];
+    const out: Array<{
+      id: string;
+      label: string;
+      name: string;
+      model?: string;
+      startedAt: number;
+    }> = [];
     for (const msg of activeThread.messages) {
       if (!msg.isStreaming) continue;
       for (const act of msg.activities ?? []) {
         if (act.kind === 'subagent' && act.status === 'running') {
-          out.push({ id: act.id, label: act.label });
+          out.push({
+            id: act.id,
+            label: act.label,
+            name: act.subagent?.name ?? act.label.replace(/^Subagent · /, ''),
+            model: act.subagent?.model,
+            startedAt: act.startedAt,
+          });
         }
       }
     }
     return out;
   }, [activeThread]);
+  // Tick once a second while subagents run so the strip shows live elapsed time.
+  const [subagentTick, setSubagentTick] = useState(() => Date.now());
+  useEffect(() => {
+    if (runningSubagents.length === 0) return;
+    setSubagentTick(Date.now());
+    const timer = setInterval(() => setSubagentTick(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [runningSubagents.length]);
+  const formatSubagentElapsed = (startedAt: number) => {
+    const seconds = Math.max(0, Math.floor((subagentTick - startedAt) / 1000));
+    if (seconds < 60) return `${seconds}s`;
+    return `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, '0')}s`;
+  };
   const effectiveSubagentsEnabled =
     Boolean(activeThread?.subagentsEnabled) || Boolean(settings.subagentsAuto);
   const filteredFiles = useMemo(() => {
@@ -1016,6 +1041,17 @@ export function ComposerBar() {
                 />
                 <span className="max-w-[220px] truncate font-medium">{sub.label}</span>
                 <span className="sr-only"> running</span>
+                {sub.model && (
+                  <span className="hidden max-w-[140px] truncate font-mono text-[10px] text-[var(--text-muted)] @max-[520px]:hidden">
+                    {sub.model}
+                  </span>
+                )}
+                <span
+                  className="shrink-0 font-mono text-[10px] tabular-nums text-[var(--text-muted)]"
+                  title="Elapsed time"
+                >
+                  {formatSubagentElapsed(sub.startedAt)}
+                </span>
                 <button
                   type="button"
                   onClick={() => stopSubagent(activeThreadId, sub.id)}
