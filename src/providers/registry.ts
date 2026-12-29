@@ -873,6 +873,20 @@ export function getContextWindow(
     .value;
 }
 
+/**
+ * Whether this provider + API style can use server-side web search:
+ * Anthropic's `web_search` server tool, OpenAI's Responses `web_search`, and
+ * Gemini's Google Search grounding. Everything else uses the built-in tools.
+ */
+export function supportsNativeWebSearch(
+  providerId: ProviderId,
+  apiStyle?: OpenAIApiStyle,
+): boolean {
+  if (providerId === 'anthropic' || providerId === 'gemini') return true;
+  if (providerId === 'openai') return apiStyle === 'responses';
+  return false;
+}
+
 export function getPresetLabel(providerId: ProviderId, model: string): string {
   const trimmed = model.trim();
   if (!trimmed) return 'Default model';

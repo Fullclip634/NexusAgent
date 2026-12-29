@@ -90,6 +90,7 @@ import {
   parseCustomList,
   resolveApiModelId,
   splitCustomArgs,
+  supportsNativeWebSearch,
 } from '../providers';
 import { useAppStore } from '../store/useAppStore';
 import { McpBadge, McpIcon } from './McpIcon';
@@ -3008,6 +3009,37 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                           <option value="responses">Responses API (/responses)</option>
                         </select>
                       </div>
+                    )}
+
+                    {supportsNativeWebSearch(
+                      activeProviderId,
+                      activeProviderCfg.openAiApiStyle,
+                    ) && (
+                      <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2">
+                        <input
+                          type="checkbox"
+                          aria-label="Use provider-native web search"
+                          className="mt-0.5 h-3.5 w-3.5 accent-[var(--accent)]"
+                          checked={Boolean(activeProviderCfg.nativeWebSearch)}
+                          onChange={(e) =>
+                            updateProviderSettings(activeProviderId, {
+                              nativeWebSearch: e.target.checked,
+                            })
+                          }
+                        />
+                        <span className="min-w-0">
+                          <span className="block text-[12px] font-medium text-[var(--text-primary)]">
+                            Use provider-native web search
+                          </span>
+                          <span className="mt-0.5 block text-[11px] leading-snug text-[var(--text-muted)]">
+                            {activeProviderId === 'anthropic'
+                              ? 'Lets Claude use Anthropic’s server-side web_search tool instead of NexusAgent’s built-in web_search / web_fetch tools.'
+                              : activeProviderId === 'openai'
+                                ? 'Lets GPT use the Responses API’s built-in web_search tool instead of NexusAgent’s built-in tools.'
+                                : 'Lets Gemini use Google Search grounding instead of NexusAgent’s built-in web tools.'}
+                          </span>
+                        </span>
+                      </label>
                     )}
 
                     <div>

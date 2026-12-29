@@ -10,6 +10,7 @@ import { extractArtifacts, extractFileEdits } from '../lib/parser';
 import {
   buildMcpToolRegistry,
   executeAgentTool,
+  filterBuiltinToolsForNativeSearch,
   getBuiltinToolDefinitions,
   isSecretFilePath,
   type ApprovalChoice,
@@ -129,6 +130,7 @@ import {
   resolveApiReasoningEffort,
   resolveCliReasoningEffort,
   splitCustomArgs,
+  supportsNativeWebSearch,
   verifyProviderConnection,
 } from '../providers';
 import { CLI_TOOL_LABELS } from '../lib/cliStatus';
@@ -2132,9 +2134,20 @@ export const useAppStore = create<AppState>((set, get) => {
         let conversationMessages: ProviderMessage[] =
           normalizeConversationMessages(mappedHistory);
 
+        // Server-side search (Anthropic / OpenAI Responses / Gemini) replaces the
+        // built-in web tools when the connection enables it; Plan mode stays offline.
+        const apiStyleForRun = activeThread.openAiApiStyle ?? apiCfg?.openAiApiStyle;
+        const nativeWebSearchActive =
+          !isCli &&
+          activePermissionMode !== 'plan' &&
+          Boolean(apiCfg?.nativeWebSearch) &&
+          supportsNativeWebSearch(providerId, apiStyleForRun);
         const builtinDefs =
           workspacePath && settings.promptMode === 'agentic'
-            ? getBuiltinToolDefinitions(activePermissionMode)
+            ? filterBuiltinToolsForNativeSearch(
+                getBuiltinToolDefinitions(activePermissionMode),
+                nativeWebSearchActive,
+              )
             : [];
         let mcpRegistry = buildMcpToolRegistry([]);
 
@@ -2197,6 +2210,7 @@ export const useAppStore = create<AppState>((set, get) => {
           maxTokens: settings.maxTokens,
           systemPrompt: baseSystemPrompt,
           openAiApiStyle: activeThread.openAiApiStyle ?? apiCfg?.openAiApiStyle,
+          nativeWebSearch: nativeWebSearchActive,
           reasoningEffort: resolveApiReasoningEffort(
             providerId as ApiProviderId,
             effectiveModel,
@@ -3362,14 +3376,32 @@ export const useAppStore = create<AppState>((set, get) => {
         'success',
         result.message || `${CLI_TOOL_LABELS[tool]} signed out.`,
       );
-      // Re-probe auth, models and context window, then refresh account usage.
-      const status = await detectCliStatus(tool, customPath);
-      if (status) {
+      const applyStatus = (status: CliStatus) => {
         set((state) => ({
           cliStatuses: state.cliStatuses.some((item) => item.provider === tool)
             ? state.cliStatuses.map((item) => (item.provider === tool ? status : item))
             : [...state.cliStatuses, status],
         }));
+      };
+      // Re-probe auth, models and context window, then refresh account usage.
+      if (result.interactive) {
+        // The logout runs in an external terminal (provider picker/prompt): poll
+        // this CLI until it reports a non signed-in state (up to ~2 minutes).
+        for (let attempt = 0; attempt < 40; attempt += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 3000));
+          try {
+            const status = await detectCliStatus(tool, customPath);
+            if (status) {
+              applyStatus(status);
+              if (status.auth !== 'signed_in') break;
+            }
+          } catch {
+            // Keep polling; a transient probe failure should not end the watch.
+          }
+        }
+      } else {
+        const status = await detectCliStatus(tool, customPath);
+        if (status) applyStatus(status);
       }
       try {
         await get().refreshCliUsage(tool);

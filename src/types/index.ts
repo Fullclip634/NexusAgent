@@ -123,6 +123,8 @@ export interface CliLogoutResult {
   /** Credential files removed by the file-based fallback. */
   removed: string[];
   usedCommand: boolean;
+  /** True when an external terminal was opened for an interactive logout. */
+  interactive: boolean;
 }
 
 export interface CliStatus {
@@ -295,6 +297,12 @@ export interface ProviderSettings {
   effortLevels?: string[];
   /** Auto-detect from the model name, or force modern reasoning params on/off. */
   reasoningMode?: ReasoningMode;
+  /**
+   * Use the provider's server-side web search (Anthropic web_search tool,
+   * OpenAI Responses web_search, Gemini Google Search grounding) instead of
+   * NexusAgent's built-in web_search / web_fetch tools.
+   */
+  nativeWebSearch?: boolean;
   /** Optional context-window override (e.g. "200k", "1M", "128000"). */
   contextWindow?: string;
 }

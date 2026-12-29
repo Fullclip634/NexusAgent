@@ -15,6 +15,7 @@ const SEARCH_TOOL_NAMES = new Set([
   'google_web_search',
   'browser.search',
   'browser_search',
+  'web_search_tool',
 ]);
 
 const FETCH_TOOL_NAMES = new Set([
@@ -27,9 +28,15 @@ const FETCH_TOOL_NAMES = new Set([
   'browser.navigate',
   'browser_navigate',
   'open_url',
+  'open_page',
   'read_url_content',
   'fetch_page',
+  'fetch_webpage',
+  'webpage_fetch',
+  'read_page',
   'read_webpage',
+  'browse_url',
+  'get_url',
   'webpage_read',
 ]);
 

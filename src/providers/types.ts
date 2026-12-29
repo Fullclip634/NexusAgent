@@ -84,6 +84,8 @@ export interface ModelConfig {
   mcpServers?: McpServerConfig[];
   /** Native function-calling tool definitions (Direct API providers). */
   tools?: AgentToolDefinition[];
+  /** Add the provider's server-side web search tool (Anthropic / OpenAI Responses / Gemini). */
+  nativeWebSearch?: boolean;
   /** Persistent CLI session/conversation/thread ID for resume. */
   cliSessionId?: string;
   /** Route local CLI permission prompts through NexusAgent's approval dialog. */

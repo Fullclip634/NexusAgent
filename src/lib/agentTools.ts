@@ -299,6 +299,15 @@ export function getBuiltinToolDefinitions(mode: PermissionMode): AgentToolDefini
   ];
 }
 
+/** Drops the built-in web tools when the provider's native server-side search is active. */
+export function filterBuiltinToolsForNativeSearch(
+  defs: AgentToolDefinition[],
+  nativeWebSearch: boolean,
+): AgentToolDefinition[] {
+  if (!nativeWebSearch) return defs;
+  return defs.filter((tool) => tool.name !== 'web_search' && tool.name !== 'web_fetch');
+}
+
 function sanitizeToolSegment(raw: string): string {
   const clean = raw.replace(/[^a-zA-Z0-9_]/g, '_').replace(/^-+|-+$/g, '');
   return clean || 'tool';

@@ -2,7 +2,7 @@
 
 A desktop app for working with AI coding assistants. It runs on Windows, macOS, and Linux (Tauri v2) and connects either to local CLI subscriptions you already have — Claude Code, Codex, GitHub Copilot, OpenCode, Kilo Code, CodeBuddy, Cline, Gemini, Pi, Hermes Agent, and Google Antigravity — or to direct API providers and local OpenAI-compatible servers.
 
-Version: 0.13.1 · License: MIT ([LICENSE](LICENSE)) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
+Version: 0.14.0 · License: MIT ([LICENSE](LICENSE)) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
 
 ## Screenshots
 
@@ -25,10 +25,10 @@ Screenshots show a sample workspace and conversation.
 - See what the agent is doing: each reply shows a live activity timeline of tools, commands, file edits, searches, MCP calls, and task updates, with running/done/error states and durations. Approvals show which thread they belong to.
 - Monitor token usage and limits: the composer gauge opens a usage panel with the context-window limit and current usage (and whether it came from Settings, the CLI model catalog, a runtime report, or a family estimate), per-thread input/output/cached totals, and account limit windows for Claude Code, Codex, and Antigravity CLI — updated live during replies and refreshable on demand.
 - Model, effort, and flag choices adapt to what is actually available. Direct API connections load their model catalog from the provider's `/models` endpoint (refresh on demand, cached for 24h) and keep user-added model IDs. Local CLIs report installed models, effort levels, and supported flags from the installed binary's own `--help`/catalog output. Anything a provider does not expose can be added in Settings — custom models, effort levels, model/effort flag overrides, run timeout, context window, and a reasoning-parameters mode — so new CLI releases and API models do not require a code change.
-- Connection status is explicit: the sidebar and Settings show **Connected**, **Sign in needed**, **Installed** (unverified), **Check failed**, or **Not installed** for every CLI. A connected CLI shows **Sign out** and **Switch account** buttons with a progress indicator; sign-out runs the CLI's logout command (`claude auth logout`, `codex logout`, `agy logout`, `hermes logout`) or, for CLIs with only an interactive logout, clears its stored credential files, then re-probes auth, models and usage.
+- Connection status is explicit: the sidebar and Settings show **Connected**, **Sign in needed**, **Installed** (unverified), **Check failed**, or **Not installed** for every CLI. A connected CLI shows **Sign out** and **Switch account** buttons with a progress indicator; sign-out runs the CLI's logout command (`claude auth logout`, `codex logout`, `agy logout`, `hermes logout`), opens the interactive logout in a terminal for OpenCode/Kilo Code/Pi (`auth logout`), or clears stored credential files for CLIs without a logout command, then re-probes auth, models and usage.
 - Install a missing CLI without leaving Settings: NexusAgent checks whether npm is available and, after you confirm, runs the official `npm install -g` command for Claude Code, Codex, OpenCode, Kilo Code, Copilot, CodeBuddy, Cline, Gemini, or Pi — streaming the npm output with a Cancel button, then re-detecting the CLI automatically. If npm is missing, the card links to Node.js; CLIs distributed as vendor install scripts (Antigravity, Hermes Agent) keep the copyable command and docs link instead of running a remote script.
 - Follow multi-step work with a live task checklist in the chat; it updates as the agent works and is saved with the thread.
-- Work in a project folder you choose. The assistant can read, search, edit, and run commands through built-in tools; direct API chats also get built-in `web_search` and `web_fetch` tools (keyless DuckDuckGo search and a Rust-side page fetcher that blocks local/private addresses, with a 10s timeout, 2 MB cap and HTML-to-text) behind the same approval flow as `run_command`. Edits appear as reviewable diffs you can apply, undo, or edit by hand.
+- Work in a project folder you choose. The assistant can read, search, edit, and run commands through built-in tools; direct API chats also get built-in `web_search` and `web_fetch` tools (keyless DuckDuckGo search and a Rust-side page fetcher that blocks local/private addresses, with a 10s timeout, 2 MB cap and HTML-to-text) behind the same approval flow as `run_command`. Anthropic, OpenAI (Responses API) and Gemini connections can optionally use the provider's server-side web search instead (Settings → Advanced settings → **Use provider-native web search**); when unsupported or off, the built-in tools are used. Edits appear as reviewable diffs you can apply, undo, or edit by hand.
 - Choose how much the assistant may do without asking: Plan (read-only), Ask, Auto-edit, or Full auto (asks only for sensitive actions). Direct API chats, Claude Code, CodeBuddy, and Codex ask in the approval dialog; other local CLIs run headless and deny unapproved actions. Settings → General shows a plain summary for each mode, with per-CLI flags under Details.
 - Open a Preview panel on the right for live HTML/Markdown artifacts and a code/diff viewer for workspace files and proposed edits.
 - Open a built-in terminal at the bottom of the chat with the title-bar button or `Ctrl+Backquote`: a real PTY shell in the project folder (PowerShell on Windows, `$SHELL` on macOS/Linux) with tabs, restart, clickable links, and copy.
@@ -46,7 +46,8 @@ Download the file for your platform from [Releases](https://github.com/Fullclip6
 | Platform | Download | Notes |
 | --- | --- | --- |
 | Windows (x64) | `NexusAgent_<version>_x64-setup.exe` | NSIS installer. The WebView2 bootstrapper is embedded and only downloads the runtime if it is missing. |
-| macOS (Apple silicon + Intel) | `NexusAgent_<version>_universal.dmg` | Universal app. Not Developer ID signed, so right-click → **Open** the first time. |
+| macOS (Apple silicon) | `NexusAgent_<version>_aarch64.dmg` | Apple silicon build. Not Developer ID signed, so right-click → **Open** the first time. |
+| macOS (Intel) | `NexusAgent_<version>_x64.dmg` | Intel build. Not Developer ID signed, so right-click → **Open** the first time. |
 | Linux (x64) | `NexusAgent_<version>_amd64.AppImage` or `.deb` | AppImage is portable; the `.deb` installs on Debian/Ubuntu. |
 
 Verify the download before running it:
@@ -60,7 +61,7 @@ Get-FileHash .\NexusAgent_*_x64-setup.exe -Algorithm SHA256
 # Linux
 sha256sum -c NexusAgent_*_amd64.AppImage.sha256
 # macOS
-shasum -a 256 -c NexusAgent_*_universal.dmg.sha256
+shasum -a 256 -c NexusAgent_*_aarch64.dmg.sha256
 ```
 
 Compare the output with the matching `.sha256` file or `SHA256SUMS.txt`.
@@ -92,13 +93,13 @@ npm run tauri build    # build an installer/bundle
 - CLI model/effort/flag discovery is best-effort against the installed version. When a CLI changes its flags or a model is not reported, set the flag overrides, custom models, or effort levels in Settings → Local CLIs. CLIs run without a default timeout; set a per-CLI timeout in minutes if you want one.
 - MCP supports local stdio servers and remote Streamable HTTP or legacy SSE endpoints. NexusAgent passes its servers to Claude Code, CodeBuddy, GitHub Copilot, Codex, and OpenCode; Antigravity (`agy mcp add`), Cline (`cline mcp`), Gemini, Kilo (`kilo mcp`), Pi (`pi mcp`), and Hermes (`hermes mcp`) keep their own MCP configuration.
 - Legacy SSE MCP servers are not bridged to Codex because Codex configures streamable HTTP only.
-- Sign-out fallbacks when a CLI has no non-interactive logout command clear only credential files: OpenCode/Kilo `auth.json` under the data directory, Copilot `~/.copilot/config.json`, CodeBuddy `.credentials.json`/`credentials.json`, Cline `~/.cline/data/settings/providers.json`, Gemini `~/.gemini/oauth_creds.json` and `google_accounts.json`, Pi `~/.pi/agent/auth.json`.
+- Sign-out fallbacks when no terminal/CLI logout is available clear only credential data: OpenCode/Kilo `auth.json` under the data directory, Copilot `~/.copilot/config.json`, CodeBuddy `.credentials.json`/`credentials.json`, Cline removes only secret fields from `~/.cline/data/settings/providers.json`, Gemini `~/.gemini/oauth_creds.json` and `google_accounts.json`, Pi `~/.pi/agent/auth.json`.
 - Secret-file protection is best-effort. NexusAgent asks before most secret access (`.env`, keys, `.npmrc`, and shell commands that reference them), but this is not a guarantee for every route and not a sandbox.
 - `run_command` uses a bubblewrap sandbox only on Linux when `bwrap` is installed; elsewhere it runs in the workspace folder with path checks and is not an OS sandbox.
 - The built-in terminal is a full shell running as your user, not a sandbox: commands you type there are not filtered by the permission mode or the agent shell guards. Switching or clearing the workspace closes its terminals, and all shells are killed when the app exits.
 - The Linux keyring needs `secret-tool` and an unlocked Secret Service keyring. Without it, saving keys fails with an error instead of writing plaintext.
 - Paid APIs and real CLI binaries are not exercised in CI; tests use fixtures and loopback servers.
-- Linux packages are built on Ubuntu 22.04 (glibc 2.35) so the AppImage and `.deb` run on distributions at least that recent. macOS builds are universal but unsigned and not notarized.
+- Linux packages are built on Ubuntu 22.04 (glibc 2.35) so the AppImage and `.deb` run on distributions at least that recent. macOS builds are architecture-specific (Apple silicon / Intel) and unsigned and not notarized.
 
 ## Brand icons
 
@@ -121,5 +122,5 @@ CI runs lint, tests (including the accessibility smoke test), the production bui
 
 1. Update the version in `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, and `src-tauri/Cargo.lock`, and add the matching `## [x.y.z]` section to `CHANGELOG.md`.
 2. Commit, then push a tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
-3. The **Build & Release** workflow builds the Windows NSIS installer, the macOS universal dmg, and the Linux AppImage/deb, smoke-checks each package, merges their updater fragments into `latest.json`, and publishes the GitHub Release. The tag must match the version in `package.json`.
+3. The **Build & Release** workflow builds the Windows NSIS installer, the macOS dmgs (Intel and Apple silicon in parallel), and the Linux AppImage/deb, smoke-checks each package, merges their updater fragments into `latest.json`, and publishes the GitHub Release. The tag must match the version in `package.json`.
 4. Signing is optional and driven by repository secrets. Windows Authenticode uses `WINDOWS_CERTIFICATE_BASE64` and `WINDOWS_CERTIFICATE_PASSWORD`; macOS Developer ID signing and notarization use `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`, and `APPLE_TEAM_ID`. Without them the workflow builds unsigned installers and prints a warning explaining what users will see.

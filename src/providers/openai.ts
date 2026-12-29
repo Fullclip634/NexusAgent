@@ -4,6 +4,7 @@ import { extractHttpError, readSseStream } from './sse';
 import { apiFetchWithRetry } from './retry';
 import type {
   AgentProvider,
+  AgentToolDefinition,
   ConnectionVerification,
   ModelCatalogResult,
   ModelConfig,
@@ -440,6 +441,16 @@ async function streamChatCompletions(
   onChunk({ type: 'done' });
 }
 
+/** Responses API tools: custom functions plus (optionally) the built-in web_search tool. */
+export function buildResponsesTools(
+  tools: AgentToolDefinition[],
+  nativeWebSearch?: boolean,
+): unknown[] | undefined {
+  const defs: unknown[] = tools.length > 0 ? [...toResponsesToolDefs(tools)] : [];
+  if (nativeWebSearch) defs.push({ type: 'web_search' });
+  return defs.length > 0 ? defs : undefined;
+}
+
 async function streamResponsesApi(
   messages: ProviderMessage[],
   modelConfig: ModelConfig,
@@ -479,8 +490,9 @@ async function streamResponsesApi(
   } else if (reasoningEnabled) {
     body.reasoning = { summary: 'auto' };
   }
-  if (modelConfig.tools?.length) {
-    body.tools = toResponsesToolDefs(modelConfig.tools);
+  const responsesTools = buildResponsesTools(modelConfig.tools ?? [], modelConfig.nativeWebSearch);
+  if (responsesTools) {
+    body.tools = responsesTools;
     body.tool_choice = 'auto';
   }
 
@@ -560,6 +572,32 @@ async function streamResponsesApi(
             'OpenAI Responses API reported response.failed.',
         });
         return;
+      }
+
+      if (
+        (payload.type === 'response.output_item.added' ||
+          payload.type === 'response.output_item.done') &&
+        payload.item
+      ) {
+        const item = payload.item as {
+          type?: string;
+          id?: string;
+          query?: string;
+          action?: { query?: string };
+        };
+        if (item.type === 'web_search_call') {
+          const query = String(item.action?.query ?? item.query ?? '').trim().slice(0, 140);
+          onChunk({
+            type: 'activity',
+            activity: {
+              id: typeof item.id === 'string' ? item.id : undefined,
+              kind: 'search',
+              label: 'Searching the web',
+              detail: query || undefined,
+              status: payload.type === 'response.output_item.done' ? 'done' : 'running',
+            },
+          });
+        }
       }
 
       if (payload.type === 'response.output_text.delta' && payload.delta) {
