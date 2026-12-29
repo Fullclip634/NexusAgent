@@ -18,7 +18,7 @@ describe('classifyToolActivity', () => {
     for (const name of ['WebSearch', 'web_search', 'search_web', 'google_search', 'browser.search']) {
       const result = classifyToolActivity(name, { query: 'latest rust release' });
       expect(result).toEqual({
-        kind: 'search',
+        kind: 'web',
         label: 'Searching the web',
         detail: 'latest rust release',
       });
@@ -28,9 +28,9 @@ describe('classifyToolActivity', () => {
 
   it('maps page-reading tools to Reading page with the host or URL', () => {
     const fetch = classifyToolActivity('WebFetch', { url: 'https://docs.example.com/guide/page' });
-    expect(fetch).toEqual({ kind: 'search', label: 'Reading page', detail: 'docs.example.com' });
+    expect(fetch).toEqual({ kind: 'web', label: 'Reading page', detail: 'docs.example.com' });
     expect(classifyToolActivity('playwright_navigate', { url: 'https://www.example.org/' })).toEqual({
-      kind: 'search',
+      kind: 'web',
       label: 'Reading page',
       detail: 'example.org',
     });
@@ -99,20 +99,20 @@ describe('CLI stream parsers use the shared web-tool activity', () => {
     expect(activities.length).toBeGreaterThanOrEqual(3);
     expect(activities[0]).toMatchObject({
       id: 'toolu_1',
-      kind: 'search',
+      kind: 'web',
       label: 'Searching the web',
       status: 'running',
     });
     expect(activities[1]).toMatchObject({
       id: 'toolu_1',
-      kind: 'search',
+      kind: 'web',
       label: 'Searching the web',
       detail: 'rust 2026',
     });
     const finished = activities[activities.length - 1];
     expect(finished).toMatchObject({
       id: 'toolu_1',
-      kind: 'search',
+      kind: 'web',
       label: 'Searching the web',
       detail: 'rust 2026',
       status: 'done',
@@ -142,7 +142,7 @@ describe('CLI stream parsers use the shared web-tool activity', () => {
       (chunk) => chunk.type === 'activity' && Boolean(chunk.activity),
     );
     expect(fetchActivity?.activity).toMatchObject({
-      kind: 'search',
+      kind: 'web',
       label: 'Reading page',
       detail: 'example.com',
     });
@@ -193,21 +193,21 @@ describe('CLI stream parsers use the shared web-tool activity', () => {
       .map((chunk) => chunk.activity!);
     expect(activities[0]).toMatchObject({
       id: 'g1',
-      kind: 'search',
+      kind: 'web',
       label: 'Searching the web',
       detail: 'nexus agent release',
       status: 'running',
     });
     expect(activities[1]).toMatchObject({
       id: 'g2',
-      kind: 'search',
+      kind: 'web',
       label: 'Reading page',
       detail: 'example.com',
       status: 'running',
     });
     expect(activities[2]).toMatchObject({
       id: 'g1',
-      kind: 'search',
+      kind: 'web',
       label: 'Searching the web',
       status: 'done',
     });
@@ -263,20 +263,20 @@ describe('per-provider CLI parsers use the shared web-tool activity', () => {
     const activities = activityChunks(chunks);
     expect(activities[0]).toMatchObject({
       id: 'oc1',
-      kind: 'search',
+      kind: 'web',
       label: 'Searching the web',
       detail: 'open code docs',
       status: 'running',
     });
     expect(activities[1]).toMatchObject({
       id: 'oc1',
-      kind: 'search',
+      kind: 'web',
       label: 'Searching the web',
       status: 'done',
     });
     expect(activities[2]).toMatchObject({
       id: 'oc2',
-      kind: 'search',
+      kind: 'web',
       label: 'Reading page',
       detail: 'example.com',
     });
@@ -309,14 +309,14 @@ describe('per-provider CLI parsers use the shared web-tool activity', () => {
     const activities = activityChunks(chunks);
     expect(activities[0]).toMatchObject({
       id: 'cp1',
-      kind: 'search',
+      kind: 'web',
       label: 'Reading page',
       detail: 'docs.example.com',
       status: 'running',
     });
     expect(activities[1]).toMatchObject({
       id: 'cp1',
-      kind: 'search',
+      kind: 'web',
       label: 'Reading page',
       status: 'done',
     });
@@ -350,14 +350,14 @@ describe('per-provider CLI parsers use the shared web-tool activity', () => {
     const activities = activityChunks(chunks);
     expect(activities[0]).toMatchObject({
       id: 'pi1',
-      kind: 'search',
+      kind: 'web',
       label: 'Searching the web',
       detail: 'pi coding agent',
       status: 'running',
     });
     expect(activities[1]).toMatchObject({
       id: 'pi1',
-      kind: 'search',
+      kind: 'web',
       label: 'Searching the web',
       status: 'done',
     });
@@ -390,14 +390,14 @@ describe('per-provider CLI parsers use the shared web-tool activity', () => {
     const activities = activityChunks(chunks);
     expect(activities[0]).toMatchObject({
       id: 'h1',
-      kind: 'search',
+      kind: 'web',
       label: 'Reading page',
       detail: 'example.org',
       status: 'running',
     });
     expect(activities[1]).toMatchObject({
       id: 'h1',
-      kind: 'search',
+      kind: 'web',
       label: 'Reading page',
       status: 'done',
     });
@@ -438,13 +438,13 @@ describe('per-provider CLI parsers use the shared web-tool activity', () => {
     const activities = activityChunks(chunks);
     expect(activities[0]).toMatchObject({
       id: 'tool:0',
-      kind: 'search',
+      kind: 'web',
       label: 'Searching the web',
       status: 'running',
     });
     expect(activities[activities.length - 1]).toMatchObject({
       id: 'tool:0',
-      kind: 'search',
+      kind: 'web',
       label: 'Searching the web',
       detail: 'cline search',
       status: 'done',
@@ -486,14 +486,14 @@ describe('per-provider CLI parsers use the shared web-tool activity', () => {
     const activities = activityChunks(chunks);
     expect(activities[0]).toMatchObject({
       id: 'ag1',
-      kind: 'search',
+      kind: 'web',
       label: 'Searching the web',
       detail: 'agy search',
       status: 'running',
     });
     expect(activities[1]).toMatchObject({
       id: 'ag1',
-      kind: 'search',
+      kind: 'web',
       label: 'Searching the web',
       detail: 'agy search',
       status: 'done',

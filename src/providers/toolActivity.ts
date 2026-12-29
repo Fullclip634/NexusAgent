@@ -67,8 +67,8 @@ function hostFromUrl(value: string): string {
 /**
  * Maps a tool name (and its input) to the activity shown in the chat timeline
  * and composer status line. Web search and page-reading tools from every CLI
- * shape share the same "search" activity vocabulary Codex uses, instead of a
- * raw tool name or nothing at all.
+ * shape share one "web" activity kind (globe icon, Codex-style wording), kept
+ * separate from local file search tools ("search", magnifier icon).
  */
 export function classifyToolActivity(name: string, input?: unknown): ClassifiedToolActivity {
   const raw = (name ?? '').trim();
@@ -94,7 +94,7 @@ export function classifyToolActivity(name: string, input?: unknown): ClassifiedT
   if (isSearch) {
     const query = pickInputString(input, ['query', 'q', 'pattern', 'search', 'term', 'prompt']);
     return {
-      kind: 'search',
+      kind: 'web',
       label: 'Searching the web',
       detail: truncateDetail(query),
     };
@@ -104,7 +104,7 @@ export function classifyToolActivity(name: string, input?: unknown): ClassifiedT
     const fallback = pickInputString(input, ['query', 'pattern', 'path']);
     const detail = truncateDetail(hostFromUrl(target) || target || fallback);
     return {
-      kind: 'search',
+      kind: 'web',
       label: 'Reading page',
       detail,
     };

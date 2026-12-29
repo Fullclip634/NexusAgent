@@ -234,7 +234,7 @@ export const anthropicProvider: AgentProvider = {
                 type: 'activity',
                 activity: {
                   id,
-                  kind: 'search',
+                  kind: 'web',
                   label: 'Searching the web',
                   status: 'running',
                 },
@@ -263,7 +263,7 @@ export const anthropicProvider: AgentProvider = {
                 type: 'activity',
                 activity: {
                   id: stopEntry.id,
-                  kind: 'search',
+                  kind: 'web',
                   label: 'Searching the web',
                   detail: query,
                   status: 'done',

@@ -207,7 +207,7 @@ export const geminiProvider: AgentProvider = {
               type: 'activity',
               activity: {
                 id: 'gemini-web-search',
-                kind: 'search',
+                kind: 'web',
                 label: 'Searching the web',
                 detail: queries.join(', ').slice(0, 140),
                 status: 'done',
