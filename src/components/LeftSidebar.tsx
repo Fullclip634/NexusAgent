@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   Bell,
   BellOff,
+  Boxes,
   Check,
   Clock,
   FolderOpen,
@@ -12,7 +13,6 @@ import {
   Pencil,
   RefreshCw,
   Settings,
-  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -260,7 +260,7 @@ export function LeftSidebar() {
                         <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
                           {thread.providerUnset ? (
                             <>
-                              <Sparkles
+                              <Boxes
                                 className="h-3 w-3 shrink-0 text-[var(--text-muted)]"
                                 aria-hidden="true"
                               />

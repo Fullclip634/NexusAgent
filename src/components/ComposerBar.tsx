@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -25,8 +26,8 @@ import {
   Plug,
   RefreshCw,
   Search,
+  Boxes,
   Shield,
-  Sparkles,
   Square,
   Terminal,
   Upload,
@@ -199,6 +200,44 @@ export function ComposerBar() {
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [previewAttachment, setPreviewAttachment] = useState<AttachmentPreview | null>(null);
   const dropHandlerRef = useRef<(files: File[]) => void>(() => undefined);
+  const [compactPlaceholder, setCompactPlaceholder] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(max-width: 480px)').matches
+      : false,
+  );
+  const [modelMenuBox, setModelMenuBox] = useState<{ left: number; width: number } | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(max-width: 480px)');
+    const update = () => setCompactPlaceholder(mq.matches);
+    update();
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
+  }, []);
+
+  // Keep the model popover inside the viewport on narrow windows: it stays
+  // anchored to the model button but its left edge and width are clamped so the
+  // right side is never clipped at 360–430 px widths.
+  useLayoutEffect(() => {
+    if (!modelMenuOpen) {
+      setModelMenuBox(null);
+      return;
+    }
+    const update = () => {
+      const anchor = modelMenuRef.current;
+      if (!anchor) return;
+      const rect = anchor.getBoundingClientRect();
+      const gap = 8;
+      const width = Math.min(340, window.innerWidth - gap * 2);
+      const maxLeft = window.innerWidth - width - gap;
+      const viewportLeft = Math.max(gap, Math.min(rect.left, maxLeft));
+      setModelMenuBox({ left: viewportLeft - rect.left, width });
+    };
+    update();
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, [modelMenuOpen]);
 
   const activeThread = useAppStore((s) =>
     s.threads.find((t) => t.id === s.activeThreadId),
@@ -1302,10 +1341,16 @@ export function ComposerBar() {
             }}
             placeholder={
               isRunning
-                ? 'Queue a follow-up — it runs when this turn finishes…'
+                ? compactPlaceholder
+                  ? 'Queue a follow-up…'
+                  : 'Queue a follow-up — it runs when this turn finishes…'
                 : currentIsCli && currentCliConnection?.key === 'connected'
-                  ? `Message ${currentProvider.shortName} inside your workspace…`
-                  : 'Ask NexusAgent to code, explain, or propose edits…'
+                  ? compactPlaceholder
+                    ? `Message ${currentProvider.shortName}…`
+                    : `Message ${currentProvider.shortName} inside your workspace…`
+                  : compactPlaceholder
+                    ? 'Message NexusAgent…'
+                    : 'Ask NexusAgent to code, explain, or propose edits…'
             }
             className="block max-h-[180px] min-h-[42px] w-full resize-none bg-transparent px-4 pt-3 pb-1.5 text-[14px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
           />
@@ -1505,7 +1550,7 @@ export function ComposerBar() {
                   aria-expanded={permissionHelpOpen}
                   onClick={() => setPermissionHelpOpen((v) => !v)}
                   title="What does this permission mode do?"
-                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]"
                 >
                   <CircleHelp className="h-3.5 w-3.5" />
                 </button>
@@ -1558,7 +1603,7 @@ export function ComposerBar() {
                   className="flex h-8 w-full min-w-0 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)]"
                 >
                   {providerUnset ? (
-                    <Sparkles
+                    <Boxes
                       className="h-[15px] w-[15px] shrink-0 text-[var(--text-muted)]"
                       aria-hidden="true"
                     />
@@ -1581,6 +1626,7 @@ export function ComposerBar() {
                     aria-label="Select model"
                     tabIndex={-1}
                     onKeyDown={(e) => handleMenuArrowNav(e, '[data-model-option]')}
+                    style={modelMenuBox ?? undefined}
                     className="absolute bottom-10 left-0 z-[var(--z-popover)] flex max-h-[min(70vh,560px)] w-[340px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-xl bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in focus:outline-none"
                   >
                     <div className="border-b border-[var(--border-subtle)] p-2">
@@ -2149,7 +2195,7 @@ export function ComposerBar() {
               onClick={() => setUsagePanelOpen((open) => !open)}
               aria-expanded={usagePanelOpen}
               aria-controls={usagePanelOpen ? 'usage-panel' : undefined}
-              className="inline-flex items-center gap-1.5 rounded-md px-1 py-0.5 text-left transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-secondary)]"
+              className="inline-flex min-h-8 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-secondary)]"
               title="Context window usage — ≥ means reported by the provider, ≈ is a local estimate. Also shows thread token totals and CLI account limits."
             >
               <Gauge className="h-3 w-3 shrink-0 text-[var(--accent)]" aria-hidden="true" />
@@ -2228,7 +2274,7 @@ export function ComposerBar() {
                   ? 'Mode: Agent. Click to switch to Chat.'
                   : 'Mode: Chat. Click to switch to Agent.'
               }
-              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--border-subtle)] px-1.5 py-0.5 font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+              className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 py-0.5 font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
             >
               {settings.promptMode === 'agentic' ? (
                 <Wrench className="h-3 w-3" aria-hidden="true" />
@@ -2271,7 +2317,7 @@ export function ComposerBar() {
               <button
                 type="button"
                 onClick={() => void redoLastUndo()}
-                className="rounded-md px-1.5 py-0.5 font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+                className="inline-flex min-h-8 items-center rounded-md px-2 py-0.5 font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
                 title={`Redo: ${redoStack[redoStack.length - 1]?.label ?? 'last undo'}`}
               >
                 Redo
@@ -2281,7 +2327,7 @@ export function ComposerBar() {
               type="button"
               disabled={isCompacting || isRunning || !hasMessages}
               onClick={() => void compactActiveThread()}
-              className="min-w-[64px] whitespace-nowrap rounded-md px-1.5 py-0.5 text-right font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-50"
+              className="inline-flex min-h-8 min-w-[64px] items-center justify-end whitespace-nowrap rounded-md px-2 py-0.5 text-right font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-50"
               title={
                 hasMessages
                   ? 'Compact: summarize older turns into a short recap to free context space (/compact). Recent messages are kept as-is.'

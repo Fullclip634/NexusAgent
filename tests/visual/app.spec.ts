@@ -77,6 +77,8 @@ test.describe('NexusAgent visual states (mocked desktop bridge)', () => {
   }, testInfo) => {
     await page.getByRole('button', { name: 'Settings' }).first().click();
     const dialog = page.getByRole('dialog', { name: 'Settings' });
+    // Settings nav buttons expose just the provider name (status is a description).
+    await expect(dialog.getByRole('button', { name: 'DeepSeek', exact: true })).toBeVisible();
     await dialog.getByRole('button', { name: /^Claude/ }).first().click();
     await dialog.locator('summary', { hasText: 'Advanced settings' }).click();
     const toggle = dialog.getByRole('checkbox', { name: 'Use provider-native web search' });
@@ -85,5 +87,208 @@ test.describe('NexusAgent visual states (mocked desktop bridge)', () => {
     await toggle.check();
     await expect(toggle).toBeChecked();
     await capture(page, testInfo, '06-claude-native-web-search');
+  });
+});
+
+test.describe('audit fixes (0.14.1)', () => {
+  test.beforeEach(async ({ page }) => {
+    await installMockDesktop(page);
+    await page.goto('/');
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+  });
+
+  test('switching a preset renames the default connection (DeepSeek → OpenRouter)', async ({
+    page,
+  }) => {
+    await page.getByRole('button', { name: 'Settings' }).first().click();
+    const dialog = page.getByRole('dialog', { name: 'Settings' });
+    await dialog.getByRole('button', { name: 'DeepSeek', exact: true }).click();
+    const preset = dialog.locator('select').first();
+    await expect(preset).toHaveValue('deepseek');
+    await preset.selectOption('openrouter');
+    await expect(dialog.locator('input[aria-label="Connection name"]')).toHaveValue('OpenRouter');
+    await expect(dialog.getByRole('button', { name: 'OpenRouter', exact: true })).toBeVisible();
+    await expect(dialog.locator('input[aria-label="Base URL"]')).toHaveValue(
+      'https://openrouter.ai/api/v1',
+    );
+  });
+
+});
+
+test.describe('audit fixes — browser preview (no Tauri stub)', () => {
+  test('Fetch Models does not mark an invalid API key as Verified', async ({ page }) => {
+    await page.addInitScript(() => {
+      const settings = {
+        theme: 'dark',
+        providers: {
+          'openai-compatible:verify-or': {
+            apiKey: 'sk-or-bad',
+            baseUrl: 'https://openrouter.ai/api/v1',
+            customModel: 'openrouter/free',
+            openAiApiStyle: 'chat_completions',
+            name: 'OpenRouter Verify',
+            preset: 'openrouter',
+            models: ['openrouter/free'],
+            modelsFetchedAt: Date.now(),
+          },
+        },
+      };
+      localStorage.setItem('nexus-agent:settings_v1', JSON.stringify(settings));
+    });
+    const cors = {
+      'access-control-allow-origin': '*',
+      'access-control-allow-headers': '*',
+      'access-control-allow-methods': 'GET, POST, OPTIONS',
+    };
+    await page.route('https://openrouter.ai/api/v1/models', (route) =>
+      route.request().method() === 'OPTIONS'
+        ? route.fulfill({ status: 204, headers: cors })
+        : route.fulfill({
+            status: 200,
+            headers: cors,
+            contentType: 'application/json',
+            body: JSON.stringify({ data: [{ id: 'openrouter/free' }, { id: 'acme/extra' }] }),
+          }),
+    );
+    await page.route('https://openrouter.ai/api/v1/key', (route) =>
+      route.request().method() === 'OPTIONS'
+        ? route.fulfill({ status: 204, headers: cors })
+        : route.fulfill({
+            status: 401,
+            headers: cors,
+            contentType: 'application/json',
+            body: JSON.stringify({ error: { message: 'User not found.' } }),
+          }),
+    );
+    await page.goto('/');
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+    await page.getByRole('button', { name: 'Settings' }).first().click();
+    const dialog = page.getByRole('dialog', { name: 'Settings' });
+    await dialog.getByRole('button', { name: 'OpenRouter Verify', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Test connection', exact: true }).click();
+    await expect(dialog.getByText(/Key rejected|Last check failed/i).first()).toBeVisible();
+    await dialog.getByRole('button', { name: 'Fetch Models', exact: true }).click();
+    await expect(dialog.getByText(/models available · last refreshed (?!never)/)).toBeVisible();
+    // The failed verification stays failed; fetching the public catalog never verifies a key.
+    await expect(dialog.getByText(/Key rejected|Last check failed/i).first()).toBeVisible();
+    await expect(dialog.getByText(/^Verified/)).toHaveCount(0);
+  });
+
+  test('built-in web tools are offered even without an open workspace folder', async ({ page }) => {
+    await page.addInitScript(() => {
+      const settings = {
+        theme: 'dark',
+        providers: {
+          'openai-compatible:seed': {
+            apiKey: 'sk-test',
+            baseUrl: 'https://example.test/v1',
+            customModel: 'test-model',
+            openAiApiStyle: 'chat_completions',
+            name: 'Seed',
+            preset: 'custom',
+            models: ['test-model'],
+            modelsFetchedAt: Date.now(),
+          },
+        },
+      };
+      const threads = {
+        activeThreadId: 't-seed',
+        threads: [
+          {
+            id: 't-seed',
+            title: 'Seed',
+            providerId: 'openai-compatible:seed',
+            model: 'test-model',
+            messages: [],
+            workspacePath: null,
+            createdAt: Date.now() - 1000,
+            updatedAt: Date.now() - 1000,
+          },
+        ],
+      };
+      localStorage.setItem('nexus-agent:settings_v1', JSON.stringify(settings));
+      localStorage.setItem('nexus-agent:threads_v1', JSON.stringify(threads));
+    });
+    let body: { tools?: Array<{ function?: { name?: string } }> } | null = null;
+    await page.route('https://example.test/v1/chat/completions', async (route) => {
+      try {
+        body = JSON.parse(route.request().postData() || '{}');
+      } catch {
+        body = null;
+      }
+      await route.abort();
+    });
+    await page.goto('/');
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+    await page.locator('#composer-input').fill('hello');
+    await page.locator('#send-message-btn').click();
+    await expect.poll(() => body).not.toBeNull();
+    const names = (body?.tools ?? []).map((tool) => tool.function?.name);
+    expect(names).toEqual(expect.arrayContaining(['web_search', 'web_fetch', 'update_tasks']));
+    expect(names).not.toContain('read_file');
+    expect(names).not.toContain('run_command');
+  });
+});
+
+test.describe('narrow viewport and touch targets' , () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test('model picker fits the viewport and the composer placeholder is not clipped', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+    const textarea = await page.locator('#composer-input').evaluate((el) => ({
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+      placeholder: el.getAttribute('placeholder'),
+    }));
+    expect(textarea.placeholder).toBe('Message NexusAgent…');
+    expect(textarea.scrollHeight).toBeLessThanOrEqual(textarea.clientHeight);
+
+    await page.locator('#model-switcher-btn').click();
+    const menu = page.locator('#model-switcher-menu');
+    await expect(menu).toBeVisible();
+    await page.waitForTimeout(150);
+    const box = await menu.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.x).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+  });
+
+  test('getting-started buttons meet the 24px minimum target size', async ({ page }) => {
+    await page.goto('/');
+    const dismiss = page.getByRole('button', { name: 'Dismiss getting started checklist' });
+    await expect(dismiss).toBeVisible();
+    for (const locator of [
+      dismiss,
+      page.getByRole('button', { name: 'Open project folder' }),
+      page.getByRole('button', { name: 'Add a key or CLI' }),
+      page.getByRole('button', { name: 'Detect local CLIs' }),
+      page.getByRole('button', { name: 'Help' }),
+      page.getByRole('button', { name: 'Focus composer' }),
+    ]) {
+      const box = await locator.first().boundingBox();
+      expect(box).not.toBeNull();
+      expect(box!.width).toBeGreaterThanOrEqual(24);
+      expect(box!.height).toBeGreaterThanOrEqual(24);
+    }
+  });
+
+  test('composer controls meet the 24px minimum target size', async ({ page }) => {
+    await installMockDesktop(page);
+    await page.goto('/');
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+    for (const locator of [
+      page.getByRole('button', { name: 'What does this permission mode do?' }),
+      page.locator('#context-meter-btn'),
+      page.getByRole('button', { name: /^Mode:/ }),
+      page.getByRole('button', { name: 'Compact', exact: true }),
+    ]) {
+      const box = await locator.first().boundingBox();
+      expect(box).not.toBeNull();
+      expect(box!.width).toBeGreaterThanOrEqual(24);
+      expect(box!.height).toBeGreaterThanOrEqual(24);
+    }
   });
 });

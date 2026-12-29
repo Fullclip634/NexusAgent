@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import {
   deleteWorkspaceFile,
   flattenTreePaths,
+  isTauriRuntime,
   listDirectoryChildren,
   loadWorkspaceTree,
   readWorkspaceFileByRelative,
@@ -297,6 +298,21 @@ export function getBuiltinToolDefinitions(mode: PermissionMode): AgentToolDefini
       },
     },
   ];
+}
+
+/**
+ * Tools that still make sense with no project folder open (built-in web access
+ * and the task checklist). Other built-in tools need a workspace.
+ */
+const WORKSPACE_INDEPENDENT_TOOL_NAMES = new Set(['web_search', 'web_fetch', 'update_tasks']);
+
+/** Keeps only workspace-independent tools when no folder is open. */
+export function filterBuiltinToolsForWorkspace(
+  defs: AgentToolDefinition[],
+  hasWorkspace: boolean,
+): AgentToolDefinition[] {
+  if (hasWorkspace) return defs;
+  return defs.filter((tool) => WORKSPACE_INDEPENDENT_TOOL_NAMES.has(tool.name));
 }
 
 /** Drops the built-in web tools when the provider's native server-side search is active. */
@@ -1172,6 +1188,13 @@ export async function executeAgentTool(
       case 'web_search': {
         const query = String(args.query ?? '').trim();
         if (!query) return { content: 'query is required.', isError: true };
+        if (!isTauriRuntime()) {
+          return {
+            content:
+              'Web search is only available in the NexusAgent desktop app. Open the desktop app to use web_search.',
+            isError: true,
+          };
+        }
         const perm = await requestToolPermission('web_search', args, ctx.permissionMode, ctx);
         if (!perm.allowed) return deniedToolResult(perm);
         const limit = Math.min(10, Math.max(1, Math.round(Number(args.limit) || 5)));
@@ -1201,6 +1224,13 @@ ${hit.url}${hit.snippet ? `\n${hit.snippet}` : ''}`,
       case 'web_fetch': {
         const url = String(args.url ?? '').trim();
         if (!url) return { content: 'url is required.', isError: true };
+        if (!isTauriRuntime()) {
+          return {
+            content:
+              'Reading web pages is only available in the NexusAgent desktop app. Open the desktop app to use web_fetch.',
+            isError: true,
+          };
+        }
         const perm = await requestToolPermission('web_fetch', args, ctx.permissionMode, ctx);
         if (!perm.allowed) return deniedToolResult(perm);
         const maxChars = Math.min(

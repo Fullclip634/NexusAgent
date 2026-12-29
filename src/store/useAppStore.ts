@@ -11,6 +11,7 @@ import {
   buildMcpToolRegistry,
   executeAgentTool,
   filterBuiltinToolsForNativeSearch,
+  filterBuiltinToolsForWorkspace,
   getBuiltinToolDefinitions,
   isSecretFilePath,
   type ApprovalChoice,
@@ -2143,9 +2144,12 @@ export const useAppStore = create<AppState>((set, get) => {
           Boolean(apiCfg?.nativeWebSearch) &&
           supportsNativeWebSearch(providerId, apiStyleForRun);
         const builtinDefs =
-          workspacePath && settings.promptMode === 'agentic'
+          settings.promptMode === 'agentic'
             ? filterBuiltinToolsForNativeSearch(
-                getBuiltinToolDefinitions(activePermissionMode),
+                filterBuiltinToolsForWorkspace(
+                  getBuiltinToolDefinitions(activePermissionMode),
+                  Boolean(workspacePath),
+                ),
                 nativeWebSearchActive,
               )
             : [];
@@ -4939,10 +4943,6 @@ export const useAppStore = create<AppState>((set, get) => {
     if (!adapter.listModels && !adapter.listModelCatalog) {
       return { ok: false, ids: [], error: 'This provider does not support model listing.' };
     }
-    const startedAt = Date.now();
-    const recordCheck = (check: ConnectionCheck) => {
-      set({ connectionChecks: { ...get().connectionChecks, [providerId]: check } });
-    };
     try {
       const catalog = adapter.listModelCatalog
         ? await adapter.listModelCatalog(cfg.baseUrl, cfg.apiKey)
@@ -4974,21 +4974,13 @@ export const useAppStore = create<AppState>((set, get) => {
         set({ settings: nextSettings });
         persistSettings(nextSettings);
       }
-      recordCheck({
-        state: 'ok',
-        checkedAt: Date.now(),
-        latencyMs: Date.now() - startedAt,
-        modelCount: clean.length,
-      });
+      // Fetching a model catalog does NOT prove the API key works: many
+      // endpoints (e.g. OpenRouter) serve /models publicly. Leave the verified
+      // state to the authenticated `testConnection` check; the models count and
+      // refresh time are already shown from `models` / `modelsFetchedAt`.
       return { ok: true, ids: clean };
     } catch (err) {
       const detail = toErrorMessage(err, 'Could not reach the provider.');
-      recordCheck({
-        state: 'error',
-        checkedAt: Date.now(),
-        latencyMs: Date.now() - startedAt,
-        detail,
-      });
       return { ok: false, ids: [], error: detail };
     }
   },

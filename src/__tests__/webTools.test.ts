@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { getBuiltinToolDefinitions } from '../lib/agentTools';
+import {
+  executeAgentTool,
+  filterBuiltinToolsForWorkspace,
+  getBuiltinToolDefinitions,
+} from '../lib/agentTools';
 import { getToolRisk, summarizeToolApproval } from '../lib/permissions';
 
 describe('built-in web tools for API providers', () => {
@@ -41,5 +45,38 @@ describe('built-in web tools for API providers', () => {
       title: 'Read web page',
       detail: 'https://example.com/a',
     });
+  });
+});
+
+describe('workspace-independent tools and browser-preview guards', () => {
+  it('keeps only web tools + task checklist when no workspace folder is open', () => {
+    const all = getBuiltinToolDefinitions('auto_edit');
+    expect(filterBuiltinToolsForWorkspace(all, true)).toBe(all);
+    const noWorkspace = filterBuiltinToolsForWorkspace(all, false)
+      .map((tool) => tool.name)
+      .sort();
+    expect(noWorkspace).toEqual(['update_tasks', 'web_fetch', 'web_search']);
+    // Plan mode stays read-only: no web tools even without a workspace.
+    expect(
+      filterBuiltinToolsForWorkspace(getBuiltinToolDefinitions('plan'), false).map(
+        (tool) => tool.name,
+      ),
+    ).toEqual(['update_tasks']);
+  });
+
+  it('returns a friendly message for web tools in browser preview instead of a raw invoke error', async () => {
+    expect('__TAURI_INTERNALS__' in globalThis).toBe(false);
+    const ctx = {
+      workspacePath: null,
+      permissionMode: 'auto_edit' as const,
+      sessionGrants: new Set<string>(),
+      requestApproval: async () => 'deny' as const,
+    };
+    const search = await executeAgentTool('web_search', { query: 'rust' }, ctx);
+    expect(search.isError).toBe(true);
+    expect(search.content).toMatch(/desktop app/i);
+    const fetch = await executeAgentTool('web_fetch', { url: 'https://example.com' }, ctx);
+    expect(fetch.isError).toBe(true);
+    expect(fetch.content).toMatch(/desktop app/i);
   });
 });

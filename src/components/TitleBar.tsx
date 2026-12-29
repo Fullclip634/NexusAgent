@@ -7,7 +7,7 @@ import {
   PanelLeft,
   PanelRight,
   Settings,
-  Sparkles,
+  Boxes,
   Sun,
   TerminalSquare,
 } from 'lucide-react';
@@ -140,7 +140,7 @@ export function TitleBar() {
             title="Choose a model to start chatting"
             className="hidden items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1 text-[11px] font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-secondary)] md:inline-flex @max-[1120px]:hidden"
           >
-            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+            <Boxes className="h-3.5 w-3.5" aria-hidden="true" />
             Choose a model
           </button>
         )}
