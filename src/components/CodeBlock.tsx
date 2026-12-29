@@ -64,19 +64,18 @@ export function CodeBlock({ language, rawCode, children }: CodeBlockProps) {
           <button
             type="button"
             onClick={() => void handleCopy()}
-            className="inline-flex min-h-7 items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated-hover)] hover:text-[var(--text-primary)]"
+            aria-label="Copy code"
+            title={copied ? 'Copied' : 'Copy code'}
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
           >
             {copied ? (
-              <>
-                <Check className="h-3 w-3 text-[var(--success)]" />
-                Copied
-              </>
+              <Check className="h-3.5 w-3.5 text-[var(--success)]" aria-hidden="true" />
             ) : (
-              <>
-                <Copy className="h-3 w-3" />
-                Copy
-              </>
+              <Copy className="h-3.5 w-3.5" aria-hidden="true" />
             )}
+            <span role="status" aria-live="polite" className="sr-only">
+              {copied ? 'Copied' : ''}
+            </span>
           </button>
         </div>
       </div>

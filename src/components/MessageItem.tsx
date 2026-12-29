@@ -1,9 +1,10 @@
-import { isValidElement, memo, useMemo, type ReactNode } from 'react';
+import { isValidElement, memo, useEffect, useMemo, useState, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import remarkGfm from 'remark-gfm';
 import {
   AlertCircle,
+  Check,
   Copy,
   ExternalLink,
   FileCode2,
@@ -104,6 +105,63 @@ const MarkdownView = memo(function MarkdownView({ content }: { content: string }
   );
 });
 
+/** Copies a prompt or reply to the clipboard and shows a brief check-mark confirmation. */
+function CopyMessageButton({ text, label }: { text: string; label: string }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1600);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  const handleCopy = async () => {
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable');
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+    } catch {
+      try {
+        const area = document.createElement('textarea');
+        area.value = text;
+        area.setAttribute('readonly', '');
+        area.style.position = 'fixed';
+        area.style.opacity = '0';
+        document.body.appendChild(area);
+        area.select();
+        const ok = document.execCommand('copy');
+        area.remove();
+        if (!ok) throw new Error('Copy command failed');
+        setCopied(true);
+      } catch {
+        useAppStore
+          .getState()
+          .pushToast('error', 'Could not copy to the clipboard.');
+      }
+    }
+  };
+  return (
+    <button
+      type="button"
+      onClick={() => void handleCopy()}
+      aria-label={label}
+      title={copied ? 'Copied' : label}
+      className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] transition-opacity hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+        copied
+          ? 'opacity-100'
+          : 'opacity-0 group-hover/msg:opacity-100 [@media(hover:none)]:opacity-100'
+      }`}
+    >
+      {copied ? (
+        <Check className="h-3.5 w-3.5 text-[var(--success)]" aria-hidden="true" />
+      ) : (
+        <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+      )}
+      <span role="status" aria-live="polite" className="sr-only">
+        {copied ? 'Copied' : ''}
+      </span>
+    </button>
+  );
+}
+
 interface MessageItemProps {
   message: ChatMessage;
 }
@@ -171,7 +229,7 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
 
   if (message.role === 'user') {
     return (
-      <div className="flex justify-end animate-fade-in">
+      <div className="group/msg flex flex-col items-end gap-1 animate-fade-in">
         <div className="max-w-[82%] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-user-bubble)] px-4 py-2.5 text-[14px] leading-relaxed text-[var(--text-primary)]">
           <MarkdownView content={message.content} />
           {message.attachedImages && message.attachedImages.length > 0 && (
@@ -218,6 +276,11 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
             </div>
           )}
         </div>
+        {message.content.trim().length > 0 && (
+          <div className="flex items-center pr-1">
+            <CopyMessageButton text={message.content} label="Copy message" />
+          </div>
+        )}
       </div>
     );
   }
@@ -243,7 +306,7 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
       : 'Assistant';
 
   return (
-    <article className="flex flex-col gap-1 animate-fade-in">
+    <article className="group/msg flex flex-col gap-1 animate-fade-in">
       <div className="mb-1 flex items-center gap-2 text-[12px] text-[var(--text-muted)]">
         {message.providerId ? (
           <ProviderBadge
@@ -268,6 +331,14 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
           <span role="status" className="text-[11px] text-[var(--text-muted)]">
             streaming…
           </span>
+        )}
+        {!message.isStreaming && !message.isCompactSummary && message.content.trim().length > 0 && (
+          <div className="ml-auto flex shrink-0 items-center gap-1">
+            <CopyMessageButton
+              text={stripControlTags(message.content)}
+              label="Copy reply"
+            />
+          </div>
         )}
       </div>
 
