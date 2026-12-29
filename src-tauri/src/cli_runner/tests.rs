@@ -1698,6 +1698,7 @@ gemini-pro-orchestrator-argon  Orchestrator (Argon)
     assert_eq!(models.len(), 4);
     assert_eq!(models[0].id, "gemini-4-neon");
     assert_eq!(models[0].label.as_deref(), Some("Gemini 4 Neon"));
+    assert_eq!(models[0].default_effort.as_deref(), Some("high"));
     assert_eq!(
         models[0].effort_levels,
         vec!["low", "medium", "high", "xhigh"]
@@ -1772,14 +1773,15 @@ fn apply_managed_args_does_not_duplicate_codex_effort_override() {
         1
     );
 
+    // Codex config overrides are global flags and go before the `exec` subcommand.
     let mut args = vec!["exec".to_string(), "-".to_string()];
     apply_managed_args("codex", &mut args, &[], &effort_args);
     assert_eq!(
         args,
         vec![
-            "exec".to_string(),
             "-c".to_string(),
             "model_reasoning_effort=high".to_string(),
+            "exec".to_string(),
             "-".to_string()
         ]
     );
@@ -1807,4 +1809,74 @@ fn parse_opencode_auth_json_and_table() {
         (0, vec![])
     );
     assert!(parse_opencode_auth_table("some unrelated error").is_none());
+}
+
+#[test]
+fn cline_models_merge_models_json_and_providers_json() {
+    let models_json = r#"{
+      "version": 1,
+      "providers": {
+        "openai-compatible": {
+          "provider": { "name": "Local", "baseUrl": "http://localhost:8080/v1" },
+          "models": {
+            "muse_glimmer": { "id": "muse_glimmer", "name": "Muse Glimmer", "contextWindow": 200000 },
+            "nemo_chonk": { "name": "Nemo Chonk", "contextWindow": 128000 }
+          }
+        }
+      }
+    }"#;
+    let providers_json = r#"{
+      "providers": {
+        "anthropic": { "settings": { "apiKey": "sk-ant-x", "model": "claude-sonnet-5-5" } }
+      }
+    }"#;
+    let models = parse_cline_models(Some(models_json), Some(providers_json));
+    assert_eq!(models.len(), 3);
+    assert_eq!(models[0].id, "muse_glimmer");
+    assert_eq!(models[0].label.as_deref(), Some("Muse Glimmer"));
+    assert_eq!(models[0].context_window.as_deref(), Some("200000"));
+    assert_eq!(models[1].id, "nemo_chonk");
+    assert_eq!(models[1].label.as_deref(), Some("Nemo Chonk"));
+    assert_eq!(models[2].id, "claude-sonnet-5-5");
+    assert_eq!(
+        models[2].label.as_deref(),
+        Some("claude-sonnet-5-5 (anthropic)")
+    );
+
+    // Same model in both files is not duplicated.
+    let duplicate = parse_cline_models(
+        Some(r#"{"providers":{"p":{"models":{"m1":{"id":"m1","name":"M1"}}}}}"#),
+        Some(r#"{"providers":{"p":{"settings":{"model":"m1"}}}}"#),
+    );
+    assert_eq!(duplicate.len(), 1);
+    assert_eq!(duplicate[0].label.as_deref(), Some("M1"));
+    assert!(parse_cline_models(None, None).is_empty());
+    assert!(parse_cline_models(Some("not json"), Some("{}")).is_empty());
+}
+
+#[test]
+fn provider_specs_declare_logout_commands_and_fallbacks() {
+    let with_command = [
+        ("claude", vec!["auth", "logout"]),
+        ("codex", vec!["logout"]),
+        ("antigravity", vec!["logout"]),
+        ("hermes", vec!["logout"]),
+    ];
+    for (provider, expected) in with_command {
+        let spec = provider_spec(provider).unwrap();
+        assert_eq!(spec.logout_args, expected.as_slice(), "{provider}");
+    }
+    // Interactive-only / no CLI logout: credentials are cleared from files.
+    for provider in [
+        "opencode",
+        "copilot",
+        "codebuddy",
+        "cline",
+        "gemini",
+        "kilo",
+        "pi",
+    ] {
+        let spec = provider_spec(provider).unwrap();
+        assert!(spec.logout_args.is_empty(), "{provider}");
+    }
 }

@@ -383,8 +383,11 @@ body,
 }
 
 /* Keyboard focus must always be visible, including on controls that remove the
-   browser outline for custom styling (WCAG 2.4.7). */
-:where(button, a, input, select, textarea, summary, [tabindex], [role="button"], [role="tab"], [role="menuitem"]):focus-visible {
+   browser outline for custom styling (WCAG 2.4.7). Borderless inputs that sit
+   inside a rounded shell (composer textarea, command palette search, model
+   search) opt out with data-no-focus-ring and their container shows a
+   focus-within ring/border instead, so focus never renders as a square outline. */
+:where(button, a, input, select, textarea, summary, [tabindex], [role="button"], [role="tab"], [role="menuitem"]):not([data-no-focus-ring]):focus-visible {
   outline: 2px solid var(--accent) !important;
   outline-offset: 2px !important;
 }

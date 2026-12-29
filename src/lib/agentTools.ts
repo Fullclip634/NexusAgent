@@ -267,6 +267,35 @@ export function getBuiltinToolDefinitions(mode: PermissionMode): AgentToolDefini
         required: ['task_id'],
       },
     },
+    {
+      name: 'web_search',
+      description:
+        'Search the public web and return top results (title, URL, snippet). Runs in the desktop app with a keyless search backend. Requires approval like run_command and is not available in Plan mode.',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: 'Search query' },
+          limit: { type: 'number', description: 'Maximum results (default 5, max 10)' },
+        },
+        required: ['query'],
+      },
+    },
+    {
+      name: 'web_fetch',
+      description:
+        'Fetch a public http(s) web page and return its readable text (HTML stripped), final URL, title and HTTP status. Requires approval like run_command and is not available in Plan mode.',
+      parameters: {
+        type: 'object',
+        properties: {
+          url: { type: 'string', description: 'The http:// or https:// URL to read' },
+          max_chars: {
+            type: 'number',
+            description: 'Maximum characters of text to return (default 8000, max 40000)',
+          },
+        },
+        required: ['url'],
+      },
+    },
   ];
 }
 
@@ -1129,6 +1158,69 @@ export async function executeAgentTool(
             ? `Cancellation requested for task ${taskId}. Use task_output to confirm it stopped.`
             : `Task ${taskId} was no longer running.`,
         };
+      }
+
+      case 'web_search': {
+        const query = String(args.query ?? '').trim();
+        if (!query) return { content: 'query is required.', isError: true };
+        const perm = await requestToolPermission('web_search', args, ctx.permissionMode, ctx);
+        if (!perm.allowed) return deniedToolResult(perm);
+        const limit = Math.min(10, Math.max(1, Math.round(Number(args.limit) || 5)));
+        try {
+          const hits = await invoke<Array<{ title: string; url: string; snippet: string }>>(
+            'web_search_query',
+            { query, limit },
+          );
+          if (!hits?.length) return { content: `No web results found for "${query}".` };
+          return {
+            content: hits
+              .map(
+                (hit, index) =>
+                  `${index + 1}. ${hit.title}
+${hit.url}${hit.snippet ? `\n${hit.snippet}` : ''}`,
+              )
+              .join('\n\n'),
+          };
+        } catch (err) {
+          return {
+            content: `Web search failed: ${toErrorMessage(err, 'unknown error')}`,
+            isError: true,
+          };
+        }
+      }
+
+      case 'web_fetch': {
+        const url = String(args.url ?? '').trim();
+        if (!url) return { content: 'url is required.', isError: true };
+        const perm = await requestToolPermission('web_fetch', args, ctx.permissionMode, ctx);
+        if (!perm.allowed) return deniedToolResult(perm);
+        const maxChars = Math.min(
+          40_000,
+          Math.max(500, Math.round(Number(args.max_chars) || 8_000)),
+        );
+        try {
+          const page = await invoke<{
+            status: number;
+            finalUrl: string;
+            contentType: string | null;
+            title: string | null;
+            text: string;
+            truncated: boolean;
+          }>('web_fetch_url', { url, maxChars });
+          const header = [`URL: ${page.finalUrl}`, `Status: ${page.status}`];
+          if (page.title) header.push(`Title: ${page.title}`);
+          if (page.contentType) header.push(`Content-Type: ${page.contentType}`);
+          return {
+            content: `${header.join('\n')}\n\n${page.text || '(no readable text)'}${
+              page.truncated ? '\n\n[Content truncated]' : ''
+            }`,
+          };
+        } catch (err) {
+          return {
+            content: `Web fetch failed: ${toErrorMessage(err, 'unknown error')}`,
+            isError: true,
+          };
+        }
       }
 
       case 'update_tasks': {

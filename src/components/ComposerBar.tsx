@@ -396,6 +396,7 @@ export function ComposerBar() {
 
   const handleSubmit = () => {
     if (!draft.trim() || !canSend) return;
+    if (effortSelectionMissing) return;
     const text = draft;
     updateDraft('');
     void sendMessage(text);
@@ -757,6 +758,13 @@ export function ComposerBar() {
   const currentEffort =
     activeThread?.effort ??
     (currentIsCli ? (splitCliModelEffort(currentProviderId, currentModel).effort ?? '') : '');
+  // Antigravity rejects a run when the model's effort tier is ambiguous, so the
+  // user must pick one explicitly instead of relying on a fake "Default".
+  const antigravityEffortRequired = currentIsCli && currentProviderId === 'antigravity-cli';
+  const effortSelectionMissing =
+    antigravityEffortRequired &&
+    effortOptions.length > 0 &&
+    !effortOptions.includes(currentEffort);
   const effectivePermissionMode = activeThread?.permissionMode ?? settings.permissionMode;
   const hasMessages = (activeThread?.messages.length ?? 0) > 0;
 
@@ -1278,6 +1286,7 @@ export function ComposerBar() {
           {/* Auto-expanding textarea */}
           <textarea
             id="composer-input"
+            data-no-focus-ring
             aria-label="Message NexusAgent"
             ref={textareaRef}
             rows={1}
@@ -1579,6 +1588,7 @@ export function ComposerBar() {
                         <Search className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
                         <input
                           data-model-search
+                          data-no-focus-ring
                           type="text"
                           value={modelQuery}
                           onChange={(e) => setModelQuery(e.target.value)}
@@ -2038,24 +2048,47 @@ export function ComposerBar() {
             <div className="flex h-8 w-[132px] shrink-0 items-center @max-[620px]:w-[92px]">
               {effortOptions.length > 0 && (
                 <div
-                  className="flex h-8 w-full items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5"
-                  title="Reasoning effort for this thread (uses the global default when unset)"
+                  className={`flex h-8 w-full items-center gap-1 rounded-lg border bg-[var(--bg-elevated)] px-1.5 ${
+                    effortSelectionMissing
+                      ? 'border-amber-500/70'
+                      : 'border-[var(--border-subtle)]'
+                  }`}
+                  title={
+                    effortSelectionMissing
+                      ? 'Required: choose a reasoning effort for this Antigravity model before sending'
+                      : 'Reasoning effort for this thread'
+                  }
                 >
                   <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)] @max-[620px]:hidden">
-                    Effort
+                    Effort{effortSelectionMissing ? ' *' : ''}
                   </span>
                   <select
-                    aria-label="Reasoning effort"
+                    aria-label={
+                      antigravityEffortRequired
+                        ? 'Reasoning effort (required)'
+                        : 'Reasoning effort'
+                    }
+                    aria-required={effortSelectionMissing || undefined}
                     value={effortOptions.includes(currentEffort) ? currentEffort : ''}
                     onChange={(e) => setThreadEffort(e.target.value || undefined)}
                     className="h-8 min-w-0 flex-1 cursor-pointer bg-transparent pr-1 text-[12px] font-medium text-[var(--text-primary)] outline-none"
                   >
-                    <option
-                      value=""
-                      className="bg-[var(--bg-elevated)] text-[var(--text-primary)]"
-                    >
-                      Default
-                    </option>
+                    {effortSelectionMissing ? (
+                      <option
+                        value=""
+                        disabled
+                        className="bg-[var(--bg-elevated)] text-[var(--text-primary)]"
+                      >
+                        Choose effort…
+                      </option>
+                    ) : !antigravityEffortRequired ? (
+                      <option
+                        value=""
+                        className="bg-[var(--bg-elevated)] text-[var(--text-primary)]"
+                      >
+                        Default
+                      </option>
+                    ) : null}
                     {effortOptions.map((level) => (
                       <option
                         key={level}
@@ -2086,7 +2119,7 @@ export function ComposerBar() {
               <button
                 id="send-message-btn"
                 type="button"
-                disabled={!draft.trim() || !canSend}
+                disabled={!draft.trim() || !canSend || effortSelectionMissing}
                 onClick={handleSubmit}
                 className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-solid)] text-white transition-colors hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:bg-[var(--bg-elevated)] disabled:text-[var(--text-muted)]"
                 title={

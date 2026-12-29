@@ -105,6 +105,7 @@ import {
   CLI_AGENTIC_SYSTEM_PROMPT,
   CLI_PROVIDER_BY_TOOL,
   CLI_TOOL_KEYS,
+  classifyToolActivity,
   DEFAULT_CLI_SETTINGS,
   DEFAULT_DEEPSEEK_CONNECTION_ID,
   DEFAULT_PROVIDER_SETTINGS,
@@ -120,10 +121,12 @@ import {
   isConnectionConfigured,
   isOpenAiCompatibleProviderId,
   launchCliLogin,
+  launchCliLogout,
   listenCliInstallProgress,
   NATIVE_TOOLS_SYSTEM_PROMPT,
   planCliInstalls,
   resolveApiModelId,
+  resolveApiReasoningEffort,
   resolveCliReasoningEffort,
   splitCustomArgs,
   verifyProviderConnection,
@@ -648,6 +651,8 @@ interface AppState {
 
   cliStatuses: CliStatus[];
   isDetectingClis: boolean;
+  /** Per-CLI sign-in / sign-out progress shown on the Settings CLI cards. */
+  cliAuthBusy: Partial<Record<CliToolKey, 'signing_in' | 'signing_out'>>;
   /** Per-CLI one-click install plans reported by the desktop backend. */
   cliInstallPlans: Partial<Record<CliToolKey, CliInstallPlan>>;
   /** The running (or most recently finished) CLI install, if any. */
@@ -718,6 +723,10 @@ interface AppState {
 
   detectClis: () => Promise<void>;
   launchLogin: (tool: CliToolKey) => Promise<void>;
+  /** Signs out of a CLI provider and re-probes its auth state, models and usage. */
+  launchLogout: (tool: CliToolKey) => Promise<boolean>;
+  /** Signs out, then opens the sign-in flow to switch accounts. */
+  switchCliAccount: (tool: CliToolKey) => Promise<void>;
   /** Refreshes which CLIs can be installed automatically (probes npm once). */
   loadCliInstallPlans: () => Promise<void>;
   /** Runs the official install command for a CLI, then re-detects it. */
@@ -1141,7 +1150,12 @@ export const useAppStore = create<AppState>((set, get) => {
                 state.settings,
                 state.cliStatuses,
               )
-            : thread.effort ?? state.settings.reasoningEffort ?? undefined,
+            : resolveApiReasoningEffort(
+                thread.providerId as ApiProviderId,
+                thread.model,
+                thread.effort,
+                state.settings,
+              ),
           reasoningMode: apiCfg?.reasoningMode,
           cliModelFlag: resolveCliFlag(
             cliCfg?.modelFlag,
@@ -2183,7 +2197,12 @@ export const useAppStore = create<AppState>((set, get) => {
           maxTokens: settings.maxTokens,
           systemPrompt: baseSystemPrompt,
           openAiApiStyle: activeThread.openAiApiStyle ?? apiCfg?.openAiApiStyle,
-          reasoningEffort: activeThread.effort || settings.reasoningEffort || undefined,
+          reasoningEffort: resolveApiReasoningEffort(
+            providerId as ApiProviderId,
+            effectiveModel,
+            activeThread.effort,
+            settings,
+          ),
           reasoningMode: apiCfg?.reasoningMode,
           mcpServers: enabledMcpServers,
           sessionId,
@@ -2424,23 +2443,33 @@ export const useAppStore = create<AppState>((set, get) => {
               call.arguments?.pattern,
               call.arguments?.query,
             ].filter((v): v is string => typeof v === 'string' && v.trim().length > 0);
-            const toolDetail = detailParts[0]?.slice(0, 180);
+            const mcpTool = mcpRegistry.lookup(call.name);
+            const classified = classifyToolActivity(call.name, call.arguments);
+            const isWebTool =
+              classified.label === 'Searching the web' ||
+              classified.label === 'Reading page';
+            const toolDetail = isWebTool
+              ? classified.detail
+              : detailParts[0]?.slice(0, 180);
             const toolKind: ActivityKind =
               call.name === 'run_command'
                 ? 'command'
                 : call.name === 'search_files'
                   ? 'search'
-                  : ['read_file', 'list_files', 'write_file', 'apply_patch', 'delete_file'].includes(
-                        call.name,
-                      )
-                    ? 'file'
-                    : call.name.includes('__') || call.name.startsWith('mcp')
+                  : isWebTool
+                    ? classified.kind
+                    : mcpTool || call.name.includes('__') || call.name.startsWith('mcp')
                       ? 'mcp'
-                      : 'tool';
-            const mcpTool = mcpRegistry.lookup(call.name);
+                      : ['read_file', 'list_files', 'write_file', 'apply_patch', 'delete_file'].includes(
+                            call.name,
+                          )
+                        ? 'file'
+                        : 'tool';
             const activityLabel = mcpTool
               ? `${mcpTool.serverName}/${mcpTool.toolName}`
-              : call.name;
+              : isWebTool
+                ? classified.label
+                : call.name;
             applyActivity({
               id: activityId,
               kind: toolKind,
@@ -2788,6 +2817,7 @@ export const useAppStore = create<AppState>((set, get) => {
     checkedAt: 0,
   })),
   isDetectingClis: false,
+  cliAuthBusy: {},
   cliInstallPlans: {},
   cliInstall: null,
   mcpStatus: null,
@@ -3257,6 +3287,15 @@ export const useAppStore = create<AppState>((set, get) => {
   },
 
   launchLogin: async (tool) => {
+    const setBusy = (value: 'signing_in' | null) => {
+      set((state) => {
+        const next = { ...state.cliAuthBusy };
+        if (value) next[tool] = value;
+        else delete next[tool];
+        return { cliAuthBusy: next };
+      });
+    };
+    setBusy('signing_in');
     try {
       const customPath = get().settings.cliProviders[tool].binaryPath;
       const message = await launchCliLogin(tool, customPath);
@@ -3272,7 +3311,10 @@ export const useAppStore = create<AppState>((set, get) => {
       const maxAttempts = 24;
       const delays = [4000, 4000, 7000, 10000];
       const poll = async () => {
-        if (attempts >= maxAttempts) return;
+        if (attempts >= maxAttempts) {
+          setBusy(null);
+          return;
+        }
         attempts += 1;
         try {
           const status = await detectCliStatus(tool, customPath);
@@ -3282,10 +3324,17 @@ export const useAppStore = create<AppState>((set, get) => {
                 ? state.cliStatuses.map((item) => (item.provider === tool ? status : item))
                 : [...state.cliStatuses, status],
             }));
-            if (status.installed && status.auth === 'signed_in') return;
+            if (status.installed && status.auth === 'signed_in') {
+              setBusy(null);
+              return;
+            }
           }
         } catch {
           // Keep polling; a transient probe failure should not end the watch.
+        }
+        if (attempts >= maxAttempts) {
+          setBusy(null);
+          return;
         }
         const delay = delays[attempts - 1] ?? 15000;
         setTimeout(() => {
@@ -3296,11 +3345,56 @@ export const useAppStore = create<AppState>((set, get) => {
         void poll();
       }, delays[0]);
     } catch (err) {
+      setBusy(null);
       get().pushToast(
         'error',
         toErrorMessage(err, `Unable to start sign-in for ${tool}.`),
       );
     }
+  },
+
+  launchLogout: async (tool) => {
+    set((state) => ({ cliAuthBusy: { ...state.cliAuthBusy, [tool]: 'signing_out' } }));
+    try {
+      const customPath = get().settings.cliProviders[tool].binaryPath;
+      const result = await launchCliLogout(tool, customPath);
+      get().pushToast(
+        'success',
+        result.message || `${CLI_TOOL_LABELS[tool]} signed out.`,
+      );
+      // Re-probe auth, models and context window, then refresh account usage.
+      const status = await detectCliStatus(tool, customPath);
+      if (status) {
+        set((state) => ({
+          cliStatuses: state.cliStatuses.some((item) => item.provider === tool)
+            ? state.cliStatuses.map((item) => (item.provider === tool ? status : item))
+            : [...state.cliStatuses, status],
+        }));
+      }
+      try {
+        await get().refreshCliUsage(tool);
+      } catch {
+        // Usage refresh is best-effort after sign-out.
+      }
+      return true;
+    } catch (err) {
+      get().pushToast(
+        'error',
+        toErrorMessage(err, `Unable to sign out of ${CLI_TOOL_LABELS[tool]}.`),
+      );
+      return false;
+    } finally {
+      set((state) => {
+        const next = { ...state.cliAuthBusy };
+        delete next[tool];
+        return { cliAuthBusy: next };
+      });
+    }
+  },
+
+  switchCliAccount: async (tool) => {
+    const signedOut = await get().launchLogout(tool);
+    if (signedOut) await get().launchLogin(tool);
   },
 
   loadCliInstallPlans: async () => {

@@ -182,6 +182,11 @@ export function getToolRisk(
       const cmd = typeof args.command === 'string' ? args.command : '';
       return isReadOnlyShellCommand(cmd) ? 'read' : 'command';
     }
+    // Network access is treated like run_command: never in Plan mode, asks for
+    // approval in Ask/Auto-edit, auto in Full auto (or after a session grant).
+    case 'web_search':
+    case 'web_fetch':
+      return 'command';
     default:
       return 'write';
   }
@@ -604,6 +609,8 @@ const TOOL_ACTION_LABELS: Record<string, string> = {
   list_files: 'List files',
   search_files: 'Search files',
   update_tasks: 'Update the task list',
+  web_search: 'Search the web',
+  web_fetch: 'Read a web page',
 };
 
 /** Plain-language action label shown in the approval dialog instead of a raw tool id. */
@@ -622,6 +629,18 @@ export function summarizeToolApproval(
     return {
       title: 'Run shell command',
       detail: String(args.command ?? ''),
+    };
+  }
+  if (toolName === 'web_search') {
+    return {
+      title: 'Search the web',
+      detail: String(args.query ?? ''),
+    };
+  }
+  if (toolName === 'web_fetch') {
+    return {
+      title: 'Read web page',
+      detail: String(args.url ?? ''),
     };
   }
   if (toolName === 'write_file') {

@@ -5,6 +5,24 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.13.0] - 2026-12-29
+
+### Added
+
+- **Sign out and switch accounts for local CLIs.** Settings → Local AI apps now shows **Sign out** and **Switch account** next to a connected CLI, with a progress indicator while it runs. Providers with a non-interactive logout command run it (`claude auth logout`, `codex logout`, `agy logout`, `hermes logout`). Providers that only expose an interactive logout or none have their credential files cleared instead (documented in README): OpenCode and Kilo Code (`auth.json`), Copilot (`~/.copilot/config.json`), CodeBuddy (`.credentials.json`/`credentials.json`), Cline (`providers.json`), Gemini (`~/.gemini/oauth_creds.json`) and Pi (`~/.pi/agent/auth.json`). Sign-out re-probes auth, models and context windows, and refreshes account usage.
+- **Built-in web access for API providers.** Direct API chats now get two built-in tools: `web_search` (keyless DuckDuckGo results: title, URL, snippet) and `web_fetch` (fetches an http(s) page in the desktop backend with a 10s timeout, 2 MB cap, capped redirects, and HTML-to-text). Both are gated by the same approval flow as `run_command` (not available in Plan mode), show the query/URL in the approval dialog, and report "Searching the web" / "Reading page" activity in the timeline.
+- **Web tool activity is visible for every CLI provider.** A shared `classifyToolActivity` classifier maps WebSearch / web_search / google_web_search / browser.search and WebFetch / web_fetch / playwright_* tools from Claude Code, CodeBuddy, Gemini, Antigravity, Cline, OpenCode, Kilo Code, Copilot, Pi and Hermes to the same "Searching the web" / "Reading page" activity Codex uses. The composer status line shows `<label> · <detail>` (query or host) and the activity is marked done/error when the tool returns.
+- **Cline custom models.** Models registered in `~/.cline/data/settings/models.json` (Cline CLI 3.x) are listed alongside the active model from `providers.json`, with display names and context windows.
+
+### Fixed
+
+- **Antigravity effort handling.** `agy models` effort slugs now also carry a per-model default (High when available), which is used when no explicit or global effort is chosen. In the composer, Antigravity models with effort tiers no longer show a fake "Default": the select is empty ("Choose effort…") and marked required until the user picks a tier. `getEffortOptions` falls back to the CLI's `capabilities.effortValues` when a model reports no per-model tiers.
+- **Antigravity auth and usage parsing.** `agy login --status` output that says "please sign in", "not signed in" or "not logged in" is treated as signed out even with a zero exit code. `agy usage --json` is only accepted when it has a usage shape (top-level array or `buckets` / `groups` / `command` keys); resets-at text and remaining percentages are preserved.
+- **Codex effort flag placement.** The `-c model_reasoning_effort=<level>` config override is now passed as a global option before `exec` (as Codex expects), never duplicated, and `--model` stays on the `exec` subcommand.
+- **DeepSeek API models.** For the official `api.deepseek.com` endpoint, typed aliases are normalized (`deepseek-chat` / `deepseek-v4.1-flash` / `deepseek-v4-flash` → `deepseek-flash`; `deepseek-v4` / `deepseek-v4.1-pro` → `deepseek-v4-pro`). DeepSeek requests use `max_tokens` (not `max_completion_tokens`) and omit `temperature`. `/models` effort data (`effort.supported_levels` / `default_level`) feeds the effort dropdown.
+- **API effort options come from real capabilities.** Hardcoded per-provider effort guesses were removed: an API provider only shows effort tiers that its live model catalog (or a Settings override) declares, and the catalog's `default_effort` is applied when neither the thread nor the global default sets one.
+- **No square focus outline on borderless inputs.** The composer textarea, command-palette search and model-search inputs opt out of the global `:focus-visible` outline with `data-no-focus-ring`; their rounded containers show a `focus-within` accent ring/border instead (WCAG 2.4.7 kept for every other control).
+
 ## [0.12.3] - 2026-12-29
 
 ### Fixed

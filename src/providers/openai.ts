@@ -280,11 +280,22 @@ async function streamChatCompletions(
     messages: formattedMessages,
     stream: true,
   };
+  // DeepSeek's reasoning models expect `max_tokens` (not `max_completion_tokens`)
+  // and ignore/reject `temperature`; keep both off for DeepSeek models.
+  const deepSeekReasoning =
+    /api\.deepseek\.com/i.test(baseUrl) || /deepseek/i.test(modelConfig.model);
   if (reasoningModel) {
     body.max_completion_tokens = modelConfig.maxTokens || 16_384;
   } else {
-    body.temperature = modelConfig.temperature;
+    if (!deepSeekReasoning) body.temperature = modelConfig.temperature;
     body.max_tokens = modelConfig.maxTokens || 16_384;
+  }
+  if (deepSeekReasoning) {
+    if (body.max_tokens === undefined && body.max_completion_tokens !== undefined) {
+      body.max_tokens = body.max_completion_tokens;
+    }
+    delete body.max_completion_tokens;
+    delete body.temperature;
   }
   if (modelConfig.reasoningEffort?.trim()) {
     body.reasoning_effort = modelConfig.reasoningEffort.trim();

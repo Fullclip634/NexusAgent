@@ -116,6 +116,15 @@ export interface CliModelInfo {
   contextWindow?: string | null;
 }
 
+/** Result of signing out of a local CLI. */
+export interface CliLogoutResult {
+  ok: boolean;
+  message: string;
+  /** Credential files removed by the file-based fallback. */
+  removed: string[];
+  usedCommand: boolean;
+}
+
 export interface CliStatus {
   provider: CliToolKey;
   binaryName: string;

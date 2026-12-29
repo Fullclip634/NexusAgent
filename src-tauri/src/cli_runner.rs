@@ -220,6 +220,10 @@ struct ProviderSpec {
     id: &'static str,
     default_bin: &'static str,
     login_args: &'static [&'static str],
+    /// Non-interactive sign-out command. Empty when the CLI only offers an
+    /// interactive logout (TUI slash command / provider picker); those are
+    /// signed out by clearing their credential files instead.
+    logout_args: &'static [&'static str],
     auth_hint: &'static str,
 }
 
@@ -235,66 +239,77 @@ fn provider_spec(provider: &str) -> Result<ProviderSpec, String> {
             id: "claude",
             default_bin: "claude",
             login_args: &["auth", "login"],
+            logout_args: &["auth", "logout"],
             auth_hint: "Run `claude auth login` to sign in with your Claude subscription.",
         }),
         "codex" => Ok(ProviderSpec {
             id: "codex",
             default_bin: "codex",
             login_args: &["login"],
+            logout_args: &["logout"],
             auth_hint: "Run `codex login` to sign in with your ChatGPT / Codex subscription.",
         }),
         "antigravity" => Ok(ProviderSpec {
             id: "antigravity",
             default_bin: "agy",
             login_args: &["login"],
+            logout_args: &["logout"],
             auth_hint: "Run `agy login` (or configure custom CLI path in Settings).",
         }),
         "opencode" => Ok(ProviderSpec {
             id: "opencode",
             default_bin: "opencode",
             login_args: &["auth", "login"],
+            logout_args: &[],
             auth_hint: "Run `opencode auth login` to connect your OpenCode provider account.",
         }),
         "copilot" => Ok(ProviderSpec {
             id: "copilot",
             default_bin: "copilot",
             login_args: &["login"],
+            logout_args: &[],
             auth_hint: "Run `copilot login` to sign in with your GitHub Copilot subscription.",
         }),
         "codebuddy" => Ok(ProviderSpec {
             id: "codebuddy",
             default_bin: "codebuddy",
             login_args: &[],
+            logout_args: &[],
             auth_hint: "Run `codebuddy`, then use `/login` (or set CODEBUDDY_API_KEY / CODEBUDDY_AUTH_TOKEN).",
         }),
         "cline" => Ok(ProviderSpec {
             id: "cline",
             default_bin: "cline",
             login_args: &["auth"],
+            logout_args: &[],
             auth_hint: "Run `cline auth` to sign in with your Cline provider account.",
         }),
         "gemini" => Ok(ProviderSpec {
             id: "gemini",
             default_bin: "gemini",
             login_args: &[],
+            logout_args: &[],
             auth_hint: "Run `gemini` and choose a Google account, or set GEMINI_API_KEY.",
         }),
         "kilo" => Ok(ProviderSpec {
             id: "kilo",
             default_bin: "kilo",
             login_args: &["auth", "login"],
+            logout_args: &[],
             auth_hint: "Run `kilo auth login` to connect your Kilo Code provider account.",
         }),
         "pi" => Ok(ProviderSpec {
             id: "pi",
             default_bin: "pi",
             login_args: &[],
+            logout_args: &[],
             auth_hint: "Run `pi` and use `/login`, or `pi auth login <provider>` to connect a provider.",
         }),
         "hermes" => Ok(ProviderSpec {
             id: "hermes",
             default_bin: "hermes",
             login_args: &["auth"],
+            logout_args: &["logout"],
             auth_hint: "Run `hermes setup` or `hermes model` to connect a provider and choose a model.",
         }),
         other => Err(format!("Unsupported CLI provider: {other}")),
@@ -660,8 +675,10 @@ fn json_has_secret(value: &serde_json::Value) -> bool {
                 || lower.contains("api_key")
                 || lower.contains("oauth")
                 || lower.contains("credential")
+                || lower.contains("secret")
+                || lower.contains("password")
                 || lower == "key"
-                || lower == "secret";
+                || lower.ends_with("key");
             let non_empty = val.as_str().map(|s| !s.trim().is_empty()).unwrap_or(false);
             (secret_key && non_empty) || json_has_secret(val)
         }),
@@ -1489,49 +1506,135 @@ fn parse_agy_models(output: &str) -> Vec<CliModelInfo> {
     }
     for model in &mut models {
         sort_effort_levels(&mut model.effort_levels);
+        if model.default_effort.is_none() && !model.effort_levels.is_empty() {
+            // `agy models` does not flag the default tier; Antigravity documents
+            // High as the family default, with the highest available tier as a
+            // fallback when a model has no High variant.
+            model.default_effort = if model.effort_levels.iter().any(|l| l == "high") {
+                Some("high".to_string())
+            } else {
+                model
+                    .effort_levels
+                    .iter()
+                    .rev()
+                    .find(|l| l.as_str() != "none")
+                    .cloned()
+            };
+        }
     }
     models
+}
+
+fn push_cline_model(models: &mut Vec<CliModelInfo>, model: CliModelInfo) {
+    if !model.id.is_empty() && models.len() < 500 && !models.iter().any(|m| m.id == model.id) {
+        models.push(model);
+    }
 }
 
 fn read_cline_models() -> Vec<CliModelInfo> {
     let Some(home) = home_dir() else {
         return Vec::new();
     };
-    let path = home
-        .join(".cline")
-        .join("data")
-        .join("settings")
-        .join("providers.json");
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return Vec::new();
-    };
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
-        return Vec::new();
-    };
-    let Some(providers) = value.get("providers").and_then(|v| v.as_object()) else {
-        return Vec::new();
-    };
+    let dir = home.join(".cline").join("data").join("settings");
+    let models_json = std::fs::read_to_string(dir.join("models.json")).ok();
+    let providers_json = std::fs::read_to_string(dir.join("providers.json")).ok();
+    parse_cline_models(models_json.as_deref(), providers_json.as_deref())
+}
+
+/// Parses Cline's `models.json` (custom model registry, Cline CLI 3.x) and
+/// `providers.json` (active model per provider) into one model list.
+fn parse_cline_models(
+    models_json: Option<&str>,
+    providers_json: Option<&str>,
+) -> Vec<CliModelInfo> {
     let mut models: Vec<CliModelInfo> = Vec::new();
-    for (provider, entry) in providers {
-        let settings = entry.get("settings").unwrap_or(entry);
-        let Some(model) = settings
-            .get("model")
-            .and_then(|v| v.as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        else {
-            continue;
-        };
-        if models.iter().any(|m| m.id == model) {
-            continue;
+
+    // Cline CLI 3.x custom model registry:
+    // { "version": 1, "providers": { "<provider>": { "provider": {...},
+    //   "models": { "<id>": { "id", "name", "contextWindow", ... } } } } }
+    if let Some(text) = models_json {
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(text) {
+            if let Some(providers) = value.get("providers").and_then(|v| v.as_object()) {
+                for entry in providers.values() {
+                    let entries: Vec<(Option<String>, &serde_json::Value)> =
+                        match entry.get("models") {
+                            Some(serde_json::Value::Object(map)) => map
+                                .iter()
+                                .map(|(id, model)| (Some(id.clone()), model))
+                                .collect(),
+                            Some(serde_json::Value::Array(items)) => {
+                                items.iter().map(|model| (None, model)).collect()
+                            }
+                            _ => Vec::new(),
+                        };
+                    for (key_id, model) in entries {
+                        let id = model
+                            .get("id")
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(String::from)
+                            .or(key_id)
+                            .unwrap_or_default();
+                        if id.is_empty() {
+                            continue;
+                        }
+                        let label = model
+                            .get("name")
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(String::from)
+                            .or_else(|| Some(id.clone()));
+                        let context_window = model
+                            .get("contextWindow")
+                            .or_else(|| model.get("context_window"))
+                            .and_then(|v| v.as_u64())
+                            .filter(|n| *n > 0)
+                            .map(|n| n.to_string());
+                        push_cline_model(
+                            &mut models,
+                            CliModelInfo {
+                                id,
+                                label,
+                                effort_levels: Vec::new(),
+                                default_effort: None,
+                                context_window,
+                            },
+                        );
+                    }
+                }
+            }
         }
-        models.push(CliModelInfo {
-            id: model.to_string(),
-            label: Some(format!("{model} ({provider})")),
-            effort_levels: Vec::new(),
-            default_effort: None,
-            context_window: None,
-        });
+    }
+
+    // Active model per provider from providers.json (what `cline auth` selected).
+    if let Some(text) = providers_json {
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(text) {
+            if let Some(providers) = value.get("providers").and_then(|v| v.as_object()) {
+                for (provider, entry) in providers {
+                    let settings = entry.get("settings").unwrap_or(entry);
+                    let Some(model) = settings
+                        .get("model")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    else {
+                        continue;
+                    };
+                    push_cline_model(
+                        &mut models,
+                        CliModelInfo {
+                            id: model.to_string(),
+                            label: Some(format!("{model} ({provider})")),
+                            effort_levels: Vec::new(),
+                            default_effort: None,
+                            context_window: None,
+                        },
+                    );
+                }
+            }
+        }
     }
     models
 }
@@ -1695,6 +1798,20 @@ async fn probe_agy_auth(bin: &Path) -> AuthInfo {
     // several seconds on Windows and under antivirus scanning.
     if let Some(out) = run_probe(bin, &["login", "--status"], 15000).await {
         let combined = out.combined();
+        // Trust explicit signed-out wording even if the CLI exits 0: older
+        // builds print "Please sign in" / "Not logged in" on stdout.
+        let lower = combined.to_lowercase();
+        let explicitly_signed_out = lower.contains("please sign in")
+            || lower.contains("not signed in")
+            || lower.contains("not logged in")
+            || lower.contains("no credentials")
+            || lower.contains("login required")
+            || lower.contains("sign in to continue");
+        if explicitly_signed_out {
+            let detail =
+                first_meaningful_line(&combined).unwrap_or_else(|| "Not signed in".to_string());
+            return AuthInfo::new("signed_out").detail(detail);
+        }
         if out.success() {
             let detail =
                 first_meaningful_line(&combined).unwrap_or_else(|| "Signed in".to_string());
@@ -3537,6 +3654,19 @@ fn parse_agy_usage_output(provider: &str, raw: &str) -> CliUsageSnapshot {
         let snippet: String = trimmed.chars().take(300).collect();
         return usage_error_snapshot(provider, snippet);
     };
+    // Only payloads shaped like usage (top-level array, or an object carrying
+    // buckets / groups / command) are treated as quota data. Any other JSON
+    // (for example an auth/error document) must not be read as "0% used".
+    let known_shape = value.is_array()
+        || ["buckets", "groups", "command"]
+            .iter()
+            .any(|key| value.get(*key).is_some());
+    if !known_shape {
+        return usage_error_snapshot(
+            provider,
+            "Antigravity CLI returned usage data in an unexpected format.",
+        );
+    }
     let mut buckets: Vec<(Option<&str>, &serde_json::Value)> = Vec::new();
     collect_agy_buckets(&value, None, &mut buckets);
     if let Some(err) = value.get("error").and_then(|v| v.as_str()) {
@@ -4039,6 +4169,217 @@ pub async fn launch_cli_login(
                 "No terminal emulator found on this system. Please run `{full_cmd}` in your terminal."
             ))
         }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CliLogoutResult {
+    pub ok: bool,
+    pub message: String,
+    /// Credential files that were removed by the file fallback.
+    pub removed: Vec<String>,
+    pub used_command: bool,
+}
+
+fn remove_file_tracked(path: &Path, removed: &mut Vec<String>) {
+    if path.is_file() && std::fs::remove_file(path).is_ok() {
+        removed.push(path.to_string_lossy().to_string());
+    }
+}
+
+/// Kept in sync with `probe_kilo_auth`: Kilo Code CLI is an OpenCode fork and
+/// stores credentials in `auth.json` under the data directory.
+fn kilo_auth_file_candidates() -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = Vec::new();
+    if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
+        let trimmed = xdg.trim();
+        if !trimmed.is_empty() {
+            paths.push(PathBuf::from(trimmed).join("kilo").join("auth.json"));
+        }
+    }
+    if let Some(home) = home_dir() {
+        paths.push(
+            home.join(".local")
+                .join("share")
+                .join("kilo")
+                .join("auth.json"),
+        );
+        paths.push(home.join(".config").join("kilo").join("auth.json"));
+        #[cfg(target_os = "macos")]
+        paths.push(
+            home.join("Library")
+                .join("Application Support")
+                .join("kilo")
+                .join("auth.json"),
+        );
+    }
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        let trimmed = appdata.trim();
+        if !trimmed.is_empty() {
+            paths.push(PathBuf::from(trimmed).join("kilo").join("auth.json"));
+        }
+    }
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        let trimmed = local.trim();
+        if !trimmed.is_empty() {
+            paths.push(PathBuf::from(trimmed).join("kilo").join("auth.json"));
+        }
+    }
+    paths
+}
+
+/// Clears a CLI's stored credentials when no non-interactive logout command
+/// exists (documented per provider in the changelog/README).
+fn clear_cli_credentials(provider: &str) -> Vec<String> {
+    let Some(home) = home_dir() else {
+        return Vec::new();
+    };
+    let mut removed: Vec<String> = Vec::new();
+    match provider {
+        // `claude auth logout` normally handles this.
+        "claude" => remove_file_tracked(
+            &home.join(".claude").join(".credentials.json"),
+            &mut removed,
+        ),
+        // `codex logout` normally handles this.
+        "codex" => remove_file_tracked(&home.join(".codex").join("auth.json"), &mut removed),
+        // `agy logout` normally handles this (keyring + fallback files).
+        "antigravity" => {
+            let dir = home.join(".gemini").join("antigravity-cli");
+            for name in [
+                "antigravity-oauth-token-unified",
+                "antigravity-oauth-token",
+                "antigravity-oauth-token-unified-session",
+            ] {
+                remove_file_tracked(&dir.join(name), &mut removed);
+            }
+            remove_file_tracked(
+                &home.join(".gemini").join("antigravity-unified-session"),
+                &mut removed,
+            );
+        }
+        // `opencode auth logout` is an interactive provider picker: there is
+        // no non-interactive form, so the credential store is removed.
+        "opencode" => {
+            for path in opencode_auth_file_candidates() {
+                remove_file_tracked(&path, &mut removed);
+            }
+        }
+        // `kilo auth logout [provider]` is the OpenCode-style picker; clear auth.json.
+        "kilo" => {
+            for path in kilo_auth_file_candidates() {
+                remove_file_tracked(&path, &mut removed);
+            }
+        }
+        // Copilot CLI only exposes `/logout` inside the TUI; its token cache
+        // lives in `~/.copilot/config.json` (and the OS keyring).
+        "copilot" => {
+            let dir = std::env::var_os("COPILOT_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home.join(".copilot"));
+            remove_file_tracked(&dir.join("config.json"), &mut removed);
+            #[cfg(target_os = "macos")]
+            {
+                let _ = std::process::Command::new("security")
+                    .args(["delete-generic-password", "-s", "copilot-cli"])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            }
+        }
+        // CodeBuddy signs out via `/logout` in the TUI; clear its credential files.
+        "codebuddy" => {
+            for path in [
+                home.join(".codebuddy").join(".credentials.json"),
+                home.join(".codebuddy").join("credentials.json"),
+                home.join(".credentials.json"),
+                home.join(".codebuddy.json"),
+            ] {
+                remove_file_tracked(&path, &mut removed);
+            }
+        }
+        // Cline CLI has no logout subcommand; provider credentials live in providers.json.
+        "cline" => remove_file_tracked(
+            &home
+                .join(".cline")
+                .join("data")
+                .join("settings")
+                .join("providers.json"),
+            &mut removed,
+        ),
+        // Gemini CLI only exposes `/auth logout` in the TUI; remove the OAuth files.
+        "gemini" => {
+            for name in ["oauth_creds.json", "google_accounts.json"] {
+                remove_file_tracked(&home.join(".gemini").join(name), &mut removed);
+            }
+        }
+        // `pi auth logout <provider>` needs a provider name; clear the credential store.
+        "pi" => {
+            if let Some(dir) = pi_agent_dir() {
+                remove_file_tracked(&dir.join("auth.json"), &mut removed);
+            }
+        }
+        // `hermes logout` normally handles this.
+        "hermes" => {
+            if let Some(dir) = hermes_home_dir() {
+                remove_file_tracked(&dir.join("auth.json"), &mut removed);
+            }
+        }
+        _ => {}
+    }
+    removed
+}
+
+/// Signs out of a local CLI. Providers with a real non-interactive logout
+/// command run it first; everything else clears the credential files listed in
+/// `clear_cli_credentials`. Re-probing happens on the frontend afterwards.
+#[tauri::command]
+pub async fn launch_cli_logout(
+    provider: String,
+    custom_path: Option<String>,
+) -> Result<CliLogoutResult, String> {
+    let spec = provider_spec(&provider)?;
+    let mut command_error: Option<String> = None;
+    if !spec.logout_args.is_empty() {
+        if let Some(bin) =
+            resolve_provider_binary(&provider, spec.default_bin, custom_path.as_deref())
+        {
+            if let Some(out) = run_probe(&bin, spec.logout_args, 20_000).await {
+                if out.success() {
+                    let detail = first_meaningful_line(&out.combined())
+                        .unwrap_or_else(|| format!("Signed out of {}.", spec.id));
+                    return Ok(CliLogoutResult {
+                        ok: true,
+                        message: detail,
+                        removed: Vec::new(),
+                        used_command: true,
+                    });
+                }
+                command_error = first_meaningful_line(&out.combined())
+                    .or_else(|| first_meaningful_line(&out.stderr));
+            }
+        }
+    }
+    let removed = clear_cli_credentials(&provider);
+    if !removed.is_empty() {
+        return Ok(CliLogoutResult {
+            ok: true,
+            message: format!(
+                "Cleared {} stored credential file(s) for {}.",
+                removed.len(),
+                spec.id
+            ),
+            removed,
+            used_command: false,
+        });
+    }
+    match command_error {
+        Some(note) => Err(format!("Could not sign out of {}: {note}", spec.id)),
+        None => Err(format!(
+            "Could not sign out of {}: no logout command succeeded and no stored credential file was found.",
+            spec.id
+        )),
     }
 }
 
@@ -5057,7 +5398,16 @@ fn insert_managed_args(provider: &str, args: &mut Vec<String>, managed: &[String
     if managed.is_empty() {
         return;
     }
+    // Codex root flags: `-c key=value` is a global option on `codex` itself and
+    // must precede the `exec` subcommand; `--model` is an `exec` flag, so it
+    // stays after `exec` and before the trailing `-` stdin marker.
+    let is_codex_config_override = provider == "codex"
+        && managed
+            .first()
+            .map(|flag| flag == "-c" || flag == "--config")
+            .unwrap_or(false);
     let position = match provider {
+        "codex" if is_codex_config_override => 0,
         "codex" => args
             .iter()
             .rposition(|arg| arg == "-")
