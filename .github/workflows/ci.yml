@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: [main]
 
+# A newer push to the same branch/PR supersedes the older run instead of queueing behind it.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   frontend:
     name: Frontend (build & test)
@@ -50,10 +55,13 @@ jobs:
             libssl-dev \
             pkg-config \
             bubblewrap
+      # Formatting and lints only need one OS; Windows still compiles and runs the tests.
       - name: Check formatting
+        if: runner.os == 'Linux'
         working-directory: src-tauri
         run: cargo fmt --all -- --check
       - name: Clippy (deny warnings)
+        if: runner.os == 'Linux'
         working-directory: src-tauri
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Check and test Rust backend

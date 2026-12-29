@@ -7,6 +7,10 @@ the GitHub Release body are extracted from the matching section below.
 
 ## [0.13.1] - 2026-12-29
 
+### Changed
+
+- **Faster CI and release runs.** CI cancels superseded runs on the same branch/PR (`concurrency`), and `cargo fmt`/`clippy` run only on the Ubuntu leg (Windows still builds and tests). In the release workflow, frontend and Rust tests run only in the Linux build job instead of all three platform jobs, so the macOS/Windows build legs skip the duplicate debug test build.
+
 ### Fixed
 
 - **Restored the effort picker for native API providers.** Anthropic, OpenAI and Google Gemini now show their documented effort tiers again (matching `output_config.effort`, `reasoning_effort` and `thinkingConfig.thinkingLevel`, which the request builders already send). Their `/models` catalogs do not advertise tiers, so the declared lists live in `NATIVE_API_EFFORT_LEVELS`; unknown OpenAI-compatible/custom endpoints remain catalog-only and show no guessing dropdown. Settings overrides still win.
