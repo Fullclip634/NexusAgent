@@ -591,7 +591,7 @@ async function streamResponsesApi(
             type: 'activity',
             activity: {
               id: typeof item.id === 'string' ? item.id : undefined,
-              kind: 'search',
+              kind: 'web',
               label: 'Searching the web',
               detail: query || undefined,
               status: payload.type === 'response.output_item.done' ? 'done' : 'running',

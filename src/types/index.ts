@@ -474,7 +474,15 @@ export interface QueuedMessage {
   createdAt: number;
 }
 
-export type ActivityKind = 'tool' | 'command' | 'file' | 'mcp' | 'search' | 'task' | 'status';
+export type ActivityKind =
+  | 'tool'
+  | 'command'
+  | 'file'
+  | 'mcp'
+  | 'search'
+  | 'web'
+  | 'task'
+  | 'status';
 export type ActivityStatus = 'running' | 'done' | 'error' | 'denied' | 'blocked';
 
 export interface ActivityItem {

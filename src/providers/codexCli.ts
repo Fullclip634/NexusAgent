@@ -193,7 +193,7 @@ export function handleCodexStreamLine(
           type: 'activity',
           activity: {
             id,
-            kind: 'search',
+            kind: 'web',
             label: 'Web search',
             detail: String(item.query ?? '').slice(0, 140),
             status: 'running',
@@ -264,7 +264,7 @@ export function handleCodexStreamLine(
         type: 'activity',
         activity: {
           id: typeof item.id === 'string' ? item.id : undefined,
-          kind: 'search',
+          kind: 'web',
           label: 'Web search',
           detail: query || undefined,
           status: type === 'item.completed' ? 'done' : 'running',

@@ -7,6 +7,7 @@ import {
   CircleAlert,
   CircleSlash,
   FileText,
+  Globe,
   ListChecks,
   Loader2,
   Plug,
@@ -25,6 +26,8 @@ function iconForKind(kind: ActivityKind) {
       return FileText;
     case 'search':
       return Search;
+    case 'web':
+      return Globe;
     case 'task':
       return ListChecks;
     case 'mcp':

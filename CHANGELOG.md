@@ -5,6 +5,12 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.14.4] - 2026-12-29
+
+### Changed
+
+- **Web search activities now use a globe icon.** "Searching the web" and "Reading page" steps in the chat activity timeline show a globe instead of a magnifier, matching the convention in Codex, Claude and ChatGPT. This applies to NexusAgent's built-in `web_search` / `web_fetch` tools and to provider-native web search (Claude server-side search, GPT Responses `web_search`, Gemini Google Search grounding, Codex CLI `web_search`). Local file search tools (`search_files`, grep/glob) keep the magnifier, because the timeline now distinguishes a dedicated `web` activity kind from local `search`.
+
 ## [0.14.3] - 2026-12-29
 
 ### Fixed
