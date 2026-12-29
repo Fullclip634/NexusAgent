@@ -10,6 +10,7 @@ vi.mock('../lib/tauriBridge', () => {
       .filter((part) => part && part !== '.')
       .join('/');
   return {
+    listCustomAgents: async () => [],
     isTauriRuntime: () => true,
     resolveWorkspacePath: (root: string, rel: string) => `${root}/${normalize(rel)}`,
     readWorkspaceFileByRelative: async (_root: string, rel: string) =>

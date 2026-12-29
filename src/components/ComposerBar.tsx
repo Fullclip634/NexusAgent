@@ -9,6 +9,7 @@ import {
 } from 'react';
 import {
   ArrowUp,
+  Bot,
   Check,
   ChevronDown,
   CircleHelp,
@@ -61,6 +62,7 @@ import {
   officeMime,
 } from '../lib/officeText';
 import type { LocalFileInput, PermissionMode } from '../types';
+import { getRegisteredSubagents, type SubagentDefinition } from '../lib/subagents';
 import {
   API_PROVIDER_ORDER,
   CLI_PROVIDER_ORDER,
@@ -265,6 +267,9 @@ export function ComposerBar() {
   const fileTree = useAppStore((s) => s.fileTree);
   const workspacePath = useAppStore((s) => s.workspacePath);
   const workspaceFolderName = workspacePath?.split(/[\\/]/).filter(Boolean).pop();
+  const customAgents = useAppStore((s) => s.customAgents);
+  const setThreadSubagentsEnabled = useAppStore((s) => s.setThreadSubagentsEnabled);
+  const stopSubagent = useAppStore((s) => s.stopSubagent);
   const attachedFiles = useAppStore((s) => s.attachedFiles);
   const pendingImages = useAppStore((s) => s.pendingImages);
   const pendingDocuments = useAppStore((s) => s.pendingDocuments);
@@ -313,6 +318,22 @@ export function ComposerBar() {
   const needsProviderSetup = !providerUnset && !providerUsable && !providerChecking;
 
   const allFiles = useMemo(() => flattenFiles(fileTree), [fileTree]);
+  const registeredAgents = useMemo(() => getRegisteredSubagents(customAgents), [customAgents]);
+  const runningSubagents = useMemo(() => {
+    if (!activeThread) return [];
+    const out: Array<{ id: string; label: string }> = [];
+    for (const msg of activeThread.messages) {
+      if (!msg.isStreaming) continue;
+      for (const act of msg.activities ?? []) {
+        if (act.kind === 'subagent' && act.status === 'running') {
+          out.push({ id: act.id, label: act.label });
+        }
+      }
+    }
+    return out;
+  }, [activeThread]);
+  const effectiveSubagentsEnabled =
+    Boolean(activeThread?.subagentsEnabled) || Boolean(settings.subagentsAuto);
   const filteredFiles = useMemo(() => {
     const query = attachSearch.trim().toLowerCase();
     if (!query) return allFiles.slice(0, 40);
@@ -894,6 +915,7 @@ export function ComposerBar() {
       { name: 'explain', hint: 'Explain how the code works' },
       { name: 'test', hint: 'Write and run tests for code' },
       { name: 'fix', hint: 'Diagnose and fix an issue' },
+      { name: 'subagent', hint: 'Delegate one task: /subagent <agent> <task>' },
       { name: 'help', hint: 'List all commands and tips' },
     ];
     return all.filter((c) => c.name.startsWith(query)).slice(0, 6);
@@ -909,13 +931,28 @@ export function ComposerBar() {
     };
   }, [draft]);
 
-  const mentionSuggestions = useMemo(() => {
+  type MentionSuggestion =
+    | { kind: 'agent'; key: string; agent: SubagentDefinition }
+    | { kind: 'file'; key: string; file: WorkspaceNode };
+
+  const mentionSuggestions = useMemo<MentionSuggestion[]>(() => {
     if (!mentionMatch) return [];
     const q = mentionMatch.query;
-    return allFiles
+    const agents: MentionSuggestion[] = registeredAgents
+      .filter(
+        (agent) =>
+          !q ||
+          agent.name.toLowerCase().includes(q) ||
+          agent.description.toLowerCase().includes(q),
+      )
+      .slice(0, 4)
+      .map((agent) => ({ kind: 'agent' as const, key: `agent:${agent.name}`, agent }));
+    const files: MentionSuggestion[] = allFiles
       .filter((file) => !q || file.relativePath.toLowerCase().includes(q))
-      .slice(0, 8);
-  }, [mentionMatch, allFiles]);
+      .slice(0, Math.max(0, 8 - agents.length))
+      .map((file) => ({ kind: 'file' as const, key: `file:${file.relativePath}`, file }));
+    return [...agents, ...files];
+  }, [mentionMatch, allFiles, registeredAgents]);
 
   const unresolvedMentions = useMemo(() => {
     if (!draft.includes('@') || allFiles.length === 0) return [];
@@ -931,14 +968,21 @@ export function ComposerBar() {
               (f) =>
                 f.relativePath === t ||
                 f.relativePath.split('/').pop()?.toLowerCase() === t.toLowerCase(),
-            ),
+            ) &&
+            !registeredAgents.some((a) => a.name.toLowerCase() === t.toLowerCase()),
         ),
       ),
     ];
-  }, [draft, allFiles]);
+  }, [draft, allFiles, registeredAgents]);
 
-  const applyMention = (node: WorkspaceNode) => {
+  const applyMention = (suggestion: MentionSuggestion) => {
     if (!mentionMatch) return;
+    if (suggestion.kind === 'agent') {
+      updateDraft(`${draft.slice(0, mentionMatch.start)}@${suggestion.agent.name} `);
+      textareaRef.current?.focus();
+      return;
+    }
+    const node = suggestion.file;
     const token = /\s/.test(node.relativePath)
       ? `@"${node.relativePath}"`
       : `@${node.relativePath}`;
@@ -956,6 +1000,35 @@ export function ComposerBar() {
       } bg-[var(--bg-canvas)] px-4 pb-4 pt-3`}
     >
       <div className="@container mx-auto w-full max-w-3xl">
+        {runningSubagents.length > 0 && (
+          <div
+            id="active-subagents-strip"
+            className="mb-1.5 flex flex-wrap items-center gap-1.5 px-1 text-[11px] text-[var(--text-muted)]"
+          >
+            {runningSubagents.map((sub) => (
+              <span
+                key={sub.id}
+                className="inline-flex min-h-8 items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] pl-2 pr-1 text-[var(--text-secondary)]"
+              >
+                <Loader2
+                  className="h-3 w-3 shrink-0 animate-spin text-[var(--accent)]"
+                  aria-hidden="true"
+                />
+                <span className="max-w-[220px] truncate font-medium">{sub.label}</span>
+                <span className="sr-only"> running</span>
+                <button
+                  type="button"
+                  onClick={() => stopSubagent(activeThreadId, sub.id)}
+                  aria-label={`Stop ${sub.label}`}
+                  title={`Stop ${sub.label}`}
+                  className="inline-flex min-h-7 items-center rounded px-1.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)] hover:bg-[var(--bg-canvas)] hover:text-[var(--danger)]"
+                >
+                  Stop
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
         <div
           className={`relative rounded-xl border bg-[var(--bg-input)] transition-colors focus-within:border-[var(--accent)]/60 ${
             isDraggingFiles
@@ -1083,7 +1156,7 @@ export function ComposerBar() {
                     updateDraft(`/${cmd.name} `);
                   }}
                   onMouseEnter={() => setSlashIndex(index)}
-                  className={`flex w-full items-center justify-between px-3 py-1.5 text-left text-[12px] ${
+                  className={`flex w-full items-center justify-between px-3 py-2 text-left text-[12px] ${
                     index === slashIndex ? 'bg-[var(--bg-canvas)]' : ''
                   }`}
                 >
@@ -1099,38 +1172,60 @@ export function ComposerBar() {
           {mentionSuggestions.length > 0 && (
             <div
               role="listbox"
-              aria-label="Workspace files"
+              aria-label="Workspace files and subagents"
               tabIndex={-1}
               className="mx-2 mt-2 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] shadow-sm"
             >
-              {mentionSuggestions.map((file, index) => (
+              {mentionSuggestions.map((suggestion, index) => (
                 <button
-                  key={file.relativePath}
+                  key={suggestion.key}
                   type="button"
                   role="option"
                   aria-selected={index === mentionIndex}
                   onMouseDown={(e) => {
                     e.preventDefault();
-                    applyMention(file);
+                    applyMention(suggestion);
                   }}
                   onMouseEnter={() => setMentionIndex(index)}
-                  className={`flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-[12px] ${
+                  className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-[12px] ${
                     index === mentionIndex ? 'bg-[var(--bg-canvas)]' : ''
                   }`}
                 >
-                  <span className="truncate font-mono text-[12px] text-[var(--text-primary)]">
-                    {file.relativePath}
-                  </span>
-                  <span className="shrink-0 text-[11px] text-[var(--text-muted)]">
-                    Enter to attach
-                  </span>
+                  {suggestion.kind === 'agent' ? (
+                    <>
+                      <span className="flex min-w-0 items-center gap-2">
+                        <Bot
+                          className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+                          aria-hidden="true"
+                        />
+                        <span className="truncate font-medium text-[var(--text-primary)]">
+                          @{suggestion.agent.name}
+                        </span>
+                        <span className="truncate text-[11px] text-[var(--text-muted)]">
+                          {suggestion.agent.description}
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-[11px] text-[var(--text-muted)]">
+                        Subagent
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="truncate font-mono text-[12px] text-[var(--text-primary)]">
+                        {suggestion.file.relativePath}
+                      </span>
+                      <span className="shrink-0 text-[11px] text-[var(--text-muted)]">
+                        Enter to attach
+                      </span>
+                    </>
+                  )}
                 </button>
               ))}
             </div>
           )}
           {mentionMatch && mentionSuggestions.length === 0 && (
             <div className="mx-2 mt-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-[12px] text-[var(--text-muted)]">
-              No workspace files match “{mentionMatch.query}”.
+              No files or subagents match “{mentionMatch.query}”.
             </div>
           )}
 
@@ -2343,6 +2438,42 @@ export function ComposerBar() {
                 Full auto runs edits and shell without asking.
               </span>
             )}
+            {!currentIsCli && (
+              <button
+                type="button"
+                id="composer-subagents-chip"
+                onClick={() => {
+                  if (!activeThread) return;
+                  const next = !effectiveSubagentsEnabled;
+                  setThreadSubagentsEnabled(activeThread.id, next);
+                  useAppStore.getState().pushToast(
+                    'info',
+                    next
+                      ? 'Subagents enabled for this thread: the model may delegate work on its own. You can also mention @explore, @plan, @general or @custom-agent per message.'
+                      : 'Subagents off for this thread. Mention @explore, @plan, @general or @custom-agent in a message (or use /subagent <agent> <task>) to spawn one.',
+                  );
+                }}
+                aria-pressed={effectiveSubagentsEnabled}
+                aria-label={
+                  settings.subagentsAuto
+                    ? `Subagents: automatic via Settings. Thread override ${activeThread?.subagentsEnabled ? 'on' : 'off'}.`
+                    : `Subagents: ${effectiveSubagentsEnabled ? 'on' : 'off'} for this thread. Click to ${effectiveSubagentsEnabled ? 'turn off' : 'turn on'}.`
+                }
+                title={
+                  settings.subagentsAuto
+                    ? 'Automatic subagent delegation is on in Settings → Agent & Behavior. This chip toggles the per-thread override.'
+                    : 'Let the model spawn subagents on its own for this thread. Off by default: mention @explore, @plan, @general or @custom-agent in a message to allow subagents for that message only.'
+                }
+                className={`inline-flex min-h-8 shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 font-medium transition-colors ${
+                  effectiveSubagentsEnabled
+                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                    : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <Bot className="h-3 w-3" aria-hidden="true" />
+                Subagents
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -2377,7 +2508,7 @@ export function ComposerBar() {
               {settings.promptMode === 'agentic' ? 'Agent' : 'Chat'}
             </button>
             <span className="hidden truncate sm:inline">
-              @ to attach a file · / for commands
+              @ file or subagent · / for commands
             </span>
             {!mentionMatch && unresolvedMentions.length > 0 && (
               <span

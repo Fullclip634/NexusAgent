@@ -3,7 +3,7 @@
 ## Supported versions
 
 Security fixes are released for the latest minor line. As of this writing that
-is **0.11.x** (Windows, macOS, and Linux installers). Older versions may still
+is the latest tagged release line (Windows, macOS, and Linux installers). Older versions may still
 work but will not receive fixes.
 
 ## Reporting a vulnerability
@@ -72,3 +72,11 @@ ask it to run.
 - Prompt-injection attacks that only cause the model to take actions the
   configured permission mode already allows.
 - Issues in third-party CLIs, models, or API providers.
+
+## Known dependency advisories
+
+- **`xlsx` 0.18.5 (high)** — GHSA-4r6h-8v6p-xvw6 (prototype pollution) and GHSA-5pgg-2g8v-p4x9
+  (ReDoS). The npm package has no fixed release; it is used only to extract text from
+  user-attached `.xlsx` files in the renderer. The weekly `Dependency audits` workflow
+  allowlists exactly these two advisories (`.github/scripts/audit-deps.mjs`) and fails on
+  any other high/critical production advisory. Replacing the library removes this exception.

@@ -23,6 +23,18 @@ import {
   parseSlashCommand,
 } from '../lib/slashCommands';
 import {
+  buildAgentToolDefinition,
+  buildSubagentSystemPrompt,
+  DEFAULT_SUBAGENT_TURNS,
+  extractMentionedSubagents,
+  getRegisteredSubagents,
+  MAX_SUBAGENT_TURNS,
+  parseAgentMarkdown,
+  resolveSubagent,
+  subagentsDisabledNote,
+  type SubagentDefinition,
+} from '../lib/subagents';
+import {
   buildProjectRulesBlock,
   buildSkillsCatalogBlock,
   loadProjectRules,
@@ -69,6 +81,7 @@ import {
   gitStatus,
   gitWorktreeAdd,
   gitWorktreeRemove,
+  listCustomAgents,
 } from '../lib/tauriBridge';
 import {
   buildCliApprovalRequest,
@@ -158,6 +171,7 @@ import type {
   GitWorktreeInfo,
   InspectorState,
   ModifiedWorkspaceFile,
+  SubagentActivityInfo,
   OpenAIApiStyle,
   PendingDocumentAttachment,
   PendingImageAttachment,
@@ -244,6 +258,8 @@ interface ActiveRun {
   startedAt: number;
 }
 const activeRuns = new Map<string, ActiveRun>();
+/** Per-subagent abort controllers keyed by `${threadId}:${activityId}`. */
+const subagentControllers = new Map<string, AbortController>();
 
 /**
  * In-memory cache of MCP tool discovery. The Rust side keeps stdio/HTTP
@@ -648,6 +664,10 @@ interface AppState {
   workspacePath: string | null;
   fileTree: WorkspaceNode[];
   isLoadingTree: boolean;
+  /** Custom subagent definitions discovered from .agents/agents and ~/.nexus/agents. */
+  customAgents: SubagentDefinition[];
+  /** Files that looked like agents but failed validation (shown in Settings). */
+  customAgentErrors: Array<{ path: string; error: string }>;
   attachedFiles: AttachedFile[];
   pendingImages: PendingImageAttachment[];
   pendingDocuments: PendingDocumentAttachment[];
@@ -752,6 +772,8 @@ interface AppState {
 
   selectWorkspaceFolder: () => Promise<void>;
   refreshWorkspaceTree: () => Promise<void>;
+  /** Re-reads custom subagent definitions for the active workspace + user folder. */
+  refreshCustomAgents: () => Promise<void>;
   clearWorkspace: () => Promise<void>;
   createWorkspaceEntry: (relativePath: string, isDir: boolean) => Promise<void>;
   renameWorkspaceEntry: (oldRelativePath: string, newRelativePath: string) => Promise<void>;
@@ -806,6 +828,10 @@ interface AppState {
   setThreadEffort: (effort: string | undefined) => void;
   /** Sets the active thread's permission mode (falls back to the global default). */
   setThreadPermissionMode: (mode: PermissionMode) => void;
+  /** Allows subagents for this thread without an @mention (composer Subagents chip). */
+  setThreadSubagentsEnabled: (threadId: string, enabled: boolean) => void;
+  /** Stops one running subagent without stopping the rest of the turn. */
+  stopSubagent: (threadId: string, activityId: string) => void;
   refreshProviderModels: (providerId: ApiProviderId, silent?: boolean) => Promise<string[]>;
   /** Fetches models without toasting; returns the error so callers can show it inline. */
   probeProviderModels: (
@@ -1243,7 +1269,7 @@ export const useAppStore = create<AppState>((set, get) => {
     queuedDocuments: PendingDocumentAttachment[] = [],
     options: { skipUserMessage?: boolean } = {},
   ): Promise<void> => {
-    const trimmedInput = rawText.trim();
+    let trimmedInput = rawText.trim();
     if (!trimmedInput || activeRuns.has(threadId)) return;
 
     const state = get();
@@ -1263,8 +1289,13 @@ export const useAppStore = create<AppState>((set, get) => {
           ? await loadWorkspaceTree(workspacePath).catch(() => [])
           : [];
 
+    // Direct API runs may spawn subagents: pick up newly added custom agents first.
+    if (!isCliProvider(activeThread.providerId)) {
+      await get().refreshCustomAgents();
+    }
+
     // Handle builtin slash commands and skill invocations first.
-    const slash = parseSlashCommand(trimmedInput);
+    let slash = parseSlashCommand(trimmedInput);
     if (slash?.kind === 'builtin' && slash.name === 'clear') {
       clearThreadMessages(threadId);
       return;
@@ -1304,12 +1335,40 @@ export const useAppStore = create<AppState>((set, get) => {
           '- `/test [focus]` — write or improve tests and run them',
           '- `/fix [issue]` — diagnose and fix an issue',
           '- `/skill-name [args]` — run an installed skill (`.agents/skills`, `.codex/skills`, `.claude/skills`, `.nexus/skills`, `.gemini/skills`)',
+          '- `/subagent <agent> <task>` — run one task through a subagent (built-ins: explore, plan, general; or custom agents from `.agents/agents` and `~/.nexus/agents`)',
           '- `@filename` or `@"path with spaces"` — attach matching workspace files inline',
+          '- `@explore`, `@plan`, `@general` or `@custom-agent` in a message — enable subagents for that message and restrict delegation to the mentioned agents',
           '- **Help** — open “Help & getting started” from the checklist, the setup banner, or Settings; the assistant also receives that guide.',
         ].join('\n'),
         'Commands & help',
       );
       return;
+    }
+
+    if (slash?.kind === 'builtin' && slash.name === 'subagent') {
+      const agents = getRegisteredSubagents(get().customAgents);
+      const parts = /^(\S+)\s+([\s\S]+)$/.exec(slash.args);
+      const requested = parts?.[1]?.toLowerCase() ?? '';
+      const task = parts?.[2]?.trim() ?? '';
+      const resolved = requested ? resolveSubagent(agents, requested) : { error: '' };
+      if (!resolved.agent || !task) {
+        appendLocalMessage(
+          threadId,
+          [
+            '### Subagents',
+            'Usage: `/subagent <agent> <task>` — the same trigger as mentioning `@<agent>` in your message.',
+            '',
+            ...agents.map((a) => `- \`${a.name}\` — ${a.description}`),
+            '',
+            'Custom agents load from `.agents/agents/<name>.md` in the workspace and `~/.nexus/agents/<name>.md`.',
+          ].join('\n'),
+          'Subagents',
+        );
+        return;
+      }
+      // Normalize to an @mention so the trigger is visible in the thread and parsed uniformly.
+      trimmedInput = `@${resolved.agent.name} ${task}`;
+      slash = parseSlashCommand(trimmedInput);
     }
 
     let effectivePrompt = trimmedInput;
@@ -1688,6 +1747,7 @@ export const useAppStore = create<AppState>((set, get) => {
             detail: update.detail ?? prev.detail,
             status: update.status,
             finishedAt: update.status === 'running' ? undefined : now,
+            ...(update.subagent ? { subagent: update.subagent } : {}),
           };
           activities[idx] = current;
         } else {
@@ -1699,6 +1759,7 @@ export const useAppStore = create<AppState>((set, get) => {
             status: update.status,
             startedAt: now,
             finishedAt: update.status === 'running' ? undefined : now,
+            ...(update.subagent ? { subagent: update.subagent } : {}),
           };
           activities.push(current);
         }
@@ -2153,6 +2214,34 @@ export const useAppStore = create<AppState>((set, get) => {
                 nativeWebSearchActive,
               )
             : [];
+
+        // Subagents (direct API chats only). Explicit by default: the Agent tool is
+        // offered only when the user mentioned an @agent, enabled the thread's
+        // Subagents chip, or turned on automatic delegation in Settings.
+        const registeredSubagents = getRegisteredSubagents(get().customAgents);
+        const mentionedSubagents = extractMentionedSubagents(trimmedInput, registeredSubagents);
+        const mentionRestriction =
+          mentionedSubagents.length > 0
+            ? mentionedSubagents.map((name) => name.toLowerCase())
+            : null;
+        const availableSubagents = mentionRestriction
+          ? registeredSubagents.filter((agent) =>
+              mentionRestriction.includes(agent.name.toLowerCase()),
+            )
+          : registeredSubagents;
+        const subagentsAuto = Boolean(settings.subagentsAuto);
+        const subagentsTriggered =
+          subagentsAuto ||
+          Boolean(activeThread.subagentsEnabled) ||
+          mentionedSubagents.length > 0;
+        const subagentsAllowed =
+          settings.promptMode === 'agentic' &&
+          Boolean(workspacePath) &&
+          subagentsTriggered &&
+          availableSubagents.length > 0;
+        const subagentToolDef = subagentsAllowed
+          ? buildAgentToolDefinition(availableSubagents)
+          : null;
         let mcpRegistry = buildMcpToolRegistry([]);
 
         const mcpCacheKey = mcpCacheKeyFor(workspacePath, enabledMcpServers);
@@ -2195,7 +2284,28 @@ export const useAppStore = create<AppState>((set, get) => {
                 (t) => mcpRegistry.lookup(t.name)?.readOnlyHint === true,
               )
             : mcpRegistry.tools;
-        const toolDefs = [...builtinDefs, ...advertisedMcpTools];
+        const toolDefs = [
+          ...builtinDefs,
+          ...(subagentToolDef ? [subagentToolDef] : []),
+          ...advertisedMcpTools,
+        ];
+        if (subagentsAllowed) {
+          const note = mentionRestriction
+            ? `Subagent note: the user explicitly mentioned ${mentionedSubagents
+                .map((name) => `@${name}`)
+                .join(', ')}. Delegate to the mentioned subagent(s) with the Agent tool (subagent_type: ${availableSubagents
+                .map((a) => a.name)
+                .join(', ')}) and then summarize their results for the user.`
+            : 'Subagent note: subagents are enabled for this thread. Use the Agent tool when independent research, review or implementation work can be delegated; do not spawn subagents for trivial tasks.';
+          nativeSystemPrompt += `\n\n${note}`;
+          baseSystemPrompt += `\n\n${note}`;
+        } else if (settings.promptMode === 'agentic') {
+          const note = workspacePath
+            ? subagentsDisabledNote()
+            : 'Subagents need a workspace folder. If the user asks for subagents, ask them to open a project folder first.';
+          nativeSystemPrompt += `\n\n${note}`;
+          baseSystemPrompt += `\n\n${note}`;
+        }
         let useNativeTools = toolDefs.length > 0;
         let retriedWithoutTools = false;
         if (useNativeTools) {
@@ -2262,6 +2372,240 @@ export const useAppStore = create<AppState>((set, get) => {
           60,
           Math.max(1, Math.floor(Number(settings.maxToolRounds) || 20)),
         );
+
+        /**
+         * Runs one subagent to completion in its own context and returns its final
+         * summary. Tool calls are executed with the same executor, permission mode
+         * (inherited, or stricter when the agent asks for plan) and approval dialog.
+         */
+        const runSubagent = async (
+          def: SubagentDefinition,
+          prompt: string,
+          activityId: string,
+        ): Promise<{
+          status: 'done' | 'error' | 'stopped';
+          summary: string;
+          error?: string;
+          usage?: TokenUsageInfo;
+          model: string;
+          modifiedFiles: ModifiedWorkspaceFile[];
+        }> => {
+          const subModel = def.model?.trim() || effectiveModel;
+          const maxTurns = Math.min(
+            MAX_SUBAGENT_TURNS,
+            Math.max(1, Math.floor(Number(def.maxTurns) || DEFAULT_SUBAGENT_TURNS)),
+          );
+          const subMode: PermissionMode =
+            def.permissionMode === 'plan' ? 'plan' : activePermissionMode;
+          const subController = new AbortController();
+          const onParentAbort = () => subController.abort();
+          if (controller.signal.aborted) subController.abort();
+          else controller.signal.addEventListener('abort', onParentAbort, { once: true });
+          const runKey = `${threadId}:${activityId}`;
+          subagentControllers.set(runKey, subController);
+          const cleanupSub = () => {
+            controller.signal.removeEventListener('abort', onParentAbort);
+            if (subagentControllers.get(runKey) === subController) {
+              subagentControllers.delete(runKey);
+            }
+          };
+          try {
+            const allowSet =
+              def.tools && def.tools.length > 0
+                ? new Set(def.tools.map((tool) => tool.toLowerCase()))
+                : null;
+            const subBuiltins = filterBuiltinToolsForWorkspace(
+              getBuiltinToolDefinitions(subMode),
+              Boolean(workspacePath),
+            );
+            const subToolDefs = [...subBuiltins, ...advertisedMcpTools].filter(
+              (tool) => !allowSet || allowSet.has(tool.name.toLowerCase()),
+            );
+            const subToolCtx = {
+              ...toolCtx,
+              permissionMode: subMode,
+              allowedToolNames: new Set(subToolDefs.map((tool) => tool.name)),
+              requestApproval: (req: ApprovalRequest) =>
+                requestApproval({ ...req, subagentLabel: def.name }),
+              signal: subController.signal,
+            };
+            const subSystemPrompt = buildSubagentSystemPrompt(def, {
+              workspacePath,
+              permissionMode: subMode,
+              toolNames: subToolDefs.map((tool) => tool.name),
+              rulesBlock,
+              model: subModel,
+            });
+            const subModelConfig: ModelConfig = {
+              ...baseModelConfig,
+              model: subModel,
+              systemPrompt: subSystemPrompt,
+              nativeWebSearch: false,
+              reasoningEffort:
+                subModel === effectiveModel
+                  ? baseModelConfig.reasoningEffort
+                  : resolveApiReasoningEffort(
+                      providerId as ApiProviderId,
+                      subModel,
+                      undefined,
+                      settings,
+                    ),
+              tools: subToolDefs,
+            };
+            let convo: ProviderMessage[] = [{ role: 'user', content: prompt }];
+            let usage: TokenUsageInfo | undefined;
+            const modifiedFiles: ModifiedWorkspaceFile[] = [];
+            let finalText = '';
+            const stoppedResult = () => ({
+              status: 'stopped' as const,
+              summary: '',
+              usage,
+              model: subModel,
+              modifiedFiles,
+            });
+            for (let turn = 0; turn < maxTurns; turn += 1) {
+              if (subController.signal.aborted) {
+                cleanupSub();
+                return stoppedResult();
+              }
+              let roundText = '';
+              let roundToolCalls: ToolCallRequest[] = [];
+              let roundUsage: TokenUsageInfo | undefined;
+              let roundError = '';
+              let roundResponseItems: unknown[] = [];
+              try {
+                await adapter.sendMessage(
+                  convo,
+                  subModelConfig,
+                  { ...workspaceContext, signal: subController.signal },
+                  (chunk) => {
+                    if (chunk.type === 'text' && chunk.delta) {
+                      roundText += chunk.delta;
+                    } else if (chunk.type === 'tool_calls' && chunk.toolCalls) {
+                      roundToolCalls = [...roundToolCalls, ...chunk.toolCalls];
+                      if (chunk.responseOutputItems?.length) {
+                        roundResponseItems = [...chunk.responseOutputItems];
+                      }
+                    } else if (chunk.type === 'error' && chunk.error) {
+                      roundError = chunk.error;
+                    } else if (chunk.type === 'usage' && chunk.usage) {
+                      roundUsage = mergeTokenUsage(roundUsage, withReportedContext(chunk.usage));
+                    }
+                  },
+                );
+              } catch (err) {
+                if (subController.signal.aborted) {
+                  cleanupSub();
+                  return stoppedResult();
+                }
+                cleanupSub();
+                return {
+                  status: 'error',
+                  summary: '',
+                  error: toErrorMessage(err, 'Subagent request failed.'),
+                  usage,
+                  model: subModel,
+                  modifiedFiles,
+                };
+              }
+              if (roundUsage) usage = sumTokenUsage(usage, roundUsage);
+              if (subController.signal.aborted) {
+                cleanupSub();
+                return stoppedResult();
+              }
+              if (roundError) {
+                cleanupSub();
+                return {
+                  status: 'error',
+                  summary: '',
+                  error: roundError,
+                  usage,
+                  model: subModel,
+                  modifiedFiles,
+                };
+              }
+              if (roundToolCalls.length === 0) {
+                finalText = roundText;
+                break;
+              }
+              convo = [
+                ...convo,
+                {
+                  role: 'assistant',
+                  content: roundText,
+                  toolCalls: roundToolCalls,
+                  ...(roundResponseItems.length > 0
+                    ? { responseOutputItems: roundResponseItems }
+                    : {}),
+                },
+              ];
+              const results: ToolResultMessage[] = [];
+              for (const toolCall of roundToolCalls) {
+                if (subController.signal.aborted) break;
+                if (toolCall.parseError) {
+                  results.push({
+                    toolCallId: toolCall.id,
+                    name: toolCall.name,
+                    content: `Invalid JSON arguments for ${toolCall.name}: ${toolCall.parseError}`,
+                    isError: true,
+                  });
+                  continue;
+                }
+                if (toolCall.name === 'Agent' || toolCall.name === 'Task') {
+                  results.push({
+                    toolCallId: toolCall.id,
+                    name: toolCall.name,
+                    content: 'Subagents cannot spawn other subagents.',
+                    isError: true,
+                  });
+                  continue;
+                }
+                const out = await executeAgentTool(toolCall.name, toolCall.arguments, subToolCtx);
+                if (out.modifiedFiles?.length) modifiedFiles.push(...out.modifiedFiles);
+                results.push({
+                  toolCallId: toolCall.id,
+                  name: toolCall.name,
+                  content: out.content,
+                  isError: out.isError,
+                  ...(out.images && out.images.length > 0 ? { images: out.images } : {}),
+                });
+              }
+              if (subController.signal.aborted) {
+                cleanupSub();
+                return stoppedResult();
+              }
+              convo = [...convo, { role: 'user', content: '', toolResults: results }];
+              finalText = roundText;
+              if (turn === maxTurns - 1) {
+                finalText = roundText.trim()
+                  ? roundText
+                  : `Subagent stopped after reaching its ${maxTurns}-turn limit before returning a final summary.`;
+              }
+            }
+            cleanupSub();
+            if (subController.signal.aborted) return stoppedResult();
+            return {
+              status: 'done',
+              summary: finalText.trim() || '(subagent returned no summary)',
+              usage,
+              model: subModel,
+              modifiedFiles,
+            };
+          } catch (err) {
+            cleanupSub();
+            if (subController.signal.aborted) {
+              return { status: 'stopped', summary: '', model: subModel, modifiedFiles: [] };
+            }
+            return {
+              status: 'error',
+              summary: '',
+              error: toErrorMessage(err, 'Subagent failed.'),
+              model: subModel,
+              modifiedFiles: [],
+            };
+          }
+        };
+
         let turnUsage: TokenUsageInfo | undefined;
         const turnToolMessages: ToolTranscriptMessage[] = [];
         let lastRoundText = '';
@@ -2453,6 +2797,132 @@ export const useAppStore = create<AppState>((set, get) => {
               };
             }
             const activityId = `tool-${call.id}`;
+            if (call.name === 'Agent' || call.name === 'Task') {
+              const rawArgs = call.arguments ?? {};
+              const requestedType = String(
+                rawArgs.subagent_type ?? rawArgs.agent ?? '',
+              ).trim();
+              const taskPrompt = String(rawArgs.prompt ?? '').trim();
+              const taskLabel =
+                String(rawArgs.description ?? '').trim() || taskPrompt.slice(0, 80);
+              if (!subagentsAllowed) {
+                applyActivity({
+                  id: activityId,
+                  kind: 'subagent',
+                  label: 'Subagent',
+                  detail: 'Subagents are disabled for this message',
+                  status: 'error',
+                });
+                updateAssistant((m) => ({
+                  ...m,
+                  thinking: `${m.thinking ?? ''}  → ${call.name}: blocked (subagents disabled for this message)\n`,
+                }));
+                return {
+                  toolCallId: call.id,
+                  name: call.name,
+                  content:
+                    'Subagents are disabled for this message. Ask the user to mention @agent, use /subagent <agent> <task>, switch on the Subagents chip, or enable automatic subagent delegation in Settings.',
+                  isError: true,
+                };
+              }
+              const resolved = resolveSubagent(availableSubagents, requestedType);
+              const agentDef = resolved.agent;
+              if (!agentDef || !taskPrompt) {
+                const reason = !agentDef
+                  ? resolved.error ?? 'Unknown subagent.'
+                  : 'The Agent tool requires a non-empty prompt.';
+                applyActivity({
+                  id: activityId,
+                  kind: 'subagent',
+                  label: 'Subagent',
+                  detail: reason.slice(0, 180),
+                  status: 'error',
+                });
+                return {
+                  toolCallId: call.id,
+                  name: call.name,
+                  content: reason,
+                  isError: true,
+                };
+              }
+              const runLabel = `Subagent · ${agentDef.name}`;
+              const runModel = agentDef.model?.trim() || effectiveModel;
+              const runDetail = taskLabel.slice(0, 140) || undefined;
+              const baseSubagent: SubagentActivityInfo = {
+                name: agentDef.name,
+                model: runModel,
+                prompt: taskPrompt,
+              };
+              applyActivity({
+                id: activityId,
+                kind: 'subagent',
+                label: runLabel,
+                detail: runDetail,
+                status: 'running',
+                subagent: baseSubagent,
+              });
+              updateAssistant((m) => ({
+                ...m,
+                thinking: `${m.thinking ?? ''}[Agent] Running subagent ${agentDef.name}: ${taskLabel || taskPrompt.slice(0, 80)}\n`,
+              }));
+              const sub = await runSubagent(agentDef, taskPrompt, activityId);
+              if (sub.usage) {
+                turnUsage = sumTokenUsage(turnUsage, sub.usage);
+                updateAssistant((m) => ({ ...m, tokenUsage: turnUsage }));
+              }
+              const subTokens = sub.usage
+                ? sub.usage.totalTokens ??
+                  (sub.usage.inputTokens ?? 0) + (sub.usage.outputTokens ?? 0)
+                : undefined;
+              if (sub.modifiedFiles.length > 0) {
+                const batch = [...sub.modifiedFiles];
+                updateAssistant((m) => ({
+                  ...m,
+                  detectedFiles: mergeTurnModifiedFiles(m.detectedFiles, batch),
+                }));
+                persistThreads(get().threads, get().activeThreadId);
+                if (workspacePath === get().workspacePath) void get().refreshWorkspaceTree();
+              }
+              const finalStatus: 'done' | 'stopped' | 'error' =
+                sub.status === 'done' ? 'done' : sub.status === 'stopped' ? 'stopped' : 'error';
+              const finalDetail =
+                sub.status === 'error'
+                  ? (sub.error ?? 'Subagent failed').slice(0, 180)
+                  : runDetail;
+              applyActivity({
+                id: activityId,
+                kind: 'subagent',
+                label: runLabel,
+                detail: finalDetail,
+                status: finalStatus,
+                subagent: {
+                  name: agentDef.name,
+                  model: sub.model,
+                  prompt: taskPrompt,
+                  ...(sub.status === 'done' && sub.summary
+                    ? { summary: sub.summary.slice(0, 12_000) }
+                    : {}),
+                  ...(sub.status === 'error' && sub.error ? { error: sub.error } : {}),
+                  ...(subTokens !== undefined ? { tokens: subTokens } : {}),
+                },
+              });
+              updateAssistant((m) => ({
+                ...m,
+                thinking: `${m.thinking ?? ''}  → ${runLabel}: ${sub.status}\n`,
+              }));
+              const content =
+                sub.status === 'done'
+                  ? sub.summary || '(subagent returned no summary)'
+                  : sub.status === 'stopped'
+                    ? 'Subagent was stopped by the user before finishing.'
+                    : `Subagent failed: ${sub.error ?? 'unknown error'}`;
+              return {
+                toolCallId: call.id,
+                name: call.name,
+                content,
+                isError: sub.status !== 'done',
+              };
+            }
             const detailParts = [
               call.arguments?.command,
               call.arguments?.path,
@@ -2510,7 +2980,11 @@ export const useAppStore = create<AppState>((set, get) => {
                 mcpRegistry = buildMcpToolRegistry(refreshed.flatMap((r) => r.tools));
                 toolCtx.lookupMcpTool = mcpRegistry.lookup;
                 toolCtx.allowedToolNames = new Set(
-                  [...builtinDefs, ...mcpRegistry.tools].map((t) => t.name),
+                  [
+                    ...builtinDefs,
+                    ...(subagentToolDef ? [subagentToolDef] : []),
+                    ...mcpRegistry.tools,
+                  ].map((t) => t.name),
                 );
                 out = await executeAgentTool(call.name, call.arguments, toolCtx);
               } catch {
@@ -2573,6 +3047,7 @@ export const useAppStore = create<AppState>((set, get) => {
           };
           const isParallelSafe = (call: ToolCallRequest): boolean => {
             if (call.parseError || controller.signal.aborted) return false;
+            if (call.name === 'Agent' || call.name === 'Task') return subagentsAllowed;
             const mcpLookup = mcpRegistry.lookup(call.name);
             if (mcpLookup) return mcpLookup.readOnlyHint === true;
             if (call.name === 'read_file') {
@@ -2583,7 +3058,13 @@ export const useAppStore = create<AppState>((set, get) => {
           for (let ci = 0; ci < roundToolCalls.length; ) {
             if (isParallelSafe(roundToolCalls[ci])) {
               let cj = ci;
-              while (cj < roundToolCalls.length && isParallelSafe(roundToolCalls[cj])) cj++;
+              while (
+                cj < roundToolCalls.length &&
+                isParallelSafe(roundToolCalls[cj]) &&
+                cj - ci < 4
+              ) {
+                cj++;
+              }
               const batch = await Promise.all(
                 roundToolCalls.slice(ci, cj).map((call) => executeOne(call)),
               );
@@ -2783,6 +3264,8 @@ export const useAppStore = create<AppState>((set, get) => {
   workspacePath: null,
   fileTree: [],
   isLoadingTree: false,
+  customAgents: [],
+  customAgentErrors: [],
   attachedFiles: [],
   pendingImages: [],
   pendingDocuments: [],
@@ -3729,13 +4212,40 @@ export const useAppStore = create<AppState>((set, get) => {
     }
   },
 
+  refreshCustomAgents: async () => {
+    if (!isTauriRuntime()) {
+      if (get().customAgents.length > 0 || get().customAgentErrors.length > 0) {
+        set({ customAgents: [], customAgentErrors: [] });
+      }
+      return;
+    }
+    const root = get().workspacePath;
+    const files = await listCustomAgents(root);
+    const agents: SubagentDefinition[] = [];
+    const errors: Array<{ path: string; error: string }> = [];
+    for (const file of files) {
+      const parsed = parseAgentMarkdown(
+        file.content,
+        file.source,
+        file.path,
+        file.relativePath ?? undefined,
+        file.name,
+      );
+      if (parsed.agent) agents.push(parsed.agent);
+      else if (parsed.error) errors.push({ path: file.relativePath ?? file.path, error: parsed.error });
+    }
+    set({ customAgents: agents, customAgentErrors: errors });
+  },
+
   refreshWorkspaceTree: async () => {
     const root = get().workspacePath;
     if (!root) {
       set({ fileTree: [] });
+      void get().refreshCustomAgents();
       return;
     }
     set({ isLoadingTree: true });
+    void get().refreshCustomAgents();
     try {
       const tree = await loadWorkspaceTree(root);
       set({ fileTree: tree, isLoadingTree: false });
@@ -4933,6 +5443,25 @@ export const useAppStore = create<AppState>((set, get) => {
     });
     set({ threads: nextThreads });
     persistThreads(nextThreads, activeThreadId);
+  },
+
+  setThreadSubagentsEnabled: (threadId, enabled) => {
+    const nextThreads = get().threads.map((t) =>
+      t.id === threadId
+        ? { ...t, subagentsEnabled: enabled ? true : undefined, updatedAt: Date.now() }
+        : t,
+    );
+    set({ threads: nextThreads });
+    persistThreads(nextThreads, get().activeThreadId);
+  },
+
+  stopSubagent: (threadId, activityId) => {
+    const child = subagentControllers.get(`${threadId}:${activityId}`);
+    if (child) {
+      child.abort();
+      return;
+    }
+    get().pushToast('info', 'That subagent is no longer running.');
   },
 
   probeProviderModels: async (providerId) => {

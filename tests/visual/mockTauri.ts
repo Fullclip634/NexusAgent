@@ -221,6 +221,18 @@ export async function installMockDesktop(page: Page): Promise<void> {
           callbacks.delete(id);
         },
         invoke: async (cmd: string, args?: Record<string, any>) => {
+          // Fault injection for resilience tests: localStorage 'nexus-agent:__fault_inject'
+          // holds a command name ("git_status" → throws, "git_status:null" → returns null).
+          if (!cmd.startsWith('plugin:event|')) {
+            let fault: string | null = null;
+            try {
+              fault = window.localStorage.getItem('nexus-agent:__fault_inject');
+            } catch {
+              fault = null;
+            }
+            if (fault === cmd) throw new Error(`visual-test fault injection: ${cmd}`);
+            if (fault === `${cmd}:null`) return null;
+          }
           switch (cmd) {
             case 'detect_cli_tools':
               return cliStatuses;
@@ -229,6 +241,17 @@ export async function installMockDesktop(page: Page): Promise<void> {
             case 'plan_cli_installs':
             case 'list_workspace_skills':
               return [];
+            case 'list_custom_agents':
+              return [
+                {
+                  name: 'code-auditor',
+                  path: '/home/user/projects/my-app/.agents/agents/code-auditor.md',
+                  relativePath: '.agents/agents/code-auditor.md',
+                  source: 'project',
+                  content:
+                    '---\nname: code-auditor\ndescription: Reviews code for security issues and missing tests. Read-only.\ntools:\n  - read_file\n  - search_files\nmodel: demo-model\n---\nYou are a security-focused code auditor. Report findings with file paths.\n',
+                },
+              ];
             case 'scan_workspace':
             case 'list_workspace_dir_children':
               return [

@@ -162,10 +162,12 @@ export function handleAntigravityStreamLine(
         (typeof s.tool_info?.id === 'string' && s.tool_info.id) ||
         undefined;
       const classified = classifyToolActivity(name, s.tool_info?.parameters);
-      const isWebTool =
-        classified.label === 'Searching the web' || classified.label === 'Reading page';
-      const activityKind = isWebTool ? classified.kind : 'tool';
-      const activityLabel = isWebTool ? classified.label : name;
+      const isClassifiedTool =
+        classified.label === 'Searching the web' ||
+        classified.label === 'Reading page' ||
+        classified.kind === 'subagent';
+      const activityKind = isClassifiedTool ? classified.kind : 'tool';
+      const activityLabel = isClassifiedTool ? classified.label : name;
       const activityDetail = classified.detail ?? (params || undefined);
       if (stepState === 'DONE' || stepState === 'ERROR' || stepState === 'FAILED') {
         onChunk({

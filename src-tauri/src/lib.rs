@@ -1,4 +1,5 @@
 mod agent_tools;
+mod agents;
 mod approval_bridge;
 mod artifact_preview;
 mod cli_runner;
@@ -12,6 +13,7 @@ mod web_tools;
 mod workspace_diff;
 
 use agent_tools::{agent_run_command, agent_search_files, cancel_agent_shell, ShellRunnerState};
+use agents::list_custom_agents;
 use artifact_preview::{publish_artifact_preview, ArtifactStore};
 use base64::Engine;
 use cli_runner::{
@@ -1233,6 +1235,7 @@ pub fn run() {
             agent_run_command,
             cancel_agent_shell,
             list_workspace_skills,
+            list_custom_agents,
             api_http_fetch,
             cancel_api_http_fetch,
             set_allowed_api_origins,

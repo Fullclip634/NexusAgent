@@ -15,7 +15,8 @@ const { invokeMock, listenMock, handlers } = vi.hoisted(() => {
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: invokeMock }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: listenMock }));
-vi.mock('../lib/tauriBridge', () => ({ isTauriRuntime: () => true }));
+vi.mock('../lib/tauriBridge', () => ({
+  listCustomAgents: async () => [], isTauriRuntime: () => true }));
 
 import { parsePatchInput } from '../lib/agentPatch';
 import { parseAssistantContent } from '../lib/parser';

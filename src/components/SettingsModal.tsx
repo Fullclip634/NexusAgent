@@ -6,6 +6,7 @@ import {
   AlertCircle,
   ArrowLeftRight,
   Blocks,
+  Bot,
   Check,
   CheckCircle2,
   ChevronRight,
@@ -26,6 +27,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { getRegisteredSubagents } from '../lib/subagents';
 import {
   apiFetch,
   getRuntimeInfo,
@@ -252,6 +254,9 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
   const setHelpOpen = useAppStore((s) => s.setHelpOpen);
   const settings = useAppStore((s) => s.settings);
+  const customAgents = useAppStore((s) => s.customAgents);
+  const customAgentErrors = useAppStore((s) => s.customAgentErrors);
+  const registeredSubagents = getRegisteredSubagents(customAgents);
   const keychainBackend = useAppStore((s) => s.keychainBackend);
   const keychainAvailable = useAppStore((s) => s.keychainAvailable);
   const apiKeyErrors = useAppStore((s) => s.apiKeyErrors);
@@ -2086,6 +2091,118 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                         }`}
                       />
                     </button>
+                  </div>
+                </div>
+
+                <div
+                  id="settings-subagents-card"
+                  className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-3"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-[13px] font-semibold text-[var(--text-primary)]">
+                        Subagents (direct API chats)
+                      </div>
+                      <div className="mt-0.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                        Let the model spawn subagents on its own. Off by default: you
+                        can still enable subagents for one message by mentioning{' '}
+                        <code className="font-mono">@explore</code>,{' '}
+                        <code className="font-mono">@plan</code>,{' '}
+                        <code className="font-mono">@general</code> or a custom{' '}
+                        <code className="font-mono">@agent</code>, or with{' '}
+                        <code className="font-mono">/subagent &lt;agent&gt; &lt;task&gt;</code>.
+                        Local AI apps manage their own subagents.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      id="settings-subagents-auto"
+                      role="switch"
+                      aria-checked={Boolean(settings.subagentsAuto)}
+                      aria-label="Let the model spawn subagents automatically"
+                      onClick={() =>
+                        updateSettings({ subagentsAuto: !settings.subagentsAuto })
+                      }
+                      className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${
+                        settings.subagentsAuto
+                          ? 'bg-[var(--accent-solid)] shadow-[inset_0_0_0_1px_var(--accent-solid)]'
+                          : 'bg-[var(--bg-elevated)] shadow-[inset_0_0_0_1px_var(--border-strong)]'
+                      }`}
+                    >
+                      <span
+                        className={`absolute left-0.5 top-1/2 h-4.5 w-4.5 -translate-y-1/2 rounded-full bg-white transition-transform ${
+                          settings.subagentsAuto
+                            ? 'translate-x-[calc(100%+0.25rem)]'
+                            : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                  <div className="mt-3 border-t border-[var(--border-subtle)] pt-3">
+                    <div className="text-[12px] font-medium text-[var(--text-primary)]">
+                      Available agents
+                    </div>
+                    <p className="mt-0.5 text-[11px] leading-snug text-[var(--text-muted)]">
+                      Built-in agents plus custom Markdown agents from{' '}
+                      <code className="font-mono">.agents/agents/</code> in the workspace
+                      and <code className="font-mono">~/.nexus/agents/</code>. Project
+                      agents override user agents and built-ins with the same name.
+                    </p>
+                    <ul className="mt-2 space-y-1.5">
+                      {registeredSubagents.map((agent) => (
+                        <li
+                          key={agent.name}
+                          className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 px-2.5 py-2"
+                        >
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Bot
+                              className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+                              aria-hidden="true"
+                            />
+                            <span className="font-mono text-[12px] font-medium text-[var(--text-primary)]">
+                              @{agent.name}
+                            </span>
+                            <span className="rounded-md bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                              {agent.source === 'builtin'
+                                ? 'Built-in'
+                                : agent.source === 'project'
+                                  ? 'Project'
+                                  : 'User'}
+                            </span>
+                            {agent.model && (
+                              <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                                model: {agent.model}
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-1 text-[11px] leading-snug text-[var(--text-secondary)]">
+                            {agent.description}
+                          </div>
+                          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[10px] text-[var(--text-muted)]">
+                            <span className="break-all">
+                              {agent.tools && agent.tools.length > 0
+                                ? `tools: ${agent.tools.join(', ')}`
+                                : 'tools: all workspace tools allowed by the permission mode'}
+                            </span>
+                            {agent.path && (
+                              <span className="break-all">
+                                {agent.relativePath ?? agent.path}
+                              </span>
+                            )}
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                    {(customAgentErrors ?? []).length > 0 && (
+                      <div className="mt-2 rounded-lg border border-[var(--danger)]/40 bg-[var(--danger)]/10 px-2.5 py-2 text-[11px] leading-relaxed text-[var(--danger)]">
+                        <div className="font-medium">Some agent files were skipped:</div>
+                        {(customAgentErrors ?? []).map((issue) => (
+                          <div key={issue.path} className="break-all font-mono">
+                            {issue.path}: {issue.error}
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
 

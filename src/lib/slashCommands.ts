@@ -6,7 +6,8 @@ export type BuiltinSlashCommand =
   | 'review'
   | 'explain'
   | 'test'
-  | 'fix';
+  | 'fix'
+  | 'subagent';
 
 export interface ParsedSlashCommand {
   kind: 'builtin' | 'skill';
@@ -23,6 +24,7 @@ const BUILTIN_SET = new Set<string>([
   'explain',
   'test',
   'fix',
+  'subagent',
 ]);
 
 export function parseSlashCommand(input: string): ParsedSlashCommand | null {

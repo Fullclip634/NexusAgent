@@ -61,7 +61,11 @@ function geminiToolActivity(
   parameters?: unknown,
 ): { kind: ActivityKind; label: string; detail?: string } {
   const classified = classifyToolActivity(toolName, parameters);
-  if (classified.label === 'Searching the web' || classified.label === 'Reading page') {
+  if (
+    classified.label === 'Searching the web' ||
+    classified.label === 'Reading page' ||
+    classified.kind === 'subagent'
+  ) {
     return classified;
   }
   return { kind: activityKindForTool(toolName), label: toolName };
