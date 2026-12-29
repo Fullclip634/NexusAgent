@@ -1934,6 +1934,27 @@ fn write_fake_cli(dir: &Path, name: &str, body: &str) -> PathBuf {
     path
 }
 
+/// Retries an exec of a freshly written script. On Linux a concurrently forked
+/// child from another parallel test can briefly hold the script's write fd,
+/// which makes exec fail with ETXTBSY until that child exits; retrying keeps
+/// these fake-CLI tests deterministic on loaded CI runners.
+#[cfg(unix)]
+async fn retry_while<T, F, Fut>(mut run: F, acceptable: impl Fn(&T) -> bool) -> T
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = T>,
+{
+    let mut last = run().await;
+    for _ in 0..8 {
+        if acceptable(&last) {
+            return last;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        last = run().await;
+    }
+    last
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn opencode_auth_probe_reads_json_list_and_no_integrations_output() {
@@ -1953,7 +1974,11 @@ fi
 exit 1
 "#,
     );
-    let info = probe_opencode_auth(&signed_in).await;
+    let info = retry_while(
+        || probe_opencode_auth(&signed_in),
+        |i| i.state == "signed_in",
+    )
+    .await;
     assert_eq!(info.state, "signed_in");
     assert!(info.detail.unwrap_or_default().contains("Anthropic"));
 
@@ -1968,7 +1993,11 @@ fi
 exit 1
 "#,
     );
-    let info = probe_opencode_auth(&signed_out).await;
+    let info = retry_while(
+        || probe_opencode_auth(&signed_out),
+        |i| i.state == "signed_out",
+    )
+    .await;
     assert_eq!(info.state, "signed_out");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1988,7 +2017,8 @@ fi
 exit 1
 "#,
     );
-    assert_eq!(probe_agy_auth(&signed_out).await.state, "signed_out");
+    let info = retry_while(|| probe_agy_auth(&signed_out), |i| i.state == "signed_out").await;
+    assert_eq!(info.state, "signed_out");
 
     let not_logged_in = write_fake_cli(
         &dir,
@@ -2001,7 +2031,12 @@ fi
 exit 1
 "#,
     );
-    assert_eq!(probe_agy_auth(&not_logged_in).await.state, "signed_out");
+    let info = retry_while(
+        || probe_agy_auth(&not_logged_in),
+        |i| i.state == "signed_out",
+    )
+    .await;
+    assert_eq!(info.state, "signed_out");
 
     let signed_in = write_fake_cli(
         &dir,
@@ -2014,7 +2049,7 @@ fi
 exit 1
 "#,
     );
-    let info = probe_agy_auth(&signed_in).await;
+    let info = retry_while(|| probe_agy_auth(&signed_in), |i| i.state == "signed_in").await;
     assert_eq!(info.state, "signed_in");
     assert!(info.detail.unwrap_or_default().contains("dev@example.com"));
     let _ = std::fs::remove_dir_all(&dir);
@@ -2035,9 +2070,15 @@ fi
 exit 1
 "#,
     );
-    let result = launch_cli_logout(
-        "claude".to_string(),
-        Some(claude.to_string_lossy().to_string()),
+    let result = retry_while(
+        || async {
+            launch_cli_logout(
+                "claude".to_string(),
+                Some(claude.to_string_lossy().to_string()),
+            )
+            .await
+        },
+        |r| r.is_ok(),
     )
     .await
     .unwrap();

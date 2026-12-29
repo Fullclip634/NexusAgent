@@ -266,7 +266,8 @@ jobs:
           set -euo pipefail
           DMG=$(find dist -maxdepth 1 -name '*.dmg' | head -1)
           test -n "$DMG" || { echo "::error::No dmg staged"; exit 1; }
-          test "$(stat -f%z "$DMG")" -gt 10000000 || { echo "::error::dmg is unexpectedly small"; exit 1; }
+          # Per-arch dmgs are smaller than the old universal image (~9-10 MB vs ~18 MB).
+          test "$(stat -f%z "$DMG")" -gt 5000000 || { echo "::error::dmg is unexpectedly small"; exit 1; }
           hdiutil imageinfo "$DMG" >/dev/null
           test -s "$(find dist -maxdepth 1 -name '*.app.tar.gz.sig' | head -1)" || { echo "::error::Updater signature is empty"; exit 1; }
           echo "Installer smoke check passed: $(basename "$DMG")"
