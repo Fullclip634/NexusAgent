@@ -6,3 +6,7 @@ src-tauri/target/
 src-tauri/gen/
 .DS_Store
 Thumbs.db
+
+# Playwright screenshot tests
+test-results/
+playwright-report/
