@@ -3,10 +3,7 @@ import { ModalBackdrop } from './ModalBackdrop';
 import { invoke } from '@tauri-apps/api/core';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import {
-  Activity,
   AlertCircle,
-  ArrowLeftRight,
-  Blocks,
   Bot,
   Check,
   CheckCircle2,
@@ -14,11 +11,7 @@ import {
   CircleHelp,
   Eye,
   EyeOff,
-  FolderOpen,
   Globe,
-  Loader2,
-  LogIn,
-  LogOut,
   Plus,
   RefreshCw,
   Search,
@@ -70,9 +63,7 @@ import {
 import { isProviderUsable } from '../lib/providerReadiness';
 import { filterModelOptions, isFreeModel } from '../lib/modelPicker';
 import {
-  cliStatusDotClass,
   CLI_TOOL_LABELS,
-  getCliConnectionState,
 } from '../lib/cliStatus';
 import {
   API_CONNECTION_PRESETS,
@@ -106,8 +97,11 @@ import {
   type DiagnosticsProviderRow,
 } from '../lib/diagnostics';
 import { McpBadge, McpIcon } from './McpIcon';
-import { ProviderBadge, ProviderIcon } from './ProviderIcon';
-import { CliInstallBox } from './CliInstallBox';
+import { CLI_META, type CliPreview } from './settings/cliMeta';
+import { DiagnosticsSection } from './settings/DiagnosticsSection';
+import { SettingsNav } from './settings/SettingsNav';
+import { LocalAppsSection } from './settings/LocalAppsSection';
+import { ProviderBadge } from './ProviderIcon';
 import type {
   ApiProviderId,
   CliToolKey,
@@ -127,73 +121,6 @@ function providerEditSignature(providers: ProviderSettingsMap): string {
   );
 }
 
-const CLI_META: Record<
-  CliToolKey,
-  { title: string; defaultCmd: string; argsHint: string }
-> = {
-  claude: {
-    title: 'Claude Code CLI',
-    defaultCmd: 'claude -p --output-format stream-json --verbose --include-partial-messages --permission-mode <mode> (prompt via stdin)',
-    argsHint: '-p --output-format stream-json --verbose (prompt via stdin unless {{prompt}} is set; permission flags are still enforced)',
-  },
-  codex: {
-    title: 'OpenAI Codex CLI',
-    defaultCmd: 'codex exec -s <read-only|workspace-write|danger-full-access> -c approval_policy="never" --json [--skip-git-repo-check] - (prompt via stdin)',
-    argsHint: 'exec --json - (omit {{prompt}} for stdin; -s sandbox is managed from permission mode)',
-  },
-  antigravity: {
-    title: 'Antigravity CLI',
-    defaultCmd: 'agy --input-format stream-json --output-format stream-json --mode <accept-edits|auto|plan> (prompt via stdin NDJSON)',
-    argsHint: '--input-format stream-json --output-format stream-json (omit {{prompt}} for stdin; verified against agy 1.6.4)',
-  },
-  opencode: {
-    title: 'OpenCode CLI',
-    defaultCmd: 'opencode run --format json [--auto] (prompt via stdin)',
-    argsHint: 'run --format json (omit {{prompt}} for stdin; --auto is added for Full auto; -m provider/model optional)',
-  },
-  copilot: {
-    title: 'GitHub Copilot CLI',
-    defaultCmd: 'copilot --output-format json --no-ask-user <permission flags> (prompt via stdin)',
-    argsHint: '--output-format json (omit {{prompt}} for stdin; --allow-tool/--deny-tool managed from mode; --yes is never used)',
-  },
-  codebuddy: {
-    title: 'CodeBuddy / WorkBuddy CLI',
-    defaultCmd: 'codebuddy -p --input-format stream-json --output-format stream-json --include-partial-messages --verbose <permission flags> (prompt via stdin NDJSON)',
-    argsHint: '-p --output-format stream-json (omit {{prompt}} for stdin; binary aliases codebuddy / cbc)',
-  },
-  cline: {
-    title: 'Cline CLI',
-    defaultCmd: 'cline --json <permission flags> "{{prompt}}" (prompt appended as the final positional argument)',
-    argsHint: '--json (prompt is always appended as the final positional argument or placed at {{prompt}}; Cline does not read prompts from stdin; --plan / --auto-approve managed from mode)',
-  },
-  gemini: {
-    title: 'Gemini CLI',
-    defaultCmd: 'gemini --output-format stream-json --approval-mode <plan|default|auto_edit|yolo> --skip-trust -p "{{prompt}}"',
-    argsHint: '--output-format stream-json -p {{prompt}} (omit {{prompt}} for stdin; --approval-mode is managed from mode)',
-  },
-  kilo: {
-    title: 'Kilo Code CLI',
-    defaultCmd: 'kilo run --format json [--auto | --agent plan|ask] (prompt via stdin)',
-    argsHint: 'run --format json (omit {{prompt}} for stdin; --agent plan/ask or --auto is managed from mode; -m provider/model optional)',
-  },
-  pi: {
-    title: 'Pi CLI',
-    defaultCmd: 'pi -p --mode json -- "{{prompt}}" (prompt via stdin for large messages)',
-    argsHint: '-p --mode json -- (prompt is appended after -- or sent via stdin; --thinking is managed from the effort picker)',
-  },
-  hermes: {
-    title: 'Hermes Agent CLI',
-    defaultCmd: 'hermes chat --format stream-json -q "{{prompt}}" (older builds fall back to -Q plain output)',
-    argsHint: 'chat --format stream-json -q {{prompt}} (omit {{prompt}} for stdin via --query-file -; --yolo is managed from mode)',
-  },
-};
-
-interface CliPreview {
-  binary: string;
-  args: string[];
-  stdinPrompt?: string | null;
-  promptTransport: string;
-}
 
 type UpdateUiState =
   | { kind: 'idle' }
@@ -283,7 +210,6 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
   const apiKeyErrors = useAppStore((s) => s.apiKeyErrors);
   const workspacePath = useAppStore((s) => s.workspacePath);
   const cliStatuses = useAppStore((s) => s.cliStatuses);
-  const isDetectingClis = useAppStore((s) => s.isDetectingClis);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const updateProviderSettings = useAppStore((s) => s.updateProviderSettings);
   const persistApiKeyNow = useAppStore((s) => s.persistApiKeyNow);
@@ -301,10 +227,6 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
   );
   const detectClis = useAppStore((s) => s.detectClis);
   const loadCliInstallPlans = useAppStore((s) => s.loadCliInstallPlans);
-  const launchLogin = useAppStore((s) => s.launchLogin);
-  const launchLogout = useAppStore((s) => s.launchLogout);
-  const switchCliAccount = useAppStore((s) => s.switchCliAccount);
-  const cliAuthBusy = useAppStore((s) => s.cliAuthBusy) ?? {};
   const pushToast = useAppStore((s) => s.pushToast);
   const mcpStatus = useAppStore((s) => s.mcpStatus);
   const activeThreadProviderId = useAppStore((s) => {
@@ -1292,201 +1214,26 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
         {/* Body */}
         <div className="flex min-h-0 flex-1 max-sm:flex-col">
           {/* Nav */}
-          <nav
-            aria-label="Settings sections"
-            className="w-60 shrink-0 overflow-y-auto border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] p-2.5 max-sm:h-36 max-sm:w-full max-sm:border-r-0 max-sm:border-b"
-          >
-            <button
-              id="settings-tab-clis"
-              type="button"
-              aria-current={selectedTab === 'clis' ? 'page' : undefined}
-              onClick={() => selectTab('clis')}
-              className={`settings-nav-item mb-0.5 flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-[13px] font-medium transition-colors ${
-                selectedTab === 'clis'
-                  ? 'bg-[var(--bg-elevated)]/70 text-[var(--text-primary)]'
-                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/40 hover:text-[var(--text-primary)]'
-              }`}
-            >
-              <span className="flex items-center gap-2">
-                <Terminal className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
-                <span className="whitespace-nowrap">Local AI apps</span>
-              </span>
-              <span className="text-[11px] tabular-nums text-[var(--text-muted)]">
-                {!isTauriRuntime()
-                  ? 'Desktop'
-                  : `${cliStatuses.filter((s) => s.installed).length}/${CLI_TOOL_KEYS.length}`}
-              </span>
-            </button>
-
-            <button
-              id="settings-tab-mcp"
-              type="button"
-              aria-current={selectedTab === 'mcp' ? 'page' : undefined}
-              onClick={() => selectTab('mcp')}
-              className={`settings-nav-item mb-2 flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-[13px] font-medium transition-colors ${
-                selectedTab === 'mcp'
-                  ? 'bg-[var(--bg-elevated)]/70 text-[var(--text-primary)]'
-                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/40 hover:text-[var(--text-primary)]'
-              }`}
-            >
-              <span className="flex items-center gap-2">
-                <Blocks className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
-                <span className="whitespace-nowrap">MCP Servers</span>
-              </span>
-              {settings.mcpServers.length > 0 && (
-                <span className="text-[11px] tabular-nums text-[var(--text-muted)]">
-                  {settings.mcpServers.filter((s) => s.enabled).length}/{settings.mcpServers.length}
-                </span>
-              )}
-            </button>
-
-            <div className="mb-1 flex items-center justify-between px-3 py-1">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                AI providers
-              </span>
-            </div>
-            {apiTabIds.map((id) => {
-              const configured = isConnectionConfigured(id, settings.providers);
-              const keyError = apiKeyErrors[id];
-              const label =
-                id === 'anthropic' || id === 'openai' || id === 'gemini'
-                  ? getProvider(id).shortName
-                  : getConnectionLabel(id, settings.providers);
-              const check = connectionChecks[id];
-              const state = keyError
-                ? 'error'
-                : !configured
-                  ? 'missing'
-                  : check?.state === 'ok'
-                    ? 'verified'
-                    : check?.state === 'error'
-                      ? 'error'
-                      : 'unverified';
-              const statusId = `api-tab-status-${id.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
-              const statusLabel = keyError
-                ? `Key not saved to the OS keychain: ${keyError}`
-                : state === 'verified'
-                  ? `Verified at ${new Date(check!.checkedAt).toLocaleTimeString()}`
-                  : state === 'error'
-                    ? `Last check failed: ${check?.detail ?? 'unknown error'}`
-                    : state === 'unverified'
-                      ? getConnectionPreset(id, settings.providers[id])?.requiresKey === false
-                        ? 'Local server — no key required. Use Test connection.'
-                        : 'Key saved — not verified yet. Use Test connection.'
-                      : 'API key missing';
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  aria-current={selectedTab === id ? 'page' : undefined}
-                  aria-label={label}
-                  aria-describedby={statusLabel ? statusId : undefined}
-                  onClick={() => {
-                    selectTab(id);
-                    setDiscoveredModels([]);
-                  }}
-                  className={`settings-nav-item mb-0.5 flex w-full items-center justify-between gap-2 rounded-md px-3 py-2 text-left text-[13px] font-medium transition-colors ${
-                    selectedTab === id
-                      ? 'bg-[var(--bg-elevated)]/70 text-[var(--text-primary)]'
-                      : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/40 hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  <span className="flex min-w-0 items-center gap-2">
-                    <ProviderIcon
-                      providerId={id}
-                      preset={getConnectionPreset(id, settings.providers[id])?.key}
-                      model={settings.providers[id]?.customModel}
-                      size={14}
-                    />
-                    <span className="truncate">{label}</span>
-                  </span>
-                  <span
-                    id={statusId}
-                    className="sr-only"
-                  >
-                    {statusLabel}
-                  </span>
-                  <span
-                    aria-hidden="true"
-                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                      state === 'verified'
-                        ? 'bg-[var(--success)]'
-                        : state === 'error'
-                          ? 'bg-[var(--danger)]'
-                          : state === 'unverified'
-                            ? 'bg-[var(--warning)]'
-                            : 'bg-[var(--border-strong)]'
-                    }`}
-                    title={statusLabel}
-                  />
-                </button>
-              );
-            })}
-            <button
-              type="button"
-              id="settings-add-openrouter"
-              aria-current={
-                selectedTab === '__new__' && newConnectionEntry === 'openrouter'
-                  ? 'page'
-                  : undefined
-              }
-              onClick={() => handleOpenNewConnection('openrouter')}
-              className={`settings-nav-item mb-0.5 flex w-full items-center gap-2 whitespace-nowrap rounded-md px-3 py-2 text-left text-[12px] font-medium transition-colors ${
-                selectedTab === '__new__' && newConnectionEntry === 'openrouter'
-                  ? 'bg-[var(--bg-elevated)]/70 text-[var(--text-primary)]'
-                  : 'text-[var(--text-muted)] hover:bg-[var(--bg-elevated)]/40 hover:text-[var(--text-primary)]'
-              }`}
-            >
-              <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>Add OpenRouter…</span>
-            </button>
-            <button
-              type="button"
-              aria-current={
-                selectedTab === '__new__' && newConnectionEntry !== 'openrouter'
-                  ? 'page'
-                  : undefined
-              }
-              onClick={() => handleOpenNewConnection()}
-              className={`settings-nav-item mb-0.5 flex w-full items-center gap-2 whitespace-nowrap rounded-md px-3 py-2 text-left text-[12px] font-medium transition-colors ${
-                selectedTab === '__new__' && newConnectionEntry !== 'openrouter'
-                  ? 'bg-[var(--bg-elevated)]/70 text-[var(--text-primary)]'
-                  : 'text-[var(--text-muted)] hover:bg-[var(--bg-elevated)]/40 hover:text-[var(--text-primary)]'
-              }`}
-            >
-              <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>Add OpenAI-compatible…</span>
-            </button>
-
-            <div className="my-2 border-t border-[var(--border-subtle)]" />
-            <button
-              id="settings-tab-general"
-              type="button"
-              aria-current={selectedTab === 'general' ? 'page' : undefined}
-              onClick={() => selectTab('general')}
-              className={`settings-nav-item flex w-full items-center rounded-md px-3 py-2 text-left text-[13px] font-medium transition-colors ${
-                selectedTab === 'general'
-                  ? 'bg-[var(--bg-elevated)]/70 text-[var(--text-primary)]'
-                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/40 hover:text-[var(--text-primary)]'
-              }`}
-            >
-              Agent &amp; Behavior
-            </button>
-            <button
-              id="settings-tab-diagnostics"
-              type="button"
-              aria-current={selectedTab === 'diagnostics' ? 'page' : undefined}
-              onClick={() => selectTab('diagnostics')}
-              className={`settings-nav-item flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-[13px] font-medium transition-colors ${
-                selectedTab === 'diagnostics'
-                  ? 'bg-[var(--bg-elevated)]/70 text-[var(--text-primary)]'
-                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/40 hover:text-[var(--text-primary)]'
-              }`}
-            >
-              <Activity className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              Diagnostics
-            </button>
-          </nav>
+          <SettingsNav
+            selectedTab={selectedTab}
+            onSelectTab={selectTab}
+            onSelectApi={(id) => {
+              selectTab(id);
+              setDiscoveredModels([]);
+            }}
+            cliInstalledCount={cliStatuses.filter((s) => s.installed).length}
+            cliTotal={CLI_TOOL_KEYS.length}
+            desktopRuntime={isTauriRuntime()}
+            mcpEnabledCount={settings.mcpServers.filter((s) => s.enabled).length}
+            mcpTotal={settings.mcpServers.length}
+            apiTabIds={apiTabIds}
+            providers={settings.providers}
+            apiKeyErrors={apiKeyErrors}
+            connectionChecks={connectionChecks}
+            newConnectionEntry={newConnectionEntry}
+            onAddOpenRouter={() => handleOpenNewConnection('openrouter')}
+            onAddOpenAiCompatible={() => handleOpenNewConnection()}
+          />
 
           {/* Content */}
           <div className="min-w-0 flex-1 overflow-y-auto p-5">
@@ -1555,372 +1302,10 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
               </div>
             )}
             {selectedTab === 'clis' ? (
-              <div className="space-y-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">
-                      Local AI apps
-                    </h3>
-                    <p className="mt-0.5 text-[12px] text-[var(--text-muted)]">
-                      Use the AI CLI tools you already have — no API key needed.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={isDetectingClis || !isTauriRuntime()}
-                    title={
-                      !isTauriRuntime()
-                        ? 'Local AI apps are detected in the NexusAgent desktop app only'
-                        : undefined
-                    }
-                    onClick={() => {
-                      void detectClis();
-                      void loadCliInstallPlans();
-                    }}
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated-hover)] disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    <RefreshCw
-                      className={`h-3.5 w-3.5 ${isDetectingClis ? 'animate-spin' : ''}`}
-                    />
-                    Re-detect
-                  </button>
-                </div>
-
-                {!isTauriRuntime() && (
-                  <div
-                    role="note"
-                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-[12px] leading-relaxed text-[var(--text-secondary)]"
-                  >
-                    Local AI apps are detected in the NexusAgent desktop app only. In browser
-                    preview, connect an AI provider (for example OpenRouter) instead.
-                  </div>
-                )}
-
-                {isTauriRuntime() && CLI_TOOL_KEYS.map((key) => {
-                  const status = cliStatuses.find((s) => s.provider === key);
-                  const cfg = settings.cliProviders[key];
-                  const meta = CLI_META[key];
-                  const connection = !isTauriRuntime()
-                    ? {
-                        key: 'not_installed' as const,
-                        label: 'Desktop app only',
-                        detail:
-                          'Local AI app detection runs in the NexusAgent desktop app.',
-                        tone: 'muted' as const,
-                        canSignIn: false,
-                      }
-                    : getCliConnectionState(status, isDetectingClis);
-
-                  return (
-                    <div
-                      key={key}
-                      className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5 space-y-2.5"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2.5">
-                          <ProviderBadge providerId={key} size={26} />
-                          <span className="text-[13px] font-semibold text-[var(--text-primary)]">
-                            {meta.title}
-                          </span>
-                          <span
-                            className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-secondary)]"
-                            title={connection.detail}
-                          >
-                            <span
-                              className={`h-1.5 w-1.5 shrink-0 rounded-full ${cliStatusDotClass(connection.tone)}`}
-                              aria-hidden="true"
-                            />
-                            {connection.label}
-                          </span>
-                          {status?.version && (
-                            <span className="font-mono text-[11px] text-[var(--text-muted)]">
-                              {status.version}
-                            </span>
-                          )}
-                        </div>
-
-                        {(() => {
-                          const busy = cliAuthBusy[key];
-                          if (busy) {
-                            return (
-                              <span
-                                role="status"
-                                aria-live="polite"
-                                className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-[12px] font-medium text-[var(--text-secondary)]"
-                              >
-                                <Loader2 className="h-3 w-3 animate-spin text-[var(--accent)]" />
-                                {busy === 'signing_in' ? 'Signing in…' : 'Signing out…'}
-                              </span>
-                            );
-                          }
-                          if (connection.canSignIn) {
-                            return (
-                              <button
-                                type="button"
-                                disabled={!isTauriRuntime() || !status?.installed}
-                                title={
-                                  !isTauriRuntime()
-                                    ? 'Signing in opens an external terminal and requires the Tauri desktop app'
-                                    : !status?.installed
-                                      ? 'CLI not detected — install it or set the binary path first'
-                                      : `Run ${status?.loginCommand ?? 'login'} in a terminal`
-                                }
-                                onClick={() => void launchLogin(key)}
-                                className="inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-1 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"
-                              >
-                                <LogIn className="h-3 w-3 text-[var(--accent)]" />
-                                Sign in
-                              </button>
-                            );
-                          }
-                          if (connection.key === 'connected') {
-                            return (
-                              <div className="flex items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  disabled={!isTauriRuntime() || !status?.installed}
-                                  title="Sign out of this CLI and clear its stored credentials"
-                                  onClick={() => void launchLogout(key)}
-                                  className="inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-1 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"
-                                >
-                                  <LogOut className="h-3 w-3 text-[var(--text-muted)]" />
-                                  Sign out
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={!isTauriRuntime() || !status?.installed}
-                                  title="Sign out, then sign in with another account"
-                                  onClick={() => void switchCliAccount(key)}
-                                  className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 text-[12px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
-                                >
-                                  <ArrowLeftRight className="h-3 w-3" />
-                                  Switch account
-                                </button>
-                              </div>
-                            );
-                          }
-                          return null;
-                        })()}
-                      </div>
-
-                      {!status?.installed && (
-                        <CliInstallBox tool={key} title={meta.title} />
-                      )}
-
-                      {connection.key !== 'connected' && status?.installed && (
-                        <p className="text-[11px] leading-snug text-[var(--text-muted)]">
-                          {connection.detail}
-                        </p>
-                      )}
-
-                      <details className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/40 px-2.5 py-2">
-                        <summary className="flex min-h-7 cursor-pointer select-none items-center gap-1.5 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
-                          <ChevronRight className="h-3 w-3" />
-                          Advanced
-                          <span className="font-normal text-[var(--text-muted)]">
-                            · program path, launch flags, overrides
-                          </span>
-                        </summary>
-                        <div className="mt-2 space-y-2.5">
-                      <div className="grid gap-2 sm:grid-cols-2">
-                        <div>
-                          <div className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
-                            Program path (optional)
-                          </div>
-                          <div className="flex items-center gap-1.5">
-                            <input name="settingsmodal-program-path-optional"
-                              aria-label="Program path (optional)"
-                              type="text"
-                              value={cfg.binaryPath}
-                              onChange={(e) =>
-                                updateCliSettings(key, { binaryPath: e.target.value })
-                              }
-                              onBlur={() => void detectClis()}
-                              placeholder="Detected automatically"
-                              className="min-w-0 flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => void handleBrowseBinary(key)}
-                              title="Browse for executable"
-                              aria-label={`Browse for ${meta.title} executable`}
-                              className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]"
-                            >
-                              <FolderOpen className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                        <div>
-                          <div className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
-                            Extra launch options (optional)
-                          </div>
-                          <input name="settingsmodal-extra-launch-options-optional"
-                            aria-label="Extra launch options (optional)"
-                            type="text"
-                            value={cfg.customArgs}
-                            onChange={(e) =>
-                              updateCliSettings(key, { customArgs: e.target.value })
-                            }
-                            placeholder="Optional — leave empty for defaults"
-                            title={meta.argsHint}
-                            className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
-                          />
-                        </div>
-                      </div>
-
-                      <details className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/50 px-2.5 py-2 text-[11px] text-[var(--text-muted)]">
-                        <summary className="flex min-h-7 cursor-pointer select-none items-center font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
-                          Model &amp; runtime overrides (optional)
-                        </summary>
-                        <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                          <div>
-                            <div className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
-                              Custom models (comma separated)
-                            </div>
-                            <input name="settingsmodal-custom-models-comma-separated"
-                              aria-label="Custom models (comma separated)"
-                              type="text"
-                              value={cfg.customModels ?? ''}
-                              onChange={(e) =>
-                                updateCliSettings(key, { customModels: e.target.value })
-                              }
-                              placeholder="Added to the model picker"
-                              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
-                            />
-                          </div>
-                          <div>
-                            <div className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
-                              Effort levels override
-                            </div>
-                            <input name="settingsmodal-effort-levels-override"
-                              aria-label="Effort levels override"
-                              type="text"
-                              value={cfg.effortValues ?? ''}
-                              onChange={(e) =>
-                                updateCliSettings(key, { effortValues: e.target.value })
-                              }
-                              placeholder={
-                                status?.capabilities?.effortValues?.length
-                                  ? `Detected: ${status.capabilities.effortValues.join(', ')}`
-                                  : 'Auto-detected from the CLI'
-                              }
-                              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
-                            />
-                          </div>
-                          <div>
-                            <div className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
-                              Run timeout (minutes, 0 = no limit)
-                            </div>
-                            <input name="settingsmodal-run-timeout-in-minutes"
-                              aria-label="Run timeout in minutes"
-                              type="number"
-                              min={0}
-                              value={cfg.timeoutMinutes ?? 0}
-                              onChange={(e) =>
-                                updateCliSettings(key, {
-                                  timeoutMinutes: Math.max(0, Number(e.target.value) || 0),
-                                })
-                              }
-                              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
-                            />
-                          </div>
-                          <div>
-                            <div className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
-                              Model flag override
-                            </div>
-                            <input name="settingsmodal-model-flag-override"
-                              aria-label="Model flag override"
-                              type="text"
-                              value={cfg.modelFlag ?? ''}
-                              onChange={(e) =>
-                                updateCliSettings(key, { modelFlag: e.target.value })
-                              }
-                              placeholder={
-                                status?.capabilities?.modelFlag
-                                  ? `Detected: ${status.capabilities.modelFlag} (type "none" to disable)`
-                                  : 'Auto-detected from --help'
-                              }
-                              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
-                            />
-                          </div>
-                          <div>
-                            <div className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
-                              Effort flag override
-                            </div>
-                            <input name="settingsmodal-effort-flag-override"
-                              aria-label="Effort flag override"
-                              type="text"
-                              title="Flag used to pass the effort level. Use {value} where the level goes, for example -c model_reasoning_effort={value}."
-                              value={cfg.effortFlag ?? ''}
-                              onChange={(e) =>
-                                updateCliSettings(key, { effortFlag: e.target.value })
-                              }
-                              placeholder={
-                                status?.capabilities?.effortFlag
-                                  ? `Detected: ${status.capabilities.effortFlag} (type "none" to disable)`
-                                  : 'Auto-detected from --help'
-                              }
-                              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
-                            />
-                          </div>
-                          <div>
-                            <div className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
-                              Context window hint
-                            </div>
-                            <input name="settingsmodal-context-window-hint"
-                              aria-label="Context window hint"
-                              type="text"
-                              value={cfg.contextWindow ?? ''}
-                              onChange={(e) =>
-                                updateCliSettings(key, { contextWindow: e.target.value })
-                              }
-                              placeholder="e.g. 200k (optional)"
-                              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
-                            />
-                          </div>
-                        </div>
-                        <p className="mt-2 text-[11px] leading-relaxed text-[var(--text-muted)]">
-                          Detected from this CLI: model flag{' '}
-                          <code className="font-mono">
-                            {status?.capabilities?.modelFlag ?? 'none'}
-                          </code>{' '}
-                          · effort flag{' '}
-                          <code className="font-mono">
-                            {status?.capabilities?.effortFlag ?? 'none'}
-                          </code>{' '}
-                          · {status?.models?.length ?? 0} model
-                          {(status?.models?.length ?? 0) === 1 ? '' : 's'} discovered
-                          {status?.modelsError ? ` · ${status.modelsError}` : ''}
-                        </p>
-                      </details>
-
-                      <details className="text-[11px] text-[var(--text-muted)]">
-                        <summary className="inline-flex min-h-7 cursor-pointer select-none items-center hover:text-[var(--text-secondary)]">
-                          Technical details
-                        </summary>
-                        <div className="mt-1 break-all font-mono">
-                          {cliPreviews[key] ? (
-                            <>
-                              Resolved: {cliPreviews[key]!.binary}{' '}
-                              {cliPreviews[key]!.args.join(' ')}
-                              {' · '}
-                              {cliPreviews[key]!.promptTransport === 'stdin'
-                                ? 'Prompt via stdin'
-                                : cliPreviews[key]!.promptTransport === 'argv-positional'
-                                  ? 'Prompt as final positional argument'
-                                  : 'Prompt as CLI argument'}
-                            </>
-                          ) : (
-                            <>Default: {meta.defaultCmd}</>
-                          )}
-                        </div>
-                      </details>
-                        </div>
-                      </details>
-                    </div>
-                  );
-                })}
-              </div>
+              <LocalAppsSection
+                cliPreviews={cliPreviews}
+                onBrowseBinary={(key) => void handleBrowseBinary(key)}
+              />
             ) : selectedTab === 'mcp' ? (
               <div className="space-y-4">
                 <div>
@@ -3184,42 +2569,11 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                 </div>
               </div>
             ) : selectedTab === 'diagnostics' ? (
-              <div className="space-y-4">
-                <div>
-                  <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">
-                    Diagnostics
-                  </h3>
-                  <p className="mt-0.5 text-[12px] text-[var(--text-muted)]">
-                    App version, runtime, connections, local AI apps and recent errors.
-                    API keys are never included — copy this when reporting a problem.
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    id="diagnostics-copy-btn"
-                    onClick={() => void copyDiagnostics()}
-                    className="inline-flex min-h-7 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)]"
-                  >
-                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                    {diagnosticsCopied ? 'Copied' : 'Copy diagnostics'}
-                  </button>
-                  <span
-                    role="status"
-                    aria-live="polite"
-                    className="text-[11px] text-[var(--text-muted)]"
-                  >
-                    {diagnosticsCopied ? 'Copied to clipboard.' : ''}
-                  </span>
-                </div>
-                <pre
-                  id="diagnostics-report"
-                  aria-label="Diagnostics report"
-                  className="max-h-[440px] overflow-auto whitespace-pre-wrap break-words rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 font-mono text-[11px] leading-relaxed text-[var(--text-secondary)]"
-                >
-                  {diagnosticsReport}
-                </pre>
-              </div>
+              <DiagnosticsSection
+                report={diagnosticsReport}
+                copied={diagnosticsCopied}
+                onCopy={() => void copyDiagnostics()}
+              />
             ) : activeProviderCfg && isApiTab && activeProviderId ? (
               <div className="space-y-4">
                 <div className="flex items-start justify-between gap-3">

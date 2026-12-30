@@ -5,6 +5,17 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.21.10] - 2026-12-30
+
+### Changed
+
+- **Settings decomposition, phase 1 (no behaviour change).** `SettingsModal.tsx` drops from ~3 920 to ~3 280 lines: the left navigation (`settings/SettingsNav.tsx`), the Local AI apps tab (`settings/LocalAppsSection.tsx`, which owns its CLI status/sign-in store wiring), the Diagnostics tab (`settings/DiagnosticsSection.tsx`) and the shared CLI metadata/Preview types (`settings/cliMeta.ts`) now live in `src/components/settings/`. All element ids (`settings-tab-*`, `settings-add-openrouter`, `diagnostics-report`, …), labels, handlers and aria attributes are unchanged; the terminology guard now checks the nav component for the stable tab ids.
+- Verified behaviour-identical: the full unit and Playwright suites pass unchanged (no assertions edited except the guard's file path).
+
+### Tests
+
+- **559 unit tests** across 83 files; **55 Playwright tests** — both unchanged and green after the move.
+
 ## [0.21.9] - 2026-12-30
 
 ### Added
