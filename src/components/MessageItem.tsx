@@ -357,7 +357,7 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
                   <FileText className="h-3 w-3 text-[var(--accent)]" aria-hidden="true" />
                   {doc.name}
                   {doc.pages ? (
-                    <span className="text-[10px] text-[var(--text-muted)]">
+                    <span className="text-[11px] text-[var(--text-muted)]">
                       · {doc.pages} {doc.pages === 1 ? 'page' : 'pages'}
                     </span>
                   ) : null}

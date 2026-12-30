@@ -201,7 +201,7 @@ export function ActivityTimeline({ activities, isStreaming }: ActivityTimelinePr
                       {item.label}
                     </span>
                     {item.finishedAt && (
-                      <span className="shrink-0 font-mono text-[10px] text-[var(--text-muted)]">
+                      <span className="shrink-0 font-mono text-[11px] text-[var(--text-muted)]">
                         {formatDuration(item)}
                       </span>
                     )}
@@ -243,7 +243,7 @@ export function ActivityTimeline({ activities, isStreaming }: ActivityTimelinePr
                       {(item.subagent.model ||
                         item.subagent.tokens !== undefined ||
                         item.subagent.background) && (
-                        <div className="font-mono text-[10px] text-[var(--text-muted)]">
+                        <div className="font-mono text-[11px] text-[var(--text-muted)]">
                           {[
                             item.subagent.model,
                             item.subagent.background ? 'background' : null,
@@ -256,7 +256,7 @@ export function ActivityTimeline({ activities, isStreaming }: ActivityTimelinePr
                         </div>
                       )}
                       {item.subagent.worktree && (
-                        <div className="break-all font-mono text-[10px] text-[var(--text-muted)]">
+                        <div className="break-all font-mono text-[11px] text-[var(--text-muted)]">
                           Worktree {item.subagent.worktree.branch} →{' '}
                           {item.subagent.worktree.path} (
                           {item.subagent.worktree.kept ? 'kept' : 'cleaned up'})
@@ -264,7 +264,7 @@ export function ActivityTimeline({ activities, isStreaming }: ActivityTimelinePr
                       )}
                       {item.subagent.steps && item.subagent.steps.length > 0 && (
                         <div>
-                          <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                          <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                             Steps
                           </div>
                           <div className="space-y-0.5">
@@ -287,7 +287,7 @@ export function ActivityTimeline({ activities, isStreaming }: ActivityTimelinePr
                                   {step.label}
                                 </span>
                                 {step.detail && (
-                                  <span className="min-w-0 truncate font-mono text-[10px] text-[var(--text-muted)]">
+                                  <span className="min-w-0 truncate font-mono text-[11px] text-[var(--text-muted)]">
                                     {step.detail}
                                   </span>
                                 )}
@@ -298,7 +298,7 @@ export function ActivityTimeline({ activities, isStreaming }: ActivityTimelinePr
                       )}
                       {item.subagent.prompt && (
                         <div>
-                          <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                          <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                             Task
                           </div>
                           <div className="whitespace-pre-wrap break-words font-mono">
@@ -308,7 +308,7 @@ export function ActivityTimeline({ activities, isStreaming }: ActivityTimelinePr
                       )}
                       {item.subagent.summary && (
                         <div>
-                          <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                          <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                             Result
                           </div>
                           <div className="whitespace-pre-wrap break-words">

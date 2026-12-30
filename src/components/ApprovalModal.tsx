@@ -75,7 +75,7 @@ export function ApprovalModal() {
                     {diff.path}
                   </span>
                   <span
-                    className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
+                    className={`rounded-md px-1.5 py-0.5 text-[11px] font-semibold uppercase ${
                       diff.isNew
                         ? 'bg-[var(--success-soft)] text-[var(--success)]'
                         : 'bg-[var(--accent-soft)] text-[var(--accent-text)]'

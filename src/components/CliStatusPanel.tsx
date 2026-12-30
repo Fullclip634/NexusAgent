@@ -51,7 +51,7 @@ export function CliStatusPanel() {
           )}
           <Terminal className="h-3 w-3 shrink-0 text-[var(--accent)]" aria-hidden="true" />
           <span className="truncate whitespace-nowrap">Local AI apps</span>
-          <span className="ml-auto hidden shrink-0 items-center gap-1 whitespace-nowrap text-[10px] font-medium normal-case tracking-normal text-[var(--text-muted)] @[240px]:inline-flex">
+          <span className="ml-auto hidden shrink-0 items-center gap-1 whitespace-nowrap text-[11px] font-medium normal-case tracking-normal text-[var(--text-muted)] @[240px]:inline-flex">
             <span
               className={`h-1.5 w-1.5 rounded-full ${
                 connectedCount > 0 ? 'bg-[var(--success)]' : 'bg-[var(--text-muted)]'
@@ -84,13 +84,13 @@ export function CliStatusPanel() {
       {expanded && (
         <div id="cli-status-list" className="mt-2 max-h-64 space-y-1.5 overflow-y-auto pr-0.5">
           {desktopOnly ? (
-            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 px-2 py-1.5 text-[10px] leading-snug text-[var(--text-muted)]">
+            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 px-2 py-1.5 text-[11px] leading-snug text-[var(--text-muted)]">
               <span className="font-medium text-[var(--text-secondary)]">Desktop app only</span> —
               local AI app detection and sign-in checks run in the NexusAgent desktop app.
             </div>
           ) : (
             <>
-              <div className="px-1 pb-1 text-[10px] font-medium text-[var(--text-muted)]">
+              <div className="px-1 pb-1 text-[11px] font-medium text-[var(--text-muted)]">
                 {connectedCount} connected · {installedCount} of {cliStatuses.length} installed
               </div>
               {cliStatuses.map((item) => {
@@ -113,7 +113,7 @@ export function CliStatusPanel() {
                             {CLI_TOOL_LABELS[item.provider] ?? item.provider}
                           </div>
                           <div className="mt-0.5 flex items-center gap-1.5">
-                            <span className="inline-flex items-center gap-1.5 text-[10px] font-medium leading-none text-[var(--text-secondary)]">
+                            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium leading-none text-[var(--text-secondary)]">
                               <span
                                 className={`h-1.5 w-1.5 shrink-0 rounded-full ${cliStatusDotClass(connection.tone)}`}
                                 aria-hidden="true"
@@ -121,7 +121,7 @@ export function CliStatusPanel() {
                               {connection.label}
                             </span>
                             {item.version && (
-                              <span className="truncate font-mono text-[10px] text-[var(--text-muted)]">
+                              <span className="truncate font-mono text-[11px] text-[var(--text-muted)]">
                                 {item.version}
                               </span>
                             )}
@@ -143,7 +143,7 @@ export function CliStatusPanel() {
                       )}
                     </div>
                     {connection.key !== 'connected' && (
-                      <p className="mt-1 line-clamp-2 text-[10px] leading-snug text-[var(--text-muted)]">
+                      <p className="mt-1 line-clamp-2 text-[11px] leading-snug text-[var(--text-muted)]">
                         {connection.detail}
                       </p>
                     )}

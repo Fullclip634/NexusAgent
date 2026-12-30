@@ -97,5 +97,15 @@ test.describe('QA follow-ups (0.21.5)', () => {
     await expect(
       palette.getByRole('option', { name: /Open project folder…/ }),
     ).toBeVisible();
+    await input.fill('skills');
+    await expect(
+      palette.getByRole('option', { name: /Skills, subagents & permissions/ }),
+    ).toBeVisible();
+    await input.fill('mcp');
+    await expect(palette.getByRole('option', { name: /MCP servers/ })).toBeVisible();
+    await input.fill('detect');
+    await expect(
+      palette.getByRole('option', { name: /Detect local AI apps/ }),
+    ).toBeVisible();
   });
 });

@@ -525,12 +525,12 @@ export function TerminalPanel() {
                 >
                   {tab.title}
                   {tab.shell && (
-                    <span className="font-mono text-[10px] font-normal text-[var(--text-muted)]">
+                    <span className="font-mono text-[11px] font-normal text-[var(--text-muted)]">
                       {tab.shell}
                     </span>
                   )}
                   {tab.exited && (
-                    <span className="text-[10px] font-normal text-[var(--text-muted)]">
+                    <span className="text-[11px] font-normal text-[var(--text-muted)]">
                       exited
                     </span>
                   )}

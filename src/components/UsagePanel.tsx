@@ -119,7 +119,7 @@ export function UsagePanel({
         {/* Context window */}
         <section aria-label="Context window">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
               Context now (last request)
             </span>
             <span className="font-mono text-[11px] text-[var(--text-secondary)]">
@@ -160,7 +160,7 @@ export function UsagePanel({
         {/* Thread usage */}
         <section aria-label="Thread token usage" className="border-t border-[var(--border-subtle)] pt-3">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
               Thread total ({requestCount} request{requestCount === 1 ? '' : 's'})
             </span>
             {totals.hasUsage && (
@@ -169,7 +169,7 @@ export function UsagePanel({
               </span>
             )}
           </div>
-          <p className="mt-0.5 text-[10px] leading-snug text-[var(--text-muted)]">
+          <p className="mt-0.5 text-[11px] leading-snug text-[var(--text-muted)]">
             Summed across all tool rounds and replies in this thread.
           </p>
           {totals.hasUsage ? (
@@ -183,7 +183,7 @@ export function UsagePanel({
                   key={item.label}
                   className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1.5"
                 >
-                  <div className="text-[10px] uppercase tracking-wide text-[var(--text-muted)]">
+                  <div className="text-[11px] uppercase tracking-wide text-[var(--text-muted)]">
                     {item.label}
                   </div>
                   <div className="font-mono text-[12px] text-[var(--text-primary)]">
@@ -202,18 +202,18 @@ export function UsagePanel({
         {/* Estimated cost */}
         <section aria-label="Estimated cost" className="border-t border-[var(--border-subtle)] pt-3">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
               Cost (estimated)
             </span>
             {pricing?.free && (
-              <span className="rounded-md bg-[var(--success-soft)] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--success)]">
+              <span className="rounded-md bg-[var(--success-soft)] px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--success)]">
                 Free model
               </span>
             )}
           </div>
           <div className="mt-1.5 grid grid-cols-2 gap-1.5">
             <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1.5">
-              <div className="text-[10px] uppercase tracking-wide text-[var(--text-muted)]">
+              <div className="text-[11px] uppercase tracking-wide text-[var(--text-muted)]">
                 This thread
               </div>
               <div className="font-mono text-[12px] text-[var(--text-primary)]">
@@ -225,7 +225,7 @@ export function UsagePanel({
               </div>
             </div>
             <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1.5">
-              <div className="text-[10px] uppercase tracking-wide text-[var(--text-muted)]">
+              <div className="text-[11px] uppercase tracking-wide text-[var(--text-muted)]">
                 This month
               </div>
               <div className="font-mono text-[12px] text-[var(--text-primary)]">
@@ -282,11 +282,11 @@ export function UsagePanel({
           <section aria-label="Account limits" className="border-t border-[var(--border-subtle)] pt-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
-                <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
                   Account limits
                 </span>
                 {cliUsage?.plan && (
-                  <span className="rounded-md bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--accent-text)]">
+                  <span className="rounded-md bg-[var(--accent-soft)] px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--accent-text)]">
                     {cliUsage.plan}
                   </span>
                 )}
@@ -347,7 +347,7 @@ export function UsagePanel({
                             />
                           </div>
                           {resetLabel && (
-                            <div className="mt-0.5 text-[10px] text-[var(--text-muted)]">
+                            <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
                               {resetLabel}
                             </div>
                           )}
@@ -358,10 +358,10 @@ export function UsagePanel({
                 )}
                 {cliUsage?.summaryText && (
                   <div>
-                    <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                    <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
                       Latest CLI report
                     </div>
-                    <pre className="max-h-28 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1.5 font-mono text-[10px] leading-snug text-[var(--text-secondary)]">
+                    <pre className="max-h-28 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1.5 font-mono text-[11px] leading-snug text-[var(--text-secondary)]">
                       {cliUsage.summaryText}
                     </pre>
                   </div>
@@ -388,7 +388,7 @@ export function UsagePanel({
                   </p>
                 )}
                 {cliUsage && (
-                  <p className="text-[10px] text-[var(--text-muted)]">
+                  <p className="text-[11px] text-[var(--text-muted)]">
                     Updated {formatRelativeTime(cliUsage.fetchedAt)}
                     {cliUsage.source === 'live' ? ' · reported live by the CLI' : ' · read from the CLI'}
                   </p>

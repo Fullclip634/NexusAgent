@@ -127,7 +127,7 @@ export function RightDrawer() {
           <ListChecks className="h-3.5 w-3.5" />
           Tasks
           {runningTasks > 0 ? (
-            <span className="text-[10px] font-semibold tabular-nums text-[var(--accent-text)]">
+            <span className="text-[11px] font-semibold tabular-nums text-[var(--accent-text)]">
               {runningTasks}
               <span className="sr-only"> running</span>
             </span>
