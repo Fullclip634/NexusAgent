@@ -9,7 +9,10 @@ import { readPersistedValue, writePersistedValue } from '../../lib/storage';
 import { CURRENT_SCHEMA_VERSION,
   migratePersistedState,
   normalizeStoredSchemaVersion,
-  SCHEMA_VERSION_KEY } from '../../lib/persistenceMigrations';
+  SCHEMA_VERSION_KEY,
+  PRE_MIGRATION_BACKUP_KEY,
+  createPreMigrationBackup,
+  shouldBackUpBeforeMigration } from '../../lib/persistenceMigrations';
 import type { } from '../../lib/diagnostics';
 import { CLI_TOOL_KEYS,
   DEFAULT_CLI_SETTINGS,
@@ -79,17 +82,15 @@ export function createSettingsActions(set: StoreSet, get: StoreGet): Pick<AppSta
     ]);
     // Run the schema migrations before any persisted value is interpreted, then
     // stamp the version so older builds (which have no label) are upgraded once.
+    const beforeMigration = {
+      settings: rawSettings,
+      threads: rawThreadsPayload,
+      workspace: rawWorkspace,
+      cliUsage: rawCliUsage,
+      cliContextWindows: rawCliContextWindows,
+    };
     const persistedVersion = normalizeStoredSchemaVersion(rawSchemaVersion);
-    const migration = migratePersistedState(
-      {
-        settings: rawSettings,
-        threads: rawThreadsPayload,
-        workspace: rawWorkspace,
-        cliUsage: rawCliUsage,
-        cliContextWindows: rawCliContextWindows,
-      },
-      persistedVersion,
-    );
+    const migration = migratePersistedState(beforeMigration, persistedVersion);
     const {
       settings: savedSettings,
       threads: savedThreadsPayload,
@@ -98,6 +99,31 @@ export function createSettingsActions(set: StoreSet, get: StoreGet): Pick<AppSta
       cliContextWindows: savedCliContextWindows,
     } = migration.bundle;
     if (!migration.newerThanSupported && persistedVersion !== CURRENT_SCHEMA_VERSION) {
+      // Snapshot the untouched old data before the upgrade overwrites anything,
+      // so a future schema change can never lose chats or settings. Provider
+      // keys are blanked: they live in the OS keychain, not in this store.
+      if (shouldBackUpBeforeMigration(beforeMigration, persistedVersion)) {
+        const stripProviderKeys = (
+          settings: Partial<AppSettings> | null,
+        ): Partial<AppSettings> | null => {
+          if (!settings || !settings.providers) return settings;
+          const providers = Object.fromEntries(
+            Object.entries(settings.providers).map(([id, cfg]) => [
+              id,
+              cfg ? { ...cfg, apiKey: '' } : cfg,
+            ]),
+          );
+          return { ...settings, providers } as Partial<AppSettings>;
+        };
+        void writePersistedValue(
+          PRE_MIGRATION_BACKUP_KEY,
+          createPreMigrationBackup(
+            { ...beforeMigration, settings: stripProviderKeys(rawSettings) },
+            persistedVersion,
+            __APP_VERSION__,
+          ),
+        );
+      }
       void writePersistedValue(SCHEMA_VERSION_KEY, CURRENT_SCHEMA_VERSION);
     }
 

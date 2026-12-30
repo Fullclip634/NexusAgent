@@ -239,4 +239,56 @@ test.describe('QA follow-ups (0.21.5)', () => {
     expect(clip).toContain('Because the token expires.');
     expect(clip).not.toContain('sk-visual-mock');
   });
+
+  test('legacy unversioned data is backed up before the schema upgrade', async ({ page }) => {
+    await installMockDesktop(page);
+    await page.addInitScript(() => {
+      // Simulate an install from before schema versioning existed.
+      localStorage.removeItem('nexus-agent:schema_version');
+      localStorage.removeItem('nexus-agent:backup_pre_migration');
+      const now = Date.now();
+      localStorage.setItem(
+        'nexus-agent:threads_v1',
+        JSON.stringify({
+          activeThreadId: 't-legacy',
+          threads: [
+            {
+              id: 't-legacy',
+              title: 'Legacy chat',
+              providerId: 'openai-compatible:deepseek',
+              model: 'deepseek-flash',
+              openAiApiStyle: 'chat_completions',
+              messages: [
+                { id: 'u1', role: 'user', content: 'old question', createdAt: now - 2000 },
+                { id: 'a1', role: 'assistant', content: 'old answer', createdAt: now - 1000 },
+              ],
+              workspacePath: null,
+              createdAt: now - 3000,
+              updatedAt: now - 1000,
+            },
+          ],
+        }),
+      );
+    });
+    await page.goto('/');
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+    await expect
+      .poll(async () => page.evaluate(() => localStorage.getItem('nexus-agent:schema_version')))
+      .toBe('1');
+    const backup = await page.evaluate(() =>
+      JSON.parse(localStorage.getItem('nexus-agent:backup_pre_migration') || 'null'),
+    );
+    expect(backup).not.toBeNull();
+    expect(backup.schemaVersion).toBe(0);
+    expect(typeof backup.createdAt).toBe('number');
+    expect(backup.appVersion).toBeTruthy();
+    expect(backup.threads.threads[0].title).toBe('Legacy chat');
+    expect(backup.threads.threads[0].messages).toHaveLength(2);
+    // Keys never enter the backup snapshot.
+    const serialized = JSON.stringify(backup);
+    expect(serialized).not.toContain('sk-visual-mock');
+    expect(serialized).not.toContain('sk-ant-visual-mock');
+    // The legacy chat is still there after the upgrade.
+    await expect(page.getByText('Legacy chat').first()).toBeVisible();
+  });
 });

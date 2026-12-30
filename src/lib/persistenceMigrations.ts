@@ -17,6 +17,8 @@ import type { AppSettings, CliToolKey, CliUsageSnapshot, Thread } from '../types
 
 export const CURRENT_SCHEMA_VERSION = 1;
 export const SCHEMA_VERSION_KEY = 'schema_version';
+/** One rolling snapshot of the persisted data from before the last migration. */
+export const PRE_MIGRATION_BACKUP_KEY = 'backup_pre_migration';
 
 export interface PersistedThreadsPayload {
   threads: Thread[];
@@ -97,5 +99,57 @@ export function migratePersistedState(
     toVersion: version,
     applied,
     newerThanSupported: false,
+  };
+}
+
+
+export interface PreMigrationBackup {
+  /** Schema version the data had when the snapshot was taken. */
+  schemaVersion: number;
+  createdAt: number;
+  appVersion: string;
+  settings: Partial<AppSettings> | null;
+  threads: PersistedThreadsPayload | null;
+  workspace: string | null;
+  cliUsage: Partial<Record<CliToolKey, CliUsageSnapshot>> | null;
+  cliContextWindows: Record<string, string> | null;
+}
+
+/** True when persisted data exists and its schema is older than this build's. */
+export function shouldBackUpBeforeMigration(
+  bundle: PersistedStateBundle,
+  storedVersion: unknown,
+): boolean {
+  const from = normalizeStoredSchemaVersion(storedVersion);
+  if (from >= CURRENT_SCHEMA_VERSION) return false;
+  return Boolean(
+    bundle.settings ||
+      bundle.threads ||
+      bundle.workspace ||
+      bundle.cliUsage ||
+      bundle.cliContextWindows,
+  );
+}
+
+/**
+ * Raw pre-migration snapshot, written before migrations run so an upgrade can
+ * never lose chats/settings. `settings` must already be stripped of API keys by
+ * the caller (keys live in the OS keychain, never in the persisted store).
+ */
+export function createPreMigrationBackup(
+  bundle: PersistedStateBundle,
+  storedVersion: unknown,
+  appVersion: string,
+  now: number = Date.now(),
+): PreMigrationBackup {
+  return {
+    schemaVersion: normalizeStoredSchemaVersion(storedVersion),
+    createdAt: now,
+    appVersion,
+    settings: bundle.settings,
+    threads: bundle.threads,
+    workspace: bundle.workspace,
+    cliUsage: bundle.cliUsage,
+    cliContextWindows: bundle.cliContextWindows,
   };
 }
