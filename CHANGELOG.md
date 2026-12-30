@@ -5,6 +5,22 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.21.9] - 2026-12-30
+
+### Added
+
+- **CLI contract fixtures and stub CLIs (zero-account end-to-end harness).** Recorded-shape stdout transcripts for Claude Code (stream-json), Codex (`exec --json` JSONL), Gemini (stream-json), OpenCode (JSONL) and Antigravity `agy` live under `tests/contract/cli/`, pinning the exact wire formats the stream parsers accept (session ids, text deltas, tool activity, usage, context window). Five fake CLI executables in `tests/stub-clis/` (`claude`, `codex`, `agy`, `opencode`, `gemini`) answer `--version`, `--help` (capabilities + model aliases) and `auth status` the way detection probes expect, then replay the matching fixture for a run (optional `STUB_STREAM_DELAY_MS` for streaming/cancel tests).
+- Unit tests feed every fixture through the real stream parsers and spawn the `claude` stub as a child process, parsing its chunked stdout exactly like the app does.
+
+### Verified live (real v0.21.8 desktop binary + real Rust CLI runner)
+
+- With `tests/stub-clis` on `PATH`: detection reported 5/11 local AI apps (Claude Code / Codex / Antigravity connected, OpenCode installed, Gemini sign-in needed), the model picker offered `sonnet`/`opus` from the stub help, a real Claude CLI turn streamed text + tool activity + 200 in / 40 out / 110 cached tokens + 310/200k context, a missing workspace surfaced the actionable error with Retry, and stopping a slow stream mid-reply left the partial text with “Stopped before finishing” and Retry.
+
+### Tests
+
+- **559 unit tests** across 83 files (new `cliContract.test.ts`: 5 fixture round-trips + 2 stub-executable tests).
+- **55 Playwright tests** unchanged.
+
 ## [0.21.8] - 2026-12-30
 
 ### Added

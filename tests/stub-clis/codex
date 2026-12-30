@@ -1,0 +1,35 @@
+#!/usr/bin/env node
+// Fake Codex CLI for NexusAgent contract tests (version/help/canned JSONL run).
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const args = process.argv.slice(2);
+const out = (line) => process.stdout.write(`${line}\n`);
+process.stdout.on('error', (err) => {
+  if (err.code === 'EPIPE') process.exit(0);
+});
+
+if (args.includes('--version')) {
+  out('codex-cli 0.180.0');
+  process.exit(0);
+}
+if (args.includes('--help') || args.includes('-h')) {
+  out('Usage: codex exec [options] [prompt]');
+  out('  --json                          Print events as JSON lines');
+  out('  --model <model>                 Model to use');
+  out('  --effort <level>                Reasoning effort: low, medium, high, max');
+  out('  --output-last-message <file>    Write the last message to a file');
+  process.exit(0);
+}
+
+const fixture = readFileSync(
+  join(here, '..', 'contract', 'cli', 'codex-session.jsonl'),
+  'utf8',
+).trim().split('\n');
+const delay = Number(process.env.STUB_STREAM_DELAY_MS || '0');
+for (const line of fixture) {
+  out(line);
+  if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+}
