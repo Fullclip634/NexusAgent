@@ -33,6 +33,9 @@ use mcp_client::{
     mcp_call_tool, mcp_disconnect, mcp_disconnect_all, mcp_list_tools, mcp_test_server,
     McpClientState,
 };
+use remote_access::{
+    remote_access_set_state, remote_access_start, remote_access_status, remote_access_stop,
+};
 use serde::Serialize;
 use skills::list_workspace_skills;
 use std::path::{Path, PathBuf};
