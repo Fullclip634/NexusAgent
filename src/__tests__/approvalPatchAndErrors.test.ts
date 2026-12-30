@@ -211,4 +211,16 @@ describe('offline and unreachable provider errors', () => {
       ),
     ).toMatch(unreachable);
   });
+
+  it('leaves local CLI and shell run timeouts alone instead of blaming the provider', () => {
+    const cliTimeout =
+      '`claude` timed out after 5m and was stopped. Increase or disable the run timeout in Settings → Local AI apps.';
+    expect(friendlyErrorMessage(cliTimeout)).toBe(cliTimeout);
+    expect(friendlyErrorMessage('Command exited with code 124 (timed out)')).toBe(
+      'Command exited with code 124 (timed out)',
+    );
+    expect(friendlyErrorMessage('HTTP 504: Gateway Timeout')).toMatch(
+      /temporarily unavailable/i,
+    );
+  });
 });
