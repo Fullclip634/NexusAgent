@@ -2764,6 +2764,24 @@ export const useAppStore = create<AppState>((set, get) => {
                   continue;
                 }
                 if (toolCall.name === 'Agent' || toolCall.name === 'Task') {
+                  // Depth first: at the limit, Agent is (correctly) not advertised,
+                  // so checking the allow-list first would tell the model "not
+                  // allowed to spawn" instead of the real depth-limit reason.
+                  if (depth >= MAX_SUBAGENT_DEPTH) {
+                    const msg = `Nested subagent depth limit reached (max ${MAX_SUBAGENT_DEPTH} levels).`;
+                    steps.push({
+                      label: 'Subagent',
+                      detail: 'blocked — depth limit reached',
+                      status: 'error',
+                    });
+                    results.push({
+                      toolCallId: toolCall.id,
+                      name: toolCall.name,
+                      content: msg,
+                      isError: true,
+                    });
+                    continue;
+                  }
                   if (!subToolCtx.allowedToolNames.has('Agent')) {
                     const msg = `The "${def.name}" subagent is not allowed to spawn nested subagents.`;
                     steps.push({
@@ -2786,21 +2804,6 @@ export const useAppStore = create<AppState>((set, get) => {
                   const childPrompt = String(childArgs.prompt ?? '').trim();
                   const childLabel =
                     String(childArgs.description ?? '').trim() || childPrompt.slice(0, 80);
-                  if (depth >= MAX_SUBAGENT_DEPTH) {
-                    const msg = `Nested subagent depth limit reached (max ${MAX_SUBAGENT_DEPTH} levels).`;
-                    steps.push({
-                      label: 'Subagent',
-                      detail: 'blocked — depth limit reached',
-                      status: 'error',
-                    });
-                    results.push({
-                      toolCallId: toolCall.id,
-                      name: toolCall.name,
-                      content: msg,
-                      isError: true,
-                    });
-                    continue;
-                  }
                   const pool = availableSubagents;
                   const resolvedChild = resolveSubagent(pool, requested);
                   if (!resolvedChild.agent || !childPrompt) {
