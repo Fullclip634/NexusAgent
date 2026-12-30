@@ -174,7 +174,11 @@ describe('local/git errors stay actionable', () => {
     );
     expect(rate).toMatch(/rate-limiting/i);
     expect(rate).toContain('z-ai/glm-5.3:free');
-    expect(rate).toMatch(/another free model/i);
+    expect(rate).toMatch(/switch to another model or provider/i);
+    expect(rate).not.toMatch(/free model/i);
+    const quota = friendlyErrorMessage('HTTP 403: {"error":{"code":"insufficient_quota","message":"You exceeded your current quota"}}');
+    expect(quota).toMatch(/rate-limiting|quota/i);
+    expect(quota).not.toMatch(/denied access/i);
     expect(isRateLimitError('HTTP 429: too many requests')).toBe(true);
     expect(isRateLimitError('HTTP 401: unauthorized')).toBe(false);
   });

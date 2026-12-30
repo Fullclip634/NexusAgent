@@ -11,6 +11,7 @@ import {
   buildMcpToolRegistry,
   executeAgentTool,
   filterBuiltinToolsForNativeSearch,
+  filterBuiltinToolsForRuntime,
   filterBuiltinToolsForWorkspace,
   getAppHelpToolDefinition,
   getBuiltinToolDefinitions,
@@ -2235,9 +2236,12 @@ export const useAppStore = create<AppState>((set, get) => {
         const builtinDefs =
           settings.promptMode === 'agentic'
             ? filterBuiltinToolsForNativeSearch(
-                filterBuiltinToolsForWorkspace(
-                  getBuiltinToolDefinitions(activePermissionMode),
-                  Boolean(workspacePath),
+                filterBuiltinToolsForRuntime(
+                  filterBuiltinToolsForWorkspace(
+                    getBuiltinToolDefinitions(activePermissionMode),
+                    Boolean(workspacePath),
+                  ),
+                  isTauriRuntime(),
                 ),
                 nativeWebSearchActive,
               )
@@ -2559,9 +2563,12 @@ export const useAppStore = create<AppState>((set, get) => {
               def.tools && def.tools.length > 0
                 ? new Set(def.tools.map((tool) => tool.toLowerCase()))
                 : null;
-            const subBuiltins = filterBuiltinToolsForWorkspace(
-              getBuiltinToolDefinitions(subMode),
-              Boolean(subWorkspace),
+            const subBuiltins = filterBuiltinToolsForRuntime(
+              filterBuiltinToolsForWorkspace(
+                getBuiltinToolDefinitions(subMode),
+                Boolean(subWorkspace),
+              ),
+              isTauriRuntime(),
             );
             const mcpAllowed =
               def.mcpServers && def.mcpServers.length > 0
@@ -3759,7 +3766,7 @@ export const useAppStore = create<AppState>((set, get) => {
 
   isSidebarOpen: true,
   isDrawerOpen: false,
-  drawerTab: initialArtifact ? 'preview' : 'inspector',
+  drawerTab: 'preview',
   isTerminalOpen: false,
   activeArtifact: initialArtifact,
   inspector: null,
@@ -3887,7 +3894,7 @@ export const useAppStore = create<AppState>((set, get) => {
       activeThreadId,
       workspacePath: initialWorkspace,
       activeArtifact: artifact,
-      drawerTab: artifact ? 'preview' : 'inspector',
+      drawerTab: 'preview',
       cliUsage:
         savedCliUsage && typeof savedCliUsage === 'object' ? savedCliUsage : {},
       cliContextWindows:

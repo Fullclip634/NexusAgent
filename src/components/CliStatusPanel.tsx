@@ -89,15 +89,25 @@ export function CliStatusPanel() {
               : `${connectedCount} connected · ${installedCount} of ${cliStatuses.length} installed`}
           </div>
           {cliStatuses.map((item) => {
-            const connection = getCliConnectionState(item, isDetectingClis);
+            const connection = desktopOnly
+              ? {
+                  key: 'not_installed' as const,
+                  label: 'Desktop app only',
+                  detail: 'Local AI app detection runs in the NexusAgent desktop app.',
+                  tone: 'muted' as const,
+                  canSignIn: false,
+                }
+              : getCliConnectionState(item, isDetectingClis);
             return (
               <div
                 key={item.provider}
                 className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 px-2 py-1.5"
                 title={
-                  item.installed
-                    ? `${item.resolvedPath ?? item.binaryName}${item.version ? ` · ${item.version}` : ''}\n${connection.detail}`
-                    : item.authHint
+                  desktopOnly
+                    ? connection.detail
+                    : item.installed
+                      ? `${item.resolvedPath ?? item.binaryName}${item.version ? ` · ${item.version}` : ''}\n${connection.detail}`
+                      : item.authHint
                 }
               >
                 <div className="flex items-center justify-between gap-2">

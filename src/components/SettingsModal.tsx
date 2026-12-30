@@ -254,7 +254,7 @@ function renderInlineCode(text: string) {
   );
 }
 
-export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } = {}) {
+export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
   const isOpen = useAppStore((s) => s.isSettingsOpen);
   const hydrated = useAppStore((s) => s.hydrated);
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
@@ -297,7 +297,17 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
     return thread && !thread.providerUnset ? thread.providerId : null;
   });
 
-  const [selectedTab, setSelectedTab] = useState<string>(initialTab);
+  const [selectedTab, setSelectedTab] = useState<string>(() => {
+    if (initialTab) return initialTab;
+    if (isTauriRuntime()) return 'clis';
+    // Browser preview cannot detect or run local AI apps, so open on an AI
+    // provider connection form instead of the desktop-only Local AI apps tab.
+    if (settings.providers[DEFAULT_DEEPSEEK_CONNECTION_ID]) {
+      return DEFAULT_DEEPSEEK_CONNECTION_ID;
+    }
+    return API_PROVIDER_ORDER.find((id) => settings.providers[id]) ?? 'clis';
+  });
+  const [newConnectionEntry, setNewConnectionEntry] = useState<'default' | 'openrouter'>('default');
   const [showKey, setShowKey] = useState<Record<string, boolean>>({});
   const [loadingModels, setLoadingModels] = useState(false);
   const [modelsError, setModelsError] = useState<string | null>(null);
@@ -461,7 +471,11 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
     (Object.keys(settings.providers) as ApiProviderId[]).some((id) =>
       isProviderUsable(id, settings, cliStatuses),
     );
-  const showStartHere = !hasUsableModel && selectedTab === 'clis';
+  const showStartHere =
+    !hasUsableModel &&
+    selectedTab !== 'mcp' &&
+    selectedTab !== 'general' &&
+    selectedTab !== '__new__';
   const activeProviderCfg = activeProviderId
     ? settings.providers[activeProviderId] ?? null
     : null;
@@ -934,6 +948,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
   const handleOpenNewConnection = (presetKey = 'deepseek') => {
     const preset =
       getApiConnectionPreset(presetKey) ?? getApiConnectionPreset('deepseek');
+    setNewConnectionEntry(preset?.key === 'openrouter' ? 'openrouter' : 'default');
     setNewPresetKey(preset?.key ?? 'deepseek');
     setNewConnName('');
     setNewConnBaseUrl(preset?.baseUrl ?? '');
@@ -1045,7 +1060,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
         aria-labelledby="settings-modal-title"
         tabIndex={-1}
         data-autofocus
-        className="flex h-[calc(100vh-2rem)] max-h-[680px] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in"
+        className="flex h-[calc(100vh-2rem)] max-h-[min(840px,calc(100vh-2rem))] w-full max-w-[1120px] flex-col overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in"
       >
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-5 py-3.5">
@@ -1103,7 +1118,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
           {/* Nav */}
           <nav
             aria-label="Settings sections"
-            className="w-52 shrink-0 overflow-y-auto border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] p-2.5 max-sm:h-36 max-sm:w-full max-sm:border-r-0 max-sm:border-b"
+            className="w-60 shrink-0 overflow-y-auto border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] p-2.5 max-sm:h-36 max-sm:w-full max-sm:border-r-0 max-sm:border-b"
           >
             <button
               id="settings-tab-clis"
@@ -1117,8 +1132,8 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
               }`}
             >
               <span className="flex items-center gap-2">
-                <Terminal className="h-3.5 w-3.5 text-[var(--text-muted)]" aria-hidden="true" />
-                Local AI apps
+                <Terminal className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
+                <span className="whitespace-nowrap">Local AI apps</span>
               </span>
               <span className="text-[11px] tabular-nums text-[var(--text-muted)]">
                 {!isTauriRuntime()
@@ -1139,12 +1154,14 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
               }`}
             >
               <span className="flex items-center gap-2">
-                <Blocks className="h-3.5 w-3.5 text-[var(--text-muted)]" aria-hidden="true" />
-                MCP Servers
+                <Blocks className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
+                <span className="whitespace-nowrap">MCP Servers</span>
               </span>
-              <span className="text-[11px] tabular-nums text-[var(--text-muted)]">
-                {settings.mcpServers.filter((s) => s.enabled).length}/{settings.mcpServers.length}
-              </span>
+              {settings.mcpServers.length > 0 && (
+                <span className="text-[11px] tabular-nums text-[var(--text-muted)]">
+                  {settings.mcpServers.filter((s) => s.enabled).length}/{settings.mcpServers.length}
+                </span>
+              )}
             </button>
 
             <div className="mb-1 flex items-center justify-between px-3 py-1">
@@ -1241,23 +1258,36 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
             <button
               type="button"
               id="settings-add-openrouter"
+              aria-current={
+                selectedTab === '__new__' && newConnectionEntry === 'openrouter'
+                  ? 'page'
+                  : undefined
+              }
               onClick={() => handleOpenNewConnection('openrouter')}
-              className="settings-nav-item mb-0.5 flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-[12px] font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated)]/40 hover:text-[var(--text-primary)]"
-            >
-              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Add OpenRouter…</span>
-            </button>
-            <button
-              type="button"
-              aria-current={selectedTab === '__new__' ? 'page' : undefined}
-              onClick={() => handleOpenNewConnection()}
-              className={`settings-nav-item mb-0.5 flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-[12px] font-medium transition-colors ${
-                selectedTab === '__new__'
+              className={`settings-nav-item mb-0.5 flex w-full items-center gap-2 whitespace-nowrap rounded-md px-3 py-2 text-left text-[12px] font-medium transition-colors ${
+                selectedTab === '__new__' && newConnectionEntry === 'openrouter'
                   ? 'bg-[var(--bg-elevated)]/70 text-[var(--text-primary)]'
                   : 'text-[var(--text-muted)] hover:bg-[var(--bg-elevated)]/40 hover:text-[var(--text-primary)]'
               }`}
             >
-              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Add OpenRouter…</span>
+            </button>
+            <button
+              type="button"
+              aria-current={
+                selectedTab === '__new__' && newConnectionEntry !== 'openrouter'
+                  ? 'page'
+                  : undefined
+              }
+              onClick={() => handleOpenNewConnection()}
+              className={`settings-nav-item mb-0.5 flex w-full items-center gap-2 whitespace-nowrap rounded-md px-3 py-2 text-left text-[12px] font-medium transition-colors ${
+                selectedTab === '__new__' && newConnectionEntry !== 'openrouter'
+                  ? 'bg-[var(--bg-elevated)]/70 text-[var(--text-primary)]'
+                  : 'text-[var(--text-muted)] hover:bg-[var(--bg-elevated)]/40 hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>Add OpenAI-compatible…</span>
             </button>
 
@@ -1721,8 +1751,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                     lookups. Use a local process (stdio) or a remote endpoint (Streamable HTTP
                     or legacy SSE). Direct API chats and the Claude Code, CodeBuddy, GitHub
                     Copilot, Codex, and OpenCode CLIs receive these servers automatically;
-                    Antigravity (`agy mcp add`) and Cline (`cline mcp`) keep their own MCP
-                    settings.
+                    Antigravity, Cline, Gemini, Kilo, Pi, and Hermes keep their own MCP settings.
                   </p>
                 </div>
 
@@ -2868,11 +2897,13 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                       }
                       className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-[13px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                     >
-                      <option value="chat_completions">
-                        Chat Completions API (/chat/completions)
-                      </option>
-                      <option value="responses">Responses API (/responses)</option>
+                      <option value="chat_completions">Chat Completions API</option>
+                      <option value="responses">Responses API</option>
                     </select>
+                    <p className="mt-1 text-[11px] leading-snug text-[var(--text-muted)]">
+                      Chat Completions uses <code>/chat/completions</code>; Responses uses{' '}
+                      <code>/responses</code>.
+                    </p>
                   </div>
                 </div>
 
@@ -3262,7 +3293,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                             {modelFreeOnly ? ' Try turning off “Free only”.' : ''}
                           </p>
                         ) : (
-                          <div className="max-h-44 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-1">
+                          <div className="max-h-64 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-1">
                             {visible.map((option) => {
                               const active = activeProviderCfg.customModel === option.id;
                               const free = isFreeModel(option);
@@ -3546,7 +3577,11 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-5 py-2 text-[11px] text-[var(--text-muted)]">
-          <span>Changes are saved automatically to this device.</span>
+          <span>
+            {selectedTab === '__new__'
+              ? 'New connections are added after you click Add Connection.'
+              : 'Changes are saved automatically to this device.'}
+          </span>
           <details className="text-[11px] text-[var(--text-muted)]">
             <summary className="inline-flex min-h-7 cursor-pointer select-none items-center hover:text-[var(--text-secondary)]">
               Technical details

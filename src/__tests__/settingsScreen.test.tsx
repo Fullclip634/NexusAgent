@@ -80,7 +80,7 @@ import { SettingsModal } from '../components/SettingsModal';
 
 describe('settings screen smoke test', () => {
   it('uses plain-language labels and keeps raw flags in technical details', () => {
-    const html = renderToStaticMarkup(<SettingsModal />);
+    const html = renderToStaticMarkup(<SettingsModal initialTab="clis" />);
     expect(html).toContain('Local AI apps');
     expect(html).toContain('Program path (optional)');
     expect(html).toContain('Extra launch options (optional)');

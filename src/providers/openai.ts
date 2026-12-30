@@ -42,6 +42,7 @@ export interface CompatibleModelPayload {
     context_length?: number;
     context_window?: number;
     expiration_date?: unknown;
+    architecture?: { input_modalities?: unknown; output_modalities?: unknown };
     pricing?: { prompt?: unknown; completion?: unknown };
     reasoning?: {
       mandatory?: unknown;
@@ -161,6 +162,13 @@ export function parseCompatibleModelCatalog(
   for (const model of json.data ?? []) {
     const id = typeof model.id === 'string' ? model.id.trim() : '';
     if (!id) continue;
+    // Chat UI expects text-only output: skip audio/image/video/embedding models
+    // advertised with architecture.output_modalities (e.g. Lyria music models
+    // report text+audio output, so require no non-text modality).
+    const outputModalities = cleanUniqueStrings(model.architecture?.output_modalities).map(
+      (modality) => modality.toLowerCase(),
+    );
+    if (outputModalities.some((modality) => modality !== 'text')) continue;
     ids.push(id);
     const entry: ModelCatalogEntry = {};
     const displayName = typeof model.name === 'string' ? model.name.trim() : '';

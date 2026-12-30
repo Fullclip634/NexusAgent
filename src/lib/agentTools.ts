@@ -342,6 +342,15 @@ export function filterBuiltinToolsForWorkspace(
   return defs.filter((tool) => WORKSPACE_INDEPENDENT_TOOL_NAMES.has(tool.name));
 }
 
+/** Drops tools that need the Tauri desktop runtime (web_search/web_fetch) in browser preview. */
+export function filterBuiltinToolsForRuntime(
+  defs: AgentToolDefinition[],
+  desktopRuntime: boolean,
+): AgentToolDefinition[] {
+  if (desktopRuntime) return defs;
+  return defs.filter((tool) => tool.name !== 'web_search' && tool.name !== 'web_fetch');
+}
+
 /** Drops the built-in web tools when the provider's native server-side search is active. */
 export function filterBuiltinToolsForNativeSearch(
   defs: AgentToolDefinition[],

@@ -65,12 +65,13 @@ export function HelpModal() {
           </button>
         </div>
 
+        <div className="relative min-h-0 flex-1">
         <div
           role="region"
           aria-label="Help content"
           // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable guide must be keyboard-scrollable
           tabIndex={0}
-          className="min-h-0 flex-1 overflow-y-auto px-5 py-4 focus-visible:outline-none"
+          className="h-full overflow-y-auto px-5 py-4 focus-visible:outline-none"
         >
           <div className="mb-4 flex items-start gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2.5">
             <MessageCircleQuestion
@@ -86,7 +87,7 @@ export function HelpModal() {
               <span className="font-medium text-[var(--text-primary)]">
                 “What does Plan mode do?”
               </span>
-              . The assistant receives this guide.
+              . The assistant can look this guide up with its get_app_help tool.
             </p>
           </div>
 
@@ -117,6 +118,11 @@ export function HelpModal() {
               </section>
             ))}
           </div>
+        </div>
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-[var(--bg-elevated)] via-[var(--bg-elevated)]/70 to-transparent"
+        />
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] px-5 py-3">

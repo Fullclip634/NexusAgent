@@ -247,6 +247,7 @@ export function CenterPane() {
 
             <OnboardingChecklist onDismiss={handleOnboardingDismissed} />
 
+            {modelReady && onboarding.workspaceReady && (
             <div className="mt-6 flex w-full flex-wrap items-center justify-center gap-2">
               {STARTER_PROMPTS.map((item) => {
                 const Icon = item.icon;
@@ -263,6 +264,7 @@ export function CenterPane() {
                 );
               })}
             </div>
+            )}
 
             {(onboardingDismissed || hasAnyMessage) && (
               <div className="mt-6 flex flex-wrap items-center justify-center gap-3 text-[12px]">

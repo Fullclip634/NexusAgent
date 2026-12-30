@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
 } from 'react';
 import {
   ArrowUp,
@@ -1305,15 +1306,18 @@ export function ComposerBar() {
                 >
                   {suggestion.kind === 'agent' ? (
                     <>
-                      <span className="flex min-w-0 items-center gap-2">
+                      <span className="flex min-w-0 flex-1 items-center gap-2">
                         <Bot
                           className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
                           aria-hidden="true"
                         />
-                        <span className="truncate font-medium text-[var(--text-primary)]">
+                        <span className="shrink-0 font-medium text-[var(--text-primary)]">
                           @{suggestion.agent.name}
                         </span>
-                        <span className="truncate text-[11px] text-[var(--text-muted)]">
+                        <span
+                          className="min-w-0 flex-1 truncate text-[11px] text-[var(--text-muted)]"
+                          title={suggestion.agent.description}
+                        >
                           {suggestion.agent.description}
                         </span>
                       </span>
@@ -1719,7 +1723,7 @@ export function ComposerBar() {
                     aria-hidden="true"
                   />
                 </div>
-                {!currentIsCli && (
+                {!currentIsCli && workspacePath && (
                   <button
                     type="button"
                     id="composer-subagents-chip"
@@ -1917,7 +1921,12 @@ export function ComposerBar() {
                           <Terminal className="h-3 w-3 text-[var(--text-muted)]" aria-hidden="true" />
                           <span>Local AI apps</span>
                         </div>
-                        {CLI_PROVIDER_ORDER.map((providerId) => {
+                        {!isTauriRuntime() ? (
+                          <p className="px-2.5 py-1.5 text-[11px] leading-snug text-[var(--text-muted)]">
+                            Local AI apps are detected in the NexusAgent desktop app only.
+                          </p>
+                        ) : null}
+                        {isTauriRuntime() && CLI_PROVIDER_ORDER.map((providerId) => {
                           const provider = getProvider(providerId);
                           const toolKey = getCliToolKey(providerId);
                           const status = cliStatuses.find(
@@ -2072,7 +2081,7 @@ export function ComposerBar() {
                             </div>
                           );
                         })}
-                        {uninstalledCliCount > 0 && !modelSearchActive && (
+                        {isTauriRuntime() && uninstalledCliCount > 0 && !modelSearchActive && (
                           <button
                             type="button"
                             onClick={() => setShowUninstalledClis((v) => !v)}
@@ -2183,6 +2192,48 @@ export function ComposerBar() {
                                     currentProviderId === providerId &&
                                     resolveApiModelId(providerId, modelForLabel, settings) ===
                                       option.id;
+                                  const meta: ReactNode[] = [];
+                                  if (isFreeModel(option)) {
+                                    meta.push(
+                                      <span key="free" className="font-medium text-[var(--success)]">
+                                        Free
+                                      </span>,
+                                    );
+                                  }
+                                  if (isExpiredModel(option)) {
+                                    meta.push(
+                                      <span
+                                        key="expired"
+                                        className="font-medium text-[var(--warning)]"
+                                        title={`Catalog expiration date: ${new Date(
+                                          option.expiresAt ?? 0,
+                                        ).toLocaleDateString()}`}
+                                      >
+                                        Expired
+                                      </span>,
+                                    );
+                                  }
+                                  if (option.contextWindow) {
+                                    meta.push(
+                                      <span
+                                        key="context"
+                                        title="Context window from the provider catalog"
+                                      >
+                                        {option.contextWindow}
+                                      </span>,
+                                    );
+                                  }
+                                  if (option.effortLevels?.length) {
+                                    meta.push(
+                                      <span
+                                        key="efforts"
+                                        title={`Reasoning effort: ${option.effortLevels.join(', ')}`}
+                                      >
+                                        {option.effortLevels.length} effort
+                                        {option.effortLevels.length === 1 ? '' : 's'}
+                                      </span>,
+                                    );
+                                  }
                                   return (
                                     <button
                                       key={`${providerId}-${option.id}`}
@@ -2198,63 +2249,44 @@ export function ComposerBar() {
                                         setModelMenuOpen(false);
                                         modelButtonRef.current?.focus();
                                       }}
-                                      className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-[13px] transition-colors ${
+                                      className={`flex w-full flex-col gap-0.5 rounded-md px-2.5 py-1.5 text-left text-[13px] transition-colors ${
                                         selected
                                           ? 'bg-[var(--accent-soft)] text-[var(--text-primary)]'
                                           : 'text-[var(--text-secondary)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]'
                                       }`}
                                     >
-                                      <span className="flex min-w-0 items-center gap-2">
+                                      <span className="flex w-full min-w-0 items-center gap-2">
                                         <ProviderIcon
                                           providerId={providerId}
                                           preset={groupPresetKey}
                                           model={option.id}
                                           size={14}
                                         />
-                                        <span className="truncate font-medium">
+                                        <span
+                                          className="min-w-0 flex-1 overflow-hidden font-medium leading-snug [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2]"
+                                          title={option.label}
+                                        >
                                           {option.label}
                                         </span>
-                                      </span>
-                                      <span className="ml-2 flex shrink-0 items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
-                                        {isFreeModel(option) ? (
-                                          <span className="font-medium text-[var(--success)]">
-                                            Free
-                                          </span>
-                                        ) : null}
-                                        {isExpiredModel(option) ? (
-                                          <span
-                                            className="font-medium text-[var(--warning)]"
-                                            title={`Catalog expiration date: ${new Date(
-                                              option.expiresAt ?? 0,
-                                            ).toLocaleDateString()}`}
-                                          >
-                                            Expired
-                                          </span>
-                                        ) : null}
-                                        {(isFreeModel(option) || isExpiredModel(option)) &&
-                                        option.contextWindow ? (
-                                          <span aria-hidden="true">·</span>
-                                        ) : null}
-                                        {option.contextWindow ? (
-                                          <span title="Context window from the provider catalog">
-                                            {option.contextWindow}
-                                          </span>
-                                        ) : null}
-                                        {option.effortLevels?.length ? (
-                                          <span
-                                            title={`Reasoning effort: ${option.effortLevels.join(', ')}`}
-                                          >
-                                            {option.effortLevels.length} effort
-                                            {option.effortLevels.length === 1 ? '' : 's'}
-                                          </span>
-                                        ) : null}
                                         {selected && (
                                           <Check
-                                            className="h-3.5 w-3.5 text-[var(--accent)]"
+                                            className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
                                             aria-hidden="true"
                                           />
                                         )}
                                       </span>
+                                      {meta.length > 0 && (
+                                        <span className="ml-[22px] flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[var(--text-muted)]">
+                                          {meta.map((item, index) => (
+                                            <span key={index} className="inline-flex items-center gap-1.5">
+                                              {index > 0 && (
+                                                <span aria-hidden="true">·</span>
+                                              )}
+                                              {item}
+                                            </span>
+                                          ))}
+                                        </span>
+                                      )}
                                     </button>
                                   );
                                 })}
@@ -2296,11 +2328,7 @@ export function ComposerBar() {
                           onKeyDown={(e) => {
                             if (e.key === 'Enter') applyCustomModel();
                           }}
-                          placeholder={`Add a custom model ID for ${
-                            currentIsCli
-                              ? currentProvider.shortName
-                              : (currentConnectionLabel ?? currentProvider.shortName)
-                          }…`}
+                          placeholder="Add a custom model ID…"
                           aria-label={
                             currentIsCli
                               ? `Add a custom model ID for ${currentProvider.shortName}`
@@ -2384,7 +2412,7 @@ export function ComposerBar() {
                         )}
                       </p>
                     </div>
-                    {!currentIsCli && (
+                    {!currentIsCli && workspacePath && (
                       <div className="flex items-center justify-between gap-3 border-t border-[var(--border-subtle)] pt-3">
                         <div className="min-w-0">
                           <div
@@ -2533,34 +2561,38 @@ export function ComposerBar() {
               />
               <span className="truncate">{workspaceFolderName ?? 'Open folder'}</span>
             </button>
-            <span aria-hidden="true" className="text-[var(--border-strong)]">
-              ·
-            </span>
-            <button
-              type="button"
-              id="context-meter-btn"
-              onClick={() => setUsagePanelOpen((open) => !open)}
-              aria-expanded={usagePanelOpen}
-              aria-controls={usagePanelOpen ? 'usage-panel' : undefined}
-              className="inline-flex min-h-7 items-center gap-1.5 rounded-md px-1 py-0.5 text-left transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-secondary)]"
-              title="Context window usage — ≥ means reported by the provider, ≈ is a local estimate. Also shows thread token totals and CLI account limits."
-            >
-              <span>{contextStats.label}</span>
-              {contextStats.pct !== null && (
-                <span className="h-1 w-14 overflow-hidden rounded-full bg-[var(--border-subtle)]">
-                  <span
-                    className={`block h-full rounded-full ${
-                      contextStats.pct >= 85
-                        ? 'bg-[var(--danger)]'
-                        : contextStats.pct >= 65
-                          ? 'bg-[var(--warning)]'
-                          : 'bg-[var(--accent)]'
-                    }`}
-                    style={{ width: `${contextStats.pct}%` }}
-                  />
+            {!providerUnset && (
+              <>
+                <span aria-hidden="true" className="text-[var(--border-strong)]">
+                  ·
                 </span>
-              )}
-            </button>
+                <button
+                  type="button"
+                  id="context-meter-btn"
+                  onClick={() => setUsagePanelOpen((open) => !open)}
+                  aria-expanded={usagePanelOpen}
+                  aria-controls={usagePanelOpen ? 'usage-panel' : undefined}
+                  className="inline-flex min-h-7 items-center gap-1.5 rounded-md px-1 py-0.5 text-left transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-secondary)]"
+                  title="Context window usage — ≥ means reported by the provider, ≈ is a local estimate. Also shows thread token totals and CLI account limits."
+                >
+                  <span>{contextStats.label}</span>
+                  {contextStats.pct !== null && (
+                    <span className="h-1 w-14 overflow-hidden rounded-full bg-[var(--border-subtle)]">
+                      <span
+                        className={`block h-full rounded-full ${
+                          contextStats.pct >= 85
+                            ? 'bg-[var(--danger)]'
+                            : contextStats.pct >= 65
+                              ? 'bg-[var(--warning)]'
+                              : 'bg-[var(--accent)]'
+                        }`}
+                        style={{ width: `${contextStats.pct}%` }}
+                      />
+                    </span>
+                  )}
+                </button>
+              </>
+            )}
             {mcpStatus && mcpStatus.total > 0 && (
               <>
                 <span

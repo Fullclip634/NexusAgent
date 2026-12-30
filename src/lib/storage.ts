@@ -39,6 +39,13 @@ export async function readPersistedValue<T>(key: string): Promise<T | null> {
   }
 }
 
+function notifyPersistenceError(key: string, message: string) {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(
+    new CustomEvent('nexus:persistence-error', { detail: { key, message } }),
+  );
+}
+
 async function writePersistedValueNow<T>(key: string, value: T): Promise<void> {
   const store = await getTauriStore();
   if (store) {
@@ -48,12 +55,20 @@ async function writePersistedValueNow<T>(key: string, value: T): Promise<void> {
       return;
     } catch (err) {
       console.warn(`Tauri store write failed for "${key}"; falling back to localStorage.`, err);
+      notifyPersistenceError(
+        key,
+        'Could not write to the app data store — changes are saved in browser storage for now.',
+      );
     }
   }
   try {
     window.localStorage.setItem(`${STORAGE_PREFIX}${key}`, JSON.stringify(value));
   } catch (err) {
     console.warn(`localStorage write failed for "${key}" (quota exceeded or unavailable).`, err);
+    notifyPersistenceError(
+      key,
+      'Could not save changes — storage may be full or unavailable.',
+    );
   }
 }
 

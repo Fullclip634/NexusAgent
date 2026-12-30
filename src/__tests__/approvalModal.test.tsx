@@ -40,4 +40,11 @@ describe('approval modal footer layout', () => {
     // Least-privilege action keeps focus and stays last in the tab order.
     expect(html).toMatch(/data-autofocus="true"[^>]*>Allow once/);
   });
+
+  it('orders mobile buttons Deny, Allow once, then the full-width session grant', () => {
+    const html = renderToStaticMarkup(<ApprovalModal />);
+    expect(html).toMatch(/class="order-1 [^"]*"[^>]*>Deny \(Esc\)/);
+    expect(html).toMatch(/class="order-2 [^"]*"[^>]*>Allow once/);
+    expect(html).toMatch(/class="order-3 w-full [^"]*"[^>]*>Allow:/);
+  });
 });

@@ -49,12 +49,12 @@
   --z-overlay: 20;
   --z-drawer: 30;
   --z-popover: 40;
-  --z-toast: 50;
   --z-modal: 60;
   --z-confirm: 70;
   --z-checkpoints: 70;
   --z-palette: 80;
   --z-floating: 85;
+  --z-toast: 90;
 }
 
 @theme {

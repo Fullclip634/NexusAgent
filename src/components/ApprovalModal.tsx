@@ -143,7 +143,7 @@ export function ApprovalModal() {
           <button
             type="button"
             onClick={() => resolveApproval('deny')}
-            className="order-2 shrink-0 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-1.5 text-[13px] font-medium text-[var(--text-secondary)] hover:text-[var(--danger)] sm:order-1"
+            className="order-1 shrink-0 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-1.5 text-[13px] font-medium text-[var(--text-secondary)] hover:text-[var(--danger)] sm:order-1"
           >
             Deny (Esc)
           </button>
@@ -152,7 +152,7 @@ export function ApprovalModal() {
               type="button"
               onClick={() => resolveApproval('always')}
               title={pending.grantScopeLabel ?? 'Allow for this session'}
-              className="order-1 w-full min-w-0 truncate rounded-lg border border-[var(--accent)] bg-[var(--bg-canvas)] px-3 py-1.5 text-[13px] font-medium text-[var(--accent-text)] hover:bg-[var(--accent-soft)] sm:order-2 sm:w-auto sm:flex-1 sm:max-w-[320px]"
+              className="order-3 w-full min-w-0 truncate rounded-lg border border-[var(--accent)] bg-[var(--bg-canvas)] px-3 py-1.5 text-[13px] font-medium text-[var(--accent-text)] hover:bg-[var(--accent-soft)] sm:order-2 sm:w-auto sm:flex-1 sm:max-w-[320px]"
             >
               {pending.grantScopeLabel
                 ? `Allow: ${pending.grantScopeShort ?? pending.grantScopeLabel}`
@@ -163,7 +163,7 @@ export function ApprovalModal() {
             type="button"
             data-autofocus
             onClick={() => resolveApproval('allow')}
-            className="order-3 shrink-0 rounded-lg bg-[var(--primary-bg)] px-3.5 py-1.5 text-[13px] font-semibold text-[var(--primary-fg)] hover:bg-[var(--primary-hover)]"
+            className="order-2 shrink-0 rounded-lg bg-[var(--primary-bg)] px-3.5 py-1.5 text-[13px] font-semibold text-[var(--primary-fg)] hover:bg-[var(--primary-hover)] sm:order-3"
           >
             Allow once
           </button>

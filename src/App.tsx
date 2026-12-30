@@ -57,10 +57,23 @@ export function App() {
       Boolean(s.pendingConfirm),
   );
   const narrow = useNarrowViewport();
+  const centerPanelDefaultSize =
+    100 - (isSidebarOpen ? 20 : 0) - (isDrawerOpen ? 32 : 0);
 
   useEffect(() => {
     void hydrate();
   }, [hydrate]);
+
+  useEffect(() => {
+    const onPersistenceError = (event: Event) => {
+      const detail = (event as CustomEvent<{ message?: string }>).detail;
+      useAppStore
+        .getState()
+        .pushToast('error', detail?.message ?? 'Could not save changes to disk.');
+    };
+    window.addEventListener('nexus:persistence-error', onPersistenceError);
+    return () => window.removeEventListener('nexus:persistence-error', onPersistenceError);
+  }, []);
 
   // The app keeps native window decorations (so OS snap, resize and window
   // controls work everywhere); mirror the active thread in the native title.
@@ -161,6 +174,11 @@ export function App() {
         return;
       }
       if (key === 'k' && !e.shiftKey) {
+        e.preventDefault();
+        useAppStore.getState().setPaletteMode('commands');
+        return;
+      }
+      if (key === 'k' && e.shiftKey) {
         e.preventDefault();
         const input = document.getElementById('composer-input');
         if (input instanceof HTMLTextAreaElement) {
@@ -304,7 +322,7 @@ export function App() {
               </>
             )}
 
-            <Panel id="center-panel" order={2} minSize={36}>
+            <Panel id="center-panel" order={2} defaultSize={centerPanelDefaultSize} minSize={36}>
               <CenterPane />
             </Panel>
 

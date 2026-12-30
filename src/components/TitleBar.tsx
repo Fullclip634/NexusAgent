@@ -89,7 +89,7 @@ export function TitleBar() {
           type="button"
           onClick={() => setSidebarOpen(!isSidebarOpen)}
           className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
-          title={isSidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
+          title={`${isSidebarOpen ? 'Hide sidebar' : 'Show sidebar'} (${modKey}+Shift+L)`}
           aria-label={isSidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
           aria-pressed={isSidebarOpen}
         >
@@ -160,7 +160,7 @@ export function TitleBar() {
               window.dispatchEvent(new CustomEvent('nexus:open-model-picker'))
             }
             title="Choose a model to start chatting"
-            className="hidden items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1 text-[11px] font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-secondary)] md:inline-flex @max-[1120px]:hidden"
+            className="hidden h-9 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-[11px] font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-secondary)] md:inline-flex @max-[1120px]:hidden"
           >
             <Boxes className="h-3.5 w-3.5" aria-hidden="true" />
             Choose a model
@@ -227,8 +227,8 @@ export function TitleBar() {
           className="hidden h-8 shrink-0 items-center whitespace-nowrap rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] sm:inline-flex"
           title={
             settings.promptMode === 'agentic'
-              ? 'Agent: reads files, edits the workspace and runs commands (allowed by Permissions). Click to switch to Chat.'
-              : 'Chat: answers without touching files or running commands. Click to switch to Agent.'
+              ? 'Mode: Agent — can read files, edit the workspace and run commands. What it may do without asking is set by Permissions in the composer. Click to switch to Chat.'
+              : 'Mode: Chat — answers without touching files or running commands; Permissions are ignored until you switch back to Agent. Click to switch.'
           }
         >
           {settings.promptMode === 'agentic' ? 'Mode: Agent' : 'Mode: Chat'}
@@ -293,7 +293,7 @@ export function TitleBar() {
           type="button"
           onClick={() => setSettingsOpen(true)}
           className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
-          title="Settings"
+          title={`Settings (${modKey}+,)`}
           aria-label="Settings"
         >
           <Settings className="h-3.5 w-3.5" />
@@ -327,7 +327,7 @@ export function TitleBar() {
               ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
               : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
           }`}
-          title={isDrawerOpen ? 'Hide right panel' : 'Show right panel'}
+          title={`${isDrawerOpen ? 'Hide right panel' : 'Show right panel'} (${modKey}+Shift+B)`}
           aria-label={isDrawerOpen ? 'Hide right panel' : 'Show right panel'}
           aria-pressed={isDrawerOpen}
         >
