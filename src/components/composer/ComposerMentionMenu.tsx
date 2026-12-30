@@ -1,14 +1,6 @@
-import { } from 'react-dom';
 import {
   Bot,
 } from 'lucide-react';
-import { } from '../../lib/providerReadiness';
-import { } from '../../lib/base64';
-import { } from '../../lib/projectContext';
-import { } from '../../lib/cliUsage';
-import { } from '../../lib/errors';
-import { } from '../../store/useAppStore';
-import { } from '../UsagePanel';
 import type { ComposerController } from './useComposerController';
 
 export function ComposerMentionMenu({ ctx }: { ctx: ComposerController }) {

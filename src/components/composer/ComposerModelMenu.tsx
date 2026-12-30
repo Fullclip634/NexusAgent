@@ -9,15 +9,12 @@ import {
   Terminal,
   X,
 } from 'lucide-react';
-import { } from '../../lib/providerReadiness';
 import {
   filterModelOptions,
   isExpiredModel,
   isFreeModel,
   isGroupCollapsed,
 } from '../../lib/modelPicker';
-import { } from '../../lib/base64';
-import { } from '../../lib/projectContext';
 import {
   CLI_PROVIDER_ORDER,
   getApiModelOptions,
@@ -36,13 +33,10 @@ import {
   cliStatusDotClass,
   getCliConnectionState,
 } from '../../lib/cliStatus';
-import { } from '../../lib/cliUsage';
 import { formatPricePerMillion, } from '../../lib/cost';
-import { } from '../../lib/errors';
 import { isTauriRuntime, } from '../../lib/tauriBridge';
 import { useAppStore } from '../../store/useAppStore';
 import { ProviderBadge, ProviderIcon } from '../ProviderIcon';
-import { } from '../UsagePanel';
 import type { ComposerController } from './useComposerController';
 
 export function ComposerModelMenu({ ctx }: { ctx: ComposerController }) {

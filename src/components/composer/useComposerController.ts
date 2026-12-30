@@ -7,7 +7,6 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
-import { } from 'react-dom';
 import {
   describeContextUsage,
   estimateTextTokens,
@@ -53,7 +52,6 @@ import { getModelPricing, monthlySpendUsd } from '../../lib/cost';
 import { toErrorMessage } from '../../lib/errors';
 import { isTauriRuntime, pickLocalFiles, readLocalFile } from '../../lib/tauriBridge';
 import { useAppStore } from '../../store/useAppStore';
-import { } from '../UsagePanel';
 import type {
   ApiProviderId,
   ProviderId,
