@@ -475,11 +475,10 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
     (Object.keys(settings.providers) as ApiProviderId[]).some((id) =>
       isProviderUsable(id, settings, cliStatuses),
     );
-  const showStartHere =
-    !hasUsableModel &&
-    selectedTab !== 'mcp' &&
-    selectedTab !== 'general' &&
-    selectedTab !== '__new__';
+  // The primer is the chooser on the landing tab; once the user is looking at a
+  // concrete provider form the form itself is the next step, so the primer must
+  // not sit above the API key field again.
+  const showStartHere = !hasUsableModel && selectedTab === 'clis';
   const activeProviderCfg = activeProviderId
     ? settings.providers[activeProviderId] ?? null
     : null;

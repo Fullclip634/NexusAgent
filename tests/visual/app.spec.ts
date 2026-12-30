@@ -1226,13 +1226,18 @@ test.describe('clarity follow-ups (0.16.2)', () => {
     await page.goto('/');
     await expect(page.locator('#model-switcher-btn')).toBeVisible();
 
-    // Both the empty state and the composer explain that tools are off.
+    // The composer notice explains that tools are off — exactly once, not again
+    // in the empty state — and the input placeholder no longer promises edits.
     const notice = page.locator('#chat-mode-notice');
     await expect(notice).toBeVisible();
     await expect(notice).toContainText('Chat mode: file, web, command and subagent tools are off');
     await expect(
       page.getByText(/Chat mode is on — file, web and command tools are off/),
-    ).toBeVisible();
+    ).toHaveCount(0);
+    await expect(page.locator('#composer-input')).toHaveAttribute(
+      'placeholder',
+      /explain or discuss/,
+    );
 
     // Tools really are absent from the request.
     await page.locator('#composer-input').fill('hello');
