@@ -1323,7 +1323,12 @@ sleep 1
 "#;
     std::fs::write(&script, content).unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let response = run_codex_rate_limits(&script).await.unwrap();
+    let response = retry_while(
+        || run_codex_rate_limits(&script),
+        |result| !matches!(result, Err(message) if message.contains("Text file busy")),
+    )
+    .await
+    .unwrap();
     let snapshot = parse_codex_rate_limits_response("codex", &response);
     assert!(snapshot.error.is_none());
     assert_eq!(snapshot.plan.as_deref(), Some("pro"));
