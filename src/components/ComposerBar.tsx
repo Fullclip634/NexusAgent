@@ -324,7 +324,7 @@ export function ComposerBar() {
     [skills, disabledSkills],
   );
   useEffect(() => {
-    void refreshSkills();
+    void refreshSkills(workspacePath);
   }, [refreshSkills, workspacePath]);
   const runningSubagents = useMemo(() => {
     if (!activeThread) return [];

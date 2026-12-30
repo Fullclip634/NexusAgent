@@ -781,7 +781,7 @@ interface AppState {
   /** Re-reads custom subagent definitions for the active workspace + user folder. */
   refreshCustomAgents: () => Promise<void>;
   /** Re-reads installed skills (clears the 20s skill cache first). */
-  refreshSkills: () => Promise<void>;
+  refreshSkills: (workspaceRoot?: string | null) => Promise<void>;
   /** Turns one skill on or off (persisted by SKILL.md path). */
   toggleSkillDisabled: (path: string, disabled: boolean) => void;
   clearWorkspace: () => Promise<void>;
@@ -4630,13 +4630,14 @@ export const useAppStore = create<AppState>((set, get) => {
     set({ customAgents: agents, customAgentErrors: errors });
   },
 
-  refreshSkills: async () => {
+  refreshSkills: async (workspaceRoot) => {
     if (!isTauriRuntime()) {
       if (get().skills.length > 0) set({ skills: [] });
       return;
     }
+    const root = workspaceRoot === undefined ? get().workspacePath : workspaceRoot;
     invalidateProjectContextCache();
-    const list = await loadWorkspaceSkills(get().workspacePath ?? '').catch(() => []);
+    const list = await loadWorkspaceSkills(root ?? '').catch(() => []);
     set({ skills: list });
   },
 
