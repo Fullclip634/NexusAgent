@@ -5,6 +5,21 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.16.3] - 2026-12-30
+
+### Changed
+
+- **Cleaner, quieter composer.** The area around the message box was reorganized into one control row plus one subtle status line, following the same pattern as Codex / Claude / ChatGPT:
+  - **Inside the composer box** controls now sit on a single row: Attach · divider · **Permissions** pill (shield + current mode + chevron, with the mode summary and explanation in its tooltip) · **Subagents** pill; on the right: Effort pill (only when the model exposes effort tiers) · model selector (content-sized instead of stretched) · **high-contrast Send button** (solid inverted square, like the Stop button).
+  - **One footer line below the box:** `folder · context usage + progress bar` (and MCP status when configured) on the left; `@ file or subagent · / for commands · Compact` as plain muted text/links on the right. The second footer row is gone.
+  - **Removed composer clutter:** the separate uppercase "PERMISSIONS" caption and "?" help button (help stays in the pill tooltip, the compact-mode Permissions description and Settings), the auto-edit/full-auto warning sentences (now in the Permissions tooltip), the tiny gauge icon next to the token counter, and the composer-level **Agent / Chat mode chip** — mode stays switchable from the title-bar indicator, Settings → Agent & Behavior, and the Chat-mode notice's **Switch to Agent mode** button. Undo/Redo and unresolved-mention notices still appear inline in the footer only when relevant.
+  - **Compact mode (≤470 px):** Attach · model · More (sliders) · Send on one row; Permissions, the Subagents switch and Effort live in the **More composer options** popover. No overflow at 320–430 px.
+
+### Tests
+
+- New Playwright test: composer controls share one row inside the box (Attach / Permissions / Subagents / model / Send), one footer row below (folder + context + hints + Compact), only the title-bar Mode control remains, and the 390 px More popover exposes a working Subagents switch.
+- Accessibility smoke test updated for the new composer accessible names; 500 unit tests and 29 visual tests pass.
+
 ## [0.16.2] - 2026-12-30
 
 ### Fixed

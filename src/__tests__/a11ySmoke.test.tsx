@@ -29,7 +29,11 @@ describe('accessibility smoke', () => {
     expect(composer).toContain('aria-label="Permissions"');
     expect(composer).toContain('aria-haspopup="dialog"');
     expect(composer).toContain('aria-label="Attach files"');
-    expect(composer).toContain('aria-label="Mode: Agent. Click to switch to Chat."');
+    // Mode is switched from the title bar (and Settings); the composer exposes the folder, permissions and model controls.
+    expect(composer).toContain(
+      'aria-label="No project folder open. Click to open a folder."',
+    );
+    expect(composer).not.toContain('aria-label="Mode: Agent. Click to switch to Chat."');
     expect(composer).toContain('title="Choose a model to start chatting"');
 
     const drawer = renderToStaticMarkup(<RightDrawer />);
