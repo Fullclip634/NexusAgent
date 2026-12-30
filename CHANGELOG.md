@@ -5,6 +5,20 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.21.14] - 2026-12-30
+
+### Changed
+
+- **Store decomposition complete (no behaviour change).** `useAppStore.ts` 6540 → 128 lines: it is now only the Zustand wiring (`create<AppState>` composing runtime + slices + initial state).
+  - `store/storeRuntime.ts` (2840 lines): the run-loop runtime moved out of the `create()` callback (`startThreadRun`, `compactThread`, `appendLocalMessage`, `clearThreadMessages`, `denyApprovalsForThread`, `cleanupThreadWorktree`), created once via `createStoreRuntime(set, get)`.
+  - `store/slices/*Actions.ts`: the 99 actions split by domain — `settingsActions` (12: hydrate/theme/settings/connections/test), `uiActions` (14: settings/panels/palette/toasts/confirm/approvals), `cliActions` (11: detection/sign-in/install/usage), `workspaceActions` (30: workspace/files/attachments/editor/inspector), `threadsActions` (20: thread lifecycle, send/retry/edit/fork, stop, compact), `tasksActions` (5 background tasks), `checkpointsActions` (7 checkpoints/undo/redo). Each factory takes `(set, get)` + `rt` where needed and returns a strictly typed `Pick<AppState, …>`.
+  - `store/storeMutable.ts` (18 lines): the four mutable module cells (`compact*`, `mcpToolsCache`) moved into a shared holder so runtime and slices see the same state through normal imports.
+  - `storeSupport.ts` unchanged (886 lines). No API, selector, id, handler or store-shape change.
+
+### Tests
+
+- **559 unit tests** across 83 files; **55 Playwright tests** unchanged and green; `tsc -b` 0 errors; `biome check src tests` clean; build smoke unchanged.
+
 ## [0.21.13] - 2026-12-30
 
 ### Changed

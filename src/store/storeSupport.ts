@@ -1,14 +1,12 @@
 import { createStarterThread } from '../lib/starter';
 import { toErrorMessage } from '../lib/errors';
 import { isProviderUsable } from '../lib/providerReadiness';
-import { extractArtifacts, } from '../lib/parser';
+import { extractArtifacts } from '../lib/parser';
 import type {
   ApprovalChoice,
   ApprovalRequest,
 } from '../lib/agentTools';
-import {
-  parseSlashCommand,
-} from '../lib/slashCommands';
+import { parseSlashCommand } from '../lib/slashCommands';
 import type {
   SubagentDefinition,
 } from '../lib/subagents';
@@ -18,27 +16,21 @@ import type {
 import type {
   ProviderMessage,
 } from '../providers/types';
-import {
-  persistApiKey,
-  sanitizeSettingsForPersistence,
-} from '../lib/keychain';
+import { persistApiKey,
+  sanitizeSettingsForPersistence } from '../lib/keychain';
 import type {
   CliApprovalEvent,
 } from '../lib/cliApprovals';
 import { writePersistedValue } from '../lib/storage';
 import type { DiagnosticsErrorEntry } from '../lib/diagnostics';
-import {
-  syncAllowedApiOrigins,
-} from '../lib/tauriBridge';
-import {
-  CLI_PROVIDER_BY_TOOL,
+import { syncAllowedApiOrigins } from '../lib/tauriBridge';
+import { CLI_PROVIDER_BY_TOOL,
   CLI_TOOL_KEYS,
   DEFAULT_CLI_SETTINGS,
   DEFAULT_DEEPSEEK_CONNECTION_ID,
   DEFAULT_PROVIDER_SETTINGS,
   getConnectionPreset,
-  isConnectionConfigured,
-} from '../providers';
+  isConnectionConfigured } from '../providers';
 import type {
   ApiProviderId,
   AppSettings,
