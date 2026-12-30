@@ -104,6 +104,13 @@ import {
 } from '../lib/officeText';
 import { readPersistedValue, writePersistedValue } from '../lib/storage';
 import {
+  CURRENT_SCHEMA_VERSION,
+  migratePersistedState,
+  normalizeStoredSchemaVersion,
+  SCHEMA_VERSION_KEY,
+} from '../lib/persistenceMigrations';
+import type { DiagnosticsErrorEntry } from '../lib/diagnostics';
+import {
   createWorkspaceEntry,
   deleteWorkspaceEntry,
   flattenTreePaths,
@@ -725,6 +732,8 @@ interface AppState {
   pendingApproval: ApprovalRequest | null;
   pendingConfirm: ConfirmRequest | null;
   toasts: ToastItem[];
+  /** Session-only ring buffer of error toasts, shown in Settings → Diagnostics. */
+  recentErrors: DiagnosticsErrorEntry[];
   /** In-memory stack of undone file edits that can be redone (most recent last). */
   redoStack: RedoEntry[];
   /** Background shell tasks started by the agent (runtime only). */
@@ -3811,22 +3820,48 @@ export const useAppStore = create<AppState>((set, get) => {
   pendingApproval: null,
   pendingConfirm: null,
   toasts: [],
+  recentErrors: [],
   redoStack: [],
 
   hydrate: async () => {
     const [
-      savedSettings,
-      savedThreadsPayload,
-      savedWorkspace,
-      savedCliUsage,
-      savedCliContextWindows,
+      rawSettings,
+      rawThreadsPayload,
+      rawWorkspace,
+      rawCliUsage,
+      rawCliContextWindows,
+      rawSchemaVersion,
     ] = await Promise.all([
       readPersistedValue<Partial<AppSettings>>(STORAGE_KEY_SETTINGS),
       readPersistedValue<PersistedThreadsPayload>(STORAGE_KEY_THREADS),
       readPersistedValue<string>(STORAGE_KEY_WORKSPACE),
       readPersistedValue<Partial<Record<CliToolKey, CliUsageSnapshot>>>(STORAGE_KEY_CLI_USAGE),
       readPersistedValue<Record<string, string>>(STORAGE_KEY_CLI_CONTEXT_WINDOWS),
+      readPersistedValue<number>(SCHEMA_VERSION_KEY),
     ]);
+    // Run the schema migrations before any persisted value is interpreted, then
+    // stamp the version so older builds (which have no label) are upgraded once.
+    const persistedVersion = normalizeStoredSchemaVersion(rawSchemaVersion);
+    const migration = migratePersistedState(
+      {
+        settings: rawSettings,
+        threads: rawThreadsPayload,
+        workspace: rawWorkspace,
+        cliUsage: rawCliUsage,
+        cliContextWindows: rawCliContextWindows,
+      },
+      persistedVersion,
+    );
+    const {
+      settings: savedSettings,
+      threads: savedThreadsPayload,
+      workspace: savedWorkspace,
+      cliUsage: savedCliUsage,
+      cliContextWindows: savedCliContextWindows,
+    } = migration.bundle;
+    if (!migration.newerThanSupported && persistedVersion !== CURRENT_SCHEMA_VERSION) {
+      void writePersistedValue(SCHEMA_VERSION_KEY, CURRENT_SCHEMA_VERSION);
+    }
 
     const cliProviders = Object.fromEntries(
       CLI_TOOL_KEYS.map((key) => [
@@ -7250,17 +7285,26 @@ export const useAppStore = create<AppState>((set, get) => {
 
   pushToast: (kind, message, action) => {
     const id = createId('toast');
+    const text = kind === 'error' ? friendlyErrorMessage(message) : message;
     set((state) => ({
       toasts: [
         ...state.toasts.slice(-3),
         {
           id,
           kind,
-          message: kind === 'error' ? friendlyErrorMessage(message) : message,
+          message: text,
           actionLabel: action?.label,
           onAction: action?.run,
         },
       ],
+      ...(kind === 'error'
+        ? {
+            recentErrors: [
+              ...state.recentErrors.slice(-19),
+              { at: Date.now(), message: text.slice(0, 300) },
+            ],
+          }
+        : {}),
     }));
     globalThis.setTimeout(() => {
       get().dismissToast(id);

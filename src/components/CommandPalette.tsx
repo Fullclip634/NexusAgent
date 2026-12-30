@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ModalBackdrop } from './ModalBackdrop';
 import {
+  Activity,
   CircleHelp,
   Command,
   FileText,
@@ -272,6 +273,13 @@ export function CommandPalette() {
           hint: 'Setup guide, features and shortcuts',
           icon: <CircleHelp className="h-3.5 w-3.5" />,
           run: () => setHelpOpen(true),
+        },
+        {
+          id: 'cmd-diagnostics',
+          label: 'Diagnostics',
+          hint: 'App version, connections and recent errors',
+          icon: <Activity className="h-3.5 w-3.5" />,
+          run: () => setSettingsOpen(true, 'diagnostics'),
         },
         {
           id: 'cmd-skills',
