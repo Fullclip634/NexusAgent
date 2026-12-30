@@ -2,7 +2,7 @@
 
 A desktop app for working with AI coding assistants. It runs on Windows, macOS, and Linux (Tauri v2) and connects either to the local AI apps you already have — Claude Code, Codex, GitHub Copilot, OpenCode, Kilo Code, CodeBuddy, Cline, Gemini, Pi, Hermes Agent, and Google Antigravity — or to direct API providers and local OpenAI-compatible servers.
 
-Version: 0.16.3 · License: MIT ([LICENSE](LICENSE)) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
+Version: 0.17.0 · License: MIT ([LICENSE](LICENSE)) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
 
 ## Screenshots
 

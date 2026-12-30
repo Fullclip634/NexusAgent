@@ -5,6 +5,27 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.17.0] - 2026-12-30
+
+### Changed
+
+- **Neutral monochrome design system — the orange/copper accent is gone.** Following the reference mockups, the whole app now uses a calm neutral palette with colour reserved for meaning:
+  - Dark theme: near-black canvas (`#0a0a0b`), charcoal surfaces, subtle 1px neutral borders, off-white text, **white primary buttons with dark ink** (Send, Accept, switches), neutral focus rings/selection tints.
+  - Light theme: `#fafafa` canvas, `#f4f4f5` sidebar, white cards, **black primary buttons with white ink**, neutral borders and a neutral user bubble.
+  - Semantic colours only: green for connected / added / accepted, red for danger / removed / rejected, muted gold for warnings (new `--warning` / `--warning-soft` tokens replace hardcoded `amber-500` classes so warnings stay legible in both themes). Provider brand logos and diff colours keep their own hues.
+  - The NexusAgent **N icon is kept** and recoloured to match (dark tile, white N, neutral border); syntax-highlighting keyword colours moved off orange to violet/blue tones.
+- **Polish across screens:**
+  - **Welcome / Get started:** the checklist is now a solid elevated card with roomier spacing, underlined action links with icons and dot separators, and a "Focus composer" link with a lightbulb icon. Starter prompts are centred rounded pill buttons instead of three large cards (matching the mockup).
+  - **Chat / diff cards:** inline diffs use a subtler border, neutral file icon, `+N` / `-N` stats as green/red pills, an outlined red **Reject** button, inverted monochrome **Apply & write to disk**, and soft green/red row tints behind added/removed lines. The user bubble is neutral (no blue/orange cast).
+  - **Uniform restyle everywhere else** via the shared tokens: title bar, sidebar (active thread/tab states), model picker, Settings (selected cards, switches, danger buttons), Approvals, command palette, usage & limits popover, Help, Git panel status badges, right panel, terminal and mobile composer. Compact composer spacing got a little more air (5px gaps at ≤470 px).
+- **Contrast tuning:** dark muted text lightened to `#94949e` (passes AA on hover/selected surfaces) and light success green darkened to `#116a34` (passes AA inside green badges and diff-line tints).
+
+### Tests
+
+- 500 unit tests and 29 visual tests pass (dark + light target-size and overflow sweeps, composer layout, subagent flows, copy buttons, welcome clipping, fault injection).
+- Canvas-based text-contrast audit of welcome, chat, mention picker, model picker and Settings in dark + light at 1440×900 and 390×844: 0 AA failures, 0 overflow.
+- Visual self-review of the final screenshots in dark, light and mobile: no remaining orange UI accents (only provider brand marks), no clipping/overlap.
+
 ## [0.16.3] - 2026-12-30
 
 ### Changed

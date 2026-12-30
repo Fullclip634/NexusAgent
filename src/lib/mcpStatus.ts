@@ -51,7 +51,7 @@ export function mcpServerHealth({
     };
   }
   return {
-    dotClass: 'bg-amber-500',
+    dotClass: 'bg-[var(--warning)]',
     title: 'Enabled · not verified yet (click “Test & List Tools”)',
   };
 }

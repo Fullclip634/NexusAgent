@@ -27,7 +27,7 @@ function checkpointStatus(message: ChatMessage): {
   if (rolled > 0) {
     return {
       label: `Partially restored (${rolled}/${total})`,
-      dot: 'bg-amber-500',
+      dot: 'bg-[var(--warning)]',
     };
   }
   return { label: 'Applied', dot: 'bg-[var(--success)]' };

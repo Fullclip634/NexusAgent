@@ -59,10 +59,10 @@ export function InlineDiffCard({
   );
 
   return (
-    <div className="my-3 overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] animate-fade-in">
+    <div className="my-3 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] animate-fade-in">
       <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
         <div className="flex min-w-0 items-center gap-2.5">
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[var(--bg-canvas)] text-[var(--accent)]">
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[var(--bg-canvas)] text-[var(--text-secondary)]">
             <FileDiff className="h-3.5 w-3.5" />
           </div>
           <div className="min-w-0">
@@ -84,9 +84,13 @@ export function InlineDiffCard({
                 </span>
               )}
             </div>
-            <div className="mt-0.5 flex items-center gap-2 font-mono text-[11px]">
-              <span className="text-[var(--success)]">+{stats.additions}</span>
-              <span className="text-[var(--danger)]">-{stats.deletions}</span>
+            <div className="mt-1 flex items-center gap-1.5 font-mono text-[11px]">
+              <span className="rounded-full bg-[var(--success-soft)] px-1.5 py-0.5 font-semibold text-[var(--success)]">
+                +{stats.additions}
+              </span>
+              <span className="rounded-full bg-[var(--danger-soft)] px-1.5 py-0.5 font-semibold text-[var(--danger)]">
+                -{stats.deletions}
+              </span>
               {status === 'accepted' && (
                 <span className="ml-1 inline-flex items-center gap-1 rounded-md bg-[var(--success-soft)] px-1.5 py-0.5 font-sans text-[11px] font-medium text-[var(--success)]">
                   <Check className="h-3 w-3" /> {alreadyOnDisk ? 'Kept' : 'Applied'}
@@ -154,7 +158,7 @@ export function InlineDiffCard({
               onClick={() =>
                 void acceptFileEdit(messageId, editId, path, proposedContent)
               }
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-solid)] px-2.5 py-1.5 text-[12px] font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary-bg)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--primary-fg)] transition-colors hover:bg-[var(--primary-hover)] disabled:opacity-50"
             >
               <Check className="h-3.5 w-3.5" />
               {alreadyOnDisk ? 'Done' : 'Apply & write to disk'}
@@ -166,7 +170,7 @@ export function InlineDiffCard({
               type="button"
               disabled={isStreaming}
               onClick={() => void rejectFileEdit(messageId, editId)}
-              className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--danger)]/40 hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] disabled:opacity-50"
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--danger)]/40 px-2.5 py-1.5 text-[12px] font-medium text-[var(--danger)] transition-colors hover:bg-[var(--danger-soft)] disabled:opacity-50"
             >
               <X className="h-3.5 w-3.5" />
               {alreadyOnDisk ? 'Undo file' : 'Reject'}
@@ -183,10 +187,10 @@ export function InlineDiffCard({
                 key={i}
                 className={
                   line.type === '+'
-                    ? 'whitespace-pre-wrap break-words text-[var(--success)]'
+                    ? 'whitespace-pre-wrap break-words rounded-sm bg-[var(--success-soft)] px-1 text-[var(--success)]'
                     : line.type === '-'
-                      ? 'whitespace-pre-wrap break-words text-[var(--danger)]'
-                      : 'whitespace-pre-wrap break-words text-[var(--text-muted)]'
+                      ? 'whitespace-pre-wrap break-words rounded-sm bg-[var(--danger-soft)] px-1 text-[var(--danger)]'
+                      : 'whitespace-pre-wrap break-words px-1 text-[var(--text-muted)]'
                 }
               >
                 {line.type} {line.text}

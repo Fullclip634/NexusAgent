@@ -247,7 +247,7 @@ export function CenterPane() {
 
             <OnboardingChecklist onDismiss={handleOnboardingDismissed} />
 
-            <div className="mt-6 grid w-full gap-2.5 @lg:grid-cols-3">
+            <div className="mt-6 flex w-full flex-wrap items-center justify-center gap-2">
               {STARTER_PROMPTS.map((item) => {
                 const Icon = item.icon;
                 return (
@@ -255,12 +255,10 @@ export function CenterPane() {
                     key={item.label}
                     type="button"
                     onClick={() => void sendMessage(item.text)}
-                    className="flex items-start gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3.5 text-left transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated-hover)]"
+                    className="inline-flex min-h-9 items-center gap-2 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated-hover)] hover:text-[var(--text-primary)]"
                   >
-                    <Icon className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" />
-                    <span className="text-[13px] font-medium leading-snug text-[var(--text-primary)]">
-                      {item.label}
-                    </span>
+                    <Icon className="h-3.5 w-3.5 shrink-0 text-[var(--text-secondary)]" aria-hidden="true" />
+                    <span className="leading-snug">{item.label}</span>
                   </button>
                 );
               })}
