@@ -178,7 +178,14 @@ fn find_head_end(buf: &[u8]) -> Option<usize> {
     buf.windows(4).position(|w| w == b"\r\n\r\n")
 }
 
-fn parse_head(head: &str) -> Option<(String, String, String, Vec<(String, String)>)> {
+struct RequestHead {
+    method: String,
+    path: String,
+    query: String,
+    headers: Vec<(String, String)>,
+}
+
+fn parse_head(head: &str) -> Option<RequestHead> {
     let mut lines = head.split("\r\n");
     let request_line = lines.next()?;
     let mut parts = request_line.split_whitespace();
@@ -194,7 +201,12 @@ fn parse_head(head: &str) -> Option<(String, String, String, Vec<(String, String
             headers.push((k.trim().to_ascii_lowercase(), v.trim().to_string()));
         }
     }
-    Some((method, path, query, headers))
+    Some(RequestHead {
+        method,
+        path,
+        query,
+        headers,
+    })
 }
 
 fn header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
@@ -246,7 +258,12 @@ fn read_request(stream: &mut TcpStream) -> Option<ParsedRequest> {
         }
     }
     let head = String::from_utf8_lossy(&buf[..head_end]).to_string();
-    let (method, path, query, headers) = parse_head(&head)?;
+    let RequestHead {
+        method,
+        path,
+        query,
+        headers,
+    } = parse_head(&head)?;
     let content_length = header(&headers, "content-length")
         .and_then(|v| v.parse::<usize>().ok())
         .unwrap_or(0);
@@ -526,19 +543,19 @@ mod tests {
 
     #[test]
     fn parses_request_line_headers_and_query() {
-        let (method, path, query, headers) = parse_head(
+        let head = parse_head(
             "POST /api/send?token=abc123&x=1 HTTP/1.1\r\nHost: 192.168.1.5:8765\r\nX-Remote-Token: secret-token-value\r\nContent-Length: 12",
         )
         .expect("head parses");
-        assert_eq!(method, "POST");
-        assert_eq!(path, "/api/send");
-        assert_eq!(query, "token=abc123&x=1");
+        assert_eq!(head.method, "POST");
+        assert_eq!(head.path, "/api/send");
+        assert_eq!(head.query, "token=abc123&x=1");
         assert_eq!(
-            header(&headers, "x-remote-token"),
+            header(&head.headers, "x-remote-token"),
             Some("secret-token-value")
         );
-        assert_eq!(header(&headers, "content-length"), Some("12"));
-        assert_eq!(query_value(&query, "token").as_deref(), Some("abc123"));
+        assert_eq!(header(&head.headers, "content-length"), Some("12"));
+        assert_eq!(query_value(&head.query, "token").as_deref(), Some("abc123"));
         assert_eq!(
             query_value("token=a%20b+c&z", "token").as_deref(),
             Some("a b c")
