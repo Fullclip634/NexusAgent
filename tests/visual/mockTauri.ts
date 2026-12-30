@@ -240,7 +240,24 @@ export async function installMockDesktop(page: Page): Promise<void> {
               return cliStatuses.find((item) => item.provider === args?.provider) ?? null;
             case 'plan_cli_installs':
             case 'list_workspace_skills':
-              return [];
+              return [
+                {
+                  name: 'deploy-staging',
+                  description: 'Deploy the current branch to the staging environment',
+                  path: '/home/user/projects/my-app/.claude/skills/deploy-staging/SKILL.md',
+                  relativePath: '.claude/skills/deploy-staging/SKILL.md',
+                  source: 'claude',
+                },
+                {
+                  name: 'pdf-tools',
+                  description: 'Extract tables and text from PDF files',
+                  path: '/home/user/.agents/skills/pdf-tools/SKILL.md',
+                  relativePath: null,
+                  source: 'agents',
+                },
+              ];
+            case 'read_skill_file_safe':
+              return '---\nname: deploy-staging\ndescription: Deploy the current branch to the staging environment\n---\n# Deploy to staging\n\nRun the staging deploy checklist and verify the health endpoint.\n';
             case 'list_custom_agents':
               return [
                 {
@@ -250,6 +267,14 @@ export async function installMockDesktop(page: Page): Promise<void> {
                   source: 'project',
                   content:
                     '---\nname: code-auditor\ndescription: Reviews code for security issues and missing tests. Read-only.\ntools:\n  - read_file\n  - search_files\nmodel: demo-model\n---\nYou are a security-focused code auditor. Report findings with file paths.\n',
+                },
+                {
+                  name: 'isolated-fixer',
+                  path: '/home/user/projects/my-app/.agents/agents/isolated-fixer.md',
+                  relativePath: '.agents/agents/isolated-fixer.md',
+                  source: 'project',
+                  content:
+                    '---\nname: isolated-fixer\ndescription: Applies small fixes in an isolated git worktree.\ntools:\n  - read_file\n  - write_file\n  - apply_patch\nisolation: worktree\nmcpServers:\n  - github\nskills:\n  - deploy-staging\n---\nYou are a careful fixer. Make the smallest change and report it.\n',
                 },
               ];
             case 'scan_workspace':
@@ -282,7 +307,19 @@ export async function installMockDesktop(page: Page): Promise<void> {
                   isDir: false,
                 },
               ];
-            case 'git_status':
+            case 'git_status': {
+              const ws = String(args?.workspacePath ?? '');
+              if (ws.includes('.nexus-worktrees')) {
+                return {
+                  isRepo: true,
+                  branch: 'nexus-agent/isolated-fixer',
+                  upstream: null,
+                  ahead: 0,
+                  behind: 0,
+                  files: [{ path: 'src/app.ts', status: 'M', staged: false, unstaged: true }],
+                  error: null,
+                };
+              }
               return {
                 isRepo: true,
                 branch: 'feat/health-endpoint',
@@ -295,6 +332,20 @@ export async function installMockDesktop(page: Page): Promise<void> {
                 ],
                 error: null,
               };
+            }
+            case 'git_worktree_add':
+              return {
+                path: '/home/user/projects/.nexus-worktrees/isolated-fixer',
+                branch: args?.branch ?? 'nexus-agent/isolated-fixer',
+                head: 'abc123',
+                isMain: false,
+                detached: false,
+                prunable: false,
+                bare: false,
+                repoRoot: args?.workspacePath ?? '/home/user/projects/my-app',
+              };
+            case 'git_worktree_remove':
+              return null;
             case 'git_branches':
               return [
                 { name: 'feat/health-endpoint', current: true },

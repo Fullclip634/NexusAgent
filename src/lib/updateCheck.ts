@@ -51,6 +51,37 @@ export function computeUpdateProgress(
   };
 }
 
+/**
+ * Turns updater failures into a clear, actionable sentence for the update card.
+ * Offline/connectivity failures are called out explicitly; a bad signature is
+ * reported as a verification failure with the current version left intact.
+ */
+export function describeUpdateError(
+  err: unknown,
+  phase: 'check' | 'install',
+  online = true,
+): string {
+  const detail = toErrorMessage(
+    err,
+    phase === 'check' ? 'Could not check for updates.' : 'Could not install the update.',
+  );
+  const looksOffline =
+    !online ||
+    /failed to fetch|networkerror|load failed|err_internet_disconnected|err_name_not_resolved|err_connection|offline|dns error|connection refused|connection reset|timed? ?out/i.test(
+      detail,
+    );
+  if (looksOffline) {
+    return 'You appear to be offline. Check your internet connection, then try again.';
+  }
+  if (phase === 'install') {
+    if (/signature|minisign|pubkey|verif/i.test(detail)) {
+      return `The update could not be verified, so it was not installed. Your current version is unchanged. (${detail})`;
+    }
+    return `The update could not be installed. Your current version is unchanged. (${detail})`;
+  }
+  return `Could not check for updates. ${detail}`;
+}
+
 export interface UpdateCheckResult {
   version: string;
   url: string;

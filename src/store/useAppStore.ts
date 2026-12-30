@@ -28,6 +28,7 @@ import {
   DEFAULT_SUBAGENT_TURNS,
   extractMentionedSubagents,
   getRegisteredSubagents,
+  MAX_SUBAGENT_DEPTH,
   MAX_SUBAGENT_TURNS,
   parseAgentMarkdown,
   resolveSubagent,
@@ -37,6 +38,9 @@ import {
 import {
   buildProjectRulesBlock,
   buildSkillsCatalogBlock,
+  filterEnabledSkills,
+  invalidateProjectContextCache,
+  isSkillDisabled,
   loadProjectRules,
   loadSkillContent,
   loadWorkspaceSkills,
@@ -668,6 +672,8 @@ interface AppState {
   customAgents: SubagentDefinition[];
   /** Files that looked like agents but failed validation (shown in Settings). */
   customAgentErrors: Array<{ path: string; error: string }>;
+  /** Discovered SKILL.md skills (workspace + user folders) for the Skills browser / slash menu. */
+  skills: SkillInfo[];
   attachedFiles: AttachedFile[];
   pendingImages: PendingImageAttachment[];
   pendingDocuments: PendingDocumentAttachment[];
@@ -774,6 +780,10 @@ interface AppState {
   refreshWorkspaceTree: () => Promise<void>;
   /** Re-reads custom subagent definitions for the active workspace + user folder. */
   refreshCustomAgents: () => Promise<void>;
+  /** Re-reads installed skills (clears the 20s skill cache first). */
+  refreshSkills: (workspaceRoot?: string | null) => Promise<void>;
+  /** Turns one skill on or off (persisted by SKILL.md path). */
+  toggleSkillDisabled: (path: string, disabled: boolean) => void;
   clearWorkspace: () => Promise<void>;
   createWorkspaceEntry: (relativePath: string, isDir: boolean) => Promise<void>;
   renameWorkspaceEntry: (oldRelativePath: string, newRelativePath: string) => Promise<void>;
@@ -1289,7 +1299,8 @@ export const useAppStore = create<AppState>((set, get) => {
           ? await loadWorkspaceTree(workspacePath).catch(() => [])
           : [];
 
-    // Direct API runs may spawn subagents: pick up newly added custom agents first.
+    // Pick up newly added skills for every run; direct API runs also reload custom agents.
+    await get().refreshSkills();
     if (!isCliProvider(activeThread.providerId)) {
       await get().refreshCustomAgents();
     }
@@ -1371,6 +1382,7 @@ export const useAppStore = create<AppState>((set, get) => {
       slash = parseSlashCommand(trimmedInput);
     }
 
+    let invokedSkillName: string | undefined;
     let effectivePrompt = trimmedInput;
     if (slash?.kind === 'builtin' && slash.name === 'plan') {
       effectivePrompt = slash.args;
@@ -1383,6 +1395,14 @@ export const useAppStore = create<AppState>((set, get) => {
         get().pushToast('error', `Skill "${slash.name}" not found in workspace or user skill folders.`);
         return;
       }
+      if (isSkillDisabled(skill, settings.disabledSkills)) {
+        get().pushToast(
+          'error',
+          `Skill "${skill.name}" is turned off. Turn it on in Settings → Agent & Behavior → Skills.`,
+        );
+        return;
+      }
+      invokedSkillName = skill.name;
       const body = await loadSkillContent(skill);
       effectivePrompt = [
         `Follow the instructions of this skill ("${skill.name}") to handle the user's request.`,
@@ -1564,6 +1584,7 @@ export const useAppStore = create<AppState>((set, get) => {
       id: createId('msg'),
       role: 'user',
       content: trimmedInput,
+      ...(invokedSkillName ? { skillName: invokedSkillName } : {}),
       attachments: combinedAttachments.length > 0 ? combinedAttachments : undefined,
       attachedImages: userImages.length > 0 ? userImages : undefined,
       attachedDocuments: userDocuments.length > 0 ? userDocuments : undefined,
@@ -1878,7 +1899,9 @@ export const useAppStore = create<AppState>((set, get) => {
         NATIVE_TOOLS_SYSTEM_PROMPT,
       );
       const rulesBlock = buildProjectRulesBlock(rulesText);
-      const skillsBlock = buildSkillsCatalogBlock(skillsList);
+      const skillsBlock = buildSkillsCatalogBlock(
+        filterEnabledSkills(skillsList, settings.disabledSkills),
+      );
       if (rulesBlock) {
         baseSystemPrompt += `\n\n${rulesBlock}`;
         nativeSystemPrompt += `\n\n${rulesBlock}`;
@@ -2378,10 +2401,44 @@ export const useAppStore = create<AppState>((set, get) => {
          * summary. Tool calls are executed with the same executor, permission mode
          * (inherited, or stricter when the agent asks for plan) and approval dialog.
          */
+        type SubagentStep = {
+          label: string;
+          detail?: string;
+          status: 'running' | 'done' | 'error';
+        };
+        const describeSubagentStep = (
+          name: string,
+          args: Record<string, unknown> | undefined,
+        ): { label: string; detail?: string } => {
+          const classified = classifyToolActivity(name, args);
+          const rawDetail =
+            classified.detail ??
+            [args?.command, args?.path, args?.file_path, args?.relative_path, args?.pattern, args?.query].find(
+              (value): value is string => typeof value === 'string' && value.trim().length > 0,
+            );
+          return {
+            label: classified.label,
+            detail:
+              typeof rawDetail === 'string'
+                ? rawDetail.replace(/\s+/g, ' ').trim().slice(0, 140)
+                : undefined,
+          };
+        };
+
+        /**
+         * Runs one subagent to completion in its own fresh context. Supports nested
+         * subagents (up to MAX_SUBAGENT_DEPTH levels), isolated Git worktrees, MCP
+         * server allow-lists and preloaded skills. Returns the summary plus a compact
+         * step list for the activity row.
+         */
         const runSubagent = async (
           def: SubagentDefinition,
           prompt: string,
           activityId: string,
+          options: {
+            depth?: number;
+            parentSignal?: AbortSignal;
+          } = {},
         ): Promise<{
           status: 'done' | 'error' | 'stopped';
           summary: string;
@@ -2389,7 +2446,10 @@ export const useAppStore = create<AppState>((set, get) => {
           usage?: TokenUsageInfo;
           model: string;
           modifiedFiles: ModifiedWorkspaceFile[];
+          steps: SubagentStep[];
+          worktree?: { path: string; branch: string; kept: boolean };
         }> => {
+          const depth = options.depth ?? 1;
           const subModel = def.model?.trim() || effectiveModel;
           const maxTurns = Math.min(
             MAX_SUBAGENT_TURNS,
@@ -2397,43 +2457,159 @@ export const useAppStore = create<AppState>((set, get) => {
           );
           const subMode: PermissionMode =
             def.permissionMode === 'plan' ? 'plan' : activePermissionMode;
+          const steps: SubagentStep[] = [];
+          const parentSignal = options.parentSignal ?? controller.signal;
           const subController = new AbortController();
           const onParentAbort = () => subController.abort();
-          if (controller.signal.aborted) subController.abort();
-          else controller.signal.addEventListener('abort', onParentAbort, { once: true });
+          if (parentSignal.aborted) subController.abort();
+          else parentSignal.addEventListener('abort', onParentAbort, { once: true });
           const runKey = `${threadId}:${activityId}`;
           subagentControllers.set(runKey, subController);
           const cleanupSub = () => {
-            controller.signal.removeEventListener('abort', onParentAbort);
+            parentSignal.removeEventListener('abort', onParentAbort);
             if (subagentControllers.get(runKey) === subController) {
               subagentControllers.delete(runKey);
             }
           };
+          let worktreeBase: string | null = null;
+          let worktreeInfo: { path: string; branch: string } | undefined;
+          let usage: TokenUsageInfo | undefined;
+          const modifiedFiles: ModifiedWorkspaceFile[] = [];
+
+          const finalize = async (result: {
+            status: 'done' | 'error' | 'stopped';
+            summary: string;
+            error?: string;
+            usage?: TokenUsageInfo;
+            model: string;
+            modifiedFiles: ModifiedWorkspaceFile[];
+          }): Promise<{
+            status: 'done' | 'error' | 'stopped';
+            summary: string;
+            error?: string;
+            usage?: TokenUsageInfo;
+            model: string;
+            modifiedFiles: ModifiedWorkspaceFile[];
+            steps: SubagentStep[];
+            worktree?: { path: string; branch: string; kept: boolean };
+          }> => {
+            cleanupSub();
+            if (!worktreeInfo) {
+              return { ...result, steps };
+            }
+            const base = worktreeBase;
+            let kept = true;
+            const status = await gitStatus(worktreeInfo.path).catch(() => null);
+            if (base && status && status.isRepo && status.files.length === 0) {
+              await gitWorktreeRemove(base, worktreeInfo.path, false).catch(() => undefined);
+              kept = false;
+            }
+            const note = kept
+              ? `\n\n[Isolated worktree: changes are on branch ${worktreeInfo.branch} at ${worktreeInfo.path}. They are not in the main workspace.]`
+              : '\n\n[Isolated worktree was clean and has been removed.]';
+            return {
+              ...result,
+              summary: result.status === 'done' ? `${result.summary}${note}` : result.summary,
+              // Edits inside an isolated worktree are not part of the main workspace.
+              modifiedFiles: [],
+              steps,
+              worktree: { ...worktreeInfo, kept },
+            };
+          };
+
           try {
+            let subWorkspace = workspacePath;
+            if (def.isolation === 'worktree' && workspacePath) {
+              const branch = `nexus-agent/${def.name}-${Date.now().toString(36)}`;
+              try {
+                const wt = await gitWorktreeAdd(workspacePath, branch);
+                worktreeBase = workspacePath;
+                worktreeInfo = { path: wt.path, branch: wt.branch ?? branch };
+                subWorkspace = wt.path;
+                steps.push({
+                  label: 'worktree',
+                  detail: `${worktreeInfo.branch} → ${worktreeInfo.path}`.slice(0, 140),
+                  status: 'done',
+                });
+              } catch (err) {
+                return finalize({
+                  status: 'error',
+                  summary: '',
+                  error: `Could not create an isolated worktree: ${toErrorMessage(err)}`,
+                  model: subModel,
+                  modifiedFiles: [],
+                });
+              }
+            }
+
             const allowSet =
               def.tools && def.tools.length > 0
                 ? new Set(def.tools.map((tool) => tool.toLowerCase()))
                 : null;
             const subBuiltins = filterBuiltinToolsForWorkspace(
               getBuiltinToolDefinitions(subMode),
-              Boolean(workspacePath),
+              Boolean(subWorkspace),
             );
-            const subToolDefs = [...subBuiltins, ...advertisedMcpTools].filter(
-              (tool) => !allowSet || allowSet.has(tool.name.toLowerCase()),
+            const mcpAllowed =
+              def.mcpServers && def.mcpServers.length > 0
+                ? new Set(def.mcpServers.map((server) => server.toLowerCase()))
+                : null;
+            const subMcps = advertisedMcpTools.filter((tool) => {
+              if (!mcpAllowed) return true;
+              const info = mcpRegistry.lookup(tool.name);
+              if (!info) return false;
+              return (
+                mcpAllowed.has((info.serverName ?? '').toLowerCase()) ||
+                mcpAllowed.has(info.serverId.toLowerCase())
+              );
+            });
+            const canNest = depth < MAX_SUBAGENT_DEPTH;
+            const nestedAgentTool = canNest
+              ? buildAgentToolDefinition(getRegisteredSubagents(get().customAgents))
+              : null;
+            const subToolDefs = [
+              ...subBuiltins,
+              ...(nestedAgentTool ? [nestedAgentTool] : []),
+              ...subMcps,
+            ].filter(
+              (tool) =>
+                tool.name === 'Agent' ||
+                !allowSet ||
+                allowSet.has(tool.name.toLowerCase()),
             );
             const subToolCtx = {
               ...toolCtx,
+              workspacePath: subWorkspace,
               permissionMode: subMode,
               allowedToolNames: new Set(subToolDefs.map((tool) => tool.name)),
               requestApproval: (req: ApprovalRequest) =>
                 requestApproval({ ...req, subagentLabel: def.name }),
               signal: subController.signal,
             };
+
+            let skillsBlock = '';
+            if (def.skills && def.skills.length > 0) {
+              const enabledSkills = filterEnabledSkills(get().skills, settings.disabledSkills);
+              const chunks: string[] = [];
+              for (const skillName of def.skills.slice(0, 4)) {
+                const match = enabledSkills.find(
+                  (skill) => skill.name.toLowerCase() === skillName.toLowerCase(),
+                );
+                if (!match) continue;
+                const body = await loadSkillContent(match).catch(() => '');
+                if (body.trim()) {
+                  chunks.push(`--- Skill: ${match.name} ---\n${body.slice(0, 12_000)}`);
+                }
+              }
+              skillsBlock = chunks.join('\n\n');
+            }
+
             const subSystemPrompt = buildSubagentSystemPrompt(def, {
-              workspacePath,
+              workspacePath: subWorkspace,
               permissionMode: subMode,
               toolNames: subToolDefs.map((tool) => tool.name),
               rulesBlock,
+              skillsBlock,
               model: subModel,
             });
             const subModelConfig: ModelConfig = {
@@ -2452,20 +2628,25 @@ export const useAppStore = create<AppState>((set, get) => {
                     ),
               tools: subToolDefs,
             };
+            const subWorkspaceContext = {
+              ...workspaceContext,
+              workspacePath: subWorkspace,
+              fileTreeSummary: [],
+              attachedFiles: [],
+              signal: subController.signal,
+            };
             let convo: ProviderMessage[] = [{ role: 'user', content: prompt }];
-            let usage: TokenUsageInfo | undefined;
-            const modifiedFiles: ModifiedWorkspaceFile[] = [];
             let finalText = '';
-            const stoppedResult = () => ({
-              status: 'stopped' as const,
-              summary: '',
-              usage,
-              model: subModel,
-              modifiedFiles,
-            });
+            const stoppedResult = () =>
+              finalize({
+                status: 'stopped',
+                summary: '',
+                usage,
+                model: subModel,
+                modifiedFiles,
+              });
             for (let turn = 0; turn < maxTurns; turn += 1) {
               if (subController.signal.aborted) {
-                cleanupSub();
                 return stoppedResult();
               }
               let roundText = '';
@@ -2477,7 +2658,7 @@ export const useAppStore = create<AppState>((set, get) => {
                 await adapter.sendMessage(
                   convo,
                   subModelConfig,
-                  { ...workspaceContext, signal: subController.signal },
+                  subWorkspaceContext,
                   (chunk) => {
                     if (chunk.type === 'text' && chunk.delta) {
                       roundText += chunk.delta;
@@ -2495,34 +2676,28 @@ export const useAppStore = create<AppState>((set, get) => {
                 );
               } catch (err) {
                 if (subController.signal.aborted) {
-                  cleanupSub();
                   return stoppedResult();
                 }
-                cleanupSub();
-                return {
+                return finalize({
                   status: 'error',
                   summary: '',
                   error: toErrorMessage(err, 'Subagent request failed.'),
                   usage,
                   model: subModel,
                   modifiedFiles,
-                };
+                });
               }
               if (roundUsage) usage = sumTokenUsage(usage, roundUsage);
-              if (subController.signal.aborted) {
-                cleanupSub();
-                return stoppedResult();
-              }
+              if (subController.signal.aborted) return stoppedResult();
               if (roundError) {
-                cleanupSub();
-                return {
+                return finalize({
                   status: 'error',
                   summary: '',
                   error: roundError,
                   usage,
                   model: subModel,
                   modifiedFiles,
-                };
+                });
               }
               if (roundToolCalls.length === 0) {
                 finalText = roundText;
@@ -2543,6 +2718,11 @@ export const useAppStore = create<AppState>((set, get) => {
               for (const toolCall of roundToolCalls) {
                 if (subController.signal.aborted) break;
                 if (toolCall.parseError) {
+                  steps.push({
+                    label: toolCall.name,
+                    detail: 'invalid JSON arguments',
+                    status: 'error',
+                  });
                   results.push({
                     toolCallId: toolCall.id,
                     name: toolCall.name,
@@ -2552,15 +2732,93 @@ export const useAppStore = create<AppState>((set, get) => {
                   continue;
                 }
                 if (toolCall.name === 'Agent' || toolCall.name === 'Task') {
+                  const childArgs = toolCall.arguments ?? {};
+                  const requested = String(
+                    childArgs.subagent_type ?? childArgs.agent ?? '',
+                  ).trim();
+                  const childPrompt = String(childArgs.prompt ?? '').trim();
+                  const childLabel =
+                    String(childArgs.description ?? '').trim() || childPrompt.slice(0, 80);
+                  if (depth >= MAX_SUBAGENT_DEPTH) {
+                    const msg = `Nested subagent depth limit reached (max ${MAX_SUBAGENT_DEPTH} levels).`;
+                    steps.push({
+                      label: 'Subagent',
+                      detail: 'blocked — depth limit reached',
+                      status: 'error',
+                    });
+                    results.push({
+                      toolCallId: toolCall.id,
+                      name: toolCall.name,
+                      content: msg,
+                      isError: true,
+                    });
+                    continue;
+                  }
+                  const pool = getRegisteredSubagents(get().customAgents);
+                  const resolvedChild = resolveSubagent(pool, requested);
+                  if (!resolvedChild.agent || !childPrompt) {
+                    const msg = !resolvedChild.agent
+                      ? resolvedChild.error ?? 'Unknown subagent.'
+                      : 'The Agent tool requires a non-empty prompt.';
+                    steps.push({
+                      label: 'Subagent',
+                      detail: msg.slice(0, 140),
+                      status: 'error',
+                    });
+                    results.push({
+                      toolCallId: toolCall.id,
+                      name: toolCall.name,
+                      content: msg,
+                      isError: true,
+                    });
+                    continue;
+                  }
+                  const child = resolvedChild.agent;
+                  steps.push({
+                    label: `Subagent · ${child.name}`,
+                    detail: childLabel.slice(0, 140) || undefined,
+                    status: 'running',
+                  });
+                  const childRun = await runSubagent(
+                    child,
+                    childPrompt,
+                    `${activityId}:${toolCall.id}`,
+                    { depth: depth + 1, parentSignal: subController.signal },
+                  );
+                  const childStep = steps[steps.length - 1];
+                  childStep.status = childRun.status === 'done' ? 'done' : 'error';
+                  for (const nestedStep of childRun.steps.slice(0, 20)) {
+                    steps.push({
+                      label: `↳ ${nestedStep.label}`,
+                      detail: nestedStep.detail,
+                      status: nestedStep.status,
+                    });
+                  }
+                  if (childRun.usage) usage = sumTokenUsage(usage, childRun.usage);
+                  if (!worktreeInfo && childRun.modifiedFiles.length > 0) {
+                    modifiedFiles.push(...childRun.modifiedFiles);
+                  }
+                  const content =
+                    childRun.status === 'done'
+                      ? childRun.summary
+                      : childRun.status === 'stopped'
+                        ? 'Nested subagent was stopped by the user.'
+                        : `Nested subagent failed: ${childRun.error ?? 'unknown error'}`;
                   results.push({
                     toolCallId: toolCall.id,
                     name: toolCall.name,
-                    content: 'Subagents cannot spawn other subagents.',
-                    isError: true,
+                    content,
+                    isError: childRun.status !== 'done',
                   });
                   continue;
                 }
+                const step = describeSubagentStep(toolCall.name, toolCall.arguments);
+                steps.push({ ...step, status: 'running' });
                 const out = await executeAgentTool(toolCall.name, toolCall.arguments, subToolCtx);
+                steps[steps.length - 1] = {
+                  ...step,
+                  status: out.isError ? 'error' : 'done',
+                };
                 if (out.modifiedFiles?.length) modifiedFiles.push(...out.modifiedFiles);
                 results.push({
                   toolCallId: toolCall.id,
@@ -2570,10 +2828,7 @@ export const useAppStore = create<AppState>((set, get) => {
                   ...(out.images && out.images.length > 0 ? { images: out.images } : {}),
                 });
               }
-              if (subController.signal.aborted) {
-                cleanupSub();
-                return stoppedResult();
-              }
+              if (subController.signal.aborted) return stoppedResult();
               convo = [...convo, { role: 'user', content: '', toolResults: results }];
               finalText = roundText;
               if (turn === maxTurns - 1) {
@@ -2582,27 +2837,30 @@ export const useAppStore = create<AppState>((set, get) => {
                   : `Subagent stopped after reaching its ${maxTurns}-turn limit before returning a final summary.`;
               }
             }
-            cleanupSub();
             if (subController.signal.aborted) return stoppedResult();
-            return {
+            return finalize({
               status: 'done',
               summary: finalText.trim() || '(subagent returned no summary)',
               usage,
               model: subModel,
               modifiedFiles,
-            };
+            });
           } catch (err) {
-            cleanupSub();
             if (subController.signal.aborted) {
-              return { status: 'stopped', summary: '', model: subModel, modifiedFiles: [] };
+              return finalize({
+                status: 'stopped',
+                summary: '',
+                model: subModel,
+                modifiedFiles: [],
+              });
             }
-            return {
+            return finalize({
               status: 'error',
               summary: '',
               error: toErrorMessage(err, 'Subagent failed.'),
               model: subModel,
               modifiedFiles: [],
-            };
+            });
           }
         };
 
@@ -2805,6 +3063,8 @@ export const useAppStore = create<AppState>((set, get) => {
               const taskPrompt = String(rawArgs.prompt ?? '').trim();
               const taskLabel =
                 String(rawArgs.description ?? '').trim() || taskPrompt.slice(0, 80);
+              const runInBackground =
+                rawArgs.run_in_background === true || rawArgs.run_in_background === 'true';
               if (!subagentsAllowed) {
                 applyActivity({
                   id: activityId,
@@ -2852,6 +3112,7 @@ export const useAppStore = create<AppState>((set, get) => {
                 name: agentDef.name,
                 model: runModel,
                 prompt: taskPrompt,
+                ...(runInBackground ? { background: true } : {}),
               };
               applyActivity({
                 id: activityId,
@@ -2863,8 +3124,137 @@ export const useAppStore = create<AppState>((set, get) => {
               });
               updateAssistant((m) => ({
                 ...m,
-                thinking: `${m.thinking ?? ''}[Agent] Running subagent ${agentDef.name}: ${taskLabel || taskPrompt.slice(0, 80)}\n`,
+                thinking: `${m.thinking ?? ''}[Agent] Running subagent ${agentDef.name}: ${taskLabel || taskPrompt.slice(0, 80)}\\n`,
               }));
+              if (runInBackground) {
+                const backgroundDetail = taskLabel.slice(0, 140) || undefined;
+                const finishBackground = (
+                  sub: Awaited<ReturnType<typeof runSubagent>>,
+                ) => {
+                  const tokens = sub.usage
+                    ? sub.usage.totalTokens ??
+                      (sub.usage.inputTokens ?? 0) + (sub.usage.outputTokens ?? 0)
+                    : undefined;
+                  if (sub.usage) {
+                    if (activeRuns.has(threadId) && !controller.signal.aborted) {
+                      turnUsage = sumTokenUsage(turnUsage, sub.usage);
+                      updateAssistant((m) => ({ ...m, tokenUsage: turnUsage }));
+                    } else {
+                      updateAssistant((m) => ({
+                        ...m,
+                        tokenUsage: sumTokenUsage(m.tokenUsage, sub.usage),
+                      }));
+                    }
+                  }
+                  if (sub.modifiedFiles.length > 0) {
+                    const batch = [...sub.modifiedFiles];
+                    updateAssistant((m) => ({
+                      ...m,
+                      detectedFiles: mergeTurnModifiedFiles(m.detectedFiles, batch),
+                    }));
+                    if (workspacePath === get().workspacePath) void get().refreshWorkspaceTree();
+                  }
+                  const finalStatus: 'done' | 'stopped' | 'error' =
+                    sub.status === 'done'
+                      ? 'done'
+                      : sub.status === 'stopped'
+                        ? 'stopped'
+                        : 'error';
+                  applyActivity({
+                    id: activityId,
+                    kind: 'subagent',
+                    label: runLabel,
+                    detail:
+                      sub.status === 'error'
+                        ? (sub.error ?? 'Subagent failed').slice(0, 180)
+                        : backgroundDetail,
+                    status: finalStatus,
+                    subagent: {
+                      name: agentDef.name,
+                      model: sub.model,
+                      prompt: taskPrompt,
+                      background: true,
+                      ...(sub.status === 'done' && sub.summary
+                        ? { summary: sub.summary.slice(0, 12_000) }
+                        : {}),
+                      ...(sub.status === 'error' && sub.error ? { error: sub.error } : {}),
+                      ...(tokens !== undefined ? { tokens } : {}),
+                      ...(sub.steps.length > 0 ? { steps: sub.steps.slice(0, 40) } : {}),
+                      ...(sub.worktree ? { worktree: sub.worktree } : {}),
+                    },
+                  });
+                  updateAssistant((m) => ({
+                    ...m,
+                    thinking: `${m.thinking ?? ''}  → ${runLabel} (background): ${sub.status}\\n`,
+                  }));
+                  const stillExists = get().threads.some((t) => t.id === threadId);
+                  if (stillExists) {
+                    const bodyText =
+                      sub.status === 'done'
+                        ? sub.summary
+                        : sub.status === 'stopped'
+                          ? 'Stopped by the user before finishing.'
+                          : `Failed: ${sub.error ?? 'unknown error'}`;
+                    const outcome =
+                      sub.status === 'done'
+                        ? 'finished'
+                        : sub.status === 'stopped'
+                          ? 'stopped'
+                          : 'failed';
+                    const notice: ChatMessage = {
+                      id: createId('msg'),
+                      role: 'assistant',
+                      providerId,
+                      model: sub.model,
+                      createdAt: Date.now(),
+                      content: `**Background subagent · ${agentDef.name}** ${outcome}:\n\n${bodyText}`,
+                    };
+                    set((state) => ({
+                      threads: state.threads.map((t) =>
+                        t.id === threadId
+                          ? { ...t, messages: [...t.messages, notice], updatedAt: Date.now() }
+                          : t,
+                      ),
+                    }));
+                    persistThreads(get().threads, get().activeThreadId);
+                  }
+                  get().pushToast(
+                    sub.status === 'done' ? 'success' : 'error',
+                    sub.status === 'done'
+                      ? `Background subagent ${agentDef.name} finished.`
+                      : `Background subagent ${agentDef.name} ${sub.status}.`,
+                  );
+                };
+                void runSubagent(agentDef, taskPrompt, activityId)
+                  .then(finishBackground)
+                  .catch((err) => {
+                    const message = toErrorMessage(err, 'Background subagent failed.');
+                    applyActivity({
+                      id: activityId,
+                      kind: 'subagent',
+                      label: runLabel,
+                      detail: message.slice(0, 180),
+                      status: 'error',
+                      subagent: {
+                        name: agentDef.name,
+                        model: runModel,
+                        prompt: taskPrompt,
+                        background: true,
+                        error: message,
+                      },
+                    });
+                  });
+                updateAssistant((m) => ({
+                  ...m,
+                  thinking: `${m.thinking ?? ''}[Agent] Started subagent ${agentDef.name} in the background\\n`,
+                }));
+                return {
+                  toolCallId: call.id,
+                  name: call.name,
+                  content: `Subagent "${agentDef.name}" was started in the background (id: ${activityId}). Do not wait for it — its result will be posted to this thread automatically when it finishes. Continue with other work or finish your answer.`,
+                  isError: false,
+                };
+              }
               const sub = await runSubagent(agentDef, taskPrompt, activityId);
               if (sub.usage) {
                 turnUsage = sumTokenUsage(turnUsage, sub.usage);
@@ -2904,6 +3294,8 @@ export const useAppStore = create<AppState>((set, get) => {
                     : {}),
                   ...(sub.status === 'error' && sub.error ? { error: sub.error } : {}),
                   ...(subTokens !== undefined ? { tokens: subTokens } : {}),
+                  ...(sub.steps.length > 0 ? { steps: sub.steps.slice(0, 40) } : {}),
+                  ...(sub.worktree ? { worktree: sub.worktree } : {}),
                 },
               });
               updateAssistant((m) => ({
@@ -3266,6 +3658,7 @@ export const useAppStore = create<AppState>((set, get) => {
   isLoadingTree: false,
   customAgents: [],
   customAgentErrors: [],
+  skills: [],
   attachedFiles: [],
   pendingImages: [],
   pendingDocuments: [],
@@ -4237,15 +4630,36 @@ export const useAppStore = create<AppState>((set, get) => {
     set({ customAgents: agents, customAgentErrors: errors });
   },
 
+  refreshSkills: async (workspaceRoot) => {
+    if (!isTauriRuntime()) {
+      if (get().skills.length > 0) set({ skills: [] });
+      return;
+    }
+    const root = workspaceRoot === undefined ? get().workspacePath : workspaceRoot;
+    invalidateProjectContextCache();
+    const list = await loadWorkspaceSkills(root ?? '').catch(() => []);
+    set({ skills: list });
+  },
+
+  toggleSkillDisabled: (path, disabled) => {
+    const current = get().settings.disabledSkills ?? [];
+    const next = disabled
+      ? Array.from(new Set([...current, path]))
+      : current.filter((item) => item !== path);
+    get().updateSettings({ disabledSkills: next.length > 0 ? next : undefined });
+  },
+
   refreshWorkspaceTree: async () => {
     const root = get().workspacePath;
     if (!root) {
       set({ fileTree: [] });
       void get().refreshCustomAgents();
+      void get().refreshSkills();
       return;
     }
     set({ isLoadingTree: true });
     void get().refreshCustomAgents();
+    void get().refreshSkills();
     try {
       const tree = await loadWorkspaceTree(root);
       set({ fileTree: tree, isLoadingTree: false });

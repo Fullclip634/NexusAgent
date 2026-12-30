@@ -239,11 +239,17 @@ test.describe('subagent end-to-end flow', () => {
     expect(parentTools).toContain('Agent');
     expect(parentTools).toEqual(expect.arrayContaining(['read_file', 'write_file', 'run_command']));
 
-    // 2. Subagent request: fresh context (system + one user task), explore tools only, no Agent tool.
+    // 2. Subagent request: fresh context (system + one user task), explore tools + Agent for one nested level.
     const subBody = bodies[1];
     const subTools = (subBody.tools ?? []).map((t) => t.function?.name);
-    expect(subTools).toEqual(['read_file', 'list_files', 'search_files', 'web_search', 'web_fetch']);
-    expect(subTools).not.toContain('Agent');
+    expect(subTools).toEqual([
+      'read_file',
+      'list_files',
+      'search_files',
+      'web_search',
+      'web_fetch',
+      'Agent',
+    ]);
     expect(subTools).not.toContain('write_file');
     const subSystem = String(subBody.messages?.[0]?.content ?? '');
     expect(subSystem).toContain('"explore" subagent');
@@ -405,4 +411,202 @@ test.describe('subagent end-to-end flow', () => {
     await expect(subRow).toBeVisible();
     await expect(subRow).toContainText('Subagent model quota exceeded');
   });
+
+  test('background subagents finish after the parent answers and post their result', async ({ page }) => {
+    await setup(page);
+    await page.route('https://example.test/**', async (route) => {
+      const req = route.request();
+      if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+      if (!req.url().endsWith('/chat/completions')) return route.abort();
+      const body = JSON.parse(req.postData() || '{}') as CapturedBody;
+      const sys = String(body.messages?.[0]?.content ?? '');
+      const headers = { ...CORS, 'content-type': 'text/event-stream' };
+      if (sys.includes('subagent inside NexusAgent')) {
+        await sleep(1700);
+        return route.fulfill({ status: 200, headers, body: textSSE('Background finding: the health route is fine.') });
+      }
+      if (JSON.stringify(body.messages ?? []).includes('started in the background')) {
+        return route.fulfill({
+          status: 200,
+          headers,
+          body: textSSE('Started a background subagent; I will report when it finishes.'),
+        });
+      }
+      return route.fulfill({
+        status: 200,
+        headers,
+        body: toolCallSSE('call-agent-bg', 'Agent', {
+          subagent_type: 'explore',
+          description: 'Background research',
+          prompt: 'Research the health route in the background.',
+          run_in_background: true,
+        }),
+      });
+    });
+    await page.goto('/');
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+    await page.waitForTimeout(400);
+    await page.locator('#composer-input').fill('@explore research the health route');
+    await page.locator('#send-message-btn').click();
+
+    // The parent answers immediately while the background subagent is still running.
+    await expect(
+      page.getByText('Started a background subagent; I will report when it finishes.'),
+    ).toBeVisible({ timeout: 10000 });
+    const strip = page.locator('#active-subagents-strip');
+    await expect(strip).toBeVisible();
+    await expect(strip).toContainText('Subagent · explore');
+
+    // The result is posted to the thread when it finishes, and the strip clears.
+    await expect(page.getByText(/Background subagent · explore/)).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText(/Background finding: the health route is fine\./).first()).toBeVisible();
+    await expect(strip).toHaveCount(0);
+
+    await page.locator('button[aria-expanded]').filter({ hasText: /Activity/ }).first().click();
+    const subRow = page.getByRole('button', { name: /Subagent · explore/ }).first();
+    await expect(subRow).toBeVisible();
+    await subRow.click();
+    await expect(page.getByText(/Background finding: the health route is fine\./).last()).toBeVisible();
+    await expect(page.getByText(/background ·/).first()).toBeVisible();
+  });
+
+  test('agents with isolation: worktree run in an isolated worktree and report the branch', async ({ page }) => {
+    await setup(page);
+    const bodies: CapturedBody[] = [];
+    await page.route('https://example.test/**', async (route) => {
+      const req = route.request();
+      if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+      if (!req.url().endsWith('/chat/completions')) return route.abort();
+      const body = JSON.parse(req.postData() || '{}') as CapturedBody;
+      bodies.push(body);
+      const sys = String(body.messages?.[0]?.content ?? '');
+      const headers = { ...CORS, 'content-type': 'text/event-stream' };
+      if (sys.includes('"isolated-fixer" subagent')) {
+        return route.fulfill({
+          status: 200,
+          headers,
+          body: textSSE('Applied the fix inside the isolated worktree.'),
+        });
+      }
+      if ((body.messages ?? []).some((m) => m.role === 'tool')) {
+        return route.fulfill({ status: 200, headers, body: textSSE('Done — the fix is in the worktree.') });
+      }
+      return route.fulfill({
+        status: 200,
+        headers,
+        body: toolCallSSE('call-agent-wt', 'Agent', {
+          subagent_type: 'isolated-fixer',
+          description: 'Fix in worktree',
+          prompt: 'Fix the bug in an isolated worktree.',
+        }),
+      });
+    });
+    await page.goto('/');
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+    await page.waitForTimeout(400);
+    await page.locator('#composer-input').fill('@isolated-fixer fix the bug');
+    await page.locator('#send-message-btn').click();
+
+    await expect(page.getByText('Done — the fix is in the worktree.')).toBeVisible({ timeout: 10000 });
+    const subBody = bodies.find((b) => String(b.messages?.[0]?.content ?? '').includes('"isolated-fixer" subagent'));
+    expect(subBody).toBeTruthy();
+    const subSystem = String(subBody!.messages?.[0]?.content ?? '');
+    expect(subSystem).toContain('Workspace folder: /home/user/projects/.nexus-worktrees/isolated-fixer');
+    // Preloaded skills from the agent definition are injected into the subagent prompt.
+    expect(subSystem).toContain('--- Skill: deploy-staging ---');
+    // The parent tool result reports the isolated worktree instead of touching the main workspace.
+    const parentTurn2 = bodies[bodies.length - 1];
+    const agentResult = (parentTurn2.messages ?? []).find((m) => m.role === 'tool');
+    expect(String(agentResult?.content ?? '')).toContain('Isolated worktree: changes are on branch nexus-agent/isolated-fixer');
+
+    await page.locator('button[aria-expanded]').filter({ hasText: /Activity/ }).first().click();
+    const subRow = page.getByRole('button', { name: /Subagent · isolated-fixer/ }).first();
+    await expect(subRow).toBeVisible();
+    await subRow.click();
+    await expect(subRow).toContainText('Worktree nexus-agent/isolated-fixer');
+    await expect(subRow).toContainText('(kept)');
+    await expect(subRow).toContainText('Isolated worktree: changes are on branch');
+  });
+
+  test('subagents can delegate one level deeper (nested subagents, depth limit 2)', async ({ page }) => {
+    await setup(page);
+    const bodies: CapturedBody[] = [];
+    await page.route('https://example.test/**', async (route) => {
+      const req = route.request();
+      if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+      if (!req.url().endsWith('/chat/completions')) return route.abort();
+      const body = JSON.parse(req.postData() || '{}') as CapturedBody;
+      bodies.push(body);
+      const sys = String(body.messages?.[0]?.content ?? '');
+      const headers = { ...CORS, 'content-type': 'text/event-stream' };
+      if (sys.includes('"general" subagent')) {
+        return route.fulfill({
+          status: 200,
+          headers,
+          body: textSSE('Nested general result: 42 routes found.'),
+        });
+      }
+      if (sys.includes('"explore" subagent')) {
+        if ((body.messages ?? []).some((m) => m.role === 'tool')) {
+          return route.fulfill({
+            status: 200,
+            headers,
+            body: textSSE('Explorer summary: nested agent found 42 routes.'),
+          });
+        }
+        return route.fulfill({
+          status: 200,
+          headers,
+          body: toolCallSSE('call-nested-1', 'Agent', {
+            subagent_type: 'general',
+            description: 'Count routes',
+            prompt: 'Count the routes as a nested subagent.',
+          }),
+        });
+      }
+      if ((body.messages ?? []).some((m) => m.role === 'tool')) {
+        return route.fulfill({
+          status: 200,
+          headers,
+          body: textSSE('Final answer with nested help.'),
+        });
+      }
+      return route.fulfill({
+        status: 200,
+        headers,
+        body: toolCallSSE('call-agent-nested', 'Agent', {
+          subagent_type: 'explore',
+          description: 'Map routes',
+          prompt: 'Map the routes using a nested agent.',
+        }),
+      });
+    });
+    await page.goto('/');
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+    await page.waitForTimeout(400);
+    await page.locator('#composer-input').fill('@explore map the routes');
+    await page.locator('#send-message-btn').click();
+
+    await expect(page.getByText('Final answer with nested help.')).toBeVisible({ timeout: 12000 });
+    const exploreBody = bodies.find((b) => String(b.messages?.[0]?.content ?? '').includes('"explore" subagent'));
+    const generalBody = bodies.find((b) => String(b.messages?.[0]?.content ?? '').includes('"general" subagent'));
+    expect(exploreBody).toBeTruthy();
+    expect(generalBody).toBeTruthy();
+    // Depth 1 can nest (Agent tool advertised); depth 2 at the limit cannot.
+    const exploreTools = (exploreBody!.tools ?? []).map((t) => t.function?.name);
+    const generalTools = (generalBody!.tools ?? []).map((t) => t.function?.name);
+    expect(exploreTools).toContain('Agent');
+    expect(generalTools).not.toContain('Agent');
+    const parentTurn2 = bodies[bodies.length - 1];
+    const agentResult = (parentTurn2.messages ?? []).find((m) => m.role === 'tool');
+    expect(String(agentResult?.content ?? '')).toContain('Explorer summary: nested agent found 42 routes.');
+
+    await page.locator('button[aria-expanded]').filter({ hasText: /Activity/ }).first().click();
+    const subRow = page.getByRole('button', { name: /Subagent · explore/ }).first();
+    await expect(subRow).toBeVisible();
+    await subRow.click();
+    await expect(subRow).toContainText('Subagent · general');
+    await expect(subRow).toContainText('Count routes');
+  });
+
 });

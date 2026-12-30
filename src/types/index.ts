@@ -353,6 +353,8 @@ export interface AppSettings {
   notifyOnTurnEnd?: boolean;
   /** Let the model spawn subagents on its own in direct API chats (default false = only via @mention, /subagent or the composer chip). */
   subagentsAuto?: boolean;
+  /** Skill SKILL.md paths the user turned off in Settings → Agent & Behavior → Skills. */
+  disabledSkills?: string[];
   /** Monthly spend warning threshold in USD; 0 or unset turns the warning off. */
   monthlyBudgetUsd?: number;
   mcpServers: McpServerConfig[];
@@ -499,6 +501,12 @@ export interface SubagentActivityInfo {
   /** Total tokens used by the subagent run. */
   tokens?: number;
   error?: string;
+  /** Tool steps performed by the subagent (shown when expanded). */
+  steps?: Array<{ label: string; detail?: string; status: 'running' | 'done' | 'error' }>;
+  /** Set when the subagent ran in an isolated Git worktree. */
+  worktree?: { path: string; branch: string; kept: boolean };
+  /** True when the subagent was launched with run_in_background. */
+  background?: boolean;
 }
 
 export interface ActivityItem {
@@ -606,6 +614,8 @@ export interface ChatMessage {
   contextMessages?: ToolTranscriptMessage[];
   /** Live tool/command activity timeline for this assistant turn. */
   activities?: ActivityItem[];
+  /** Name of the skill invoked with /skill-name for this user message. */
+  skillName?: string;
   /** True when the user stopped this reply before it finished. */
   stopped?: boolean;
   /** True when the app closed mid-turn and this reply was persisted unfinished. */

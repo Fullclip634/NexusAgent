@@ -240,16 +240,60 @@ export function ActivityTimeline({ activities, isStreaming }: ActivityTimelinePr
                   )}
                   {item.kind === 'subagent' && item.subagent && isOpen && (
                     <div className="mt-2 space-y-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-2 text-[11px] leading-relaxed text-[var(--text-secondary)]">
-                      {(item.subagent.model || item.subagent.tokens !== undefined) && (
+                      {(item.subagent.model ||
+                        item.subagent.tokens !== undefined ||
+                        item.subagent.background) && (
                         <div className="font-mono text-[10px] text-[var(--text-muted)]">
                           {[
                             item.subagent.model,
+                            item.subagent.background ? 'background' : null,
                             item.subagent.tokens !== undefined
                               ? `${item.subagent.tokens.toLocaleString()} tokens`
                               : null,
                           ]
                             .filter(Boolean)
                             .join(' · ')}
+                        </div>
+                      )}
+                      {item.subagent.worktree && (
+                        <div className="break-all font-mono text-[10px] text-[var(--text-muted)]">
+                          Worktree {item.subagent.worktree.branch} →{' '}
+                          {item.subagent.worktree.path} (
+                          {item.subagent.worktree.kept ? 'kept' : 'cleaned up'})
+                        </div>
+                      )}
+                      {item.subagent.steps && item.subagent.steps.length > 0 && (
+                        <div>
+                          <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                            Steps
+                          </div>
+                          <div className="space-y-0.5">
+                            {item.subagent.steps.map((step, stepIndex) => (
+                              <div
+                                key={`${step.label}-${stepIndex}`}
+                                className="flex items-start gap-1.5 text-[11px]"
+                              >
+                                <span
+                                  className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${
+                                    step.status === 'done'
+                                      ? 'bg-[var(--success)]'
+                                      : step.status === 'error'
+                                        ? 'bg-[var(--danger)]'
+                                        : 'bg-[var(--text-muted)]'
+                                  }`}
+                                  aria-hidden="true"
+                                />
+                                <span className="shrink-0 font-medium text-[var(--text-secondary)]">
+                                  {step.label}
+                                </span>
+                                {step.detail && (
+                                  <span className="min-w-0 truncate font-mono text-[10px] text-[var(--text-muted)]">
+                                    {step.detail}
+                                  </span>
+                                )}
+                              </div>
+                            ))}
+                          </div>
                         </div>
                       )}
                       {item.subagent.prompt && (
