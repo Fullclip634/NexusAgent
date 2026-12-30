@@ -5,6 +5,12 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.21.2] - 2026-12-30
+
+### Fixed
+
+- **Local CLI and shell run timeouts are no longer reported as "Could not reach the provider".** The 0.21.1 unreachable-provider mapping also matched a bare "timed out", so the CLI run-timeout message ("… timed out after 5m and was stopped. Increase or disable the run timeout in Settings → Local AI apps.") and other local command timeouts were replaced with the connectivity message. Only transport-level signatures are matched now (browser `Failed to fetch`, reqwest `error sending request` / `error trying to connect`, DNS lookup failures, `connection refused`/`reset`, unreachable route/host); provider-side `504 Gateway Timeout` still maps to "temporarily unavailable".
+
 ## [0.21.1] - 2026-12-30
 
 ### Fixed

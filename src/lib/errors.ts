@@ -152,9 +152,12 @@ export function friendlyErrorMessage(raw: string): string {
   }
 
   // Browser fetch, plus the reqwest/OS error chain that the Tauri HTTP bridge
-  // flattens into the message (DNS lookup, connect, timeout, route, TLS).
+  // flattens into the message ("HTTP request failed: error sending request for
+  // url (…) — error trying to connect: dns error: …"). Note: no bare
+  // "timed out" here — local CLI/shell run timeouts carry that phrase and must
+  // stay actionable instead of claiming the provider is unreachable.
   if (
-    /failed to fetch|fetch failed|network request failed|networkerror|load failed|err_connection|err_name_not_resolved|connection refused|connection reset|socket hang up|tls|certificate|error sending request|error trying to connect|dns error|dns failure|failed to lookup address information|name or service not known|temporary failure in name resolution|name resolution|network is unreachable|no route to host|host unreachable|connect error|connection closed before message completed|operation timed out|connection timed out|request timed out|timed out|econnrefused|econnreset|etimedout|enotfound|eai_again|getaddrinfo/.test(
+    /failed to fetch|fetch failed|network request failed|networkerror|load failed|err_connection|err_name_not_resolved|connection refused|connection reset|socket hang up|tls|certificate|error sending request|error trying to connect|dns error|dns failure|failed to lookup address information|name or service not known|temporary failure in name resolution|network is unreachable|no route to host|host unreachable|connection closed before message completed|econnrefused|econnreset|etimedout|enotfound|eai_again|getaddrinfo/.test(
       text,
     )
   ) {
