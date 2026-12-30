@@ -1143,3 +1143,192 @@ test.describe('subagents (0.16.0)', () => {
     await capture(page, testInfo, 'subagents-settings');
   });
 });
+
+test.describe('clarity follow-ups (0.16.2)', () => {
+  type ChatBody = {
+    tools?: Array<{ function?: { name?: string } }>;
+  };
+  const CORS = {
+    'access-control-allow-origin': '*',
+    'access-control-allow-headers': '*',
+    'access-control-allow-methods': 'POST, OPTIONS',
+  };
+
+  async function seedApi(page: Page, extraSettings: Record<string, unknown> = {}) {
+    await page.addInitScript((extra: Record<string, unknown>) => {
+      const now = Date.now();
+      localStorage.setItem(
+        'nexus-agent:settings_v1',
+        JSON.stringify({
+          theme: 'dark',
+          ...extra,
+          providers: {
+            'openai-compatible:seed': {
+              apiKey: 'sk-test',
+              baseUrl: 'https://example.test/v1',
+              customModel: 'test-model',
+              openAiApiStyle: 'chat_completions',
+              name: 'Seed',
+              preset: 'custom',
+              models: ['test-model'],
+              modelsFetchedAt: now,
+            },
+          },
+        }),
+      );
+      localStorage.setItem(
+        'nexus-agent:threads_v1',
+        JSON.stringify({
+          activeThreadId: 't-seed',
+          threads: [
+            {
+              id: 't-seed',
+              title: 'Seed',
+              providerId: 'openai-compatible:seed',
+              model: 'test-model',
+              messages: [],
+              workspacePath: '/home/user/projects/my-app',
+              createdAt: now - 1000,
+              updatedAt: now - 1000,
+            },
+          ],
+        }),
+      );
+      localStorage.setItem(
+        'nexus-agent:workspace_v1',
+        JSON.stringify('/home/user/projects/my-app'),
+      );
+    }, extraSettings);
+  }
+
+  test('chat mode keeps tools off, explains it, and offers Switch to Agent mode', async ({
+    page,
+  }) => {
+    await seedApi(page, { promptMode: 'chat' });
+    const bodies: ChatBody[] = [];
+    await page.route('https://example.test/v1/chat/completions', async (route) => {
+      if (route.request().method() === 'OPTIONS') {
+        return route.fulfill({ status: 204, headers: CORS });
+      }
+      try {
+        bodies.push(JSON.parse(route.request().postData() || '{}') as ChatBody);
+      } catch {
+        // ignore
+      }
+      await route.abort();
+    });
+    await page.goto('/');
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+
+    // Both the empty state and the composer explain that tools are off.
+    const notice = page.locator('#chat-mode-notice');
+    await expect(notice).toBeVisible();
+    await expect(notice).toContainText('Chat mode: file, web, command and subagent tools are off');
+    await expect(
+      page.getByText(/Chat mode is on — file, web and command tools are off/),
+    ).toBeVisible();
+
+    // Tools really are absent from the request.
+    await page.locator('#composer-input').fill('hello');
+    await page.locator('#send-message-btn').click();
+    await expect.poll(() => bodies.length, { timeout: 8000 }).toBeGreaterThan(0);
+    const toolNames = (bodies[0].tools ?? []).map((t) => t.function?.name ?? '');
+    expect(toolNames).not.toContain('read_file');
+    expect(toolNames).not.toContain('web_search');
+    expect(toolNames).not.toContain('Agent');
+    await expect(page.locator('#stop-stream-btn')).toHaveCount(0, { timeout: 8000 });
+
+    // Switch to Agent mode from the notice.
+    await page.locator('#chat-mode-switch-btn').click();
+    await expect(notice).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /^Mode: Agent/ }).first()).toBeVisible();
+  });
+
+  test('wrong-model errors show the provider reason and a Choose another model button', async ({
+    page,
+  }) => {
+    await seedApi(page);
+    await page.route('https://example.test/**', async (route) => {
+      if (route.request().method() === 'OPTIONS') {
+        return route.fulfill({ status: 204, headers: CORS });
+      }
+      return route.fulfill({
+        status: 400,
+        headers: { ...CORS, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          error: {
+            message: 'The model `test-model` does not exist or you do not have access to it.',
+            type: 'invalid_request_error',
+            code: 'model_not_found',
+          },
+        }),
+      });
+    });
+    await page.goto('/');
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+    await page.locator('#composer-input').fill('hello');
+    await page.locator('#send-message-btn').click();
+
+    await expect(
+      page.getByText(/The selected model isn't available on this connection/),
+    ).toBeVisible({ timeout: 8000 });
+    await expect(
+      page.getByText(/The model `test-model` does not exist or you do not have access to it/),
+    ).toBeVisible();
+    await expect(page.getByText(/Try a shorter prompt/i)).toHaveCount(0);
+
+    const switchModel = page.getByRole('button', { name: 'Choose another model' });
+    await expect(switchModel).toBeVisible();
+    await switchModel.click();
+    await expect(page.getByRole('dialog', { name: 'Select model' })).toBeVisible();
+  });
+
+  test('welcome screen with no folder open is not clipped at short window sizes', async ({
+    page,
+  }) => {
+    for (const [w, h] of [
+      [1366, 660],
+      [390, 667],
+      [1440, 900],
+    ] as const) {
+      await page.setViewportSize({ width: w, height: h });
+      await page.goto('/');
+      await page.evaluate(() => localStorage.clear());
+      await page.reload();
+      await expect(page.locator('#model-switcher-btn')).toBeVisible();
+      await page.waitForTimeout(250);
+      const info = await page.evaluate(() => {
+        const sc = document.querySelector('[aria-label="Conversation"]') as HTMLElement;
+        const sr = sc.getBoundingClientRect();
+        const inner = sc.firstElementChild as HTMLElement;
+        const first = inner.firstElementChild as HTMLElement;
+        const heading = sc.querySelector('h2') as HTMLElement;
+        const before = {
+          firstTop: Math.round(first.getBoundingClientRect().top),
+          headingTop: Math.round(heading.getBoundingClientRect().top),
+          scTop: Math.round(sr.top),
+          scBottom: Math.round(sr.bottom),
+        };
+        sc.scrollTop = sc.scrollHeight;
+        const prompts = [...sc.querySelectorAll('button')].filter((b) =>
+          /Explain this project|Review for bugs|Run tests and fix/.test(b.textContent || ''),
+        );
+        const last = prompts[prompts.length - 1]?.getBoundingClientRect();
+        return {
+          ...before,
+          lastBottom: last ? Math.round(last.bottom) : null,
+          promptCount: prompts.length,
+        };
+      });
+      expect(info.promptCount, `${w}x${h} starter prompts`).toBe(3);
+      expect(info.firstTop, `${w}x${h} first element top`).toBeGreaterThanOrEqual(
+        info.scTop - 1,
+      );
+      expect(info.headingTop, `${w}x${h} heading top`).toBeGreaterThanOrEqual(info.scTop - 1);
+      expect(info.lastBottom, `${w}x${h} last prompt reachable`).not.toBeNull();
+      expect(info.lastBottom!, `${w}x${h} last prompt bottom`).toBeLessThanOrEqual(
+        info.scBottom + 1,
+      );
+    }
+  });
+});

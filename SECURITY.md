@@ -73,10 +73,11 @@ ask it to run.
   configured permission mode already allows.
 - Issues in third-party CLIs, models, or API providers.
 
-## Known dependency advisories
+## Dependency notes
 
-- **`xlsx` 0.18.5 (high)** — GHSA-4r6h-8v6p-xvw6 (prototype pollution) and GHSA-5pgg-2g8v-p4x9
-  (ReDoS). The npm package has no fixed release; it is used only to extract text from
-  user-attached `.xlsx` files in the renderer. The weekly `Dependency audits` workflow
-  allowlists exactly these two advisories (`.github/scripts/audit-deps.mjs`) and fails on
-  any other high/critical production advisory. Replacing the library removes this exception.
+- **`xlsx` (SheetJS CE) comes from SheetJS's official CDN tarball** — currently
+  `https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz` — not from the npm registry, whose
+  `xlsx` package stops at 0.18.5 and carries two high-severity advisories
+  (GHSA-4r6h-8v6p-xvw6 prototype pollution, fixed in 0.19.3; GHSA-5pgg-2g8v-p4x9 ReDoS,
+  fixed in 0.20.2). `npm audit --omit=dev` reports 0 vulnerabilities with 0.20.3, and the
+  weekly `Dependency audits` workflow no longer allowlists anything.

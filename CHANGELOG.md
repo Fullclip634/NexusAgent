@@ -5,6 +5,24 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.16.2] - 2026-12-30
+
+### Fixed
+
+- **Wrong-model errors now say what actually happened.** A provider error like `model_not_found`, "The model `x` does not exist", "not a valid model", "no endpoints found" or a 404 mentioning the model used to fall into the generic 400 branch and display "Try a shorter prompt". It now reads **"The selected model isn't available on this connection — pick another model from the model switcher or update it in Settings. Provider said: “…”."** with the real provider message on screen, and the error card gained a **Choose another model** button that opens the model switcher.
+- **Generic 400 errors no longer hide the reason.** The "shorter prompt" wording is now used only for genuine context-length / token-limit errors ("The prompt is too long for this model's context window…"). Parameter errors get their own message (reasoning effort / temperature / max tokens), and every other rejected request shows the provider's own message inline.
+- **Chat mode now says tools are off and offers a way back.** In direct API chats, switching to Chat mode previously removed file, web, command and subagent tools silently. The composer now shows a notice: "Chat mode: file, web, command and subagent tools are off — NexusAgent answers from the conversation only." with a **Switch to Agent mode** button, and the empty-thread welcome text explains the same thing.
+- **Welcome screen no longer clips when it is taller than the window.** The empty-thread container used `h-full` with centered content, so when the no-folder setup checklist made it taller than the viewport (e.g. 1366×660 or 390×667) the logo, heading and checklist top were pushed above the scroll area and could not be scrolled to. It now uses `min-h-full`, so the screen scrolls from the first element down to the starter prompts.
+
+### Security
+
+- **Upgraded `xlsx` to SheetJS CE 0.20.3 from SheetJS's official CDN tarball** (`https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz`; the npm registry build stops at 0.18.5). This fixes GHSA-4r6h-8v6p-xvw6 (prototype pollution, fixed 0.19.3) and GHSA-5pgg-2g8v-p4x9 (ReDoS, fixed 0.20.2). `npm audit --omit=dev` now reports **0 vulnerabilities**; the weekly `Dependency audits` workflow no longer allowlists any advisory, and SECURITY.md/README describe the CDN pin.
+
+### Tests
+
+- Unit tests for wrong-model / context-length / parameter / generic 400 provider errors and `isModelSelectionError`.
+- New visual tests: Chat mode notice + Switch to Agent mode; welcome screen not clipped at 1366×660 and 390×667; model-error card exposes "Choose another model".
+
 ## [0.16.1] - 2026-12-30
 
 ### Added
