@@ -156,7 +156,7 @@ export function CliInstallBox({ tool, title }: CliInstallBoxProps) {
               <button
                 type="button"
                 onClick={() => void cancelCliInstall()}
-                className="rounded-md border border-[var(--border-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)] hover:border-[var(--danger)]/60 hover:text-[var(--text-primary)]"
+                className="rounded-md border border-[var(--border-subtle)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] hover:border-[var(--danger)]/60 hover:text-[var(--text-primary)]"
               >
                 Cancel
               </button>
@@ -165,7 +165,7 @@ export function CliInstallBox({ tool, title }: CliInstallBoxProps) {
                 type="button"
                 onClick={() => clearCliInstall()}
                 aria-label={`Dismiss install log for ${title}`}
-                className="rounded-md border border-[var(--border-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent)]/60 hover:text-[var(--text-primary)]"
+                className="rounded-md border border-[var(--border-subtle)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent)]/60 hover:text-[var(--text-primary)]"
               >
                 Dismiss
               </button>
@@ -176,7 +176,7 @@ export function CliInstallBox({ tool, title }: CliInstallBoxProps) {
             <pre
               ref={logRef}
               aria-label={`npm output for ${title}`}
-              className="mt-1.5 max-h-28 overflow-y-auto whitespace-pre-wrap break-words font-mono text-[10px] leading-relaxed text-[var(--text-muted)]"
+              className="mt-1.5 max-h-28 overflow-y-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-[var(--text-muted)]"
             >
               {lineCount > 0 ? active.lines.slice(-24).join('\n') : 'Starting npm…'}
             </pre>

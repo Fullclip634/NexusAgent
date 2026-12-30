@@ -331,7 +331,7 @@ export function GitPanel() {
                       title={`View diff for ${file.path}`}
                     >
                       <span
-                        className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-md font-mono text-[10px] font-bold ${statusTone(file.status)}`}
+                        className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-md font-mono text-[11px] font-bold ${statusTone(file.status)}`}
                       >
                         {statusLabel(file.status)}
                       </span>
@@ -340,12 +340,12 @@ export function GitPanel() {
                           {file.path}
                         </span>
                         {file.oldPath && (
-                          <span className="block truncate font-mono text-[10px] text-[var(--text-muted)]">
+                          <span className="block truncate font-mono text-[11px] text-[var(--text-muted)]">
                             from {file.oldPath}
                           </span>
                         )}
                       </span>
-                      <span className="flex shrink-0 gap-1 text-[10px] font-medium uppercase tracking-wide">
+                      <span className="flex shrink-0 gap-1 text-[11px] font-medium uppercase tracking-wide">
                         {staged && (
                           <span className="rounded-md bg-[var(--success-soft)] px-1 py-0.5 text-[var(--success)]">
                             staged

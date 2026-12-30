@@ -5,6 +5,19 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.21.6] - 2026-12-30
+
+### Changed
+
+- **Readability floor: no UI text below 11 px.** Every 10 px text style across the app was raised to 11 px (66 occurrences), and a source-guard unit test keeps smaller text from coming back.
+- **Consistent connection wording.** The model button now reads “Not connected” (was “Not set up”), matching the composer banner and the built-in Help guide, so a missing key reads the same everywhere.
+- **Command palette: skills, MCP and local AI detection.** Ctrl+K now also offers “Skills, subagents & permissions” (opens Settings on Agent & Behavior), “MCP servers” (opens Settings on MCP Servers) and “Detect local AI apps” (re-scans installed AI CLIs).
+- **Actionable keychain notice.** When the desktop app cannot reach an OS keychain (Linux without libsecret-tools), the API key field now states the consequence — keys are kept in memory for this session only and are lost when the app closes — and, on Linux, names the fix: install libsecret-tools and restart NexusAgent.
+
+### Tests
+
+- **541 unit tests** across 79 files (new readability-floor guard); the Playwright palette test additionally covers the new commands.
+
 ## [0.21.5] - 2026-12-30
 
 ### Fixed

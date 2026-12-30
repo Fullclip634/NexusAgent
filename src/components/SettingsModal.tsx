@@ -1778,7 +1778,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                             />
                           </div>
                         </div>
-                        <p className="mt-2 text-[10px] leading-relaxed text-[var(--text-muted)]">
+                        <p className="mt-2 text-[11px] leading-relaxed text-[var(--text-muted)]">
                           Detected from this CLI: model flag{' '}
                           <code className="font-mono">
                             {status?.capabilities?.modelFlag ?? 'none'}
@@ -2351,7 +2351,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                             <span className="font-mono text-[12px] font-medium text-[var(--text-primary)]">
                               @{agent.name}
                             </span>
-                            <span className="rounded-md bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                            <span className="rounded-md bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
                               {agent.source === 'builtin'
                                 ? 'Built-in'
                                 : agent.source === 'project'
@@ -2359,7 +2359,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                                   : 'User'}
                             </span>
                             {agent.model && (
-                              <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                              <span className="font-mono text-[11px] text-[var(--text-muted)]">
                                 model: {agent.model}
                               </span>
                             )}
@@ -2367,7 +2367,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                           <div className="mt-1 text-[11px] leading-snug text-[var(--text-secondary)]">
                             {agent.description}
                           </div>
-                          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[10px] text-[var(--text-muted)]">
+                          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] text-[var(--text-muted)]">
                             <span className="break-all">
                               {agent.tools && agent.tools.length > 0
                                 ? `tools: ${agent.tools.join(', ')}`
@@ -2482,10 +2482,10 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                                     <span className="truncate font-mono text-[12px] font-medium text-[var(--text-primary)]">
                                       /{skill.name}
                                     </span>
-                                    <span className="rounded-md bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                                    <span className="rounded-md bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
                                       {relativePath ? 'Project' : 'User'}
                                     </span>
-                                    <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                                    <span className="font-mono text-[11px] text-[var(--text-muted)]">
                                       {skillSourceLabel(skill)}
                                     </span>
                                   </div>
@@ -2493,14 +2493,14 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                                     {skill.description || 'No description in SKILL.md'}
                                   </div>
                                   <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
-                                    <span className="min-w-0 break-all font-mono text-[10px] text-[var(--text-muted)]">
+                                    <span className="min-w-0 break-all font-mono text-[11px] text-[var(--text-muted)]">
                                       {relativePath ?? skill.path}
                                     </span>
                                     {relativePath && (
                                       <button
                                         type="button"
                                         onClick={() => void revealWorkspaceEntry(relativePath)}
-                                        className="inline-flex min-h-7 items-center rounded-md px-1.5 text-[10px] font-medium text-[var(--text-secondary)] underline decoration-[var(--border-strong)] underline-offset-2 transition-colors hover:text-[var(--text-primary)]"
+                                        className="inline-flex min-h-7 items-center rounded-md px-1.5 text-[11px] font-medium text-[var(--text-secondary)] underline decoration-[var(--border-strong)] underline-offset-2 transition-colors hover:text-[var(--text-primary)]"
                                       >
                                         Reveal folder
                                       </button>
@@ -2519,7 +2519,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                                             useAppStore.getState().pushToast('info', skill.path),
                                           );
                                       }}
-                                      className="inline-flex min-h-7 items-center rounded-md px-1.5 text-[10px] font-medium text-[var(--text-secondary)] underline decoration-[var(--border-strong)] underline-offset-2 transition-colors hover:text-[var(--text-primary)]"
+                                      className="inline-flex min-h-7 items-center rounded-md px-1.5 text-[11px] font-medium text-[var(--text-secondary)] underline decoration-[var(--border-strong)] underline-offset-2 transition-colors hover:text-[var(--text-primary)]"
                                     >
                                       Copy path
                                     </button>
@@ -3210,6 +3210,14 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                       </span>
                     </div>
                   </div>
+                  {isTauriRuntime() && !keychainAvailable && (
+                    <p className="mb-1.5 text-[11px] leading-snug text-[var(--warning)]">
+                      {keychainBackend?.includes('libsecret')
+                        ? 'No OS keychain detected — install libsecret-tools (e.g. sudo apt install libsecret-tools) and restart NexusAgent. '
+                        : 'No OS keychain detected. '}
+                      Keys saved now stay in memory for this session only and are lost when the app closes.
+                    </p>
+                  )}
                   <div className="relative flex items-center">
                     <input name="settingsmodal-settings-api-key-input"
                       id="settings-api-key-input"

@@ -6,6 +6,9 @@ import {
   FileText,
   FolderOpen,
   GitBranch,
+  Plug,
+  RefreshCw,
+  SlidersHorizontal,
   History,
   ListChecks,
   MessageSquare,
@@ -63,6 +66,7 @@ export function CommandPalette() {
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
   const setHelpOpen = useAppStore((s) => s.setHelpOpen);
   const selectWorkspaceFolder = useAppStore((s) => s.selectWorkspaceFolder);
+  const detectClis = useAppStore((s) => s.detectClis);
   const setTerminalOpen = useAppStore((s) => s.setTerminalOpen);
   const setSidebarOpen = useAppStore((s) => s.setSidebarOpen);
   const setDrawerOpen = useAppStore((s) => s.setDrawerOpen);
@@ -187,6 +191,13 @@ export function CommandPalette() {
           run: () => void selectWorkspaceFolder(),
         },
         {
+          id: 'cmd-detect-clis',
+          label: 'Detect local AI apps',
+          hint: 'Scan for installed AI CLI tools and sign-in status',
+          icon: <RefreshCw className="h-3.5 w-3.5" />,
+          run: () => void detectClis(),
+        },
+        {
           id: 'cmd-search-workspace',
           label: 'Search in workspace…',
           hint: 'Find text across files',
@@ -261,6 +272,20 @@ export function CommandPalette() {
           hint: 'Setup guide, features and shortcuts',
           icon: <CircleHelp className="h-3.5 w-3.5" />,
           run: () => setHelpOpen(true),
+        },
+        {
+          id: 'cmd-skills',
+          label: 'Skills, subagents & permissions',
+          hint: 'Agent & Behavior settings',
+          icon: <SlidersHorizontal className="h-3.5 w-3.5" />,
+          run: () => setSettingsOpen(true, 'general'),
+        },
+        {
+          id: 'cmd-mcp',
+          label: 'MCP servers',
+          hint: 'Add, test and manage MCP tool servers',
+          icon: <Plug className="h-3.5 w-3.5" />,
+          run: () => setSettingsOpen(true, 'mcp'),
         },
         {
           id: 'cmd-terminal',
@@ -353,6 +378,7 @@ export function CommandPalette() {
     setSettingsOpen,
     setHelpOpen,
     selectWorkspaceFolder,
+    detectClis,
     workspacePath,
     setTerminalOpen,
     setSidebarOpen,
@@ -485,7 +511,7 @@ export function CommandPalette() {
             aria-autocomplete="list"
             className="h-8 min-w-0 flex-1 bg-transparent text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
           />
-          <span className="shrink-0 rounded-md border border-[var(--border-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
+          <span className="shrink-0 rounded-md border border-[var(--border-subtle)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
             {title}
           </span>
         </div>
@@ -546,7 +572,7 @@ export function CommandPalette() {
                           <span className="truncate font-mono text-[12px] font-medium text-[var(--text-primary)]">
                             {group.relativePath}
                           </span>
-                          <span className="shrink-0 rounded-md bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[10px] text-[var(--text-muted)]">
+                          <span className="shrink-0 rounded-md bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[11px] text-[var(--text-muted)]">
                             {group.matches.length}
                           </span>
                         </div>
@@ -642,7 +668,7 @@ export function CommandPalette() {
                     </span>
                   )}
                   {item.shortcut && (
-                    <kbd className="shrink-0 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--text-muted)]">
+                    <kbd className="shrink-0 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-[11px] font-medium text-[var(--text-muted)]">
                       {item.shortcut}
                     </kbd>
                   )}

@@ -74,12 +74,12 @@ export function InlineDiffCard({
                 <span className="text-[11px] text-[var(--text-muted)]">writing…</span>
               )}
               {isNew && (
-                <span className="rounded-md bg-[var(--success-soft)] px-1.5 py-0.5 text-[10px] font-medium uppercase text-[var(--success)]">
+                <span className="rounded-md bg-[var(--success-soft)] px-1.5 py-0.5 text-[11px] font-medium uppercase text-[var(--success)]">
                   New
                 </span>
               )}
               {isDeleted && (
-                <span className="rounded-md bg-[var(--danger-soft)] px-1.5 py-0.5 text-[10px] font-medium uppercase text-[var(--danger)]">
+                <span className="rounded-md bg-[var(--danger-soft)] px-1.5 py-0.5 text-[11px] font-medium uppercase text-[var(--danger)]">
                   Deleted
                 </span>
               )}

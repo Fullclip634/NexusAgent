@@ -827,7 +827,7 @@ export function ComposerBar() {
   const modelButtonLabel = providerUnset
     ? 'Choose a model'
     : needsProviderSetup
-      ? `${currentLabel} · Not set up`
+      ? `${currentLabel} · Not connected`
       : currentLabel;
 
   const apiProviderIds = useMemo<ApiProviderId[]>(() => {
@@ -1165,12 +1165,12 @@ export function ComposerBar() {
                 <span className="max-w-[220px] truncate font-medium">{sub.label}</span>
                 <span className="sr-only"> running</span>
                 {sub.model && (
-                  <span className="hidden max-w-[140px] truncate font-mono text-[10px] text-[var(--text-muted)] @max-[520px]:hidden">
+                  <span className="hidden max-w-[140px] truncate font-mono text-[11px] text-[var(--text-muted)] @max-[520px]:hidden">
                     {sub.model}
                   </span>
                 )}
                 <span
-                  className="shrink-0 font-mono text-[10px] tabular-nums text-[var(--text-muted)]"
+                  className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--text-muted)]"
                   title="Elapsed time"
                 >
                   {formatSubagentElapsed(sub.startedAt)}
@@ -1180,7 +1180,7 @@ export function ComposerBar() {
                   onClick={() => stopSubagent(activeThreadId, sub.id)}
                   aria-label={`Stop ${sub.label}`}
                   title={`Stop ${sub.label}`}
-                  className="inline-flex min-h-7 items-center rounded px-1.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)] hover:bg-[var(--bg-canvas)] hover:text-[var(--danger)]"
+                  className="inline-flex min-h-7 items-center rounded px-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)] hover:bg-[var(--bg-canvas)] hover:text-[var(--danger)]"
                 >
                   Stop
                 </button>
@@ -1242,7 +1242,7 @@ export function ComposerBar() {
                     <span className="max-w-[180px] truncate">{file.name}</span>
                   </button>
                   {file.referenceOnly && (
-                    <span className="rounded-md bg-[var(--accent-soft)] px-1 text-[10px] font-semibold text-[var(--accent-text)]">
+                    <span className="rounded-md bg-[var(--accent-soft)] px-1 text-[11px] font-semibold text-[var(--accent-text)]">
                       path
                     </span>
                   )}
@@ -1420,7 +1420,7 @@ export function ComposerBar() {
                     <FileText className="h-4 w-4 shrink-0 text-[var(--accent)]" aria-hidden="true" />
                     <span className="max-w-[160px] truncate">{doc.name}</span>
                     {doc.pages ? (
-                      <span className="rounded-md bg-[var(--accent-soft)] px-1 text-[10px] font-semibold text-[var(--accent-text)]">
+                      <span className="rounded-md bg-[var(--accent-soft)] px-1 text-[11px] font-semibold text-[var(--accent-text)]">
                         {doc.pages} {doc.pages === 1 ? 'page' : 'pages'}
                       </span>
                     ) : null}
@@ -1829,7 +1829,7 @@ export function ComposerBar() {
                       : 'Reasoning effort for this thread'
                   }
                 >
-                  <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)] @max-[620px]:hidden">
+                  <span className="shrink-0 text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)] @max-[620px]:hidden">
                     Effort{effortSelectionMissing ? ' *' : ''}
                   </span>
                   <select name="composerbar-field-1790"
@@ -1970,7 +1970,7 @@ export function ComposerBar() {
                           </label>
                         </div>
                         {freeOnly && (
-                          <p className="mt-1 px-0.5 text-[10px] leading-snug text-[var(--text-muted)]">
+                          <p className="mt-1 px-0.5 text-[11px] leading-snug text-[var(--text-muted)]">
                             Free tiers may be rate-limited (OpenRouter ≈20 RPM / 50 RPD without credits).
                           </p>
                         )}
@@ -2058,7 +2058,7 @@ export function ComposerBar() {
                                   </span>
                                   <span className="ml-2 flex shrink-0 items-center gap-1.5">
                                     <span
-                                      className="inline-flex items-center gap-1.5 text-[10px] font-medium text-[var(--text-muted)]"
+                                      className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-muted)]"
                                       title={connection.detail}
                                     >
                                       <span
@@ -2216,7 +2216,7 @@ export function ComposerBar() {
                               : models.slice(0, 40);
                             return (
                               <div key={providerId} className="mb-1 last:mb-0">
-                                <div className="flex items-center justify-between px-2.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
+                                <div className="flex items-center justify-between px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
                                   <button
                                     type="button"
                                     onClick={() =>
@@ -2240,7 +2240,7 @@ export function ComposerBar() {
                                       size={14}
                                     />
                                     <span className="truncate">{groupLabel}</span>
-                                    <span className="shrink-0 text-[10px] text-[var(--text-muted)]">
+                                    <span className="shrink-0 text-[11px] text-[var(--text-muted)]">
                                       {models.length}
                                     </span>
                                   </button>

@@ -159,7 +159,7 @@ export function CheckpointsModal() {
                           <span className="text-[12px] font-semibold text-[var(--text-primary)]">
                             Reply #{index + 1}
                           </span>
-                          <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
+                          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
                             <span
                               className={`h-1.5 w-1.5 shrink-0 rounded-full ${status.dot}`}
                               aria-hidden="true"
@@ -216,7 +216,7 @@ export function CheckpointsModal() {
                               className="flex items-center gap-2 rounded-lg px-1.5 py-1 hover:bg-[var(--bg-elevated)]"
                             >
                               <span
-                                className={`shrink-0 rounded-md px-1 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+                                className={`shrink-0 rounded-md px-1 py-0.5 text-[11px] font-semibold uppercase tracking-wide ${
                                   file.isNew
                                     ? 'bg-[var(--success-soft)] text-[var(--success)]'
                                     : file.isDeleted
@@ -230,7 +230,7 @@ export function CheckpointsModal() {
                                 {file.relativePath}
                               </span>
                               {restored && (
-                                <span className="shrink-0 text-[10px] text-[var(--text-muted)]">
+                                <span className="shrink-0 text-[11px] text-[var(--text-muted)]">
                                   restored
                                 </span>
                               )}

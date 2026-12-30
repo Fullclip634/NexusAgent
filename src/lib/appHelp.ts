@@ -25,7 +25,7 @@ export const APP_HELP_SECTIONS: HelpSection[] = [
     points: [
       'Open your project folder. NexusAgent only reads and changes files inside it.',
       'Connect an AI model. Sign in to an AI app on your computer, or paste an API key in Settings (Ctrl/Cmd + ,).',
-      'Until then, the model picker shows "Choose a model" (or "Not set up" for an unusable connection) and you cannot send. Open Settings (Ctrl/Cmd + ,) to add an API key or connect a local AI app.',
+      'Until then, the model picker shows "Choose a model" (or "Not connected" for an unusable connection) and you cannot send. Open Settings (Ctrl/Cmd + ,) to add an API key or connect a local AI app.',
       'The getting-started checklist and starter prompts disappear after your first message.',
     ],
   },
