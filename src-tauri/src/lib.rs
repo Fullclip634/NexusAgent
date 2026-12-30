@@ -7,6 +7,7 @@ mod git_ops;
 mod http_fetch;
 mod keyring_store;
 mod mcp_client;
+mod remote_access;
 mod skills;
 mod terminal;
 mod web_tools;
@@ -31,6 +32,9 @@ use keyring_store::{delete_api_key, get_api_key, get_keychain_status, set_api_ke
 use mcp_client::{
     mcp_call_tool, mcp_disconnect, mcp_disconnect_all, mcp_list_tools, mcp_test_server,
     McpClientState,
+};
+use remote_access::{
+    remote_access_set_state, remote_access_start, remote_access_status, remote_access_stop,
 };
 use serde::Serialize;
 use skills::list_workspace_skills;
@@ -1299,6 +1303,10 @@ pub fn run() {
             save_temp_attachment,
             write_workspace_file_safe,
             write_export_file,
+            remote_access_status,
+            remote_access_start,
+            remote_access_stop,
+            remote_access_set_state,
             delete_workspace_file_safe,
             read_skill_file_safe,
             revert_workspace_file,

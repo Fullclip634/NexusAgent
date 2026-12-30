@@ -15,6 +15,7 @@ import { createCliActions } from './slices/cliActions';
 import { createWorkspaceActions } from './slices/workspaceActions';
 import { createThreadsActions } from './slices/threadsActions';
 import { createTasksActions } from './slices/tasksActions';
+import { createScheduleActions } from './slices/scheduleActions';
 import { createCheckpointsActions } from './slices/checkpointsActions';
 
 export const useAppStore = create<AppState>((set, get) => {
@@ -108,6 +109,7 @@ export const useAppStore = create<AppState>((set, get) => {
   isHelpOpen: false,
   paletteMode: null,
   backgroundTasks: [],
+  scheduledTasks: [],
   runningThreadIds: [],
   runStates: {},
   threadQueues: {},
@@ -123,6 +125,7 @@ export const useAppStore = create<AppState>((set, get) => {
     ...createWorkspaceActions(set, get),
     ...createThreadsActions(set, get, rt),
     ...createTasksActions(set, get),
+    ...createScheduleActions(set, get),
     ...createCheckpointsActions(set, get),
   };
 });

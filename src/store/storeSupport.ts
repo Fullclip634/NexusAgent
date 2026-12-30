@@ -67,6 +67,7 @@ import type {
   TokenUsageInfo,
   ToolTranscriptMessage,
   WorkspaceNode,
+  ScheduledTask,
 } from '../types';
 
 export type { PendingDocumentAttachment, PendingImageAttachment } from '../types';
@@ -124,6 +125,7 @@ export const STORAGE_KEY_THREADS = 'threads_v1';
 export const STORAGE_KEY_WORKSPACE = 'workspace_v1';
 export const STORAGE_KEY_CLI_USAGE = 'cli_usage_v1';
 export const STORAGE_KEY_CLI_CONTEXT_WINDOWS = 'cli_context_windows_v1';
+export const STORAGE_KEY_SCHEDULED_TASKS = 'scheduled_tasks_v1';
 
 
 export interface ActiveRun {
@@ -343,6 +345,11 @@ export function persistSettings(settings: AppSettings) {
     STORAGE_KEY_SETTINGS,
     sanitizeSettingsForPersistence(settings),
   );
+}
+
+/** Persists the local scheduled-prompt tasks (additive key, no schema change). */
+export function persistScheduledTasks(tasks: unknown) {
+  void writePersistedValue(STORAGE_KEY_SCHEDULED_TASKS, tasks);
 }
 
 export function scheduleApiKeyPersist(
@@ -598,6 +605,8 @@ export interface AppState {
   redoStack: RedoEntry[];
   /** Background shell tasks started by the agent (runtime only). */
   backgroundTasks: BackgroundTask[];
+  /** Local scheduled prompt tasks (run only while the app is open). */
+  scheduledTasks: ScheduledTask[];
 
   hydrate: () => Promise<void>;
   setTheme: (theme: ThemeMode) => void;
@@ -718,6 +727,16 @@ export interface AppState {
   setThreadSubagentsEnabled: (threadId: string, enabled: boolean) => void;
   /** Stops one running subagent without stopping the rest of the turn. */
   stopSubagent: (threadId: string, activityId: string) => void;
+  /** Scheduler: create or update a scheduled prompt task (recomputes nextRunAt). */
+  saveScheduledTask: (task: ScheduledTask) => void;
+  deleteScheduledTask: (id: string) => void;
+  /** Flips enabled and recomputes/clears nextRunAt accordingly. */
+  toggleScheduledTask: (id: string) => void;
+  /** Records the outcome of a scheduled run and its next due time. */
+  markScheduledTaskRun: (
+    id: string,
+    run: { at: number; status: string; threadId?: string; nextRunAt: number | null },
+  ) => void;
   refreshProviderModels: (providerId: ApiProviderId, silent?: boolean) => Promise<string[]>;
   /** Fetches models without toasting; returns the error so callers can show it inline. */
   probeProviderModels: (

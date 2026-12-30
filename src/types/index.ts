@@ -717,3 +717,24 @@ export interface RedoEntry {
   previousRolledBackPaths?: string[];
   previousTurnRolledBack?: boolean;
 }
+
+export type ScheduledTaskSchedule =
+  | { kind: 'interval'; minutes: number }
+  | { kind: 'daily'; time: string };
+
+/** A saved prompt the app runs on a local schedule while it is open. */
+export interface ScheduledTask {
+  id: string;
+  name: string;
+  prompt: string;
+  schedule: ScheduledTaskSchedule;
+  enabled: boolean;
+  createdAt: number;
+  /** Epoch ms of the next due run, or null when disabled/unscheduled. */
+  nextRunAt: number | null;
+  lastRunAt: number | null;
+  /** Short outcome label of the last run (sent / skipped: … / error: …). */
+  lastStatus?: string;
+  /** Thread created for the last run. */
+  lastThreadId?: string;
+}

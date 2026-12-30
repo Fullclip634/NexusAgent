@@ -5,6 +5,17 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.21.17] - 2026-12-30
+
+### Added
+
+- **Scheduled tasks (Settings → Automation).** Create local prompt tasks that run every N minutes/hours or daily at a chosen time (`src/lib/scheduledTasks.ts`: `computeNextRunAt`, `describeSchedule`, `isScheduledTaskDue`, `normalizeScheduledTasks`). Tasks persist under `scheduled_tasks_v1`, appear with name, schedule, next/last run and outcome, and can be paused, resumed, run now, or deleted. `useScheduledTasks` checks every 20 s while the app is open; a due task creates/reuses a thread, renames it `⏱ <name>` and sends the prompt through the normal pipeline (`runScheduledTask`). Runs are skipped with a recorded reason when another scheduled run is active, the inspector has unsaved edits, or no model is connected — nothing runs in the background after the app closes.
+- **Remote control over LAN (Settings → Automation, also in the command palette).** Start a local, token-protected HTTP server (`remote_access_start/stop/status/set_state` in `src-tauri/src/remote_access.rs`, port 1024–65535, 128-bit session token, constant-time token check, 64 KB body / 8 KB prompt caps) and connect from a phone on the same Wi-Fi by scanning the in-app QR code (`qrcode-generator`, inline SVG served as a CSP-safe data URL) or copying the LAN link. The bundled mobile page shows the active thread snapshot and can send prompts or press Stop; `useRemoteAccessBridge` forwards those events into the normal chat pipeline. Links are LAN/HTTP only, never leave the machine, and the warning explains that anyone with the link can send prompts until remote control is stopped.
+
+### Tests
+
+- **570 unit tests** across 85 files (new `scheduledTasks` + `remoteAccess` suites); **57 Playwright tests** (new Settings → Automation flow: add/persist/reload, pause, delete, start remote control with QR + link, stop; palette entry); 4 Rust unit tests for port/token validation, request parsing and token authorization; `rustfmt --check` clean.
+
 ## [0.21.16] - 2026-12-30
 
 ### Added

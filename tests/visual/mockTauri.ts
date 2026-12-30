@@ -360,6 +360,17 @@ export async function installMockDesktop(page: Page): Promise<void> {
                 originalExists: true,
                 modifiedExists: true,
               };
+            case 'remote_access_status':
+              return { running: false, port: null };
+            case 'remote_access_start':
+              return {
+                port: args.port,
+                token: args.token,
+                urls: [`http://192.168.1.10:${args.port}/?token=${args.token}`],
+              };
+            case 'remote_access_stop':
+            case 'remote_access_set_state':
+              return null;
             case 'get_keychain_status':
               return { available: true, backend: 'Mock OS keychain' };
             case 'get_api_key':

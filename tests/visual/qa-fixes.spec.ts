@@ -111,6 +111,10 @@ test.describe('QA follow-ups (0.21.5)', () => {
     await expect(
       palette.getByRole('option', { name: /Export conversation to Markdown file/ }),
     ).toBeVisible();
+    await input.fill('automation');
+    await expect(
+      palette.getByRole('option', { name: /Remote control & scheduled tasks/ }),
+    ).toBeVisible();
   });
   test('Settings → Diagnostics shows a copyable report without API keys; hydrate stamps the schema version', async ({
     page,
@@ -294,5 +298,77 @@ test.describe('QA follow-ups (0.21.5)', () => {
     expect(serialized).not.toContain('sk-ant-visual-mock');
     // The legacy chat is still there after the upgrade.
     await expect(page.getByText('Legacy chat').first()).toBeVisible();
+  });
+
+  test('Settings → Automation schedules a task (persisted) and starts remote control with a QR code', async ({
+    page,
+  }) => {
+    await installMockDesktop(page);
+    await page.goto('/');
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+
+    const openAutomation = async () => {
+      await page.getByRole('button', { name: 'Settings' }).first().click();
+      const dialog = page.getByRole('dialog', { name: 'Settings' });
+      await expect(dialog).toBeVisible();
+      await dialog.locator('#settings-tab-automation').click();
+      return dialog;
+    };
+
+    let dialog = await openAutomation();
+    const section = dialog.locator('[data-testid="automation-section"]');
+    await expect(section).toBeVisible();
+
+    await section.getByLabel('Scheduled task name').fill('Morning summary');
+    await section.getByLabel('Scheduled task prompt').fill('Summarize the workspace changes.');
+    await section.getByRole('button', { name: 'Add scheduled task' }).click();
+    const row = section.locator('[data-testid="scheduled-task-row"]');
+    await expect(row).toHaveCount(1);
+    await expect(row).toContainText('Morning summary');
+    await expect(row).toContainText('Every 1 hour');
+    await expect
+      .poll(async () =>
+        page.evaluate(() => {
+          const raw = localStorage.getItem('nexus-agent:scheduled_tasks_v1');
+          const list = raw ? JSON.parse(raw) : [];
+          return Array.isArray(list) && list.length === 1 ? list[0].prompt : '';
+        }),
+      )
+      .toBe('Summarize the workspace changes.');
+
+    // Survives a reload (persisted with the rest of the local state).
+    await page.reload();
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+    dialog = await openAutomation();
+    const rowAfter = dialog.locator('[data-testid="scheduled-task-row"]');
+    await expect(rowAfter).toHaveCount(1);
+    await expect(rowAfter).toContainText('Morning summary');
+
+    // Pause, then delete.
+    const toggle = rowAfter.getByRole('switch');
+    await expect(toggle).toHaveAttribute('aria-checked', 'true');
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-checked', 'false');
+    await expect(rowAfter).toContainText('paused');
+    await rowAfter.getByRole('button', { name: 'Delete Morning summary' }).click();
+    await expect(dialog.locator('[data-testid="scheduled-task-row"]')).toHaveCount(0);
+
+    // Remote control: start shows QR + tokenized LAN link; Stop hides it.
+    await dialog.getByRole('button', { name: 'Start remote control' }).click();
+    const active = dialog.locator('[data-testid="remote-control-active"]');
+    await expect(active).toBeVisible();
+    const qr = active.locator('[data-testid="remote-qr"]');
+    await expect(qr).toBeVisible();
+    await expect(qr).toHaveAttribute('src', /^data:image\/svg\+xml/);
+    await expect
+      .poll(async () => qr.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0))
+      .toBe(true);
+    await expect(active.locator('[data-testid="remote-link"]')).toContainText(
+      'http://192.168.1.10:8765/?token=',
+    );
+    await expect(active).toContainText('LAN only, token-protected');
+    await dialog.getByRole('button', { name: 'Stop remote control' }).click();
+    await expect(active).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: 'Start remote control' })).toBeVisible();
   });
 });

@@ -14,6 +14,8 @@ import { TitleBar } from './components/TitleBar';
 import { ToastStack } from './components/ToastStack';
 import { listenCliApprovalRequests } from './lib/cliApprovals';
 import { takeNotificationTarget } from './lib/notifications';
+import { useRemoteAccessBridge } from './hooks/useRemoteAccessBridge';
+import { useScheduledTasks } from './hooks/useScheduledTasks';
 import { isTauriRuntime } from './lib/tauriBridge';
 import { useAppStore } from './store/useAppStore';
 
@@ -57,6 +59,8 @@ export function App() {
       Boolean(s.pendingConfirm),
   );
   const narrow = useNarrowViewport();
+  useScheduledTasks();
+  useRemoteAccessBridge();
   const centerPanelDefaultSize =
     100 - (isSidebarOpen ? 20 : 0) - (isDrawerOpen ? 32 : 0);
 

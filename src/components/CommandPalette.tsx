@@ -22,6 +22,7 @@ import {
   Settings,
   SquareTerminal,
   StickyNote,
+  QrCode,
 } from 'lucide-react';
 import {
   filterCommands,
@@ -343,6 +344,13 @@ export function CommandPalette() {
           hint: 'App version, connections and recent errors',
           icon: <Activity className="h-3.5 w-3.5" />,
           run: () => setSettingsOpen(true, 'diagnostics'),
+        },
+        {
+          id: 'cmd-automation',
+          label: 'Remote control & scheduled tasks',
+          hint: 'Automation settings',
+          icon: <QrCode className="h-3.5 w-3.5" />,
+          run: () => setSettingsOpen(true, 'automation'),
         },
         {
           id: 'cmd-skills',

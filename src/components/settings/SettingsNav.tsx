@@ -1,4 +1,4 @@
-import { Activity, Blocks, Plus, Terminal } from 'lucide-react';
+import { Activity, Blocks, Plus, QrCode, Terminal } from 'lucide-react';
 import {
   getConnectionLabel,
   getConnectionPreset,
@@ -240,6 +240,20 @@ export function SettingsNav({
             >
               <Activity className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               Diagnostics
+            </button>
+            <button
+              id="settings-tab-automation"
+              type="button"
+              aria-current={selectedTab === 'automation' ? 'page' : undefined}
+              onClick={() => onSelectTab('automation')}
+              className={`settings-nav-item flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-[13px] font-medium transition-colors ${
+                selectedTab === 'automation'
+                  ? 'bg-[var(--bg-elevated)]/70 text-[var(--text-primary)]'
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/40 hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <QrCode className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              Automation
             </button>
           </nav>
   );
