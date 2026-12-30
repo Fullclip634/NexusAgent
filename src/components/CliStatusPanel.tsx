@@ -9,6 +9,7 @@ import {
 import { CLI_TOOL_LABELS, cliStatusDotClass, getCliConnectionState } from '../lib/cliStatus';
 import { useAppStore } from '../store/useAppStore';
 import { ProviderBadge } from './ProviderIcon';
+import { isTauriRuntime } from '../lib/tauriBridge';
 
 export function CliStatusPanel() {
   const cliStatuses = useAppStore((s) => s.cliStatuses);
@@ -17,6 +18,7 @@ export function CliStatusPanel() {
   const launchLogin = useAppStore((s) => s.launchLogin);
   const [expanded, setExpanded] = useState(false);
 
+  const desktopOnly = !isTauriRuntime();
   const installedCount = cliStatuses.filter((item) => item.installed).length;
   const connectedCount = cliStatuses.filter(
     (item) => getCliConnectionState(item, isDetectingClis).key === 'connected',
@@ -35,9 +37,11 @@ export function CliStatusPanel() {
           aria-controls="cli-status-list"
           className="flex min-h-7 min-w-0 flex-1 items-center gap-1 rounded-md py-0.5 text-left text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
           title={
-            expanded
-              ? 'Collapse CLI status'
-              : `Show local AI apps status (${connectedCount} connected, ${installedCount} installed)`
+            desktopOnly
+              ? 'Local AI apps are detected in the NexusAgent desktop app'
+              : expanded
+                ? 'Collapse CLI status'
+                : `Show local AI apps status (${connectedCount} connected, ${installedCount} installed)`
           }
         >
           {expanded ? (
@@ -54,15 +58,20 @@ export function CliStatusPanel() {
               }`}
               aria-hidden="true"
             />
-            {connectedCount} connected
+            {desktopOnly ? 'Desktop app only' : `${connectedCount} connected`}
           </span>
         </button>
         <button
           id="refresh-cli-status-btn"
           type="button"
+          disabled={desktopOnly}
           onClick={() => void detectClis()}
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
-          title="Re-detect local AI apps and verify sign-in"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-40"
+          title={
+            desktopOnly
+              ? 'Re-detecting local AI apps requires the NexusAgent desktop app'
+              : 'Re-detect local AI apps and verify sign-in'
+          }
           aria-label="Re-detect local AI apps and verify sign-in"
         >
           <RefreshCw
@@ -75,7 +84,9 @@ export function CliStatusPanel() {
       {expanded && (
         <div id="cli-status-list" className="mt-2 max-h-64 space-y-1.5 overflow-y-auto pr-0.5">
           <div className="px-1 pb-1 text-[10px] font-medium text-[var(--text-muted)]">
-            {connectedCount} connected · {installedCount} of {cliStatuses.length} installed
+            {desktopOnly
+              ? 'Local AI apps are detected in the NexusAgent desktop app only.'
+              : `${connectedCount} connected · ${installedCount} of ${cliStatuses.length} installed`}
           </div>
           {cliStatuses.map((item) => {
             const connection = getCliConnectionState(item, isDetectingClis);

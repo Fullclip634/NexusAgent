@@ -5,7 +5,8 @@
  * "What does Plan mode do?"). The model has no training knowledge of this
  * product, so the same curated guide is used in two places:
  *  - the Help panel, which works before any model is connected;
- *  - the system prompt, so app questions get accurate answers.
+ *  - the `get_app_help` tool, so the model reads it on demand instead of
+ *    paying for the full guide in every turn's system prompt.
  *
  * Keep entries factual and short; update this file when UI labels change.
  */
@@ -24,7 +25,7 @@ export const APP_HELP_SECTIONS: HelpSection[] = [
     points: [
       'Open your project folder. NexusAgent only reads and changes files inside it.',
       'Connect an AI model. Sign in to an AI app on your computer, or paste an API key in Settings (Ctrl/Cmd + ,).',
-      'Until then, the message box shows "Not set up" and you cannot send. Click "Set up in Settings" to fix it.',
+      'Until then, the model picker shows "Choose a model" (or "Not set up" for an unusable connection) and you cannot send. Open Settings (Ctrl/Cmd + ,) to add an API key or connect a local AI app.',
       'The getting-started checklist and starter prompts disappear after your first message.',
     ],
   },
@@ -35,7 +36,7 @@ export const APP_HELP_SECTIONS: HelpSection[] = [
     points: [
       'Local AI apps — CLI assistants already on your computer (Claude Code, Codex, CodeBuddy, Copilot, and others). NexusAgent detects them; a CLI counts as ready only when it is installed and not signed out. "Re-detect" refreshes the list.',
       'MCP Servers — external tools the assistant may call (filesystem, browser automation, APIs). Optional; safe to skip on day one.',
-      'AI providers — direct API connections: Anthropic, OpenAI, Gemini, DeepSeek (the default), and any extra OpenAI-compatible endpoint added with "+". Each needs an API key from that provider; keys live in your OS keychain (browser preview uses local storage).',
+      'AI providers — direct API connections: Anthropic, OpenAI, Gemini, DeepSeek (the default), plus a one-click “Add OpenRouter” shortcut and any extra OpenAI-compatible endpoint added with "+". Each needs an API key from that provider; keys live in your OS keychain (browser preview uses local storage).',
       'Agent & Behavior — permission mode, the approval bridge for local apps, desktop notifications, monthly budget warnings, app updates, Agent vs Chat mode, temperature, output length, reasoning effort, tool-round limit, and extra system instructions.',
       'Dots next to a provider: green = verified with Test connection, amber = key saved but not verified yet, red = last check or keychain save failed, gray = no key yet. Hover a dot for the exact message.',
       'Changes apply as you edit, so closing Settings with Esc keeps them. The ? button in the Settings header opens this guide.',
@@ -87,7 +88,7 @@ export const APP_HELP_SECTIONS: HelpSection[] = [
     points: [
       'Sidebar — threads, the workspace file tree, local AI app status, and Settings.',
       'Chat — replies stream with thinking rows, tool steps, and diff cards. Accept & Write to Disk or Reject each proposed change; applied edits can be undone.',
-      'Right panel — Preview (HTML/SVG/Markdown artifacts), Inspector (file editor with Monaco), Git (status, branches, worktrees), and Tasks (agent checklist).',
+      'Right panel — Artifacts (HTML/SVG/Markdown previews), Code (file editor with Monaco), Git (status, branches, worktrees), and Tasks (background shell commands).',
       'Terminal — a built-in shell in the workspace folder; toggle with Ctrl/Cmd + `.',
       'Attachments — use the paperclip (one picker: text, images up to 1.8 MB each, PDF and Office files up to 10 MB each; up to 4 images, 4 PDFs and 12 attachments per message), drag and drop files anywhere in the window, or paste. Text files and Word/Excel/PowerPoint text are inlined; PDFs are sent natively to Claude and Gemini and as extracted text to other API models; images go to vision models; video and audio are passed to local CLI agents by path.',
       'Checkpoints — per-turn file snapshots; open with Ctrl/Cmd + Shift + H to compare or restore.',
@@ -112,7 +113,7 @@ export const APP_HELP_SECTIONS: HelpSection[] = [
     points: [
       'Ctrl/Cmd + K — focus the composer',
       'Ctrl/Cmd + P — quick open files; Ctrl/Cmd + Shift + P — command palette; Ctrl/Cmd + Shift + F — search in files',
-      'Ctrl/Cmd + Shift + C — toggle the right panel; Ctrl/Cmd + Shift + G — open the Git tab',
+      'Ctrl/Cmd + Shift + B — toggle the right panel; Ctrl/Cmd + Shift + G — open the Git tab',
       'Ctrl/Cmd + Shift + L — toggle the sidebar; Ctrl/Cmd + ` — toggle the terminal',
       'Ctrl/Cmd + Shift + H — checkpoints; Ctrl/Cmd + W — close the active editor tab',
       'Ctrl/Cmd + , — open Settings; Esc closes dialogs and collapses an open thinking row',
@@ -158,16 +159,59 @@ export const APP_HELP_SECTIONS: HelpSection[] = [
       'A CLI shows "Sign in needed" — open Settings → Local AI apps, use Sign in, then re-detect.',
       'Rate limited (429) or a failed turn — the failed prompt is not sent again; retry or switch models, then continue.',
       'Keychain error on save — the key was not stored. Use Retry save; on Linux make sure a Secret Service (gnome-keyring or KWallet) is unlocked.',
-      'An answer about NexusAgent looks wrong — open the NexusAgent repository as the workspace, or attach README.md; the assistant also receives this guide.',
+      'An answer about NexusAgent looks wrong — open the NexusAgent repository as the workspace, or attach README.md; the assistant can look up this guide with its get_app_help tool.',
       'Updates — Settings → Agent & Behavior → Check for updates (desktop app).',
     ],
   },
 ];
 
-/** Plain-text version injected into every system prompt. */
+/** Compact orientation line kept in every system prompt (replaces the full guide). */
+export const APP_HELP_SUMMARY =
+  'NexusAgent is a desktop AI coding workbench: threads + workspace file tree, chat with inline file diffs, right-panel tabs Artifacts / Code / Git / Tasks, a built-in terminal, checkpoints, and Settings. For detailed questions about NexusAgent itself (setup, settings, modes, shortcuts, features), call the get_app_help tool when it is available instead of guessing; otherwise say you are unsure and point the user to Help.';
+
+/** Full plain-text guide (Help tests, docs). */
 export const APP_HELP_PROMPT = [
   'NexusAgent product guide (authoritative for questions about this app; use it instead of guessing):',
   ...APP_HELP_SECTIONS.map(
     (section) => `${section.title}\n${section.points.map((point) => `- ${point}`).join('\n')}`,
   ),
 ].join('\n\n');
+
+/**
+ * On-demand product-guide lookup for the `get_app_help` tool. Returns the
+ * sections whose text matches the query tokens (up to four, best first), or
+ * the whole guide when there is no query / no keyword match. Capped so a model
+ * asking a broad question cannot pull unbounded text into its context.
+ */
+export function searchAppHelp(query?: string): string {
+  const tokens = (query ?? '')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((token) => token.length >= 3);
+  let sections = APP_HELP_SECTIONS;
+  if (tokens.length > 0) {
+    const scored = APP_HELP_SECTIONS.map((section, index) => {
+      const haystack = [section.title, section.summary, ...section.points]
+        .join(' ')
+        .toLowerCase();
+      const score = tokens.reduce(
+        (total, token) => total + (haystack.includes(token) ? 1 : 0),
+        0,
+      );
+      return { section, index, score };
+    })
+      .filter((entry) => entry.score > 0)
+      .sort((a, b) => b.score - a.score || a.index - b.index)
+      .map((entry) => entry.section);
+    if (scored.length > 0) sections = scored.slice(0, 4);
+  }
+  const text = sections
+    .map(
+      (section) =>
+        `${section.title}\n${section.summary}\n${section.points
+          .map((point) => `- ${point}`)
+          .join('\n')}`,
+    )
+    .join('\n\n');
+  return text.length > 9000 ? `${text.slice(0, 9000)}\n...[guide truncated]` : text;
+}

@@ -14,6 +14,7 @@ import {
 } from '../providers/registry';
 import {
   filterModelOptions,
+  isExpiredModel,
   isFreeModel,
   isGroupCollapsed,
   matchesModelQuery,
@@ -129,6 +130,40 @@ describe('model catalog parsing', () => {
     expect(catalog.entries['openai/gpt-6.2-cyber']).toBeUndefined();
     expect(catalog.entries.weird).toBeUndefined();
     expect(catalog.entries['only-default']).toEqual({ defaultEffort: 'medium' });
+  });
+
+  it('reads OpenRouter expiration_date, reasoning.mandatory and reasoning.default_enabled', () => {
+    const catalog = parseCompatibleModelCatalog({
+      data: [
+        {
+          id: 'google/gemini-3.5-flash',
+          expiration_date: '2027-01-15T00:00:00Z',
+          reasoning: {
+            mandatory: true,
+            default_enabled: true,
+            supported_efforts: ['high', 'low', 'none'],
+            default_effort: 'low',
+          },
+        },
+        {
+          id: 'anthropic/claude-sonnet-4.5',
+          expiration_date: 'not-a-date',
+          reasoning: { mandatory: false, default_enabled: false },
+        },
+        { id: 'acme/epoch', expiration_date: 1790000000 },
+      ],
+    });
+    expect(catalog.entries['google/gemini-3.5-flash']).toEqual({
+      effortLevels: ['high', 'low', 'none'],
+      defaultEffort: 'low',
+      reasoningMandatory: true,
+      reasoningDefaultEnabled: true,
+      expiresAt: Date.parse('2027-01-15T00:00:00Z'),
+    });
+    expect(catalog.entries['anthropic/claude-sonnet-4.5']).toEqual({
+      reasoningDefaultEnabled: false,
+    });
+    expect(catalog.entries['acme/epoch']).toEqual({ expiresAt: 1790000000 * 1000 });
   });
 
   it('reads inputTokenLimit from Gemini model lists', () => {
@@ -259,6 +294,82 @@ describe('model options carry catalog metadata', () => {
     expect(tiered?.defaultEffort).toBe('high');
     expect(plain?.effortLevels).toBeUndefined();
     expect(plain?.defaultEffort).toBeUndefined();
+  });
+});
+
+describe('OpenRouter reasoning metadata behavior', () => {
+  const settingsFor = (cfg: Partial<ProviderSettings>) =>
+    ({
+      providers: {
+        anthropic: provider({ apiKey: '' }),
+        openai: provider({ apiKey: '' }),
+        gemini: provider({ apiKey: '' }),
+        'openai-compatible:or1': provider(cfg),
+      },
+      cliProviders: emptyCli,
+    }) as unknown as Parameters<typeof getEffortOptions>[2];
+
+  it('hides invalid none/off choices when reasoning is mandatory', () => {
+    const settings = settingsFor({
+      models: ['google/gemini-3.5-flash'],
+      modelCatalog: {
+        'google/gemini-3.5-flash': {
+          effortLevels: ['high', 'low', 'none', 'off'],
+          reasoningMandatory: true,
+          defaultEffort: 'low',
+        },
+      },
+    });
+    expect(
+      getEffortOptions('openai-compatible:or1', 'google/gemini-3.5-flash', settings, []),
+    ).toEqual(['high', 'low']);
+  });
+
+  it('respects default_enabled=false unless the user explicitly picks an effort', () => {
+    const settings = settingsFor({
+      models: ['anthropic/claude-sonnet-4.5'],
+      modelCatalog: {
+        'anthropic/claude-sonnet-4.5': {
+          effortLevels: ['high', 'low'],
+          defaultEffort: 'high',
+          reasoningDefaultEnabled: false,
+        },
+      },
+    });
+    expect(
+      resolveApiReasoningEffort('openai-compatible:or1', 'anthropic/claude-sonnet-4.5', undefined, settings),
+    ).toBeUndefined();
+    expect(
+      resolveApiReasoningEffort('openai-compatible:or1', 'anthropic/claude-sonnet-4.5', 'low', settings),
+    ).toBe('low');
+    // Mandatory reasoning stays on even if default_enabled was false.
+    const mandatory = settingsFor({
+      models: ['m'],
+      modelCatalog: { m: { reasoningMandatory: true, reasoningDefaultEnabled: false, defaultEffort: 'low' } },
+    });
+    expect(resolveApiReasoningEffort('openai-compatible:or1', 'm', undefined, mandatory)).toBe('low');
+  });
+
+  it('exposes expiry and reasoning flags on model options and marks expired models', () => {
+    const expired = Date.now() - 86_400_000;
+    const future = Date.now() + 86_400_000;
+    const settings = settingsFor({
+      models: ['old/model', 'new/model'],
+      modelCatalog: {
+        'old/model': { expiresAt: expired, reasoningMandatory: true, reasoningDefaultEnabled: false },
+        'new/model': { expiresAt: future },
+      },
+    });
+    const options = getApiModelOptions(
+      'openai-compatible:or1',
+      settings as unknown as { providers: ProviderSettingsMap },
+    );
+    const oldModel = options.find((o) => o.id === 'old/model');
+    const newModel = options.find((o) => o.id === 'new/model');
+    expect(oldModel).toMatchObject({ expiresAt: expired, reasoningMandatory: true, reasoningDefaultEnabled: false });
+    expect(isExpiredModel(oldModel ?? {})).toBe(true);
+    expect(isExpiredModel(newModel ?? {})).toBe(false);
+    expect(isExpiredModel({ expiresAt: 0 })).toBe(false);
   });
 });
 

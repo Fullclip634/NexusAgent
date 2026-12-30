@@ -185,7 +185,9 @@ export function App() {
         useAppStore.getState().setPaletteMode('search');
         return;
       }
-      if (key === 'c' && e.shiftKey) {
+      // Shift+B toggles the right panel; Shift+C is intentionally left alone so
+      // it keeps its terminal/browser "copy" meaning.
+      if (key === 'b' && e.shiftKey) {
         e.preventDefault();
         const state = useAppStore.getState();
         state.setDrawerOpen(!state.isDrawerOpen);

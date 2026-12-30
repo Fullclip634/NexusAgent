@@ -157,5 +157,14 @@ describe('authenticated connection test', () => {
     expect(
       useAppStore.getState().settings.providers['openai-compatible:or-valid']?.models,
     ).toContain('openrouter/free');
+    // The verified result must be recorded in the store so Settings' status
+    // dot/label leave the "not verified yet" state after the first check.
+    const recorded = useAppStore.getState().connectionChecks['openai-compatible:or-valid'];
+    expect(recorded).toMatchObject({
+      state: 'ok',
+      modelCount: 1,
+    });
+    expect(recorded?.checkedAt).toBeGreaterThan(0);
+    expect(recorded?.latencyMs).toBeGreaterThanOrEqual(0);
   });
 });

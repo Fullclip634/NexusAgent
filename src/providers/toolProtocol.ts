@@ -49,7 +49,7 @@ export function formatOpenAiChatMessages(
   messages: ProviderMessage[],
   systemPrompt: string,
   supportsVision = false,
-  options?: { includeReasoningContent?: boolean },
+  options?: { includeReasoningContent?: boolean; includeReasoningDetails?: boolean },
 ) {
   const out: Record<string, unknown>[] = [];
   if (systemPrompt) out.push({ role: 'system', content: systemPrompt });
@@ -88,6 +88,11 @@ export function formatOpenAiChatMessages(
         ...(options?.includeReasoningContent && m.thinking
           ? { reasoning_content: m.thinking }
           : {}),
+        // OpenRouter requires the original reasoning_details blocks back on
+        // assistant tool-call turns (including encrypted/summarized blocks).
+        ...(options?.includeReasoningDetails && m.reasoningDetails?.length
+          ? { reasoning_details: m.reasoningDetails }
+          : {}),
         tool_calls: m.toolCalls.map((tc) => ({
           id: tc.id,
           type: 'function',
@@ -101,6 +106,17 @@ export function formatOpenAiChatMessages(
         role: 'assistant',
         content: m.content,
         reasoning_content: m.thinking,
+        ...(options?.includeReasoningDetails && m.reasoningDetails?.length
+          ? { reasoning_details: m.reasoningDetails }
+          : {}),
+      });
+      continue;
+    }
+    if (m.role === 'assistant' && options?.includeReasoningDetails && m.reasoningDetails?.length) {
+      out.push({
+        role: 'assistant',
+        content: m.content,
+        reasoning_details: m.reasoningDetails,
       });
       continue;
     }

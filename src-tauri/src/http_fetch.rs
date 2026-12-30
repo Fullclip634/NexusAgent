@@ -25,6 +25,7 @@ const BUILTIN_HTTPS_ORIGINS: &[&str] = &[
     "https://api.openai.com",
     "https://generativelanguage.googleapis.com",
     "https://api.deepseek.com",
+    "https://openrouter.ai",
     "https://api.github.com",
 ];
 

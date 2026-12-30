@@ -41,8 +41,14 @@ export interface CompatibleModelPayload {
     name?: string;
     context_length?: number;
     context_window?: number;
+    expiration_date?: unknown;
     pricing?: { prompt?: unknown; completion?: unknown };
-    reasoning?: { mandatory?: unknown; supported_efforts?: unknown; default_effort?: unknown };
+    reasoning?: {
+      mandatory?: unknown;
+      supported_efforts?: unknown;
+      default_effort?: unknown;
+      default_enabled?: unknown;
+    };
     effort?: {
       supported_levels?: unknown;
       supported_efforts?: unknown;
@@ -57,6 +63,80 @@ function cleanUniqueStrings(value: unknown): string[] {
   return value
     .map((item) => (typeof item === 'string' ? item.trim() : ''))
     .filter((item, index, all) => item !== '' && all.indexOf(item) === index);
+}
+
+/** Parses OpenRouter's `expiration_date` (ISO string or epoch seconds/ms) into epoch ms. */
+function parseExpirationDate(value: unknown): number | undefined {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return undefined;
+    const parsed = Date.parse(trimmed);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+  }
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    // Epoch seconds are ~1e9, milliseconds ~1e12.
+    return value < 1e11 ? Math.round(value * 1000) : Math.round(value);
+  }
+  return undefined;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+/**
+ * Accumulates OpenRouter `delta.reasoning_details` chunks in order. Each chunk
+ * may carry new blocks and/or fragments for an existing block index; text-like
+ * fields of the same (index, type) are concatenated so the original block
+ * sequence can be replayed unchanged on assistant tool-call turns.
+ */
+export function accumulateReasoningDetails(acc: unknown[], incoming: unknown): unknown[] {
+  if (!Array.isArray(incoming)) return acc;
+  for (const raw of incoming) {
+    if (!isRecord(raw)) continue;
+    const item: Record<string, unknown> = { ...raw };
+    const index = typeof item.index === 'number' ? item.index : undefined;
+    const type = typeof item.type === 'string' ? item.type : '';
+    const existingIndex =
+      index === undefined
+        ? -1
+        : acc.findIndex(
+            (entry) =>
+              isRecord(entry) && entry.index === index && (entry.type ?? '') === type,
+          );
+    if (existingIndex < 0) {
+      acc.push(item);
+      continue;
+    }
+    const existing = { ...(acc[existingIndex] as Record<string, unknown>) };
+    for (const field of ['text', 'summary', 'data'] as const) {
+      const fragment = item[field];
+      if (typeof fragment !== 'string') continue;
+      existing[field] =
+        typeof existing[field] === 'string' ? `${existing[field]}${fragment}` : fragment;
+    }
+    for (const [key, value] of Object.entries(item)) {
+      if (value === undefined) continue;
+      if (key === 'text' || key === 'summary' || key === 'data') continue;
+      existing[key] = value;
+    }
+    acc[existingIndex] = existing;
+  }
+  return acc;
+}
+
+const OPENROUTER_ATTRIBUTION_HEADERS: Record<string, string> = {
+  'HTTP-Referer': 'https://github.com/Fullclip634/NexusAgent',
+  'X-OpenRouter-Title': 'NexusAgent',
+};
+
+/** Adds OpenRouter's optional app-attribution headers for OpenRouter endpoints. */
+export function withOpenRouterAttributionHeaders(
+  baseUrl: string,
+  headers: Record<string, string>,
+): Record<string, string> {
+  if (!isOpenRouterEndpoint(baseUrl)) return headers;
+  return { ...headers, ...OPENROUTER_ATTRIBUTION_HEADERS };
 }
 
 function parsePrice(value: unknown): number {
@@ -120,6 +200,12 @@ export function parseCompatibleModelCatalog(
       model.reasoning?.default_effort ?? model.effort?.default_level ?? model.effort?.default_effort;
     const defaultEffort = typeof rawDefault === 'string' ? rawDefault.trim() : '';
     if (defaultEffort) entry.defaultEffort = defaultEffort;
+    if (model.reasoning?.mandatory === true) entry.reasoningMandatory = true;
+    if (typeof model.reasoning?.default_enabled === 'boolean') {
+      entry.reasoningDefaultEnabled = model.reasoning.default_enabled;
+    }
+    const expiresAt = parseExpirationDate(model.expiration_date);
+    if (expiresAt !== undefined) entry.expiresAt = expiresAt;
     if (Object.keys(entry).length > 0) entries[id] = entry;
   }
   return { ids, entries };
@@ -134,7 +220,9 @@ async function fetchCompatibleModelCatalog(
   if (apiKey.trim()) {
     headers.authorization = `Bearer ${apiKey.trim()}`;
   }
-  const res = await apiFetch(`${cleanBase}/models`, { headers });
+  const res = await apiFetch(`${cleanBase}/models`, {
+    headers: withOpenRouterAttributionHeaders(cleanBase, headers),
+  });
   if (!res.ok) {
     throw new Error(await extractHttpError(res));
   }
@@ -259,11 +347,34 @@ async function streamChatCompletions(
   if (modelConfig.apiKey.trim()) {
     headers.authorization = `Bearer ${modelConfig.apiKey.trim()}`;
   }
+  const openRouterEndpoint = isOpenRouterEndpoint(baseUrl);
+  const requestHeaders = withOpenRouterAttributionHeaders(baseUrl, headers);
+  const requestedEffort = modelConfig.reasoningEffort?.trim() ?? '';
 
-  const reasoningModel =
-    modelConfig.reasoningMode === 'on' ||
-    (modelConfig.reasoningMode !== 'off' &&
-      isOpenAiReasoningModel(modelConfig.model));
+  // OpenRouter uses the unified `reasoning` object (effort / enabled). Honor
+  // the catalog's mandatory/default_enabled flags: mandatory models can never
+  // be disabled, and default_enabled=false leaves reasoning off unless the user
+  // explicitly picked an effort.
+  let openRouterReasoning: Record<string, unknown> | undefined;
+  if (openRouterEndpoint) {
+    const mandatory = Boolean(modelConfig.reasoningMandatory);
+    const effortOff = requestedEffort.toLowerCase() === 'none';
+    if (requestedEffort && !effortOff) {
+      openRouterReasoning = { effort: requestedEffort };
+    } else if (mandatory) {
+      openRouterReasoning = { enabled: true };
+    } else if (effortOff || modelConfig.reasoningMode === 'off') {
+      openRouterReasoning = { enabled: false };
+    } else if (modelConfig.reasoningDefaultEnabled) {
+      openRouterReasoning = { enabled: true };
+    }
+  }
+
+  const reasoningModel = openRouterEndpoint
+    ? Boolean(openRouterReasoning && openRouterReasoning.enabled !== false)
+    : modelConfig.reasoningMode === 'on' ||
+      (modelConfig.reasoningMode !== 'off' &&
+        isOpenAiReasoningModel(modelConfig.model));
   // DeepSeek thinking-mode tool calls require `reasoning_content` to be echoed
   // back on assistant tool-call turns; other OpenAI-compatible APIs reject the
   // extra message field, so only enable it for DeepSeek endpoints/models.
@@ -273,7 +384,7 @@ async function streamChatCompletions(
     messages,
     modelConfig.systemPrompt,
     supportsVision,
-    { includeReasoningContent },
+    { includeReasoningContent, includeReasoningDetails: openRouterEndpoint },
   );
 
   const body: Record<string, unknown> = {
@@ -298,8 +409,10 @@ async function streamChatCompletions(
     delete body.max_completion_tokens;
     delete body.temperature;
   }
-  if (modelConfig.reasoningEffort?.trim()) {
-    body.reasoning_effort = modelConfig.reasoningEffort.trim();
+  if (openRouterEndpoint) {
+    if (openRouterReasoning) body.reasoning = openRouterReasoning;
+  } else if (requestedEffort) {
+    body.reasoning_effort = requestedEffort;
   }
   if (includeUsageStream) body.stream_options = { include_usage: true };
   if (modelConfig.tools?.length) {
@@ -313,7 +426,7 @@ async function streamChatCompletions(
       {
         method: 'POST',
         signal: workspaceContext.signal,
-        headers,
+        headers: requestHeaders,
         body: JSON.stringify(payload),
       },
       {
@@ -352,6 +465,8 @@ async function streamChatCompletions(
   let sawDone = false;
   let sawFinishReason = false;
   let finishReason: string | undefined;
+  let reportedModel: string | undefined;
+  const reasoningDetailsAcc: unknown[] = [];
   const toolCallAcc = new Map<number, { id: string; name: string; args: string }>();
 
   await readSseStream(
@@ -363,6 +478,7 @@ async function streamChatCompletions(
         return;
       }
       let payload: {
+        model?: string;
         error?: { message?: string };
         usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
         choices?: Array<{
@@ -371,6 +487,7 @@ async function streamChatCompletions(
             content?: string | null;
             reasoning_content?: string | null;
             reasoning?: string | null;
+            reasoning_details?: unknown[];
             tool_calls?: OpenAiToolCallDelta[];
           };
         }>;
@@ -385,6 +502,14 @@ async function streamChatCompletions(
         sawError = true;
         onChunk({ type: 'error', error: payload.error.message });
         return;
+      }
+
+      if (typeof payload.model === 'string' && payload.model.trim()) {
+        const servedModel = payload.model.trim();
+        if (servedModel !== reportedModel) {
+          reportedModel = servedModel;
+          onChunk({ type: 'model', resolvedModel: servedModel });
+        }
       }
 
       if (payload.usage) {
@@ -410,6 +535,9 @@ async function streamChatCompletions(
       const reasoning = delta.reasoning_content ?? delta.reasoning;
       if (reasoning) onChunk({ type: 'thinking', delta: reasoning });
       if (delta.content) onChunk({ type: 'text', delta: delta.content });
+      if (delta.reasoning_details?.length) {
+        accumulateReasoningDetails(reasoningDetailsAcc, delta.reasoning_details);
+      }
       if (delta.tool_calls?.length) {
         mergeOpenAiToolCallDelta(toolCallAcc, delta.tool_calls);
       }
@@ -428,6 +556,9 @@ async function streamChatCompletions(
     return;
   }
 
+  if (reasoningDetailsAcc.length > 0) {
+    onChunk({ type: 'reasoning_details', reasoningDetails: reasoningDetailsAcc });
+  }
   const toolCalls = finalizeOpenAiToolCalls(toolCallAcc);
   if (toolCalls.length > 0) {
     onChunk({ type: 'tool_calls', toolCalls });
@@ -467,6 +598,7 @@ async function streamResponsesApi(
   if (modelConfig.apiKey.trim()) {
     headers.authorization = `Bearer ${modelConfig.apiKey.trim()}`;
   }
+  const requestHeaders = withOpenRouterAttributionHeaders(baseUrl, headers);
 
   const input = formatResponsesInput(messages, supportsVision);
 
@@ -501,7 +633,7 @@ async function streamResponsesApi(
     {
       method: 'POST',
       signal: workspaceContext.signal,
-      headers,
+      headers: requestHeaders,
       body: JSON.stringify(body),
     },
     {

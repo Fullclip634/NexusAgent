@@ -1,5 +1,5 @@
 import type { PromptMode } from '../types';
-import { APP_HELP_PROMPT } from '../lib/appHelp';
+import { APP_HELP_SUMMARY } from '../lib/appHelp';
 import type { WorkspaceContext } from './types';
 
 export const AGENTIC_SYSTEM_PROMPT = `You are NexusAgent, an expert AI coding assistant running inside a unified desktop workbench with workspace file access, inline diff review, and live artifact preview.
@@ -73,7 +73,7 @@ export function buildEffectiveSystemPrompt(
 ): string {
   const parts: string[] = [
     basePrompt ?? (mode === 'agentic' ? AGENTIC_SYSTEM_PROMPT : CHAT_SYSTEM_PROMPT),
-    APP_HELP_PROMPT,
+    APP_HELP_SUMMARY,
   ];
 
   if (customInstruction.trim()) {

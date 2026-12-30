@@ -28,6 +28,7 @@ import { countCompletedTasks, normalizeTaskList } from './tasks';
 import { toErrorMessage } from './errors';
 import { pluralize } from './grammar';
 import { checkSyntax } from './syntaxCheck';
+import { searchAppHelp } from './appHelp';
 import type { BackgroundTask, ModifiedWorkspaceFile, TaskItem } from '../types';
 import type { AgentToolDefinition } from '../providers/types';
 
@@ -115,6 +116,30 @@ export interface AgentToolContext {
   finishBackgroundTask?: (taskId: string, result: BackgroundTaskResult) => void;
   failBackgroundTask?: (taskId: string, error: string) => void;
   getBackgroundTask?: (taskId: string) => BackgroundTask | undefined;
+}
+
+/**
+ * Read-only product-guide lookup tool offered alongside the built-ins in
+ * Direct API agentic chats (not in subagents). Keeping the full app guide out
+ * of the system prompt saves ~3.5k input tokens per turn; the model reads it
+ * only when the user asks about NexusAgent itself.
+ */
+export function getAppHelpToolDefinition(): AgentToolDefinition {
+  return {
+    name: 'get_app_help',
+    description:
+      'Read the built-in NexusAgent product guide. Call this before answering questions about how to use NexusAgent itself: setup, models and providers, settings, permission modes, shortcuts, skills, subagents, updates, or features. Returns the guide sections most relevant to the optional query.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: {
+          type: 'string',
+          description:
+            'Optional keywords describing what the user asked about (e.g. "openrouter key", "keyboard shortcuts", "plan mode").',
+        },
+      },
+    },
+  };
 }
 
 export function getBuiltinToolDefinitions(mode: PermissionMode): AgentToolDefinition[] {
@@ -826,9 +851,9 @@ export async function executeAgentTool(
       };
     }
     if (!mcpInfo && !toolName.startsWith('mcp__')) {
-      const advertisedBuiltin = getBuiltinToolDefinitions(ctx.permissionMode).some(
-        (t) => t.name === toolName,
-      );
+      const advertisedBuiltin =
+        toolName === 'get_app_help' ||
+        getBuiltinToolDefinitions(ctx.permissionMode).some((t) => t.name === toolName);
       if (!advertisedBuiltin) {
         return {
           content: `Tool "${toolName}" is not available in ${ctx.permissionMode} mode (not advertised for this run). Do not call unadvertised tools.`,
@@ -1262,6 +1287,11 @@ ${hit.url}${hit.snippet ? `\n${hit.snippet}` : ''}`,
             isError: true,
           };
         }
+      }
+
+      case 'get_app_help': {
+        const query = typeof args.query === 'string' ? args.query : undefined;
+        return { content: searchAppHelp(query) };
       }
 
       case 'update_tasks': {

@@ -931,9 +931,10 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
     setThreadModel(providerId, model, style);
   };
 
-  const handleOpenNewConnection = () => {
-    const preset = getApiConnectionPreset('deepseek');
-    setNewPresetKey('deepseek');
+  const handleOpenNewConnection = (presetKey = 'deepseek') => {
+    const preset =
+      getApiConnectionPreset(presetKey) ?? getApiConnectionPreset('deepseek');
+    setNewPresetKey(preset?.key ?? 'deepseek');
     setNewConnName('');
     setNewConnBaseUrl(preset?.baseUrl ?? '');
     setNewConnModel(preset?.model ?? '');
@@ -1008,7 +1009,9 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
       preset: preset.key,
       ...(shouldRename ? { name: preset.name } : {}),
     });
-    applyModelToActiveThread(providerId, preset.model, preset.apiStyle);
+    // Changing the connection preset must not silently change the active
+    // thread's model/style; the user picks a model explicitly in the composer
+    // or in the Default Model field.
   };
 
   const handleDeleteConnection = async (providerId: ApiProviderId) => {
@@ -1118,7 +1121,9 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                 Local AI apps
               </span>
               <span className="text-[11px] tabular-nums text-[var(--text-muted)]">
-                {cliStatuses.filter((s) => s.installed).length}/{CLI_TOOL_KEYS.length}
+                {!isTauriRuntime()
+                  ? 'Desktop'
+                  : `${cliStatuses.filter((s) => s.installed).length}/${CLI_TOOL_KEYS.length}`}
               </span>
             </button>
 
@@ -1148,7 +1153,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
               </span>
               <button
                 type="button"
-                onClick={handleOpenNewConnection}
+                onClick={() => handleOpenNewConnection()}
                 title="Add an OpenAI-compatible connection"
                 aria-label="Add OpenAI-compatible connection"
                 className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
@@ -1181,7 +1186,9 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                   : state === 'error'
                     ? `Last check failed: ${check?.detail ?? 'unknown error'}`
                     : state === 'unverified'
-                      ? 'Key saved — not verified yet. Use Test connection.'
+                      ? getConnectionPreset(id, settings.providers[id])?.requiresKey === false
+                        ? 'Local server — no key required. Use Test connection.'
+                        : 'Key saved — not verified yet. Use Test connection.'
                       : 'API key missing';
               return (
                 <button
@@ -1233,8 +1240,17 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
             })}
             <button
               type="button"
+              id="settings-add-openrouter"
+              onClick={() => handleOpenNewConnection('openrouter')}
+              className="settings-nav-item mb-0.5 flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-[12px] font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated)]/40 hover:text-[var(--text-primary)]"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Add OpenRouter…</span>
+            </button>
+            <button
+              type="button"
               aria-current={selectedTab === '__new__' ? 'page' : undefined}
-              onClick={handleOpenNewConnection}
+              onClick={() => handleOpenNewConnection()}
               className={`settings-nav-item mb-0.5 flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-[12px] font-medium transition-colors ${
                 selectedTab === '__new__'
                   ? 'bg-[var(--bg-elevated)]/70 text-[var(--text-primary)]'
@@ -1340,12 +1356,17 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                   </div>
                   <button
                     type="button"
-                    disabled={isDetectingClis}
+                    disabled={isDetectingClis || !isTauriRuntime()}
+                    title={
+                      !isTauriRuntime()
+                        ? 'Local AI apps are detected in the NexusAgent desktop app only'
+                        : undefined
+                    }
                     onClick={() => {
                       void detectClis();
                       void loadCliInstallPlans();
                     }}
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated-hover)] disabled:opacity-50"
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated-hover)] disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <RefreshCw
                       className={`h-3.5 w-3.5 ${isDetectingClis ? 'animate-spin' : ''}`}
@@ -1354,11 +1375,30 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                   </button>
                 </div>
 
+                {!isTauriRuntime() && (
+                  <div
+                    role="note"
+                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-[12px] leading-relaxed text-[var(--text-secondary)]"
+                  >
+                    Local AI apps are detected in the NexusAgent desktop app only. In browser
+                    preview, connect an AI provider (for example OpenRouter) instead.
+                  </div>
+                )}
+
                 {CLI_TOOL_KEYS.map((key) => {
                   const status = cliStatuses.find((s) => s.provider === key);
                   const cfg = settings.cliProviders[key];
                   const meta = CLI_META[key];
-                  const connection = getCliConnectionState(status, isDetectingClis);
+                  const connection = !isTauriRuntime()
+                    ? {
+                        key: 'not_installed' as const,
+                        label: 'Desktop app only',
+                        detail:
+                          'Local AI app detection runs in the NexusAgent desktop app.',
+                        tone: 'muted' as const,
+                        canSignIn: false,
+                      }
+                    : getCliConnectionState(status, isDetectingClis);
 
                   return (
                     <div
@@ -2940,33 +2980,54 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
 
                 <div>
                   <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-                    <div className="text-[12px] font-medium text-[var(--text-primary)]">
+                    <label
+                      htmlFor="settings-api-key-input"
+                      className="text-[12px] font-medium text-[var(--text-primary)]"
+                    >
                       API Key{' '}
                       {activePreset && !activePreset.requiresKey
                         ? '(optional for local servers)'
                         : ''}
+                    </label>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={testingConnection}
+                        onClick={() => void handleTestConnection(activeProviderId)}
+                        className="inline-flex min-h-7 items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[var(--accent-text)] hover:bg-[var(--accent-soft)] disabled:opacity-50"
+                      >
+                        {testingConnection ? (
+                          <RefreshCw className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <Zap className="h-3 w-3" />
+                        )}
+                        {testingConnection ? 'Testing…' : 'Test connection'}
+                      </button>
+                      <span
+                        className={`inline-flex items-center gap-1 text-[11px] font-medium ${
+                          keychainAvailable
+                            ? 'text-[var(--success)]'
+                            : 'text-[var(--text-muted)]'
+                        }`}
+                        title={
+                          isTauriRuntime()
+                            ? "API keys are stored in your OS credential vault, never in the app's settings file"
+                            : 'Browser preview keeps keys in localStorage; the desktop app uses the OS keychain'
+                        }
+                      >
+                        <ShieldCheck className="h-3 w-3" />
+                        {isTauriRuntime()
+                          ? keychainBackend
+                          : 'Browser preview storage'}
+                      </span>
                     </div>
-                    <span
-                      className={`inline-flex items-center gap-1 text-[11px] font-medium ${
-                        keychainAvailable
-                          ? 'text-[var(--success)]'
-                          : 'text-[var(--text-muted)]'
-                      }`}
-                      title={
-                        isTauriRuntime()
-                          ? "API keys are stored in your OS credential vault, never in the app's settings file"
-                          : 'Browser preview keeps keys in localStorage; the desktop app uses the OS keychain'
-                      }
-                    >
-                      <ShieldCheck className="h-3 w-3" />
-                      {isTauriRuntime()
-                        ? keychainBackend
-                        : 'Browser preview storage'}
-                    </span>
                   </div>
                   <div className="relative flex items-center">
                     <input
+                      id="settings-api-key-input"
                       aria-label="API key"
+                      autoComplete="off"
+                      spellCheck={false}
                       type={showKey[selectedTab] ? 'text' : 'password'}
                       value={activeProviderCfg.apiKey}
                       onChange={(e) =>
@@ -3019,11 +3080,17 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                 </div>
 
                 <div>
-                  <div className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
+                  <label
+                    htmlFor="settings-base-url-input"
+                    className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]"
+                  >
                     Base URL
-                  </div>
+                  </label>
                   <input
+                    id="settings-base-url-input"
                     aria-label="Base URL"
+                    autoComplete="off"
+                    spellCheck={false}
                     type="text"
                     value={activeProviderCfg.baseUrl}
                     onChange={(e) =>
@@ -3037,23 +3104,13 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
 
                 <div>
                   <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-                    <div className="text-[12px] font-medium text-[var(--text-primary)]">
+                    <label
+                      htmlFor="settings-default-model-input"
+                      className="text-[12px] font-medium text-[var(--text-primary)]"
+                    >
                       Default Model
-                    </div>
+                    </label>
                     <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        disabled={testingConnection}
-                        onClick={() => void handleTestConnection(activeProviderId)}
-                        className="inline-flex min-h-7 items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[var(--accent-text)] hover:bg-[var(--accent-soft)] disabled:opacity-50"
-                      >
-                        {testingConnection ? (
-                          <RefreshCw className="h-3 w-3 animate-spin" />
-                        ) : (
-                          <Zap className="h-3 w-3" />
-                        )}
-                        {testingConnection ? 'Testing…' : 'Test connection'}
-                      </button>
                       <button
                         type="button"
                         disabled={loadingModels}
@@ -3071,12 +3128,15 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                     if (apiKeyErrors[activeProviderId]) return null;
                     const check = connectionChecks[activeProviderId];
                     if (!check) {
+                      const keylessServer = Boolean(activePreset && !activePreset.requiresKey);
                       return isConnectionConfigured(
                         activeProviderId,
                         settings.providers,
                       ) ? (
                         <p className="mt-1.5 text-[11px] text-[var(--warning)]">
-                          Key saved — not verified yet. Use Test connection to check it.
+                          {keylessServer
+                            ? 'Local server — no key required. Use Test connection to verify.'
+                            : 'Key saved — not verified yet. Use Test connection to check it.'}
                         </p>
                       ) : null;
                     }
@@ -3101,7 +3161,10 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                     );
                   })()}
                   <input
+                    id="settings-default-model-input"
                     aria-label="Default model ID"
+                    autoComplete="off"
+                    spellCheck={false}
                     type="text"
                     value={activeProviderCfg.customModel}
                     onChange={(e) =>

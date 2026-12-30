@@ -170,6 +170,7 @@ export function getToolRisk(
     case 'read_file':
     case 'list_files':
     case 'search_files':
+    case 'get_app_help':
     case 'update_tasks':
     case 'task_output':
     case 'task_stop':
@@ -609,6 +610,7 @@ const TOOL_ACTION_LABELS: Record<string, string> = {
   list_files: 'List files',
   search_files: 'Search files',
   update_tasks: 'Update the task list',
+  get_app_help: 'Read the NexusAgent guide',
   web_search: 'Search the web',
   web_fetch: 'Read a web page',
 };

@@ -141,7 +141,7 @@ export function RightDrawer() {
           type="button"
           onClick={() => setDrawerOpen(false)}
           aria-label="Close panel"
-          title={`Close panel (${modKey}+Shift+C)`}
+          title={`Close panel (${modKey}+Shift+B)`}
           className="ml-auto inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
         >
           <X className="h-3.5 w-3.5" aria-hidden="true" />

@@ -252,6 +252,130 @@ describe('provider HTTP & stream behavior', () => {
   });
 });
 
+describe('OpenRouter protocol', () => {
+  const openRouterCfg: ModelConfig = {
+    ...baseCfg,
+    providerId: 'openai-compatible:openrouter',
+    model: 'openrouter/free',
+    baseUrl: 'https://openrouter.ai/api/v1',
+  };
+
+  it('sends attribution headers and captures payload.model + streamed reasoning_details', async () => {
+    apiFetchMock.mockResolvedValueOnce(
+      sseResponse([
+        `data: ${JSON.stringify({
+          model: 'nvidia/nemotron-3-ultra-550b-a55b:free',
+          choices: [
+            {
+              delta: {
+                reasoning_details: [
+                  { type: 'reasoning.text', text: 'Hello ', index: 0, id: 'r1' },
+                ],
+              },
+            },
+          ],
+        })}\n\n`,
+        `data: ${JSON.stringify({
+          model: 'nvidia/nemotron-3-ultra-550b-a55b:free',
+          choices: [
+            {
+              delta: {
+                reasoning_details: [
+                  { type: 'reasoning.text', text: 'world', index: 0, id: 'r1' },
+                  { type: 'reasoning.encrypted', data: 'opaque', index: 1 },
+                ],
+                content: 'Answer',
+              },
+              finish_reason: 'stop',
+            },
+          ],
+        })}\n\n`,
+        'data: [DONE]\n\n',
+      ]),
+    );
+    const chunks: StreamChunk[] = [];
+    await openaiProvider.sendMessage(
+      [{ role: 'user', content: 'hello' }],
+      { ...openRouterCfg, reasoningEffort: 'high' },
+      ws,
+      (c) => chunks.push(c),
+    );
+
+    const [url, init] = apiFetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('https://openrouter.ai/api/v1/chat/completions');
+    const headers = init.headers as Record<string, string>;
+    expect(headers['HTTP-Referer']).toBe('https://github.com/Fullclip634/NexusAgent');
+    expect(headers['X-OpenRouter-Title']).toBe('NexusAgent');
+    const body = JSON.parse(init.body as string);
+    expect(body.reasoning).toEqual({ effort: 'high' });
+    expect(body.reasoning_effort).toBeUndefined();
+
+    expect(chunks.find((c) => c.type === 'model')?.resolvedModel).toBe(
+      'nvidia/nemotron-3-ultra-550b-a55b:free',
+    );
+    const details = chunks.find((c) => c.type === 'reasoning_details')?.reasoningDetails;
+    expect(details).toEqual([
+      { type: 'reasoning.text', text: 'Hello world', index: 0, id: 'r1' },
+      { type: 'reasoning.encrypted', data: 'opaque', index: 1 },
+    ]);
+    expect(chunks[chunks.length - 1].type).toBe('done');
+  });
+
+  it('honors mandatory/default_enabled reasoning and omits unsupported off for mandatory models', async () => {
+    apiFetchMock.mockResolvedValue(
+      sseResponse([
+        `data: ${JSON.stringify({ choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] })}\n\n`,
+        'data: [DONE]\n\n',
+      ]),
+    );
+    const run = async (cfg: Partial<ModelConfig>) => {
+      apiFetchMock.mockClear();
+      await openaiProvider.sendMessage(
+        [{ role: 'user', content: 'hi' }],
+        { ...openRouterCfg, ...cfg },
+        ws,
+        () => undefined,
+      );
+      return JSON.parse((apiFetchMock.mock.calls[0][1] as RequestInit).body as string);
+    };
+
+    const mandatoryOff = await run({
+      reasoningMode: 'off',
+      reasoningMandatory: true,
+      reasoningDefaultEnabled: false,
+    });
+    expect(mandatoryOff.reasoning).toEqual({ enabled: true });
+
+    const defaultEnabled = await run({ reasoningDefaultEnabled: true });
+    expect(defaultEnabled.reasoning).toEqual({ enabled: true });
+
+    const disabled = await run({ reasoningMode: 'off' });
+    expect(disabled.reasoning).toEqual({ enabled: false });
+  });
+
+  it('replays reasoning_details on assistant tool-call turns only for OpenRouter', () => {
+    const messages = [
+      {
+        role: 'assistant' as const,
+        content: '',
+        thinking: 'raw thought',
+        reasoningDetails: [{ type: 'reasoning.encrypted', data: 'cipher', index: 0 }],
+        toolCalls: [{ id: 't1', name: 'read_file', arguments: { path: 'a.ts' } }],
+      },
+    ];
+    const withDetails = formatOpenAiChatMessages(messages, 'sys', false, {
+      includeReasoningDetails: true,
+    }) as Array<Record<string, unknown>>;
+    expect(withDetails[1].reasoning_details).toEqual([
+      { type: 'reasoning.encrypted', data: 'cipher', index: 0 },
+    ]);
+    const without = formatOpenAiChatMessages(messages, 'sys', false) as Array<
+      Record<string, unknown>
+    >;
+    expect(without[1].reasoning_details).toBeUndefined();
+  });
+});
+
 describe('retry and secret persistence', () => {
   it('retries 429 with Retry-After: 0 and never retries 401', async () => {
     apiFetchMock
