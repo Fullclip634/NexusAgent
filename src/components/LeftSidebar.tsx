@@ -270,14 +270,14 @@ export function LeftSidebar() {
                         </div>
                         {thread.worktreeBranch && (
                           <div
-                            className="mt-0.5 flex items-center gap-1 text-[11px] font-medium text-[var(--accent-text)]"
+                            className="mt-0.5 flex items-center gap-1 text-[12px] font-medium text-[var(--accent-text)]"
                             title={`Git worktree branch: ${thread.worktreeBranch}`}
                           >
                             <GitBranch className="h-3 w-3 shrink-0" aria-hidden="true" />
                             <span className="truncate">{thread.worktreeBranch}</span>
                           </div>
                         )}
-                        <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+                        <div className="mt-0.5 flex items-center gap-1.5 text-[12px] text-[var(--text-muted)]">
                           {thread.providerUnset ? (
                             <>
                               <Boxes
@@ -337,7 +337,7 @@ export function LeftSidebar() {
                         </div>
                         {thread.workspacePath && thread.workspacePath !== workspacePath && (
                           <div
-                            className="mt-0.5 flex min-w-0 items-center gap-1 text-[11px] text-[var(--text-muted)]"
+                            className="mt-0.5 flex min-w-0 items-center gap-1 text-[12px] text-[var(--text-muted)]"
                             title={`Workspace folder: ${thread.workspacePath}`}
                           >
                             <FolderOpen className="h-3 w-3 shrink-0" aria-hidden="true" />
@@ -397,7 +397,7 @@ export function LeftSidebar() {
                                 void deleteThread(thread.id);
                                 setConfirmDeleteId(null);
                               }}
-                              className="rounded-md bg-[var(--danger-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--danger)]"
+                              className="rounded-md bg-[var(--danger-soft)] px-1.5 py-0.5 text-[12px] font-medium text-[var(--danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--danger)]"
                               title="Confirm delete thread"
                             >
                               Delete?
@@ -497,7 +497,7 @@ export function LeftSidebar() {
             {workspacePath ? (
               <>
                 <div
-                  className="mb-1 truncate px-1.5 font-mono text-[11px] text-[var(--text-muted)]"
+                  className="mb-1 truncate px-1.5 font-mono text-[12px] text-[var(--text-muted)]"
                   title={workspacePath}
                 >
                   {workspacePath}

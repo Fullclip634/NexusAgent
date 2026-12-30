@@ -107,6 +107,10 @@ test.describe('QA follow-ups (0.21.5)', () => {
     await expect(
       palette.getByRole('option', { name: /Detect local AI apps/ }),
     ).toBeVisible();
+    await input.fill('export');
+    await expect(
+      palette.getByRole('option', { name: /Export conversation to Markdown file/ }),
+    ).toBeVisible();
   });
   test('Settings → Diagnostics shows a copyable report without API keys; hydrate stamps the schema version', async ({
     page,

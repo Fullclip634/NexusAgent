@@ -40,7 +40,7 @@ export function ComposerFooter({ ctx }: { ctx: ComposerController }) {
   } = ctx;
 
   return (
-        <div className="mt-1.5 flex min-h-7 flex-wrap items-center justify-between gap-x-3 gap-y-0.5 px-1 text-[11px] text-[var(--text-muted)]">
+        <div className="mt-1.5 flex min-h-7 flex-wrap items-center justify-between gap-x-3 gap-y-0.5 px-1 text-[12px] text-[var(--text-muted)]">
           <div ref={usagePanelRef} className="relative flex min-w-0 items-center gap-1.5">
             {workspacePath && (
             <button
@@ -192,7 +192,7 @@ export function ComposerFooter({ ctx }: { ctx: ComposerController }) {
               type="button"
               disabled={isCompacting || isRunning || !hasMessages}
               onClick={() => void compactActiveThread()}
-              className="inline-flex min-h-7 items-center whitespace-nowrap rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-50"
+              className="inline-flex min-h-7 items-center whitespace-nowrap rounded-md px-1.5 py-0.5 text-[12px] font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-50"
               title={
                 hasMessages
                   ? 'Compact: summarize older turns into a short recap to free context space (/compact). Recent messages are kept as-is.'

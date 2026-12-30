@@ -5,6 +5,7 @@ import {
   CircleHelp,
   Command,
   Copy,
+  Download,
   FileText,
   FolderOpen,
   GitBranch,
@@ -29,9 +30,12 @@ import {
   threadMatchesQuery,
   type SearchGroup,
 } from '../lib/palette';
-import { searchWorkspaceFiles } from '../lib/tauriBridge';
+import { invoke } from '@tauri-apps/api/core';
+import { save as saveDialog } from '@tauri-apps/plugin-dialog';
+import { searchWorkspaceFiles, isTauriRuntime } from '../lib/tauriBridge';
+import { toErrorMessage } from '../lib/errors';
 import { copyTextToClipboard } from '../lib/clipboard';
-import { buildThreadMarkdown } from '../lib/exportMarkdown';
+import { buildThreadMarkdown, suggestMarkdownFilename } from '../lib/exportMarkdown';
 import { modKeyLabel } from '../lib/platform';
 import { useAppStore } from '../store/useAppStore';
 import type { WorkspaceNode } from '../types';
@@ -191,6 +195,34 @@ export function CommandPalette() {
     );
   }, []);
 
+  const exportActiveThreadMarkdown = useCallback(async () => {
+    const state = useAppStore.getState();
+    const thread = state.threads.find((t) => t.id === state.activeThreadId);
+    if (!thread || thread.messages.length === 0) {
+      state.pushToast('info', 'Nothing to export — this thread has no messages yet.');
+      return;
+    }
+    if (!isTauriRuntime()) {
+      state.pushToast(
+        'info',
+        'Saving a file needs the NexusAgent desktop app. Use "Copy conversation as Markdown" instead.',
+      );
+      return;
+    }
+    try {
+      const path = await saveDialog({
+        defaultPath: suggestMarkdownFilename(thread.title),
+        filters: [{ name: 'Markdown', extensions: ['md'] }],
+      });
+      if (!path) return;
+      await invoke('write_export_file', { path, content: buildThreadMarkdown(thread) });
+      const savedName = path.split(/[\\/]/).pop() || path;
+      state.pushToast('success', `Conversation saved to ${savedName}.`);
+    } catch (err) {
+      state.pushToast('error', toErrorMessage(err, 'Could not save the Markdown export.'));
+    }
+  }, []);
+
   const items: PaletteItem[] = useMemo(() => {
     if (mode === 'commands') {
       const commandList: PaletteItem[] = [
@@ -229,6 +261,13 @@ export function CommandPalette() {
           hint: 'Paste this thread into docs, issues or another chat',
           icon: <Copy className="h-3.5 w-3.5" />,
           run: () => void copyActiveThreadMarkdown(),
+        },
+        {
+          id: 'cmd-export-markdown-file',
+          label: 'Export conversation to Markdown file…',
+          hint: 'Save this thread as a .md file (desktop app)',
+          icon: <Download className="h-3.5 w-3.5" />,
+          run: () => void exportActiveThreadMarkdown(),
         },
         {
           id: 'cmd-search-threads',
@@ -406,6 +445,7 @@ export function CommandPalette() {
     files,
     createThread,
     copyActiveThreadMarkdown,
+    exportActiveThreadMarkdown,
     setPaletteMode,
     setDrawerTab,
     setSettingsOpen,
