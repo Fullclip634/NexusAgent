@@ -148,7 +148,7 @@ function TreeRow({ node, depth, onContextMenu, renameSignal }: TreeRowProps) {
         style={{ paddingLeft: `${depth * 12 + 8}px` }}
         className="flex items-center gap-1 py-1 pr-1.5"
       >
-        <input
+        <input name="filetree-field-151"
           // biome-ignore lint/a11y/noAutofocus: rename input is revealed by an explicit user action
           autoFocus
           value={renameDraft}
@@ -341,7 +341,7 @@ export function FileTree({ nodes }: FileTreeProps) {
   return (
     <div className="space-y-1 py-1">
       <div className="flex items-center gap-1 px-2">
-        <input
+        <input name="filetree-field-344"
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
           placeholder="Filter files…"
@@ -382,7 +382,7 @@ export function FileTree({ nodes }: FileTreeProps) {
           }}
           className="flex items-center gap-1 px-2"
         >
-          <input
+          <input name="filetree-field-385"
             // biome-ignore lint/a11y/noAutofocus: create input is revealed by an explicit user action
             autoFocus
             value={createDraft}

@@ -5,6 +5,33 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.21.0] - 2026-12-30
+
+### Fixed
+
+- **Monaco no longer eager-loads on first paint.** Vite's preload helper was landing in the lazy `monaco-languages` chunk, so the entry statically imported Monaco (2.9 MB + CSS). The helper now gets its own `vite-helpers` chunk; `dist/index.html` no longer modulepreloads Monaco/styles. The build smoke check fails if that regression returns.
+- **OpenRouter `:batch` models** (93 async Batch API variants) are filtered out of the chat catalog; `isOpenRouterEndpoint` now matches only the URL hostname (`openrouter.ai` / subdomains), rejecting spoofed hosts and query-string tricks.
+- **Max Output Tokens HTML5 validation:** input step is 256 (so the default 16384 and 4096 are valid) and the helper text now says the default is 16384 with 4096 a safe lower setting.
+- **System prompt slimmed** (no-workspace path): NATIVE_TOOLS_NO_WORKSPACE_SYSTEM_PROMPT omits file/shell tool instructions, the full native prompt drops the `<thinking>` XML instruction, and `APP_HELP_SUMMARY` is shorter — cutting the 1,080-token no-folder request substantially.
+- **Mobile Agent ↔ Chat access:** the title-bar mode button is visible at every width (compact Agent/Chat label on small screens) and **Switch to Agent/Chat mode** is in the command palette. Direct-API Chat mode no longer fires a duplicate toast alongside the composer notice; the composer Permissions controls are disabled with an explanatory tooltip while Chat mode is active.
+- **Permissions dropdown leaks CLI internals** before a model is chosen: the placeholder CLI key is ignored for permission labels/tooltips until a real provider is selected, so users see plain Plan/Ask/Auto-edit/Full auto copy.
+- **Conversation actions:** user messages now offer **Edit & resend**, **Fork from this message**, **Delete message**; assistant replies offer **Regenerate reply**, **Fork from this reply**, **Delete reply**; stopped replies now show **Retry** (not just interrupted turns). Blank-reply **Choose another model** opens the model picker instead of Settings.
+- **Settings verification & fetch:** the Verified / Last check failed / key-saved status now renders under the API Key field (not Default Model); Fetch Models right after a successful Test connection reuses the fresh catalog instead of firing a duplicate `/models` request/toast.
+- **Settings copy & browser-mode guards:** browser preview shows a view-only note and disables Add Server / Add Playwright Browser / Add Chrome DevTools; the new-connection form says browser storage instead of OS keychain in preview; the network note explains browser vs desktop proxy/cert behavior; CLI cards are hidden on the browser Preview Local AI apps tab.
+- **New connection flow:** Connection Name is prefilled from the preset, API Key has a show/hide toggle, and **Test connection** works before adding (with inline OK/error status).
+- **Model pricing & limits:** Settings shows input direction (`$0.30/M in`, title includes output), the model picker shows paid input prices alongside Free, and OpenRouter/free-only views warn about free-tier rate limits (~20 RPM / 50 RPD without credits).
+- **Effort selectors:** levels sort ascending (none/minimal/low/medium/high/extra high/max) and `xhigh` displays as **Extra high**; the thinking-parameters Auto option explains it uses catalog metadata or model name; the effort override helper clarifies it is connection-wide.
+- **Model picker polish:** static provider group labels match Settings (`Claude`, `OpenAI`, `Gemini`); thread rows use catalog display names (e.g. Free Models Router) consistently in title bar and sidebar; refresh is disabled on unconfigured providers; `@` no longer suggests subagents without a workspace and `/` surfaces `/subagent` in the default list; paid prices and free-tier notes are shown.
+- **First-run duplication:** the composer footer no longer repeats the folder chip when no folder is open; onboarding says "N steps done · then send your first message"; Detect local AI apps in browser preview explains it needs the desktop app instead of doing nothing.
+- **Layout & readability:** sidebar thread actions are hover/focus-only overlays so long folder/model labels keep their width even on the active row; empty Terminal defaults to 28% height; inline thread delete confirmation cancels on Escape; internal `[Agent] Native tool mode…` log lines are hidden from expanded reasoning; JetBrains Mono ligatures are disabled for code/inputs (`<=` no longer renders as `≤`); Settings model list has a bottom fade; browser terminal explains it runs in the desktop app.
+- **Accessibility:** title-bar/composer workspace chips' accessible names now include their visible labels (fixes `label-content-name-mismatch`); every form field has a `name` (and key fields have `id`); the attach menu's Select Folder is a `menuitem`; the background content is `inert` while a modal is open; Help scroll region keeps its gradient cue.
+- **Security hardening:** browser-preview artifact `srcDoc` gets the same strict CSP meta as the Rust `artifact:` protocol (no network exfiltration); `web_fetch_url` pins each hop's DNS answer to the validated addresses (prevents rebinding) and blocks `0.0.0.0/8`, documentation/benchmark ranges (`192.0.2.0/24`, `198.18.0.0/15`, `198.51.100.0/24`, `203.0.113.0/24`) in addition to loopback/private/link-local/CGNAT.
+
+### Tests
+
+- **533 unit tests** across 77 files (new: effort sorting/labels, artifact CSP injection, conversation message actions, `:batch` filtering, OpenRouter hostname matching, compact native prompts, plus updated usage/workspace/a11y expectations).
+- **48 Playwright visual tests** (new: mobile mode + locked Chat permissions; first-run @/slash/detect/terminal/MCP guards + inert modal; edit & resend/regenerate/fork/delete end-to-end; verification placement/fetch dedupe/max-token validity/new-connection test flow).
+
 ## [0.20.0] - 2026-12-30
 
 ### Fixed

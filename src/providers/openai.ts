@@ -169,6 +169,8 @@ export function parseCompatibleModelCatalog(
       (modality) => modality.toLowerCase(),
     );
     if (outputModalities.some((modality) => modality !== 'text')) continue;
+    // `:batch` variants are async Batch API entries, not interactive chat ids.
+    if (/:batch$/i.test(id)) continue;
     ids.push(id);
     const entry: ModelCatalogEntry = {};
     const displayName = typeof model.name === 'string' ? model.name.trim() : '';
@@ -245,8 +247,18 @@ async function listCompatibleModels(
   return (await fetchCompatibleModelCatalog(baseUrl, apiKey)).ids;
 }
 
-function isOpenRouterEndpoint(baseUrl: string): boolean {
-  return /openrouter\.ai/i.test(baseUrl.trim());
+export function isOpenRouterEndpoint(baseUrl: string): boolean {
+  const trimmed = baseUrl.trim();
+  if (!trimmed) return false;
+  // Match only the URL hostname, never a path/query substring or a spoofed host
+  // such as `evil-openrouter.ai` / `openrouter.ai.evil.test`.
+  try {
+    const parsed = new URL(trimmed.includes('://') ? trimmed : `https://${trimmed}`);
+    const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
+    return host === 'openrouter.ai' || host.endsWith('.openrouter.ai');
+  } catch {
+    return false;
+  }
 }
 
 /**

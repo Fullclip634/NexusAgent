@@ -29,9 +29,11 @@ describe('accessibility smoke', () => {
     expect(composer).toContain('aria-label="Permissions"');
     expect(composer).toContain('aria-haspopup="dialog"');
     expect(composer).toContain('aria-label="Attach files"');
-    // Mode is switched from the title bar (and Settings); the composer exposes the folder, permissions and model controls.
-    expect(composer).toContain(
-      'aria-label="No project folder open. Click to open a folder."',
+    // Mode is switched from the title bar (and Settings); the title bar owns the
+    // always-visible workspace chip ("No folder") while the composer exposes
+    // permissions, attachments and the model picker.
+    expect(titleBar).toContain(
+      'aria-label="No folder — no project folder open. Click to open a folder."',
     );
     expect(composer).not.toContain('aria-label="Mode: Agent. Click to switch to Chat."');
     expect(composer).toContain('title="Choose a model to start chatting"');

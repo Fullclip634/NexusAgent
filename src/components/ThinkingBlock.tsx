@@ -22,8 +22,12 @@ export function formatThinkingDuration(ms: number): string {
     : `Thought for ${minutes}m`;
 }
 
+const INTERNAL_NOTICE_LINE = /^\s*\[Agent\] Native tool mode:/;
+
 export function ThinkingBody({ content }: { content: string }) {
-  const lines = content.split('\n');
+  const lines = content
+    .split('\n')
+    .filter((line) => !INTERNAL_NOTICE_LINE.test(line));
   return (
     <>
       {lines.map((line, index) => (

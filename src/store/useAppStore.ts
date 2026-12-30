@@ -145,6 +145,7 @@ import {
   launchCliLogin,
   launchCliLogout,
   listenCliInstallProgress,
+  NATIVE_TOOLS_NO_WORKSPACE_SYSTEM_PROMPT,
   NATIVE_TOOLS_SYSTEM_PROMPT,
   planCliInstalls,
   resolveApiModelId,
@@ -856,6 +857,9 @@ interface AppState {
   sendMessage: (text: string) => Promise<void>;
   /** Removes a failed reply and re-runs the user message that produced it. */
   retryMessage: (messageId: string) => Promise<void>;
+  editAndResendMessage: (messageId: string, newText: string) => Promise<void>;
+  deleteMessage: (messageId: string) => Promise<void>;
+  forkThreadFromMessage: (messageId: string) => Promise<void>;
   stopStreaming: (threadId?: string) => void;
   registerBackgroundTask: (task: {
     id: string;
@@ -1899,7 +1903,9 @@ export const useAppStore = create<AppState>((set, get) => {
         settings.promptMode,
         settings.customSystemPrompt,
         { ...workspaceContext, attachedFiles: [] },
-        NATIVE_TOOLS_SYSTEM_PROMPT,
+        workspacePath
+          ? NATIVE_TOOLS_SYSTEM_PROMPT
+          : NATIVE_TOOLS_NO_WORKSPACE_SYSTEM_PROMPT,
       );
       const rulesBlock = buildProjectRulesBlock(rulesText);
       const skillsBlock = buildSkillsCatalogBlock(
@@ -2341,12 +2347,6 @@ export const useAppStore = create<AppState>((set, get) => {
         }
         let useNativeTools = toolDefs.length > 0;
         let retriedWithoutTools = false;
-        if (useNativeTools) {
-          updateAssistant((m) => ({
-            ...m,
-            thinking: `${m.thinking ?? ''}[Agent] Native tool mode: ${toolDefs.length} tool(s) available · permission mode: ${activePermissionMode}\n`,
-          }));
-        }
 
         const effectiveCatalogEntry = getApiCatalogEntry(
           providerId as ApiProviderId,
@@ -6183,6 +6183,174 @@ export const useAppStore = create<AppState>((set, get) => {
       documents,
       { skipUserMessage: true },
     );
+  },
+
+  editAndResendMessage: async (messageId, newText) => {
+    const trimmed = newText.trim();
+    if (!trimmed) {
+      get().pushToast('info', 'Message cannot be empty.');
+      return;
+    }
+    const thread = get().threads.find((t) =>
+      t.messages.some((m) => m.id === messageId),
+    );
+    if (!thread) return;
+    const index = thread.messages.findIndex((m) => m.id === messageId);
+    const target = thread.messages[index];
+    if (!target || target.role !== 'user') return;
+    if (activeRuns.has(thread.id)) {
+      get().pushToast('info', 'Stop the current reply before editing this message.');
+      return;
+    }
+    if (thread.providerUnset) {
+      get().pushToast('info', 'Choose a model before resending this message.');
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('nexus:open-model-picker'));
+      }
+      return;
+    }
+    if (!isProviderUsable(thread.providerId, get().settings, get().cliStatuses)) {
+      const providerName = getProvider(thread.providerId).shortName;
+      get().pushToast(
+        'info',
+        isCliProvider(thread.providerId)
+          ? `${providerName} isn’t installed or signed in yet. Finish setup in Settings to resend.`
+          : `${providerName} isn’t connected yet. Add an API key in Settings to resend.`,
+      );
+      get().setSettingsOpen(true);
+      return;
+    }
+    const edited: ChatMessage = { ...target, content: trimmed };
+    const nextThreads: Thread[] = get().threads.map((t) =>
+      t.id === thread.id
+        ? {
+            ...t,
+            messages: [...t.messages.slice(0, index), edited],
+            updatedAt: Date.now(),
+          }
+        : t,
+    );
+    set({ threads: nextThreads });
+    persistThreads(nextThreads, get().activeThreadId);
+    const images: PendingImageAttachment[] = (target.attachedImages ?? []).map(
+      (img, i) => ({
+        id: `${messageId}-edit-image-${i}`,
+        name: `image-${i + 1}`,
+        mimeType: img.mimeType,
+        data: img.data,
+      }),
+    );
+    const documents: PendingDocumentAttachment[] = (
+      target.attachedDocuments ?? []
+    ).map((doc, i) => ({
+      id: `${messageId}-edit-document-${i}`,
+      name: doc.name,
+      mimeType: doc.mimeType,
+      data: doc.data,
+      ...(doc.pages !== undefined ? { pages: doc.pages } : {}),
+      ...(doc.text !== undefined ? { text: doc.text } : {}),
+      ...(doc.truncated ? { truncated: true } : {}),
+    }));
+    await startThreadRun(
+      thread.id,
+      trimmed,
+      target.attachments ?? [],
+      images,
+      documents,
+      { skipUserMessage: true },
+    );
+  },
+
+  deleteMessage: async (messageId) => {
+    const thread = get().threads.find((t) =>
+      t.messages.some((m) => m.id === messageId),
+    );
+    if (!thread) return;
+    if (activeRuns.has(thread.id)) {
+      get().pushToast('info', 'Stop the current reply before deleting a message.');
+      return;
+    }
+    const nextThreads: Thread[] = get().threads.map((t) =>
+      t.id === thread.id
+        ? {
+            ...t,
+            messages: t.messages.filter((m) => m.id !== messageId),
+            updatedAt: Date.now(),
+          }
+        : t,
+    );
+    const state = get();
+    set({
+      threads: nextThreads,
+      ...(state.activeArtifact?.messageId === messageId
+        ? { activeArtifact: null }
+        : {}),
+    });
+    persistThreads(nextThreads, state.activeThreadId);
+  },
+
+  forkThreadFromMessage: async (messageId) => {
+    const thread = get().threads.find((t) =>
+      t.messages.some((m) => m.id === messageId),
+    );
+    if (!thread) return;
+    if (activeRuns.has(thread.id)) {
+      get().pushToast('info', 'Stop the current reply before forking this thread.');
+      return;
+    }
+    const index = thread.messages.findIndex((m) => m.id === messageId);
+    if (index < 0) return;
+    const now = Date.now();
+    // Fresh message ids keep actions/status keys unambiguous across the fork.
+    const messages = thread.messages.slice(0, index + 1).map((message) => {
+      const nextId = createId('msg');
+      return {
+        ...message,
+        id: nextId,
+        isStreaming: false,
+        ...(message.fileEditStatuses
+          ? {
+              fileEditStatuses: Object.fromEntries(
+                Object.entries(message.fileEditStatuses).map(([key, value]) => [
+                  key.replaceAll(message.id, nextId),
+                  value,
+                ]),
+              ),
+            }
+          : {}),
+      };
+    });
+    const newThread: Thread = {
+      id: createId('thread'),
+      title: `${thread.title} (fork)`,
+      providerId: thread.providerId,
+      model: thread.model,
+      ...(thread.providerUnset ? { providerUnset: true } : {}),
+      ...(thread.effort ? { effort: thread.effort } : {}),
+      ...(thread.permissionMode ? { permissionMode: thread.permissionMode } : {}),
+      ...(thread.openAiApiStyle ? { openAiApiStyle: thread.openAiApiStyle } : {}),
+      ...(thread.subagentsEnabled ? { subagentsEnabled: true } : {}),
+      messages,
+      workspacePath: thread.workspacePath,
+      ...(thread.worktreePath ? { worktreePath: thread.worktreePath } : {}),
+      ...(thread.worktreeBranch ? { worktreeBranch: thread.worktreeBranch } : {}),
+      ...(thread.worktreeRepoPath ? { worktreeRepoPath: thread.worktreeRepoPath } : {}),
+      createdAt: now,
+      updatedAt: now,
+    };
+    const nextThreads = [newThread, ...get().threads];
+    set({
+      threads: nextThreads,
+      activeThreadId: newThread.id,
+      attachedFiles: [],
+      pendingImages: [],
+      pendingDocuments: [],
+      inspector: null,
+      activeArtifact: null,
+      drawerTab: 'preview',
+    });
+    persistThreads(nextThreads, newThread.id);
+    get().pushToast('success', `Forked into “${newThread.title}”.`);
   },
 
   stopStreaming: (threadId) => {

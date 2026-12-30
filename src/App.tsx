@@ -262,6 +262,7 @@ export function App() {
     <div className="flex h-full w-full flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <div
         aria-hidden={modalOpen || undefined}
+        inert={modalOpen ? true : undefined}
         className="flex min-h-0 flex-1 flex-col"
       >
       <TitleBar />

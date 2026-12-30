@@ -5,6 +5,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { isTauriRuntime } from '../lib/tauriBridge';
 import { ChevronDown, Plus, RotateCcw, SquareTerminal, X } from 'lucide-react';
 import type { IDisposable, ITheme, Terminal as XTerm } from '@xterm/xterm';
 import type { FitAddon as FitAddonType } from '@xterm/addon-fit';
@@ -440,7 +441,13 @@ export function TerminalPanel() {
   const activeTab = tabs.find((tab) => tab.key === activeKey) ?? tabs[0] ?? null;
 
   let body: ReactNode;
-  if (!workspacePath) {
+  if (!isTauriRuntime()) {
+    body = (
+      <div className="flex h-full items-center justify-center px-4 text-center text-[12px] text-[var(--text-muted)]">
+        The terminal runs in the NexusAgent desktop app.
+      </div>
+    );
+  } else if (!workspacePath) {
     body = (
       <div className="flex h-full items-center justify-center px-4 text-center text-[12px] text-[var(--text-muted)]">
         Open a project folder to start a terminal in it.

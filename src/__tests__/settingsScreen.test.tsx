@@ -80,7 +80,14 @@ import { SettingsModal } from '../components/SettingsModal';
 
 describe('settings screen smoke test', () => {
   it('uses plain-language labels and keeps raw flags in technical details', () => {
-    const html = renderToStaticMarkup(<SettingsModal initialTab="clis" />);
+    // CLI cards are desktop-only; simulate the Tauri runtime for this markup check.
+    vi.stubGlobal('window', { __TAURI_INTERNALS__: {} });
+    let html = '';
+    try {
+      html = renderToStaticMarkup(<SettingsModal initialTab="clis" />);
+    } finally {
+      vi.unstubAllGlobals();
+    }
     expect(html).toContain('Local AI apps');
     expect(html).toContain('Program path (optional)');
     expect(html).toContain('Extra launch options (optional)');

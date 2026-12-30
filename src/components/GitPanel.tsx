@@ -231,7 +231,7 @@ export function GitPanel() {
         <div className="flex min-w-0 items-center gap-1.5">
           <GitBranch className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
           {branches.length > 0 ? (
-            <select
+            <select name="gitpanel-current-branch"
               aria-label="Current branch"
               value={status.branch ?? ''}
               onChange={(e) => void handleCheckout(e.target.value)}
@@ -389,7 +389,7 @@ export function GitPanel() {
           </div>
 
           <div className="shrink-0 border-t border-[var(--border-subtle)] p-2.5">
-            <textarea
+            <textarea name="gitpanel-commit-message"
               aria-label="Commit message"
               value={commitMessage}
               onChange={(e) => setCommitMessage(e.target.value)}

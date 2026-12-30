@@ -92,7 +92,7 @@ export function WorktreeDialog({ open, onClose, onCreate }: WorktreeDialogProps)
           >
             Branch name
           </label>
-          <input
+          <input name="worktreedialog-worktree-branch-input"
             id="worktree-branch-input"
             data-autofocus
             type="text"

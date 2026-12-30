@@ -6,6 +6,10 @@ import {
   searchAppHelp,
 } from '../lib/appHelp';
 import { executeAgentTool, getAppHelpToolDefinition } from '../lib/agentTools';
+import {
+  NATIVE_TOOLS_NO_WORKSPACE_SYSTEM_PROMPT,
+  NATIVE_TOOLS_SYSTEM_PROMPT,
+} from '../providers/prompts';
 import { buildEffectiveSystemPrompt } from '../providers/prompts';
 
 describe('built-in app help', () => {
@@ -65,6 +69,17 @@ describe('built-in app help', () => {
     expect(cliPrompt).toContain(APP_HELP_SUMMARY);
     expect(cliPrompt).not.toContain(APP_HELP_PROMPT);
     expect(cliPrompt.indexOf('CLI base')).toBeLessThan(cliPrompt.indexOf(APP_HELP_SUMMARY));
+  });
+
+  it('keeps native system prompts compact and omits tool/thinking bloat without a workspace', () => {
+    expect(NATIVE_TOOLS_SYSTEM_PROMPT).not.toContain('<thinking>');
+    expect(NATIVE_TOOLS_SYSTEM_PROMPT.length).toBeLessThan(1800);
+    expect(NATIVE_TOOLS_NO_WORKSPACE_SYSTEM_PROMPT).not.toContain('<thinking>');
+    expect(NATIVE_TOOLS_NO_WORKSPACE_SYSTEM_PROMPT).not.toContain('apply_patch with unified');
+    expect(NATIVE_TOOLS_NO_WORKSPACE_SYSTEM_PROMPT.length).toBeLessThan(
+      NATIVE_TOOLS_SYSTEM_PROMPT.length,
+    );
+    expect(APP_HELP_SUMMARY.length).toBeLessThan(500);
   });
 
   it('serves relevant guide sections on demand via get_app_help', () => {

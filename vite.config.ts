@@ -38,6 +38,11 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
+          // Keep Rollup's preload helper out of the lazily-loaded Monaco chunks;
+          // otherwise the entry statically imports Monaco just to get __vitePreload.
+          if (id.includes('vite/preload-helper') || id.includes('vite/modulepreload-polyfill')) {
+            return 'vite-helpers';
+          }
           if (!id.includes('node_modules')) return undefined;
           if (id.includes('monaco-editor/esm/vs/languages/')) return 'monaco-languages';
           if (id.includes('monaco-editor')) return 'monaco-core';
