@@ -99,6 +99,7 @@ import {
 } from '../providers';
 import { verifyOpenAiCompatibleConnection } from '../providers/openai';
 import { useAppStore } from '../store/useAppStore';
+import { copyTextToClipboard } from '../lib/clipboard';
 import {
   buildDiagnosticsReport,
   type DiagnosticsCliRow,
@@ -556,24 +557,13 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
   ]);
 
   const copyDiagnostics = useCallback(async () => {
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(diagnosticsReport);
-      } else {
-        const ta = document.createElement('textarea');
-        ta.value = diagnosticsReport;
-        ta.style.position = 'fixed';
-        ta.style.opacity = '0';
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand('copy');
-        ta.remove();
-      }
-      setDiagnosticsCopied(true);
-      window.setTimeout(() => setDiagnosticsCopied(false), 1600);
-    } catch {
+    const ok = await copyTextToClipboard(diagnosticsReport);
+    if (!ok) {
       pushToast('error', 'Could not copy diagnostics — select the report text and copy it manually.');
+      return;
     }
+    setDiagnosticsCopied(true);
+    window.setTimeout(() => setDiagnosticsCopied(false), 1600);
   }, [diagnosticsReport, pushToast]);
 
   if (!isOpen) return null;

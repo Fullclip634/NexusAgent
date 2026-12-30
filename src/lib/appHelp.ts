@@ -111,12 +111,12 @@ export const APP_HELP_SECTIONS: HelpSection[] = [
     title: 'Keyboard shortcuts',
     summary: 'On macOS use Cmd; on Windows and Linux use Ctrl.',
     points: [
-      'Ctrl/Cmd + K — open the command palette; Ctrl/Cmd + Shift + K — focus the composer',
+      'Ctrl/Cmd + N — new thread; Ctrl/Cmd + K — open the command palette; Ctrl/Cmd + Shift + K — focus the composer',
       'Ctrl/Cmd + P — quick open files; Ctrl/Cmd + Shift + P — command palette; Ctrl/Cmd + Shift + F — search in files',
       'Ctrl/Cmd + Shift + B — toggle the right panel; Ctrl/Cmd + Shift + G — open the Git tab',
       'Ctrl/Cmd + Shift + L — toggle the sidebar; Ctrl/Cmd + ` — toggle the terminal',
       'Ctrl/Cmd + Shift + H — checkpoints; Ctrl/Cmd + W — close the active editor tab',
-      'Ctrl/Cmd + , — open Settings; Esc closes dialogs and collapses an open thinking row',
+      'Ctrl/Cmd + , — open Settings; Ctrl/Cmd + K → “Copy conversation as Markdown” exports the open thread; Esc closes dialogs and collapses an open thinking row',
     ],
   },
   {

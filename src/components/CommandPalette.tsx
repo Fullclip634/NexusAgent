@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ModalBackdrop } from './ModalBackdrop';
 import {
   Activity,
   CircleHelp,
   Command,
+  Copy,
   FileText,
   FolderOpen,
   GitBranch,
@@ -29,6 +30,8 @@ import {
   type SearchGroup,
 } from '../lib/palette';
 import { searchWorkspaceFiles } from '../lib/tauriBridge';
+import { copyTextToClipboard } from '../lib/clipboard';
+import { buildThreadMarkdown } from '../lib/exportMarkdown';
 import { modKeyLabel } from '../lib/platform';
 import { useAppStore } from '../store/useAppStore';
 import type { WorkspaceNode } from '../types';
@@ -174,6 +177,20 @@ export function CommandPalette() {
 
   const close = () => setPaletteMode(null);
 
+  const copyActiveThreadMarkdown = useCallback(async () => {
+    const state = useAppStore.getState();
+    const thread = state.threads.find((t) => t.id === state.activeThreadId);
+    if (!thread || thread.messages.length === 0) {
+      state.pushToast('info', 'Nothing to copy — this thread has no messages yet.');
+      return;
+    }
+    const ok = await copyTextToClipboard(buildThreadMarkdown(thread));
+    state.pushToast(
+      ok ? 'success' : 'error',
+      ok ? 'Conversation copied as Markdown.' : 'Could not copy the conversation.',
+    );
+  }, []);
+
   const items: PaletteItem[] = useMemo(() => {
     if (mode === 'commands') {
       const commandList: PaletteItem[] = [
@@ -205,6 +222,13 @@ export function CommandPalette() {
           shortcut: `${modKey}+Shift+F`,
           icon: <Search className="h-3.5 w-3.5" />,
           run: () => setPaletteMode('search'),
+        },
+        {
+          id: 'cmd-copy-markdown',
+          label: 'Copy conversation as Markdown',
+          hint: 'Paste this thread into docs, issues or another chat',
+          icon: <Copy className="h-3.5 w-3.5" />,
+          run: () => void copyActiveThreadMarkdown(),
         },
         {
           id: 'cmd-search-threads',
@@ -381,6 +405,7 @@ export function CommandPalette() {
     activeThreadId,
     files,
     createThread,
+    copyActiveThreadMarkdown,
     setPaletteMode,
     setDrawerTab,
     setSettingsOpen,
