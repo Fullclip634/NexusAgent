@@ -2015,12 +2015,7 @@ test.describe('QA audit fixes (0.20.0)', () => {
     await expect(palette).toBeVisible();
     await expect(page.locator('#palette-option-cmd-settings kbd')).toHaveText(/(Ctrl|⌘)\+?,/);
     await expect(page.locator('#palette-option-cmd-drawer kbd')).toContainText('Shift+B');
-    const focused = await page.evaluate(() => {
-      const el = document.activeElement;
-      return { tag: el?.tagName, label: el?.getAttribute('aria-label') };
-    });
-    expect(focused.tag).toBe('INPUT');
-    expect(focused.label).toBe('Type a command…');
+    await expect(page.getByRole('combobox', { name: 'Type a command…' })).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(palette).toHaveCount(0);
     await page.keyboard.press('Control+Shift+K');

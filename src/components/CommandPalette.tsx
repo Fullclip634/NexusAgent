@@ -102,6 +102,13 @@ export function CommandPalette() {
     setIndex(0);
     setSearchGroups([]);
     setSearchError(null);
+    // The dialog is already committed when this effect runs; focus the search
+    // field immediately (no timer race) so typing right after Ctrl+K works.
+    const input = inputRef.current;
+    if (input) {
+      input.focus({ preventScroll: true });
+      return;
+    }
     const timer = window.setTimeout(() => inputRef.current?.focus(), 0);
     return () => window.clearTimeout(timer);
   }, [mode]);
