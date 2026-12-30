@@ -1013,7 +1013,6 @@ export function ComposerBar() {
     const builtinNames = new Set(all.map((c) => c.name.toLowerCase()));
     const builtins = all
       .filter((c) => c.name.startsWith(query))
-      .slice(0, 6)
       .map((c) => ({ ...c, kind: 'builtin' as const }));
     const skillItems = enabledSkills
       .filter(
@@ -1027,8 +1026,20 @@ export function ComposerBar() {
         hint: skill.description || 'Skill',
         kind: 'skill' as const,
       }));
-    return [...builtins, ...skillItems].slice(0, 10);
+    // Built-ins and skills both stay reachable at "/" (the popover scrolls);
+    // truncating a combined list would push skills out behind their prefix.
+    return [...builtins, ...skillItems];
   }, [draft, enabledSkills]);
+
+  // Keep the keyboard-highlighted slash option in view inside the scrollable
+  // popover as the user arrows through built-ins and skills.
+  useEffect(() => {
+    if (slashSuggestions.length === 0) return;
+    const active = document.querySelector<HTMLElement>(
+      `[data-slash-option="${slashIndex}"]`,
+    );
+    active?.scrollIntoView({ block: 'nearest' });
+  }, [slashIndex, slashSuggestions]);
 
   const mentionMatch = useMemo(() => {
     // An @mention being typed at the end of the draft (quoted or plain).
@@ -1258,7 +1269,7 @@ export function ComposerBar() {
                 />
                 <span className="min-w-0">
                   <span className="font-medium text-[var(--text-primary)]">
-                    {currentProvider.shortName}
+                    {currentConnectionLabel ?? currentProvider.shortName}
                   </span>
                   {currentIsCli
                     ? ' isn’t installed or signed in yet.'
@@ -1277,7 +1288,7 @@ export function ComposerBar() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setSettingsOpen(true)}
+                  onClick={() => setSettingsOpen(true, currentIsCli ? 'clis' : currentProviderId)}
                   className="shrink-0 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
                 >
                   Set up in Settings
@@ -1291,13 +1302,14 @@ export function ComposerBar() {
               role="listbox"
               aria-label="Slash commands"
               tabIndex={-1}
-              className="mx-2 mt-2 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] shadow-sm"
+              className="mx-2 mt-2 max-h-[292px] overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] shadow-sm"
             >
               {slashSuggestions.map((cmd, index) => (
                 <button
                   key={cmd.name}
                   type="button"
                   role="option"
+                  data-slash-option={index}
                   aria-selected={index === slashIndex}
                   onMouseDown={(e) => {
                     e.preventDefault();

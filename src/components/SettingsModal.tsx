@@ -258,6 +258,7 @@ function renderInlineCode(text: string) {
 
 export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
   const isOpen = useAppStore((s) => s.isSettingsOpen);
+  const settingsTab = useAppStore((s) => s.settingsTab);
   const hydrated = useAppStore((s) => s.hydrated);
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
   const setHelpOpen = useAppStore((s) => s.setHelpOpen);
@@ -285,6 +286,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
   const setThreadModel = useAppStore((s) => s.setThreadModel);
   const probeProviderModels = useAppStore((s) => s.probeProviderModels);
   const testConnection = useAppStore((s) => s.testConnection);
+  const recordConnectionCheck = useAppStore((s) => s.recordConnectionCheck);
   const connectionChecks = useAppStore((s) => s.connectionChecks) ?? {};
   const detectClis = useAppStore((s) => s.detectClis);
   const loadCliInstallPlans = useAppStore((s) => s.loadCliInstallPlans);
@@ -331,6 +333,24 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
     setModelFreeOnly(false);
     setShowAllModels(false);
   }, []);
+  // Deep link: callers (the composer's "Set up in Settings" banner, send/retry
+  // redirects) can request a specific provider or special tab. Applied whenever
+  // the dialog opens with a requested tab, so the user lands on the connection
+  // that actually needs attention instead of the default landing tab.
+  useEffect(() => {
+    if (!isOpen || !settingsTab) return;
+    // Only honour known targets (a connection may have been removed since the
+    // deep link was queued); an unknown tab would render an empty pane.
+    const providers = useAppStore.getState().settings.providers;
+    const valid =
+      settingsTab === 'clis' ||
+      settingsTab === 'mcp' ||
+      settingsTab === 'general' ||
+      settingsTab === '__new__' ||
+      API_PROVIDER_ORDER.includes(settingsTab as (typeof API_PROVIDER_ORDER)[number]) ||
+      Boolean(providers[settingsTab as ApiProviderId]);
+    if (valid) selectTab(settingsTab);
+  }, [isOpen, settingsTab, selectTab]);
   const [effortLevelsText, setEffortLevelsText] = useState('');
   const [cliPreviews, setCliPreviews] = useState<Partial<Record<CliToolKey, CliPreview>>>({});
   const [runtimeInfo, setRuntimeInfo] = useState<{
@@ -1061,6 +1081,15 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
         return;
       }
     }
+    // Carry a passing "Test connection" from the add form onto the saved
+    // connection so it opens as Verified rather than "not verified yet".
+    if (newConnTest?.state === 'ok') {
+      recordConnectionCheck(id, {
+        state: 'ok',
+        checkedAt: Date.now(),
+        detail: newConnTest.detail,
+      });
+    }
     pushToast('success', `Added API connection "${name}".`);
   };
 
@@ -1418,7 +1447,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                     setSettingsOpen(false);
                     setHelpOpen(true);
                   }}
-                  className="mt-2 text-[11px] font-medium text-[var(--accent-text)] hover:underline"
+                  className="mt-2 inline-flex min-h-6 items-center text-[11px] font-medium text-[var(--accent-text)] hover:underline"
                 >
                   Not sure which to pick? Open the setup guide
                 </button>
@@ -2964,7 +2993,10 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                     aria-label="Base URL"
                     type="text"
                     value={newConnBaseUrl}
-                    onChange={(e) => setNewConnBaseUrl(e.target.value)}
+                    onChange={(e) => {
+                      setNewConnBaseUrl(e.target.value);
+                      setNewConnTest(null);
+                    }}
                     placeholder="https://api.deepseek.com/v1"
                     className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-[13px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                   />
@@ -2979,7 +3011,10 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                       aria-label="Default model"
                       type="text"
                       value={newConnModel}
-                      onChange={(e) => setNewConnModel(e.target.value)}
+                      onChange={(e) => {
+                        setNewConnModel(e.target.value);
+                        setNewConnTest(null);
+                      }}
                       placeholder="deepseek-chat"
                       className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-[13px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                     />
@@ -2991,9 +3026,10 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                     <select name="settingsmodal-api-protocol"
                       aria-label="API protocol"
                       value={newConnStyle}
-                      onChange={(e) =>
-                        setNewConnStyle(e.target.value as OpenAIApiStyle)
-                      }
+                      onChange={(e) => {
+                        setNewConnStyle(e.target.value as OpenAIApiStyle);
+                        setNewConnTest(null);
+                      }}
                       className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-[13px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                     >
                       <option value="chat_completions">Chat Completions API</option>

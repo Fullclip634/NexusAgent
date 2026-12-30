@@ -10,6 +10,7 @@ mod mcp_client;
 mod skills;
 mod terminal;
 mod web_tools;
+mod window_state;
 mod workspace_diff;
 
 use agent_tools::{agent_run_command, agent_search_files, cancel_agent_shell, ShellRunnerState};
@@ -1119,6 +1120,72 @@ fn notify_desktop(app: tauri::AppHandle, title: String, body: String) -> Result<
         .map_err(|e| e.to_string())
 }
 
+/// Logical size of the primary monitor (falls back to 1920x1080).
+fn primary_screen_size(app: &tauri::App) -> (f64, f64) {
+    match app.primary_monitor() {
+        Ok(Some(monitor)) => {
+            let scale = monitor.scale_factor();
+            if scale > 0.0 {
+                (
+                    monitor.size().width as f64 / scale,
+                    monitor.size().height as f64 / scale,
+                )
+            } else {
+                (1920.0, 1080.0)
+            }
+        }
+        _ => (1920.0, 1080.0),
+    }
+}
+
+/// Logical size/position of the main window, or `None` while maximized so a
+/// maximized frame never overwrites the restored window size.
+fn current_window_bounds(window: &tauri::WebviewWindow) -> Option<window_state::WindowBounds> {
+    if window.is_maximized().unwrap_or(false) {
+        return None;
+    }
+    let scale = window.scale_factor().ok()?;
+    if scale <= 0.0 {
+        return None;
+    }
+    let size = window.inner_size().ok()?;
+    let position = window.outer_position().ok();
+    Some(window_state::WindowBounds {
+        width: size.width as f64 / scale,
+        height: size.height as f64 / scale,
+        x: position.map(|p| p.x as f64 / scale),
+        y: position.map(|p| p.y as f64 / scale),
+    })
+}
+
+/// Persists the window bounds on move/resize (throttled) and on close.
+fn watch_window_bounds(window: &tauri::WebviewWindow, data_dir: PathBuf) {
+    let win = window.clone();
+    let last_save = std::sync::Arc::new(std::sync::Mutex::new(std::time::Instant::now()));
+    window.on_window_event(move |event| {
+        let due = match event {
+            tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed => true,
+            tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Moved(_) => {
+                let Ok(mut guard) = last_save.lock() else {
+                    return;
+                };
+                if guard.elapsed() < std::time::Duration::from_millis(500) {
+                    return;
+                }
+                *guard = std::time::Instant::now();
+                true
+            }
+            _ => false,
+        };
+        if !due {
+            return;
+        }
+        if let Some(bounds) = current_window_bounds(&win) {
+            window_state::save_bounds(&data_dir, bounds);
+        }
+    });
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let artifact_store = ArtifactStore::default();
@@ -1140,53 +1207,58 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             cli_runner::cleanup_stale_mcp_temp_files();
+            let app_data_dir = app.path().app_data_dir().ok();
             // Fit the default window to the primary monitor so the composer is
-            // never pushed off-screen on 768p laptops or small displays.
-            let mut width = 1360.0_f64;
-            let mut height = 860.0_f64;
-            if let Ok(Some(monitor)) = app.primary_monitor() {
-                let scale = monitor.scale_factor();
-                let logical_width = monitor.size().width as f64 / scale;
-                let logical_height = monitor.size().height as f64 / scale;
-                width = width.min(logical_width * 0.92).max(960.0);
-                height = height.min(logical_height * 0.92).max(620.0);
-            }
-            tauri::WebviewWindowBuilder::new(
+            // never pushed off-screen on 768p laptops or small displays, and
+            // restore the last saved size/position when it still fits the monitor.
+            let (screen_width, screen_height) = primary_screen_size(app);
+            let bounds = app_data_dir
+                .as_deref()
+                .and_then(|dir| window_state::load_bounds(dir, screen_width, screen_height))
+                .unwrap_or_else(|| window_state::default_bounds(screen_width, screen_height));
+            let mut builder = tauri::WebviewWindowBuilder::new(
                 app,
                 "main",
                 tauri::WebviewUrl::App("index.html".into()),
             )
             .title("NexusAgent")
-            .inner_size(width, height)
-            .min_inner_size(960.0, 620.0)
-            .resizable(true)
-            .center()
-            .on_navigation(move |url| {
-                let scheme = url.scheme();
-                if matches!(scheme, "about" | "blob" | "data") {
-                    return true;
-                }
-                if scheme == "tauri" || url.host_str() == Some("tauri.localhost") {
-                    return true;
-                }
-                // Isolated artifact preview iframe (registered `artifact` protocol;
-                // Windows/WebView2 serves it as http://artifact.localhost). Let the
-                // iframe load it; its own CSP blocks network access and it runs in
-                // an opaque sandboxed origin.
-                if scheme == "artifact" || url.host_str() == Some("artifact.localhost") {
-                    return true;
-                }
-                if matches!(url.host_str(), Some("localhost") | Some("127.0.0.1"))
-                    && (cfg!(dev) || url.port() == Some(1420))
-                {
-                    return true;
-                }
-                if scheme == "http" || scheme == "https" {
-                    let _ = open_external_url(url.as_str());
-                }
-                false
-            })
-            .build()?;
+            .inner_size(bounds.width, bounds.height)
+            .min_inner_size(window_state::MIN_WIDTH, window_state::MIN_HEIGHT)
+            .resizable(true);
+            builder = match (bounds.x, bounds.y) {
+                (Some(x), Some(y)) => builder.position(x, y),
+                _ => builder.center(),
+            };
+            let window = builder
+                .on_navigation(move |url| {
+                    let scheme = url.scheme();
+                    if matches!(scheme, "about" | "blob" | "data") {
+                        return true;
+                    }
+                    if scheme == "tauri" || url.host_str() == Some("tauri.localhost") {
+                        return true;
+                    }
+                    // Isolated artifact preview iframe (registered `artifact` protocol;
+                    // Windows/WebView2 serves it as http://artifact.localhost). Let the
+                    // iframe load it; its own CSP blocks network access and it runs in
+                    // an opaque sandboxed origin.
+                    if scheme == "artifact" || url.host_str() == Some("artifact.localhost") {
+                        return true;
+                    }
+                    if matches!(url.host_str(), Some("localhost") | Some("127.0.0.1"))
+                        && (cfg!(dev) || url.port() == Some(1420))
+                    {
+                        return true;
+                    }
+                    if scheme == "http" || scheme == "https" {
+                        let _ = open_external_url(url.as_str());
+                    }
+                    false
+                })
+                .build()?;
+            if let Some(dir) = app_data_dir {
+                watch_window_bounds(&window, dir);
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

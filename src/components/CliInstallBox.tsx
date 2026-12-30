@@ -84,7 +84,7 @@ export function CliInstallBox({ tool, title }: CliInstallBoxProps) {
             disabled={running}
             onClick={() => void handleInstall()}
             title={`Run "${command}" for me`}
-            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--accent)]/50 bg-[var(--accent)]/10 px-2 py-0.5 text-[11px] font-semibold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)]/20 disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex min-h-6 shrink-0 items-center gap-1 rounded-md border border-[var(--accent)]/50 bg-[var(--accent)]/10 px-2 py-1 text-[11px] font-semibold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)]/20 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {running ? (
               <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
