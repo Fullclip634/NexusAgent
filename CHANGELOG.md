@@ -5,6 +5,22 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.21.3] - 2026-12-30
+
+### Fixed
+
+- **Read-only subagents can no longer escalate via nested `Agent` calls.** The `Agent` tool is now subject to each subagent's `tools` allow-list (both when building tool definitions and when executing `Agent`/`Task` calls at runtime), nested subagent resolution reuses the parent turn's `@mention`-restricted `availableSubagents` pool instead of re-reading the full registry, and child runs inherit the parent subagent's permission mode so a `plan`-mode subagent cannot escalate its child.
+- **Subagent nesting prompt now matches tool availability.** `buildSubagentSystemPrompt` accepts `canNest` and tells subagents they may delegate one level deeper when `Agent` is actually available, instead of unconditionally forbidding delegation while advertising `Agent`.
+- **Sentence-ending `@agent.` mentions now work.** `extractMentionedSubagents` only treats `.` as a file-extension separator when followed by a word character (so `@explore.` and `@general...` match while `@explore.md` and `@README.md` are still skipped).
+- **Browser-preview CSP can no longer be bypassed by an artifact's own `<meta>` tag.** `injectArtifactCspMeta` (and Rust's `inject_csp_meta` for parity) now injects `ARTIFACT_CSP` unless that exact strict meta tag is already at the insertion slot, rather than returning early whenever any `http-equiv="content-security-policy"` substring appears. Per W3C CSP3 §8.1, multiple policies are intersected, so weaker or commented meta tags cannot weaken the preview sandbox.
+- **Linux keychain availability probe no longer blocks the Tauri main thread.** `get_keychain_status` is now `async` and runs `secret-tool` probing inside `tauri::async_runtime::spawn_blocking`, avoiding up to a 1.5 s UI stall on startup when Secret Service is locked or unresponsive.
+- **Docs & test hygiene:** corrected the contradicting comment in `keyring_store.rs`'s `secret_probe_available` test, raised `officeText.test.ts` suite timeout to 20 s to prevent parallel import flakes, and noted the harmless npm `< 11.14` `allow-remote` warning in `README.md`.
+
+### Tests
+
+- **538 unit tests** across 77 files (added `canNest: true` prompt test, `@explore.`/`@general...`/`@explore._tmp` mention cases, permissive/reversed/commented CSP meta tests in TS and Rust).
+- Visual: updated subagent end-to-end tests so read-only `explore` receives no `Agent` tool (and the non-nesting prompt), while `general` nests one level deeper into `explore` with consistent prompt instructions.
+
 ## [0.21.2] - 2026-12-30
 
 ### Fixed

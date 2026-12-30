@@ -19,30 +19,26 @@ pub(crate) const ARTIFACT_CSP: &str = "default-src 'none'; script-src 'unsafe-in
 
 /// Injects an equivalent `<meta http-equiv="Content-Security-Policy">` into HTML
 /// for non-Tauri browser preview (`srcDoc` iframes do not receive the custom
-/// protocol response header). Idempotent if a CSP meta tag is already present.
+/// protocol response header). Multiple CSP policies are intersected per W3C
+/// CSP3 §8.1, so weaker meta tags must not suppress injection. Idempotent when
+/// the exact meta tag is already at the insertion slot.
 pub(crate) fn inject_csp_meta(html: &str, csp: &str) -> String {
-    if html
-        .to_ascii_lowercase()
-        .contains("http-equiv=\"content-security-policy\"")
-        || html
-            .to_ascii_lowercase()
-            .contains("http-equiv='content-security-policy'")
-    {
-        return html.to_string();
-    }
     let meta = format!("<meta http-equiv=\"Content-Security-Policy\" content=\"{csp}\">");
     let lower = html.to_ascii_lowercase();
-    if let Some(head_pos) = lower.find("<head>") {
-        let insert_at = head_pos + "<head>".len();
-        return format!("{}{}{}", &html[..insert_at], meta, &html[insert_at..]);
+    let insert_at = if let Some(head_pos) = lower.find("<head>") {
+        head_pos + "<head>".len()
+    } else if let Some(html_pos) = lower.find("<html") {
+        html[html_pos..]
+            .find('>')
+            .map(|close| html_pos + close + 1)
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    if lower[insert_at..].starts_with(&meta.to_ascii_lowercase()) {
+        return html.to_string();
     }
-    if let Some(html_pos) = lower.find("<html") {
-        if let Some(close) = html[html_pos..].find('>') {
-            let insert_at = html_pos + close + 1;
-            return format!("{}{}{}", &html[..insert_at], meta, &html[insert_at..]);
-        }
-    }
-    format!("{meta}{html}")
+    format!("{}{}{}", &html[..insert_at], meta, &html[insert_at..])
 }
 
 #[derive(Default)]
@@ -196,5 +192,19 @@ mod tests {
             handle_artifact_protocol(&store, &request_for("/missing")).status(),
             StatusCode::NOT_FOUND
         );
+    }
+
+    #[test]
+    fn injects_strict_csp_even_when_permissive_meta_exists() {
+        let permissive = "<html><head><meta http-equiv=\"Content-Security-Policy\" content=\"default-src * 'unsafe-inline'\"></head><body>ok</body></html>";
+        let once = inject_csp_meta(permissive, ARTIFACT_CSP);
+        let expected_meta =
+            format!("<meta http-equiv=\"Content-Security-Policy\" content=\"{ARTIFACT_CSP}\">");
+        assert!(once.contains(&expected_meta));
+        assert!(once.starts_with(&format!("<html><head>{expected_meta}")));
+        assert_eq!(inject_csp_meta(&once, ARTIFACT_CSP), once);
+        let commented = format!("<html><head><!-- {expected_meta} --></head></html>");
+        assert!(inject_csp_meta(&commented, ARTIFACT_CSP)
+            .starts_with(&format!("<html><head>{expected_meta}<!-- ")));
     }
 }

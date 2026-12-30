@@ -2455,6 +2455,7 @@ export const useAppStore = create<AppState>((set, get) => {
           options: {
             depth?: number;
             parentSignal?: AbortSignal;
+            parentPermissionMode?: PermissionMode;
           } = {},
         ): Promise<{
           status: 'done' | 'error' | 'stopped';
@@ -2472,8 +2473,9 @@ export const useAppStore = create<AppState>((set, get) => {
             MAX_SUBAGENT_TURNS,
             Math.max(1, Math.floor(Number(def.maxTurns) || DEFAULT_SUBAGENT_TURNS)),
           );
+          const baseMode: PermissionMode = options.parentPermissionMode ?? activePermissionMode;
           const subMode: PermissionMode =
-            def.permissionMode === 'plan' ? 'plan' : activePermissionMode;
+            def.permissionMode === 'plan' ? 'plan' : baseMode;
           const steps: SubagentStep[] = [];
           const parentSignal = options.parentSignal ?? controller.signal;
           const subController = new AbortController();
@@ -2583,19 +2585,16 @@ export const useAppStore = create<AppState>((set, get) => {
                 mcpAllowed.has(info.serverId.toLowerCase())
               );
             });
-            const canNest = depth < MAX_SUBAGENT_DEPTH;
+            const canNest = depth < MAX_SUBAGENT_DEPTH && availableSubagents.length > 0;
             const nestedAgentTool = canNest
-              ? buildAgentToolDefinition(getRegisteredSubagents(get().customAgents))
+              ? buildAgentToolDefinition(availableSubagents)
               : null;
             const subToolDefs = [
               ...subBuiltins,
               ...(nestedAgentTool ? [nestedAgentTool] : []),
               ...subMcps,
             ].filter(
-              (tool) =>
-                tool.name === 'Agent' ||
-                !allowSet ||
-                allowSet.has(tool.name.toLowerCase()),
+              (tool) => !allowSet || allowSet.has(tool.name.toLowerCase()),
             );
             const subToolCtx = {
               ...toolCtx,
@@ -2628,6 +2627,7 @@ export const useAppStore = create<AppState>((set, get) => {
               workspacePath: subWorkspace,
               permissionMode: subMode,
               toolNames: subToolDefs.map((tool) => tool.name),
+              canNest: subToolDefs.some((tool) => tool.name === 'Agent'),
               rulesBlock,
               skillsBlock,
               model: subModel,
@@ -2764,6 +2764,21 @@ export const useAppStore = create<AppState>((set, get) => {
                   continue;
                 }
                 if (toolCall.name === 'Agent' || toolCall.name === 'Task') {
+                  if (!subToolCtx.allowedToolNames.has('Agent')) {
+                    const msg = `The "${def.name}" subagent is not allowed to spawn nested subagents.`;
+                    steps.push({
+                      label: 'Subagent',
+                      detail: 'blocked — Agent tool not allowed',
+                      status: 'error',
+                    });
+                    results.push({
+                      toolCallId: toolCall.id,
+                      name: toolCall.name,
+                      content: msg,
+                      isError: true,
+                    });
+                    continue;
+                  }
                   const childArgs = toolCall.arguments ?? {};
                   const requested = String(
                     childArgs.subagent_type ?? childArgs.agent ?? '',
@@ -2786,7 +2801,7 @@ export const useAppStore = create<AppState>((set, get) => {
                     });
                     continue;
                   }
-                  const pool = getRegisteredSubagents(get().customAgents);
+                  const pool = availableSubagents;
                   const resolvedChild = resolveSubagent(pool, requested);
                   if (!resolvedChild.agent || !childPrompt) {
                     const msg = !resolvedChild.agent
@@ -2815,7 +2830,11 @@ export const useAppStore = create<AppState>((set, get) => {
                     child,
                     childPrompt,
                     `${activityId}:${toolCall.id}`,
-                    { depth: depth + 1, parentSignal: subController.signal },
+                    {
+                      depth: depth + 1,
+                      parentSignal: subController.signal,
+                      parentPermissionMode: subMode,
+                    },
                   );
                   const childStep = steps[steps.length - 1];
                   childStep.status = childRun.status === 'done' ? 'done' : 'error';

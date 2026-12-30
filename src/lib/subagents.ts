@@ -279,8 +279,16 @@ export function extractMentionedSubagents(
     const raw = match[2];
     const end = (match.index ?? 0) + match[0].length;
     const nextChar = text[end] ?? '';
-    // Skip file mentions like @src/server.ts or @README.md.
-    if (nextChar === '/' || nextChar === '.' || nextChar === '\\') continue;
+    const after = text[end + 1] ?? '';
+    // Skip file mentions like @src/server.ts, @README.md or @explore.md,
+    // while keeping sentence-ending punctuation such as "Use @explore.".
+    if (
+      nextChar === '/' ||
+      nextChar === '\\' ||
+      (nextChar === '.' && /\w/.test(after))
+    ) {
+      continue;
+    }
     const canonical = byName.get(raw.toLowerCase());
     if (canonical && !found.includes(canonical)) found.push(canonical);
   }
@@ -314,6 +322,7 @@ export function buildSubagentSystemPrompt(
     workspacePath: string | null;
     permissionMode: PermissionMode;
     toolNames: string[];
+    canNest?: boolean;
     rulesBlock?: string;
     skillsBlock?: string;
     model: string;
@@ -326,7 +335,9 @@ export function buildSubagentSystemPrompt(
     '',
     'Rules for this subagent run:',
     '- You run in an isolated context: you only see this task brief, not the parent conversation. Do not ask the user questions; make reasonable assumptions and state them.',
-    '- Do not spawn or delegate to other subagents.',
+    options.canNest
+      ? '- You may delegate one self-contained subtask to a nested subagent with the Agent tool (one level only).'
+      : '- Do not spawn or delegate to other subagents.',
     '- Your final message is the only thing returned to the parent agent. Make it a concise, self-contained summary with concrete findings, relative file paths and anything the parent still needs to verify.',
     `- Workspace folder: ${options.workspacePath ?? '(no folder open)'}`,
     `- Permission mode: ${options.permissionMode}`,

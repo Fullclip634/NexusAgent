@@ -108,7 +108,7 @@ fn probe_secret_service() -> bool {
 }
 
 #[tauri::command]
-pub fn get_keychain_status() -> KeychainStatus {
+pub async fn get_keychain_status() -> KeychainStatus {
     #[cfg(windows)]
     {
         KeychainStatus {
@@ -125,18 +125,25 @@ pub fn get_keychain_status() -> KeychainStatus {
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        let binary = find_binary_in_path("secret-tool").is_some();
-        let available = binary && probe_secret_service();
-        KeychainStatus {
-            available,
-            backend: if available {
-                "libsecret (secret-tool)".to_string()
-            } else if binary {
-                "Unavailable (Secret Service locked or not running)".to_string()
-            } else {
-                "Unavailable (install libsecret-tools)".to_string()
-            },
-        }
+        tauri::async_runtime::spawn_blocking(|| {
+            let binary = find_binary_in_path("secret-tool").is_some();
+            let available = binary && probe_secret_service();
+            KeychainStatus {
+                available,
+                backend: if available {
+                    "libsecret (secret-tool)".to_string()
+                } else if binary {
+                    "Unavailable (Secret Service locked or not running)".to_string()
+                } else {
+                    "Unavailable (install libsecret-tools)".to_string()
+                },
+            }
+        })
+        .await
+        .unwrap_or_else(|_| KeychainStatus {
+            available: false,
+            backend: "Unavailable (keychain probe failed)".to_string(),
+        })
     }
     #[cfg(not(any(windows, unix)))]
     {
@@ -779,7 +786,7 @@ mod tests {
             false,
             "Cannot autolaunch D-Bus without X11 $DISPLAY"
         ));
-        // Error output is not an available keyring even if exit code was 0.
+        // Exit code 0 is treated as available even if stderr contains warnings.
         assert!(secret_probe_available(true, "warning"));
     }
 

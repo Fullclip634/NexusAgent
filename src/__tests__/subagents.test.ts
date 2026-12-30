@@ -179,11 +179,16 @@ describe('@agent mentions', () => {
     expect(
       extractMentionedSubagents('@code-auditor review this, @Explore map it, @explore again', agents),
     ).toEqual(['code-auditor', 'explore']);
+    expect(extractMentionedSubagents('Please use @explore.', agents)).toEqual(['explore']);
+    expect(extractMentionedSubagents('Start with @general...', agents)).toEqual(['general']);
   });
 
   it('ignores file mentions and unknown @names', () => {
     expect(
-      extractMentionedSubagents('@src/server.ts @README.md @explore.md @nobody @explore', agents),
+      extractMentionedSubagents(
+        '@src/server.ts @README.md @explore.md @explore._tmp @nobody @explore',
+        agents,
+      ),
     ).toEqual(['explore']);
     expect(extractMentionedSubagents('email me at foo@explore.com', agents)).toEqual([]);
   });
@@ -219,6 +224,18 @@ describe('subagent prompts', () => {
     expect(prompt).toContain('Permission mode: plan');
     expect(prompt).toContain('Tools available to you: read_file, search_files');
     expect(prompt).toContain('Workspace rules...');
+  });
+
+  it('allows one level of nested delegation when canNest is true', () => {
+    const prompt = buildSubagentSystemPrompt(BUILTIN_SUBAGENTS[2], {
+      workspacePath: '/ws',
+      permissionMode: 'ask',
+      toolNames: ['read_file', 'Agent'],
+      canNest: true,
+      model: 'demo-model',
+    });
+    expect(prompt).toContain('You may delegate one self-contained subtask to a nested subagent');
+    expect(prompt).not.toContain('Do not spawn or delegate to other subagents');
   });
 
   it('includes preloaded skills when provided', () => {

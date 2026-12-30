@@ -37,8 +37,23 @@ describe('artifact CSP injection', () => {
     );
   });
 
-  it('keeps an existing artifact CSP meta untouched', () => {
-    const html = '<html><head><meta http-equiv="Content-Security-Policy" content="default-src \'none\'"></head></html>';
-    expect(injectArtifactCspMeta(html)).toBe(html);
+  it('still injects ARTIFACT_CSP when a weaker or commented CSP meta exists and stays idempotent', () => {
+    const permissive =
+      '<html><head><meta http-equiv="Content-Security-Policy" content="default-src * \'unsafe-inline\'"></head></html>';
+    const out = injectArtifactCspMeta(permissive);
+    const expectedMeta = `<meta http-equiv="Content-Security-Policy" content="${ARTIFACT_CSP}">`;
+    expect(out).toBe(
+      `<html><head>${expectedMeta}<meta http-equiv="Content-Security-Policy" content="default-src * 'unsafe-inline'"></head></html>`,
+    );
+    expect(injectArtifactCspMeta(out)).toBe(out);
+
+    const reversed =
+      '<html><head><meta content="default-src *" http-equiv=\'content-security-policy\'></head></html>';
+    expect(injectArtifactCspMeta(reversed)).toContain(expectedMeta);
+
+    const commented = `<html><head><!-- ${expectedMeta} --></head></html>`;
+    expect(injectArtifactCspMeta(commented)).toBe(
+      `<html><head>${expectedMeta}<!-- ${expectedMeta} --></head></html>`,
+    );
   });
 });
