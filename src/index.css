@@ -66,84 +66,97 @@
   --radius-2xl: 0.875rem;
 }
 
-:root,
 html.dark {
-  --bg-sidebar: #0e1014;
-  --bg-canvas: #13151b;
-  --bg-drawer: #101217;
-  --bg-elevated: #1b1e26;
-  --bg-elevated-hover: #232733;
-  --bg-input: #181b22;
-  --bg-code: #0f1116;
-  --bg-user-bubble: #212533;
+  --bg-sidebar: #0c0c0e;
+  --bg-canvas: #0a0a0b;
+  --bg-drawer: #0d0d0f;
+  --bg-elevated: #151517;
+  --bg-elevated-hover: #1e1e21;
+  --bg-input: #111113;
+  --bg-code: #0e0e10;
+  --bg-user-bubble: #17171a;
 
-  --text-primary: #e8eaf0;
-  --text-secondary: #a6adbb;
-  --text-muted: #969ead;
+  --text-primary: #f4f4f5;
+  --text-secondary: #a1a1aa;
+  --text-muted: #94949e;
 
-  --border-subtle: rgba(255, 255, 255, 0.075);
-  --border-strong: rgba(255, 255, 255, 0.14);
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
 
-  /* Ember: NexusAgent's own warm copper accent (not a framework default).
-     --accent is the vivid line/focus tone; --accent-solid is the darker fill
-     used behind white button text so it clears 4.5:1. */
-  --accent: #e2683f;
-  --accent-solid: #b8482a;
-  --accent-hover: #a33c22;
-  --accent-soft: rgba(226, 104, 63, 0.15);
-  --accent-text: #f3a888;
+  /* Monochrome UI: the primary action is inverted (light surface, dark ink);
+     colour is reserved for semantic states (success / danger / warning) and
+     provider brand marks. */
+  --primary-bg: #f4f4f5;
+  --primary-fg: #0a0a0b;
+  --primary-hover: #d4d4d8;
 
-  --success: #55b183;
-  --success-soft: rgba(85, 177, 131, 0.15);
-  --danger: #e07b7b;
-  --danger-solid: #b94f4f;
-  --danger-soft: rgba(224, 123, 123, 0.15);
+  /* Legacy accent tokens map onto the monochrome system so every component
+     that references them stays neutral. */
+  --accent: #e4e4e7;
+  --accent-solid: #f4f4f5;
+  --accent-hover: #d4d4d8;
+  --accent-soft: rgba(255, 255, 255, 0.08);
+  --accent-text: #f4f4f5;
 
-  --shadow-popover: 0 14px 36px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.09);
-  --hljs-keyword: #f3a888;
+  --success: #4ade80;
+  --success-soft: rgba(74, 222, 128, 0.14);
+  --danger: #f87171;
+  --danger-solid: #dc2626;
+  --danger-soft: rgba(248, 113, 113, 0.14);
+  --warning: #e5b567;
+  --warning-soft: rgba(229, 181, 103, 0.14);
+
+  --shadow-popover: 0 14px 36px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.09);
+  --hljs-keyword: #c4b5fd;
   --hljs-string: #9ccfa9;
-  --hljs-number: #e3b25c;
-  --hljs-func: #8ec1de;
-  --hljs-comment: #7d8595;
-  --hljs-type: #cbb3e6;
+  --hljs-number: #e3c07a;
+  --hljs-func: #93c5fd;
+  --hljs-comment: #7e8590;
+  --hljs-type: #d8b4fe;
   color-scheme: dark;
 }
 
 html.light {
-  --bg-sidebar: #eef1f6;
-  --bg-canvas: #f8fafc;
-  --bg-drawer: #f1f4f9;
+  --bg-sidebar: #f4f4f5;
+  --bg-canvas: #fafafa;
+  --bg-drawer: #f4f4f5;
   --bg-elevated: #ffffff;
-  --bg-elevated-hover: #eef2f7;
+  --bg-elevated-hover: #f4f4f5;
   --bg-input: #ffffff;
-  --bg-code: #f1f5f9;
-  --bg-user-bubble: #e8edf7;
+  --bg-code: #f4f4f5;
+  --bg-user-bubble: #f1f1f3;
 
-  --text-primary: #111827;
-  --text-secondary: #4b5563;
-  --text-muted: #5f6b7a;
+  --text-primary: #111113;
+  --text-secondary: #3f3f46;
+  --text-muted: #62636c;
 
-  --border-subtle: rgba(17, 24, 39, 0.09);
-  --border-strong: rgba(17, 24, 39, 0.16);
+  --border-subtle: rgba(17, 17, 19, 0.10);
+  --border-strong: rgba(17, 17, 19, 0.22);
 
-  --accent: #b0462a;
-  --accent-solid: #b0462a;
-  --accent-hover: #963a21;
-  --accent-soft: rgba(176, 70, 42, 0.10);
-  --accent-text: #9a3b22;
+  --primary-bg: #18181b;
+  --primary-fg: #fafafa;
+  --primary-hover: #27272a;
+
+  --accent: #18181b;
+  --accent-solid: #18181b;
+  --accent-hover: #27272a;
+  --accent-soft: rgba(17, 17, 19, 0.06);
+  --accent-text: #18181b;
 
   --success: #116a34;
-  --success-soft: rgba(17, 106, 52, 0.10);
+  --success-soft: rgba(21, 128, 61, 0.10);
   --danger: #b91c1c;
   --danger-solid: #b91c1c;
   --danger-soft: rgba(185, 28, 28, 0.10);
+  --warning: #92600a;
+  --warning-soft: rgba(146, 96, 10, 0.10);
 
-  --shadow-popover: 0 12px 30px rgba(17, 24, 39, 0.14), 0 0 0 1px rgba(17, 24, 39, 0.08);
-  --hljs-keyword: #9a3b22;
+  --shadow-popover: 0 12px 30px rgba(17, 17, 19, 0.14), 0 0 0 1px rgba(17, 17, 19, 0.08);
+  --hljs-keyword: #6d28d9;
   --hljs-string: #2f6b45;
   --hljs-number: #8a5310;
   --hljs-func: #1d5d80;
-  --hljs-comment: #6b7280;
+  --hljs-comment: #62636c;
   --hljs-type: #6b4a94;
   color-scheme: light;
 }
@@ -317,7 +330,7 @@ body,
   color: var(--text-primary);
 }
 
-/* highlight.js warm editorial tokens */
+/* highlight.js syntax tokens */
 .hljs {
   background: transparent;
   color: var(--text-primary);
@@ -404,7 +417,7 @@ body,
   }
 }
 
-/* Settings navigation: the active section is marked by an ember rule, not a pill. */
+/* Settings navigation: the active section is marked by a leading rule, not a pill. */
 .settings-nav-item {
   position: relative;
 }

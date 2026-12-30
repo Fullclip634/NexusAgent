@@ -112,7 +112,7 @@ export function CliInstallBox({ tool, title }: CliInstallBoxProps) {
       </div>
 
       {showNpmMissing && (
-        <p className="mt-1.5 flex items-start gap-1.5 text-[11px] leading-snug text-amber-500">
+        <p className="mt-1.5 flex items-start gap-1.5 text-[11px] leading-snug text-[var(--warning)]">
           <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
           <span>
             {plan.reason ?? 'npm was not found on this computer.'}{' '}

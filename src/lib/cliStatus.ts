@@ -172,7 +172,7 @@ export function cliStatusDotClass(tone: CliConnectionState['tone']): string {
     case 'success':
       return 'bg-[var(--success)]';
     case 'warning':
-      return 'bg-amber-500';
+      return 'bg-[var(--warning)]';
     case 'danger':
       return 'bg-[var(--danger)]';
     default:

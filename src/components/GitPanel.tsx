@@ -33,7 +33,7 @@ function statusTone(status: string): string {
   if (status === '?') return 'bg-[var(--accent-soft)] text-[var(--accent-text)]';
   if (status === 'D') return 'bg-[var(--danger-soft)] text-[var(--danger)]';
   if (status === 'A') return 'bg-[var(--success-soft)] text-[var(--success)]';
-  if (status === 'U') return 'bg-amber-500/15 text-amber-500';
+  if (status === 'U') return 'bg-[var(--warning-soft)] text-[var(--warning)]';
   return 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]';
 }
 
@@ -212,7 +212,7 @@ export function GitPanel() {
         <button
           type="button"
           onClick={() => void selectWorkspaceFolder()}
-          className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-solid)] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[var(--accent-hover)]"
+          className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary-bg)] px-3 py-1.5 text-[12px] font-medium text-[var(--primary-fg)] hover:bg-[var(--primary-hover)]"
         >
           <FolderOpen className="h-3.5 w-3.5" />
           Open project folder
@@ -377,7 +377,7 @@ export function GitPanel() {
                         onClick={() => void runFileAction(file, 'unstage')}
                         title={`Unstage ${file.path}`}
                         aria-label={`Unstage ${file.path}`}
-                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-canvas)] hover:text-amber-500 disabled:opacity-50"
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-canvas)] hover:text-[var(--warning)] disabled:opacity-50"
                       >
                         <Minus className="h-3.5 w-3.5" />
                       </button>
@@ -407,7 +407,7 @@ export function GitPanel() {
                 type="button"
                 disabled={committing || stagedFiles.length === 0 || !commitMessage.trim()}
                 onClick={() => void handleCommit()}
-                className="inline-flex min-h-7 items-center gap-1.5 rounded-lg bg-[var(--accent-solid)] px-3 py-1 text-[12px] font-medium text-white hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex min-h-7 items-center gap-1.5 rounded-lg bg-[var(--primary-bg)] px-3 py-1 text-[12px] font-medium text-[var(--primary-fg)] hover:bg-[var(--primary-hover)] disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <GitCommitHorizontal className="h-3.5 w-3.5" />
                 {committing ? 'Committing…' : 'Commit'}

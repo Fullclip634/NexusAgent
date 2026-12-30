@@ -399,7 +399,7 @@ export function FileTree({ nodes }: FileTreeProps) {
           />
           <button
             type="submit"
-            className="min-h-7 rounded-md bg-[var(--accent-solid)] px-2 py-1 text-[11px] font-medium text-white hover:bg-[var(--accent-hover)]"
+            className="min-h-7 rounded-md bg-[var(--primary-bg)] px-2 py-1 text-[11px] font-medium text-[var(--primary-fg)] hover:bg-[var(--primary-hover)]"
           >
             Create
           </button>

@@ -1456,7 +1456,7 @@ export function ComposerBar() {
           {isRunning && runState && (
             <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] px-3.5 py-2 text-[12px] text-[var(--text-secondary)]">
               {runState.status === 'waiting_approval' ? (
-                <Shield className="h-3.5 w-3.5 shrink-0 text-amber-500" aria-hidden="true" />
+                <Shield className="h-3.5 w-3.5 shrink-0 text-[var(--warning)]" aria-hidden="true" />
               ) : (
                 <Loader2
                   className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--accent)]"
@@ -1569,7 +1569,7 @@ export function ComposerBar() {
                             setAttachMenuOpen(false);
                             void selectWorkspaceFolder();
                           }}
-                          className="w-full rounded-lg bg-[var(--accent-solid)] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[var(--accent-hover)]"
+                          className="w-full rounded-lg bg-[var(--primary-bg)] px-3 py-1.5 text-[12px] font-medium text-[var(--primary-fg)] hover:bg-[var(--primary-hover)]"
                         >
                           Select Folder
                         </button>
@@ -1718,12 +1718,12 @@ export function ComposerBar() {
               </div>
             </div>
 
-            <div className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-1.5 @max-[620px]:gap-1">
+            <div className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-1.5 @max-[620px]:gap-1 @max-[470px]:gap-1.5">
               {effortOptions.length > 0 && (
                 <div
                   className={`relative flex h-8 shrink-0 items-center rounded-lg border bg-[var(--bg-elevated)] pl-2 pr-1.5 transition-colors @max-[470px]:hidden ${
                     effortSelectionMissing
-                      ? 'border-amber-500/70'
+                      ? 'border-[var(--warning)]'
                       : 'border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
                   }`}
                   title={
@@ -2023,7 +2023,7 @@ export function ComposerBar() {
                                     </button>
                                   )}
                                   {connection.key === 'sign_in' && (
-                                    <p className="px-2 py-1 text-[11px] leading-snug text-amber-500">
+                                    <p className="px-2 py-1 text-[11px] leading-snug text-[var(--warning)]">
                                       Installed but not signed in — open Settings → Local AI apps to sign in.
                                     </p>
                                   )}
@@ -2365,15 +2365,15 @@ export function ComposerBar() {
                           onClick={toggleThreadSubagents}
                           className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${
                             effectiveSubagentsEnabled
-                              ? 'bg-[var(--accent-solid)] shadow-[inset_0_0_0_1px_var(--accent-solid)]'
-                              : 'bg-[var(--bg-elevated)] shadow-[inset_0_0_0_1px_var(--border-strong)]'
+                              ? 'bg-[var(--primary-bg)] shadow-[inset_0_0_0_1px_var(--primary-bg)]'
+                              : 'bg-[var(--bg-elevated-hover)] shadow-[inset_0_0_0_1px_var(--border-strong)]'
                           }`}
                         >
                           <span
-                            className={`absolute left-0.5 top-1/2 h-4.5 w-4.5 -translate-y-1/2 rounded-full bg-white transition-transform ${
+                            className={`absolute left-0.5 top-1/2 h-4.5 w-4.5 -translate-y-1/2 rounded-full transition-transform ${
                               effectiveSubagentsEnabled
-                                ? 'translate-x-[calc(100%+0.25rem)]'
-                                : 'translate-x-0'
+                                ? 'translate-x-[calc(100%+0.25rem)] bg-[var(--primary-fg)]'
+                                : 'translate-x-0 bg-[var(--text-muted)]'
                             }`}
                           />
                         </button>
@@ -2512,7 +2512,7 @@ export function ComposerBar() {
                       contextStats.pct >= 85
                         ? 'bg-[var(--danger)]'
                         : contextStats.pct >= 65
-                          ? 'bg-amber-500'
+                          ? 'bg-[var(--warning)]'
                           : 'bg-[var(--accent)]'
                     }`}
                     style={{ width: `${contextStats.pct}%` }}
@@ -2533,7 +2533,7 @@ export function ComposerBar() {
                     mcpStatus.connected === 0
                       ? 'text-[var(--danger)]'
                       : mcpStatus.errors.length > 0
-                        ? 'text-amber-500'
+                        ? 'text-[var(--warning)]'
                         : 'text-[var(--text-muted)]'
                   }`}
                   title={
@@ -2574,7 +2574,7 @@ export function ComposerBar() {
           <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-1.5 gap-y-0.5">
             {!mentionMatch && unresolvedMentions.length > 0 && (
               <span
-                className="truncate font-medium text-amber-500"
+                className="truncate font-medium text-[var(--warning)]"
                 title={`Not found in this workspace: ${unresolvedMentions.map((m) => `@${m}`).join(', ')}`}
               >
                 Not found: {unresolvedMentions.map((m) => `@${m}`).join(', ')}

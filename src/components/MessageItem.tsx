@@ -376,7 +376,7 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
               <button
                 type="button"
                 onClick={() => void acceptAllFileEdits(message.id)}
-                className="rounded-md bg-[var(--accent-solid)] px-2 py-0.5 font-medium text-white hover:bg-[var(--accent-hover)]"
+                className="rounded-md bg-[var(--primary-bg)] px-2 py-0.5 font-medium text-[var(--primary-fg)] hover:bg-[var(--primary-hover)]"
               >
                 {pendingCliCount === 0 ? 'Apply all' : 'Keep all'}
               </button>

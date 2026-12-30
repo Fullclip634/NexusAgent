@@ -5,8 +5,8 @@ import {
   CircleHelp,
   FolderOpen,
   KeyRound,
+  Lightbulb,
   RefreshCw,
-  Send,
   X,
 } from 'lucide-react';
 import {
@@ -35,7 +35,7 @@ function StepRow({
       <span
         className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ${
           done
-            ? 'bg-[var(--accent-solid)] text-white'
+            ? 'bg-[var(--primary-bg)] text-[var(--primary-fg)]'
             : 'border border-[var(--border-strong)] text-[var(--text-muted)]'
         }`}
         aria-hidden="true"
@@ -60,7 +60,7 @@ function StepRow({
             {title}
           </span>
           {done && (
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--accent)]">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
               Done
             </span>
           )}
@@ -123,14 +123,14 @@ export function OnboardingChecklist({
     <section
       id="onboarding-checklist"
       aria-label="Getting started"
-      className="mt-5 w-full max-w-xl rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 p-4 text-left"
+      className="mt-6 w-full max-w-xl rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-5 text-left"
     >
       <header className="flex items-start justify-between gap-3">
         <div>
-          <h2 className="text-[13px] font-semibold text-[var(--text-primary)]">
+          <h2 className="text-[14px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
             Get started
           </h2>
-          <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+          <p className="mt-0.5 text-[12px] text-[var(--text-muted)]">
             {status.allReady
               ? 'Everything is connected — send your first message below.'
               : `${status.readyCount} of 2 setup steps done`}
@@ -151,7 +151,7 @@ export function OnboardingChecklist({
         </button>
       </header>
 
-      <ol className="mt-3 space-y-2.5">
+      <ol className="mt-4 space-y-3">
         <StepRow
           index={1}
           done={status.workspaceReady}
@@ -162,9 +162,9 @@ export function OnboardingChecklist({
             <button
               type="button"
               onClick={() => void selectWorkspaceFolder()}
-              className="inline-flex min-h-8 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)] disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex min-h-8 items-center gap-1.5 rounded-md text-[12px] font-medium text-[var(--text-primary)] underline decoration-[var(--border-strong)] underline-offset-4 transition-colors hover:decoration-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
             >
-              <FolderOpen className="h-3 w-3 text-[var(--accent)]" />
+              <FolderOpen className="h-3.5 w-3.5 text-[var(--text-secondary)]" aria-hidden="true" />
               Open project folder
             </button>
           )}
@@ -175,19 +175,24 @@ export function OnboardingChecklist({
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
-              className="inline-flex min-h-8 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)] disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex min-h-8 items-center gap-1.5 rounded-md text-[12px] font-medium text-[var(--text-primary)] underline decoration-[var(--border-strong)] underline-offset-4 transition-colors hover:decoration-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
             >
-              <KeyRound className="h-3 w-3 text-[var(--accent)]" />
+              <KeyRound className="h-3.5 w-3.5 text-[var(--text-secondary)]" aria-hidden="true" />
               Add a key or CLI
             </button>
+          )}
+          {!status.modelReady && (
+            <span aria-hidden="true" className="text-[11px] text-[var(--text-muted)]">
+              ·
+            </span>
           )}
           <button
             type="button"
             disabled={isDetectingClis}
             onClick={() => void detectClis()}
-            className="inline-flex min-h-8 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)] disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex min-h-8 items-center gap-1.5 rounded-md text-[12px] font-medium text-[var(--text-primary)] underline decoration-[var(--border-strong)] underline-offset-4 transition-colors hover:decoration-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <RefreshCw className={`h-3 w-3 ${isDetectingClis ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`h-3.5 w-3.5 text-[var(--text-secondary)] ${isDetectingClis ? 'animate-spin' : ''}`} aria-hidden="true" />
             {isDetectingClis ? 'Detecting…' : 'Detect local AI apps'}
           </button>
         </StepRow>
@@ -206,20 +211,23 @@ export function OnboardingChecklist({
           <button
             type="button"
             onClick={() => setHelpOpen(true)}
-            className="inline-flex min-h-8 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)] disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex min-h-8 items-center gap-1.5 rounded-md text-[12px] font-medium text-[var(--text-primary)] underline decoration-[var(--border-strong)] underline-offset-4 transition-colors hover:decoration-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <CircleHelp className="h-3 w-3 text-[var(--accent)]" aria-hidden="true" />
+            <CircleHelp className="h-3.5 w-3.5 text-[var(--text-secondary)]" aria-hidden="true" />
             Help
           </button>
+          <span aria-hidden="true" className="text-[11px] text-[var(--text-muted)]">
+            ·
+          </span>
           <button
             type="button"
             onClick={() => {
               const input = document.getElementById('composer-input');
               if (input instanceof HTMLTextAreaElement) input.focus();
             }}
-            className="inline-flex min-h-8 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)] disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex min-h-8 items-center gap-1.5 rounded-md text-[12px] font-medium text-[var(--text-primary)] underline decoration-[var(--border-strong)] underline-offset-4 transition-colors hover:decoration-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <Send className="h-3 w-3 text-[var(--accent)]" />
+            <Lightbulb className="h-3.5 w-3.5 text-[var(--text-secondary)]" aria-hidden="true" />
             Focus composer
           </button>
         </div>

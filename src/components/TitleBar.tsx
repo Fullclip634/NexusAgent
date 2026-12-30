@@ -67,7 +67,7 @@ export function TitleBar() {
     cliConnection?.tone === 'success'
       ? 'bg-[var(--success)]'
       : cliConnection?.tone === 'warning'
-        ? 'bg-amber-500'
+        ? 'bg-[var(--warning)]'
         : cliConnection?.tone === 'danger'
           ? 'bg-[var(--danger)]'
           : 'bg-[var(--text-muted)]';

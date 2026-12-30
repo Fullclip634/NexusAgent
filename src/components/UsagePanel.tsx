@@ -43,7 +43,7 @@ export interface UsagePanelProps {
 
 function usageBarClass(usedPercent: number): string {
   if (usedPercent >= 90) return 'bg-[var(--danger)]';
-  if (usedPercent >= 70) return 'bg-amber-500';
+  if (usedPercent >= 70) return 'bg-[var(--warning)]';
   return 'bg-[var(--accent)]';
 }
 
@@ -258,7 +258,7 @@ export function UsagePanel({
                     budget === 'over'
                       ? 'bg-[var(--danger)]'
                       : budget === 'near'
-                        ? 'bg-amber-500'
+                        ? 'bg-[var(--warning)]'
                         : 'bg-[var(--accent)]'
                   }`}
                   style={{ width: `${clampPercent(budgetPercent)}%` }}
@@ -267,7 +267,7 @@ export function UsagePanel({
               {budgetWarning && (
                 <p
                   className={`mt-1 text-[11px] leading-snug ${
-                    budget === 'over' ? 'text-[var(--danger)]' : 'text-amber-500'
+                    budget === 'over' ? 'text-[var(--danger)]' : 'text-[var(--warning)]'
                   }`}
                 >
                   {budgetWarning}

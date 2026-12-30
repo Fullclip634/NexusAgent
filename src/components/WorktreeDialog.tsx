@@ -137,7 +137,7 @@ export function WorktreeDialog({ open, onClose, onCreate }: WorktreeDialogProps)
             type="button"
             onClick={() => void submit()}
             disabled={busy}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-solid)] px-3.5 py-1.5 text-[13px] font-semibold text-white hover:bg-[var(--accent-hover)] disabled:opacity-60"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary-bg)] px-3.5 py-1.5 text-[13px] font-semibold text-[var(--primary-fg)] hover:bg-[var(--primary-hover)] disabled:opacity-60"
           >
             {busy ? 'Creating…' : 'Create worktree'}
           </button>

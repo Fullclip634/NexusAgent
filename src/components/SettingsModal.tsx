@@ -1200,7 +1200,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                         : state === 'error'
                           ? 'bg-[var(--danger)]'
                           : state === 'unverified'
-                            ? 'bg-amber-500'
+                            ? 'bg-[var(--warning)]'
                             : 'bg-[var(--border-strong)]'
                     }`}
                     title={statusLabel}
@@ -1940,7 +1940,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                     <button
                       type="button"
                       onClick={() => void handleAddMcpServer()}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-solid)] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[var(--accent-hover)]"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary-bg)] px-3 py-1.5 text-[12px] font-medium text-[var(--primary-fg)] hover:bg-[var(--primary-hover)]"
                     >
                       <Plus className="h-3.5 w-3.5" />
                       {editingMcpId ? 'Save Changes' : 'Add Server'}
@@ -2079,15 +2079,15 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                       }
                       className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${
                         settings.cliApprovalBridge !== false
-                          ? 'bg-[var(--accent-solid)] shadow-[inset_0_0_0_1px_var(--accent-solid)]'
-                          : 'bg-[var(--bg-elevated)] shadow-[inset_0_0_0_1px_var(--border-strong)]'
+                          ? 'bg-[var(--primary-bg)] shadow-[inset_0_0_0_1px_var(--primary-bg)]'
+                          : 'bg-[var(--bg-elevated-hover)] shadow-[inset_0_0_0_1px_var(--border-strong)]'
                       }`}
                     >
                       <span
-                        className={`absolute left-0.5 top-1/2 h-4.5 w-4.5 -translate-y-1/2 rounded-full bg-white transition-transform ${
+                        className={`absolute left-0.5 top-1/2 h-4.5 w-4.5 -translate-y-1/2 rounded-full transition-transform ${
                           settings.cliApprovalBridge !== false
-                            ? 'translate-x-[calc(100%+0.25rem)]'
-                            : 'translate-x-0'
+                            ? 'translate-x-[calc(100%+0.25rem)] bg-[var(--primary-fg)]'
+                            : 'translate-x-0 bg-[var(--text-muted)]'
                         }`}
                       />
                     </button>
@@ -2125,15 +2125,15 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                       }
                       className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${
                         settings.subagentsAuto
-                          ? 'bg-[var(--accent-solid)] shadow-[inset_0_0_0_1px_var(--accent-solid)]'
-                          : 'bg-[var(--bg-elevated)] shadow-[inset_0_0_0_1px_var(--border-strong)]'
+                          ? 'bg-[var(--primary-bg)] shadow-[inset_0_0_0_1px_var(--primary-bg)]'
+                          : 'bg-[var(--bg-elevated-hover)] shadow-[inset_0_0_0_1px_var(--border-strong)]'
                       }`}
                     >
                       <span
-                        className={`absolute left-0.5 top-1/2 h-4.5 w-4.5 -translate-y-1/2 rounded-full bg-white transition-transform ${
+                        className={`absolute left-0.5 top-1/2 h-4.5 w-4.5 -translate-y-1/2 rounded-full transition-transform ${
                           settings.subagentsAuto
-                            ? 'translate-x-[calc(100%+0.25rem)]'
-                            : 'translate-x-0'
+                            ? 'translate-x-[calc(100%+0.25rem)] bg-[var(--primary-fg)]'
+                            : 'translate-x-0 bg-[var(--text-muted)]'
                         }`}
                       />
                     </button>
@@ -2231,15 +2231,15 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                       }
                       className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${
                         settings.notifyOnTurnEnd !== false
-                          ? 'bg-[var(--accent-solid)] shadow-[inset_0_0_0_1px_var(--accent-solid)]'
-                          : 'bg-[var(--bg-elevated)] shadow-[inset_0_0_0_1px_var(--border-strong)]'
+                          ? 'bg-[var(--primary-bg)] shadow-[inset_0_0_0_1px_var(--primary-bg)]'
+                          : 'bg-[var(--bg-elevated-hover)] shadow-[inset_0_0_0_1px_var(--border-strong)]'
                       }`}
                     >
                       <span
-                        className={`absolute left-0.5 top-1/2 h-4.5 w-4.5 -translate-y-1/2 rounded-full bg-white transition-transform ${
+                        className={`absolute left-0.5 top-1/2 h-4.5 w-4.5 -translate-y-1/2 rounded-full transition-transform ${
                           settings.notifyOnTurnEnd !== false
-                            ? 'translate-x-[calc(100%+0.25rem)]'
-                            : 'translate-x-0'
+                            ? 'translate-x-[calc(100%+0.25rem)] bg-[var(--primary-fg)]'
+                            : 'translate-x-0 bg-[var(--text-muted)]'
                         }`}
                       />
                     </button>
@@ -2290,7 +2290,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                           onClick={() => {
                             if (updateState.url) void handleOpenReleasePage(updateState.url);
                           }}
-                          className="shrink-0 rounded-lg bg-[var(--accent-solid)] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[var(--accent-hover)]"
+                          className="shrink-0 rounded-lg bg-[var(--primary-bg)] px-3 py-1.5 text-[12px] font-medium text-[var(--primary-fg)] hover:bg-[var(--primary-hover)]"
                         >
                           Download v{updateState.version}
                         </button>
@@ -2298,7 +2298,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                         <button
                           type="button"
                           onClick={() => void handleInstallUpdate()}
-                          className="shrink-0 rounded-lg bg-[var(--accent-solid)] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[var(--accent-hover)]"
+                          className="shrink-0 rounded-lg bg-[var(--primary-bg)] px-3 py-1.5 text-[12px] font-medium text-[var(--primary-fg)] hover:bg-[var(--primary-hover)]"
                         >
                           Download &amp; install v{updateState.version}
                         </button>
@@ -2635,7 +2635,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                   <button
                     type="button"
                     onClick={() => void handleCreateConnection()}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-solid)] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[var(--accent-hover)]"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary-bg)] px-3 py-1.5 text-[12px] font-medium text-[var(--primary-fg)] hover:bg-[var(--primary-hover)]"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     Add Connection
@@ -2870,7 +2870,7 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                         activeProviderId,
                         settings.providers,
                       ) ? (
-                        <p className="mt-1.5 text-[11px] text-amber-500">
+                        <p className="mt-1.5 text-[11px] text-[var(--warning)]">
                           Key saved — not verified yet. Use Test connection to check it.
                         </p>
                       ) : null;

@@ -63,7 +63,7 @@ export function ConfirmModal() {
             className={
               pending.danger
                 ? 'rounded-lg bg-[var(--danger-solid)] px-3.5 py-1.5 text-[13px] font-semibold text-white hover:opacity-90'
-                : 'rounded-lg bg-[var(--accent-solid)] px-3.5 py-1.5 text-[13px] font-semibold text-white hover:bg-[var(--accent-hover)]'
+                : 'rounded-lg bg-[var(--primary-bg)] px-3.5 py-1.5 text-[13px] font-semibold text-[var(--primary-fg)] hover:bg-[var(--primary-hover)]'
             }
           >
             {pending.confirmLabel ?? 'Confirm'}
