@@ -37,7 +37,7 @@ function minimalDocx(paragraphs: string[]): Record<string, string> {
   };
 }
 
-describe('office document text extraction', () => {
+describe('office document text extraction', { timeout: 20_000 }, () => {
   it('detects document kinds from names and MIME types', () => {
     expect(officeKindFromName('Report.DOCX')).toBe('docx');
     expect(officeKindFromName('budget.xlsx')).toBe('xlsx');

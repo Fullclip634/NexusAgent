@@ -27,26 +27,26 @@ export const ARTIFACT_CSP =
 /**
  * Injects an artifact CSP meta tag into HTML for browser-preview `srcDoc`
  * iframes (which do not receive the custom protocol's CSP response header).
- * Idempotent when the artifact already ships a CSP meta tag.
+ * Multiple CSP policies are intersected per W3C CSP3 §8.1, so existing weaker
+ * policies must not suppress injection. Idempotent when our exact meta tag is
+ * already at the insertion slot.
  */
 export function injectArtifactCspMeta(html: string): string {
+  const meta = `<meta http-equiv="Content-Security-Policy" content="${ARTIFACT_CSP}">`;
   const lower = html.toLowerCase();
-  if (
-    lower.includes('http-equiv="content-security-policy"') ||
-    lower.includes("http-equiv='content-security-policy'")
-  ) {
+  const headPos = lower.indexOf('<head>');
+  let insertAt = 0;
+  if (headPos >= 0) {
+    insertAt = headPos + '<head>'.length;
+  } else {
+    const htmlPos = lower.indexOf('<html');
+    if (htmlPos >= 0) {
+      const close = html.indexOf('>', htmlPos);
+      if (close >= 0) insertAt = close + 1;
+    }
+  }
+  if (lower.slice(insertAt).startsWith(meta.toLowerCase())) {
     return html;
   }
-  const meta = `<meta http-equiv="Content-Security-Policy" content="${ARTIFACT_CSP}">`;
-  const headPos = lower.indexOf('<head>');
-  if (headPos >= 0) {
-    const at = headPos + '<head>'.length;
-    return `${html.slice(0, at)}${meta}${html.slice(at)}`;
-  }
-  const htmlPos = lower.indexOf('<html');
-  if (htmlPos >= 0) {
-    const close = html.indexOf('>', htmlPos);
-    if (close >= 0) return `${html.slice(0, close + 1)}${meta}${html.slice(close + 1)}`;
-  }
-  return `${meta}${html}`;
+  return `${html.slice(0, insertAt)}${meta}${html.slice(insertAt)}`;
 }

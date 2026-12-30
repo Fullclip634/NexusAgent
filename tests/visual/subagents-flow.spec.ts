@@ -46,14 +46,15 @@ const CORS = {
   'access-control-allow-methods': 'POST, OPTIONS',
 };
 
-async function setup(page: Page) {
+async function setup(page: Page, options: { subagentsAuto?: boolean } = {}) {
   await installMockDesktop(page);
-  await page.addInitScript(() => {
+  await page.addInitScript((subagentsAuto: boolean) => {
     const now = Date.now();
     localStorage.setItem(
       'nexus-agent:settings_v1',
       JSON.stringify({
         theme: 'dark',
+        subagentsAuto,
         providers: {
           'openai-compatible:demo': {
             apiKey: 'sk-demo',
@@ -154,7 +155,7 @@ async function setup(page: Page) {
       }
       return origInvoke(cmd, args);
     };
-  });
+  }, Boolean(options.subagentsAuto));
 }
 
 type CapturedBody = {
@@ -239,7 +240,7 @@ test.describe('subagent end-to-end flow', () => {
     expect(parentTools).toContain('Agent');
     expect(parentTools).toEqual(expect.arrayContaining(['read_file', 'write_file', 'run_command']));
 
-    // 2. Subagent request: fresh context (system + one user task), explore tools + Agent for one nested level.
+    // 2. Subagent request: fresh context (system + one user task), read-only explore tools (no Agent).
     const subBody = bodies[1];
     const subTools = (subBody.tools ?? []).map((t) => t.function?.name);
     expect(subTools).toEqual([
@@ -248,12 +249,13 @@ test.describe('subagent end-to-end flow', () => {
       'search_files',
       'web_search',
       'web_fetch',
-      'Agent',
     ]);
+    expect(subTools).not.toContain('Agent');
     expect(subTools).not.toContain('write_file');
     const subSystem = String(subBody.messages?.[0]?.content ?? '');
     expect(subSystem).toContain('"explore" subagent');
     expect(subSystem).toContain('isolated context');
+    expect(subSystem).toContain('Do not spawn or delegate to other subagents');
     expect(subSystem).toContain('Workspace folder: /home/user/projects/my-app');
     const subUserMsgs = (subBody.messages ?? []).filter((m) => m.role === 'user');
     expect(subUserMsgs).toHaveLength(1);
@@ -529,7 +531,7 @@ test.describe('subagent end-to-end flow', () => {
   });
 
   test('subagents can delegate one level deeper (nested subagents, depth limit 2)', async ({ page }) => {
-    await setup(page);
+    await setup(page, { subagentsAuto: true });
     const bodies: CapturedBody[] = [];
     await page.route('https://example.test/**', async (route) => {
       const req = route.request();
@@ -539,26 +541,26 @@ test.describe('subagent end-to-end flow', () => {
       bodies.push(body);
       const sys = String(body.messages?.[0]?.content ?? '');
       const headers = { ...CORS, 'content-type': 'text/event-stream' };
-      if (sys.includes('"general" subagent')) {
+      if (sys.includes('"explore" subagent')) {
         return route.fulfill({
           status: 200,
           headers,
-          body: textSSE('Nested general result: 42 routes found.'),
+          body: textSSE('Nested explore result: 42 routes found.'),
         });
       }
-      if (sys.includes('"explore" subagent')) {
+      if (sys.includes('"general" subagent')) {
         if ((body.messages ?? []).some((m) => m.role === 'tool')) {
           return route.fulfill({
             status: 200,
             headers,
-            body: textSSE('Explorer summary: nested agent found 42 routes.'),
+            body: textSSE('General summary: nested agent found 42 routes.'),
           });
         }
         return route.fulfill({
           status: 200,
           headers,
           body: toolCallSSE('call-nested-1', 'Agent', {
-            subagent_type: 'general',
+            subagent_type: 'explore',
             description: 'Count routes',
             prompt: 'Count the routes as a nested subagent.',
           }),
@@ -575,7 +577,7 @@ test.describe('subagent end-to-end flow', () => {
         status: 200,
         headers,
         body: toolCallSSE('call-agent-nested', 'Agent', {
-          subagent_type: 'explore',
+          subagent_type: 'general',
           description: 'Map routes',
           prompt: 'Map the routes using a nested agent.',
         }),
@@ -584,28 +586,34 @@ test.describe('subagent end-to-end flow', () => {
     await page.goto('/');
     await expect(page.locator('#model-switcher-btn')).toBeVisible();
     await page.waitForTimeout(400);
-    await page.locator('#composer-input').fill('@explore map the routes');
+    await page.locator('#composer-input').fill('map the routes');
     await page.locator('#send-message-btn').click();
 
     await expect(page.getByText('Final answer with nested help.')).toBeVisible({ timeout: 12000 });
-    const exploreBody = bodies.find((b) => String(b.messages?.[0]?.content ?? '').includes('"explore" subagent'));
     const generalBody = bodies.find((b) => String(b.messages?.[0]?.content ?? '').includes('"general" subagent'));
-    expect(exploreBody).toBeTruthy();
+    const exploreBody = bodies.find((b) => String(b.messages?.[0]?.content ?? '').includes('"explore" subagent'));
     expect(generalBody).toBeTruthy();
-    // Depth 1 can nest (Agent tool advertised); depth 2 at the limit cannot.
-    const exploreTools = (exploreBody!.tools ?? []).map((t) => t.function?.name);
+    expect(exploreBody).toBeTruthy();
+    // Depth 1 general can nest (Agent advertised + allowed in prompt); depth 2 at the limit cannot.
     const generalTools = (generalBody!.tools ?? []).map((t) => t.function?.name);
-    expect(exploreTools).toContain('Agent');
-    expect(generalTools).not.toContain('Agent');
+    const exploreTools = (exploreBody!.tools ?? []).map((t) => t.function?.name);
+    expect(generalTools).toContain('Agent');
+    expect(exploreTools).not.toContain('Agent');
+    expect(String(generalBody!.messages?.[0]?.content ?? '')).toContain(
+      'You may delegate one self-contained subtask to a nested subagent',
+    );
+    expect(String(exploreBody!.messages?.[0]?.content ?? '')).toContain(
+      'Do not spawn or delegate to other subagents',
+    );
     const parentTurn2 = bodies[bodies.length - 1];
     const agentResult = (parentTurn2.messages ?? []).find((m) => m.role === 'tool');
-    expect(String(agentResult?.content ?? '')).toContain('Explorer summary: nested agent found 42 routes.');
+    expect(String(agentResult?.content ?? '')).toContain('General summary: nested agent found 42 routes.');
 
     await page.locator('button[aria-expanded]').filter({ hasText: /Activity/ }).first().click();
-    const subRow = page.getByRole('button', { name: /Subagent · explore/ }).first();
+    const subRow = page.getByRole('button', { name: /Subagent · general/ }).first();
     await expect(subRow).toBeVisible();
     await subRow.click();
-    await expect(subRow).toContainText('Subagent · general');
+    await expect(subRow).toContainText('Subagent · explore');
     await expect(subRow).toContainText('Count routes');
   });
 

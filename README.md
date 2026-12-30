@@ -2,7 +2,7 @@
 
 A desktop app for working with AI coding assistants. It runs on Windows, macOS, and Linux (Tauri v2) and connects either to the local AI apps you already have — Claude Code, Codex, GitHub Copilot, OpenCode, Kilo Code, CodeBuddy, Cline, Gemini, Pi, Hermes Agent, and Google Antigravity — or to direct API providers and local OpenAI-compatible servers.
 
-Version: 0.21.2 · License: MIT ([LICENSE](LICENSE)) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
+Version: 0.21.3 · License: MIT ([LICENSE](LICENSE)) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
 
 ## Screenshots
 
@@ -82,7 +82,7 @@ npm run tauri dev      # run in development
 npm run tauri build    # build an installer/bundle
 ```
 
-npm 12+ blocks remote tarball dependencies and dependency install scripts by default. This repo's `.npmrc` sets `allow-remote=root` for the SheetJS CDN tarball, and `package.json` `allowScripts` approves the three trusted install scripts (`@biomejs/biome`, `esbuild`, `fsevents`) from the lockfile, so `npm ci` / `npm install` work without extra flags on npm 10–12.
+npm 12+ blocks remote tarball dependencies and dependency install scripts by default. This repo's `.npmrc` sets `allow-remote=root` for the SheetJS CDN tarball, and `package.json` `allowScripts` approves the three trusted install scripts (`@biomejs/biome`, `esbuild`, `fsevents`) from the lockfile, so `npm ci` / `npm install` work without extra flags on npm 10–12 (on npm `< 11.14`, such as npm 10 bundled with Node 22 LTS or older npm 11, expect a harmless `Unknown project config "allow-remote"` warning).
 
 ## Limits
 
