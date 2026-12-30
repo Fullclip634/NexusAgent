@@ -5,6 +5,16 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.21.4] - 2026-12-30
+
+### Fixed
+
+- **Model picker is no longer clipped by the right panel.** The model switcher menu is now rendered in a `document.body` portal with fixed viewport coordinates anchored above the model button, instead of an absolutely-positioned child of the composer. `react-resizable-panels` gives the center Panel `overflow: hidden`, so with the right panel open the picker's right side — status labels (`Connected`, `Installed`, `Sign in needed`), the refresh icon and the `Use` button — was cut off at the panel boundary and looked covered by the right panel. The menu now floats above the right panel (still below modals, palette and toasts), keeps the narrow-viewport left/width clamping, focuses the search field when it opens, ignores outside-click dismissal for clicks inside the portaled menu, and returns focus to the model button on `Escape`.
+
+### Tests
+
+- **538 unit tests** across 77 files; visual: 49 Playwright tests (new: opens the right panel, opens the model picker over it, asserts the picker reaches over the panel, hit-tests its right edge to prove it is on top, clicks a model group inside the portaled menu, and checks Escape returns focus to the trigger).
+
 ## [0.21.3] - 2026-12-30
 
 ### Fixed
