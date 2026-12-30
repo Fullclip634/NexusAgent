@@ -49,6 +49,7 @@ import {
 import { isProviderUsable } from '../lib/providerReadiness';
 import {
   filterModelOptions,
+  isExpiredModel,
   isFreeModel,
   isGroupCollapsed,
   sortApiProviderIds,
@@ -1910,11 +1911,11 @@ export function ComposerBar() {
                           {freeOnly ? ' Try turning off “Free only”.' : ''}
                         </p>
                       )}
-                      {/* Subscription CLIs */}
+                      {/* Local AI apps */}
                       <div className="mb-1.5">
                         <div className="flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                           <Terminal className="h-3 w-3 text-[var(--text-muted)]" aria-hidden="true" />
-                          <span>Subscription CLIs</span>
+                          <span>Local AI apps</span>
                         </div>
                         {CLI_PROVIDER_ORDER.map((providerId) => {
                           const provider = getProvider(providerId);
@@ -2097,7 +2098,7 @@ export function ComposerBar() {
                       <div>
                         <div className="flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                           <KeyRound className="h-3 w-3 text-[var(--text-muted)]" aria-hidden="true" />
-                          <span>Direct API &amp; custom endpoints</span>
+                          <span>AI providers</span>
                         </div>
                         {orderedApiProviderIds.map((providerId) => {
                           const cfg = settings.providers[providerId];
@@ -2220,7 +2221,18 @@ export function ComposerBar() {
                                             Free
                                           </span>
                                         ) : null}
-                                        {isFreeModel(option) && option.contextWindow ? (
+                                        {isExpiredModel(option) ? (
+                                          <span
+                                            className="font-medium text-[var(--warning)]"
+                                            title={`Catalog expiration date: ${new Date(
+                                              option.expiresAt ?? 0,
+                                            ).toLocaleDateString()}`}
+                                          >
+                                            Expired
+                                          </span>
+                                        ) : null}
+                                        {(isFreeModel(option) || isExpiredModel(option)) &&
+                                        option.contextWindow ? (
                                           <span aria-hidden="true">·</span>
                                         ) : null}
                                         {option.contextWindow ? (

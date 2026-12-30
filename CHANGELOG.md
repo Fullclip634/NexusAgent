@@ -5,6 +5,30 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.19.0] - 2026-12-30
+
+### Fixed
+
+- **`Test connection` now records a verified state.** After authenticated key verification and model-catalog refresh, the ok check (latency, model count, detail) is always written to `connectionChecks`, so the Settings dot/label switch to **Verified** on the first successful check instead of staying on "Key saved — not verified yet".
+- **Clean install on npm 12+.** `.npmrc` now sets `allow-remote=root` for the SheetJS CDN tarball, and `package.json` `allowScripts` approves the three lockfile install scripts (`@biomejs/biome`, `esbuild`, `fsevents`), so `npm ci` / `npm install` no longer hit `EALLOWREMOTE` or silently skip trusted binaries. Verified on npm 10 (CI) and documented in README.
+- **`Ctrl/Cmd+Shift+C` is no longer hijacked.** The right-panel shortcut moved to `Ctrl/Cmd+Shift+B` (App handler, RightDrawer tooltip, Help). `Ctrl/Cmd+Shift+C` keeps its terminal/browser Copy meaning.
+- **OpenRouter protocol & catalog gaps.**
+  - The actual served model from SSE `payload.model` is captured and shown in the message header (e.g. `openrouter/free` routed to `nvidia/nemotron-3-ultra-550b-a55b:free`), instead of only the alias.
+  - Streaming `delta.reasoning_details` blocks are accumulated in order (concatenating same-index text/summary/data fragments) and replayed as `reasoning_details` on assistant tool-call turns, alongside DeepSeek `reasoning_content` handling.
+  - Catalog parsing now reads `expiration_date`, `reasoning.mandatory` and `reasoning.default_enabled`: expired models show an **Expired** badge in the picker, mandatory reasoning removes `none`/`off` effort choices and cannot be disabled, and `default_enabled=false` stays off unless the user explicitly picks an effort. OpenRouter requests use the unified `reasoning` object (`effort` / `enabled`); other endpoints keep `reasoning_effort`.
+  - OpenRouter requests (chat, Responses, model catalog) send optional `HTTP-Referer` / `X-OpenRouter-Title` attribution headers, and `https://openrouter.ai` is in the Rust built-in HTTPS allow-list.
+- **~3,600 wasted input tokens per message removed.** The 13.4 KB app guide is no longer injected into every system prompt. Prompts carry a compact orientation line plus a new read-only **`get_app_help`** tool (agentic Direct API chats, allowed in Plan mode) that returns the relevant guide sections on demand; Help copy and the README reflect this.
+- **Help & copy accuracy.** Fixed the right-panel tab names (**Artifacts**, **Code**, **Git**, **Tasks** = background shell commands), aligned first-run "Choose a model" / "Not set up" wording, and unified provider group labels to **Local AI apps** / **AI providers** in Settings and the model picker.
+- **OpenRouter discoverability & preset safety.** Settings → AI providers now has a top-level **Add OpenRouter…** quick add (prefills base URL, `openrouter/free`, preset and key placeholder). Switching a connection's preset no longer silently changes the active thread's model/style.
+- **Settings provider form.** **Test connection** moved next to the API key (before Base URL in the DOM), labels are real `<label htmlFor>` elements, API key/Base URL/Default model inputs use `autoComplete="off"` + `spellCheck={false}`, and keyless local servers (Ollama/LM Studio) show "Local server — no key required. Use Test connection to verify." instead of "Key saved — not verified yet."
+- **Browser preview no longer shows false CLI dead-end states.** When not running in Tauri, Local AI apps shows **Desktop app only** (instead of "0 connected"/"0/11"), explains detection runs in the desktop app, and disables Re-detect/refresh.
+- **Accessibility/UX:** provider key rows keep accessible names via `aria-label`, now paired with programmatic labels.
+
+### Tests
+
+- **518 unit tests** across 74 files (new/extended: `testConnection` records the verified check, OpenRouter catalog `expiration_date` / `reasoning.mandatory` / `reasoning.default_enabled` parsing and behavior, streaming `payload.model` + `reasoning_details` accumulation/replay, attribution headers + unified reasoning body, `get_app_help` read-only execution and slim prompt).
+- **39 Playwright visual tests** (new: `Ctrl+Shift+C` left to copy + `Ctrl+Shift+B` toggles panel, OpenRouter quick-add/labelled form/keyless copy, preset switch keeps thread model, OpenRouter slim prompt + `get_app_help` tool + routed model label, browser-preview desktop-only Local AI apps).
+
 ## [0.18.0] - 2026-12-30
 
 ### Added

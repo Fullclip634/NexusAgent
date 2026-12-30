@@ -424,6 +424,12 @@ export interface ModelOption {
   free?: boolean;
   /** Advertised input price in USD per token (OpenRouter reports per-token prices). */
   promptPricePerToken?: number;
+  /** Catalog expiration timestamp in epoch ms (OpenRouter `expiration_date`). */
+  expiresAt?: number;
+  /** True when the catalog says reasoning cannot be disabled. */
+  reasoningMandatory?: boolean;
+  /** Catalog default reasoning-enabled state, when advertised. */
+  reasoningDefaultEnabled?: boolean;
 }
 
 /** Splits a user-editable comma/newline separated list into unique values. */
@@ -521,6 +527,11 @@ export function getApiModelOptions(
     }
     if (entry?.effortLevels?.length) option.effortLevels = entry.effortLevels;
     if (entry?.defaultEffort) option.defaultEffort = entry.defaultEffort;
+    if (typeof entry?.expiresAt === 'number') option.expiresAt = entry.expiresAt;
+    if (entry?.reasoningMandatory) option.reasoningMandatory = true;
+    if (typeof entry?.reasoningDefaultEnabled === 'boolean') {
+      option.reasoningDefaultEnabled = entry.reasoningDefaultEnabled;
+    }
     return option;
   });
 }
@@ -702,19 +713,28 @@ export function getEffortOptions(
   // providers whose request builders actually send an effort parameter.
   // Unknown OpenAI-compatible/custom endpoints stay catalog-only so they never
   // show an effort dropdown they cannot honor.
-  if (cfg?.effortLevels?.length) return cfg.effortLevels;
   const resolvedModel = model
     ? resolveCatalogModelId(
         normalizeDeepSeekModelId(model, cfg?.baseUrl ?? ''),
         cfg?.modelCatalog,
       )
     : '';
-  const catalogLevels = resolvedModel
-    ? cfg?.modelCatalog?.[resolvedModel]?.effortLevels
-    : undefined;
-  if (catalogLevels?.length) return catalogLevels;
-  const declared = NATIVE_API_EFFORT_LEVELS[providerId as ApiProviderId];
-  return declared ? [...declared] : [];
+  const entry = resolvedModel ? cfg?.modelCatalog?.[resolvedModel] : undefined;
+  let options: string[];
+  if (cfg?.effortLevels?.length) options = [...cfg.effortLevels];
+  else if (entry?.effortLevels?.length) options = [...entry.effortLevels];
+  else {
+    const declared = NATIVE_API_EFFORT_LEVELS[providerId as ApiProviderId];
+    options = declared ? [...declared] : [];
+  }
+  // OpenRouter `reasoning.mandatory`: disable/none choices are invalid.
+  if (entry?.reasoningMandatory) {
+    options = options.filter((level) => {
+      const normalized = level.trim().toLowerCase();
+      return normalized !== 'none' && normalized !== 'off';
+    });
+  }
+  return options;
 }
 
 /**
@@ -732,7 +752,25 @@ export function resolveApiReasoningEffort(
   const globalDefault = settings.reasoningEffort?.trim();
   if (globalDefault) return globalDefault;
   const resolved = resolveApiModelId(providerId, model, settings);
-  return settings.providers[providerId]?.modelCatalog?.[resolved]?.defaultEffort?.trim() || undefined;
+  const entry = settings.providers[providerId]?.modelCatalog?.[resolved];
+  const defaultEffort = entry?.defaultEffort?.trim();
+  // Catalog default_enabled=false: stay off unless the user chose an effort
+  // (or the model mandates reasoning, which cannot be disabled).
+  if (entry?.reasoningDefaultEnabled === false && !entry.reasoningMandatory) return undefined;
+  if (!defaultEffort || defaultEffort.toLowerCase() === 'none') return undefined;
+  return defaultEffort;
+}
+
+/** Catalog metadata for the provider/model, using the same id resolution as requests. */
+export function getApiCatalogEntry(
+  providerId: ApiProviderId,
+  model: string,
+  settings: { providers: ProviderSettingsMap },
+): ModelCatalogEntry | undefined {
+  const cfg = settings.providers[providerId];
+  if (!cfg) return undefined;
+  const resolved = resolveApiModelId(providerId, model, settings);
+  return cfg.modelCatalog?.[resolved];
 }
 
 /**

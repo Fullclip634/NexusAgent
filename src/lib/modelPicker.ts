@@ -7,6 +7,14 @@ export function isFreeModel(option: { id: string; free?: boolean }): boolean {
   return option.free === true || option.id.endsWith(':free');
 }
 
+/** True when the provider catalog's expiration_date has already passed. */
+export function isExpiredModel(
+  option: { expiresAt?: number },
+  now = Date.now(),
+): boolean {
+  return typeof option.expiresAt === 'number' && option.expiresAt > 0 && option.expiresAt <= now;
+}
+
 /**
  * Matches a model against the picker's search box. `free` is treated as a
  * price filter as well as a substring so typing it surfaces free models even

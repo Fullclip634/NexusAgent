@@ -12,6 +12,7 @@ import {
   executeAgentTool,
   filterBuiltinToolsForNativeSearch,
   filterBuiltinToolsForWorkspace,
+  getAppHelpToolDefinition,
   getBuiltinToolDefinitions,
   isSecretFilePath,
   type ApprovalChoice,
@@ -131,6 +132,7 @@ import {
   detectCliStatus,
   detectCliTools,
   fetchCliUsage,
+  getApiCatalogEntry,
   getCliToolKey,
   getConnectionPreset,
   getEffortOptions,
@@ -2158,6 +2160,9 @@ export const useAppStore = create<AppState>((set, get) => {
                 ...(cm.responseOutputItems
                   ? { responseOutputItems: cm.responseOutputItems }
                   : {}),
+                ...(cm.reasoningDetails?.length
+                  ? { reasoningDetails: cm.reasoningDetails }
+                  : {}),
               });
             }
             continue;
@@ -2309,6 +2314,7 @@ export const useAppStore = create<AppState>((set, get) => {
             : mcpRegistry.tools;
         const toolDefs = [
           ...builtinDefs,
+          ...(settings.promptMode === 'agentic' ? [getAppHelpToolDefinition()] : []),
           ...(subagentToolDef ? [subagentToolDef] : []),
           ...advertisedMcpTools,
         ];
@@ -2338,6 +2344,11 @@ export const useAppStore = create<AppState>((set, get) => {
           }));
         }
 
+        const effectiveCatalogEntry = getApiCatalogEntry(
+          providerId as ApiProviderId,
+          effectiveModel,
+          settings,
+        );
         const baseModelConfig: ModelConfig = {
           providerId,
           model: effectiveModel,
@@ -2355,6 +2366,8 @@ export const useAppStore = create<AppState>((set, get) => {
             settings,
           ),
           reasoningMode: apiCfg?.reasoningMode,
+          reasoningMandatory: effectiveCatalogEntry?.reasoningMandatory,
+          reasoningDefaultEnabled: effectiveCatalogEntry?.reasoningDefaultEnabled,
           mcpServers: enabledMcpServers,
           sessionId,
         };
@@ -2612,6 +2625,10 @@ export const useAppStore = create<AppState>((set, get) => {
               skillsBlock,
               model: subModel,
             });
+            const subCatalogEntry =
+              subModel === effectiveModel
+                ? effectiveCatalogEntry
+                : getApiCatalogEntry(providerId as ApiProviderId, subModel, settings);
             const subModelConfig: ModelConfig = {
               ...baseModelConfig,
               model: subModel,
@@ -2626,6 +2643,8 @@ export const useAppStore = create<AppState>((set, get) => {
                       undefined,
                       settings,
                     ),
+              reasoningMandatory: subCatalogEntry?.reasoningMandatory,
+              reasoningDefaultEnabled: subCatalogEntry?.reasoningDefaultEnabled,
               tools: subToolDefs,
             };
             const subWorkspaceContext = {
@@ -2654,6 +2673,7 @@ export const useAppStore = create<AppState>((set, get) => {
               let roundUsage: TokenUsageInfo | undefined;
               let roundError = '';
               let roundResponseItems: unknown[] = [];
+              let roundReasoningDetails: unknown[] = [];
               try {
                 await adapter.sendMessage(
                   convo,
@@ -2662,6 +2682,8 @@ export const useAppStore = create<AppState>((set, get) => {
                   (chunk) => {
                     if (chunk.type === 'text' && chunk.delta) {
                       roundText += chunk.delta;
+                    } else if (chunk.type === 'reasoning_details' && chunk.reasoningDetails?.length) {
+                      roundReasoningDetails = chunk.reasoningDetails;
                     } else if (chunk.type === 'tool_calls' && chunk.toolCalls) {
                       roundToolCalls = [...roundToolCalls, ...chunk.toolCalls];
                       if (chunk.responseOutputItems?.length) {
@@ -2711,6 +2733,9 @@ export const useAppStore = create<AppState>((set, get) => {
                   toolCalls: roundToolCalls,
                   ...(roundResponseItems.length > 0
                     ? { responseOutputItems: roundResponseItems }
+                    : {}),
+                  ...(roundReasoningDetails.length > 0
+                    ? { reasoningDetails: roundReasoningDetails }
                     : {}),
                 },
               ];
@@ -2888,6 +2913,7 @@ export const useAppStore = create<AppState>((set, get) => {
           let roundErrorMessage = '';
           let roundToolCalls: ToolCallRequest[] = [];
           let roundResponseItems: unknown[] = [];
+          let roundReasoningDetails: unknown[] = [];
           let roundUsage: TokenUsageInfo | undefined;
           const assistantContentBeforeRound =
             get()
@@ -2915,6 +2941,11 @@ export const useAppStore = create<AppState>((set, get) => {
                   roundThinking += chunk.delta;
                   bufferedThinking += chunk.delta;
                   scheduleFlush();
+                } else if (chunk.type === 'model' && chunk.resolvedModel) {
+                  const served = chunk.resolvedModel;
+                  updateAssistant((m) => (m.model === served ? m : { ...m, model: served }));
+                } else if (chunk.type === 'reasoning_details' && chunk.reasoningDetails?.length) {
+                  roundReasoningDetails = chunk.reasoningDetails;
                 } else if (chunk.type === 'tool_calls' && chunk.toolCalls) {
                   closeThinking();
                   roundToolCalls = [...roundToolCalls, ...chunk.toolCalls];
@@ -3009,6 +3040,9 @@ export const useAppStore = create<AppState>((set, get) => {
               ...(roundResponseItems.length > 0
                 ? { responseOutputItems: roundResponseItems }
                 : {}),
+              ...(roundReasoningDetails.length > 0
+                ? { reasoningDetails: roundReasoningDetails }
+                : {}),
             },
           ];
           turnToolMessages.push({
@@ -3021,6 +3055,9 @@ export const useAppStore = create<AppState>((set, get) => {
             toolCalls: roundToolCalls,
             ...(roundResponseItems.length > 0
               ? { responseOutputItems: roundResponseItems }
+              : {}),
+            ...(roundReasoningDetails.length > 0
+              ? { reasoningDetails: roundReasoningDetails }
               : {}),
           });
           updateAssistant((m) => ({
@@ -6010,20 +6047,18 @@ export const useAppStore = create<AppState>((set, get) => {
       recordCheck(check);
       return check;
     }
-    const check = get().connectionChecks[providerId];
-    if (check?.state === 'ok' && verification.detail) {
-      const annotated: ConnectionCheck = { ...check, detail: verification.detail };
-      recordCheck(annotated);
-      return annotated;
-    }
-    return (
-      check ?? {
-        state: 'ok',
-        checkedAt: Date.now(),
-        latencyMs: Date.now() - startedAt,
-        modelCount: probe.ids.length,
-      }
-    );
+    // Auth succeeded and the model list refreshed — always record the verified
+    // state so Settings (dot + label) reflects it, even when no earlier check
+    // existed (e.g. the very first Test connection click).
+    const check: ConnectionCheck = {
+      state: 'ok',
+      checkedAt: Date.now(),
+      latencyMs: Date.now() - startedAt,
+      modelCount: probe.ids.length,
+      ...(verification.detail ? { detail: verification.detail } : {}),
+    };
+    recordCheck(check);
+    return check;
   },
 
   sendMessage: async (text) => {

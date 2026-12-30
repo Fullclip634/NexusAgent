@@ -61,6 +61,8 @@ export interface ProviderMessage {
   isCompactSummary?: boolean;
   /** Raw OpenAI Responses output items (reasoning + function_call) for stateless replay. */
   responseOutputItems?: unknown[];
+  /** OpenRouter normalized reasoning blocks to replay on assistant tool-call turns. */
+  reasoningDetails?: unknown[];
 }
 
 export interface ModelConfig {
@@ -86,6 +88,10 @@ export interface ModelConfig {
   tools?: AgentToolDefinition[];
   /** Add the provider's server-side web search tool (Anthropic / OpenAI Responses / Gemini). */
   nativeWebSearch?: boolean;
+  /** Catalog: reasoning cannot be disabled (OpenRouter `reasoning.mandatory`). */
+  reasoningMandatory?: boolean;
+  /** Catalog: default reasoning-enabled state (OpenRouter `reasoning.default_enabled`). */
+  reasoningDefaultEnabled?: boolean;
   /** Persistent CLI session/conversation/thread ID for resume. */
   cliSessionId?: string;
   /** Route local CLI permission prompts through NexusAgent's approval dialog. */
@@ -111,6 +117,8 @@ export interface WorkspaceContext {
 export type StreamChunkType =
   | 'text'
   | 'thinking'
+  | 'model'
+  | 'reasoning_details'
   | 'activity'
   | 'modified_files'
   | 'tool_calls'
@@ -152,6 +160,10 @@ export interface StreamChunk {
   rateLimits?: RateLimitWindowInfo[];
   thinkingBlocks?: ThinkingBlockData[];
   responseOutputItems?: unknown[];
+  /** Actual model id the provider reports serving (e.g. OpenRouter alias routing). */
+  resolvedModel?: string;
+  /** OpenRouter normalized reasoning blocks accumulated for the round. */
+  reasoningDetails?: unknown[];
   /** Tool/command activity update for the live progress timeline. */
   activity?: ActivityUpdate;
 }

@@ -238,6 +238,8 @@ export interface ToolTranscriptMessage {
     isError?: boolean;
   }>;
   responseOutputItems?: unknown[];
+  /** OpenRouter normalized reasoning blocks, echoed back on assistant tool-call turns. */
+  reasoningDetails?: unknown[];
 }
 
 export interface ModelPreset {
@@ -266,6 +268,12 @@ export interface ModelCatalogEntry {
   effortLevels?: string[];
   /** Default effort tier advertised by the catalog, when present. */
   defaultEffort?: string | null;
+  /** Unix ms timestamp when the catalog says the model expires (OpenRouter `expiration_date`). */
+  expiresAt?: number;
+  /** True when the catalog says reasoning cannot be disabled (OpenRouter `reasoning.mandatory`). */
+  reasoningMandatory?: boolean;
+  /** Catalog default for reasoning when the user has not chosen (OpenRouter `reasoning.default_enabled`). */
+  reasoningDefaultEnabled?: boolean;
 }
 
 /** Result of the last live check against an API provider (session only). */

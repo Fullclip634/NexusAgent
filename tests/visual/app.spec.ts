@@ -1584,3 +1584,232 @@ test.describe('skills & update-failure UX (0.18.0)', () => {
     await context.setOffline(false);
   });
 });
+
+test.describe('QA audit fixes (0.19.0)', () => {
+  test('Ctrl+Shift+C is not hijacked; Ctrl+Shift+B toggles the right panel', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+    const drawer = page.locator('#toggle-drawer-btn');
+    const before = (await drawer.getAttribute('aria-pressed')) === 'true';
+    await page.keyboard.press('Control+Shift+C');
+    await expect(drawer).toHaveAttribute('aria-pressed', String(before));
+    await page.keyboard.press('Control+Shift+B');
+    await expect(drawer).toHaveAttribute('aria-pressed', String(!before));
+  });
+
+  test('OpenRouter quick-add, labelled provider form and keyless local-server copy', async ({ page }) => {
+    await page.addInitScript(() => {
+      const settings = {
+        theme: 'dark',
+        providers: {
+          'openai-compatible:local-ollama': {
+            apiKey: '',
+            baseUrl: 'http://localhost:11434/v1',
+            customModel: 'qwen2.5-coder:7b',
+            openAiApiStyle: 'chat_completions',
+            name: 'Local Ollama',
+            preset: 'ollama',
+            models: ['qwen2.5-coder:7b'],
+          },
+        },
+      };
+      localStorage.setItem('nexus-agent:settings_v1', JSON.stringify(settings));
+    });
+    await page.goto('/');
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+    await page.getByRole('button', { name: 'Settings' }).first().click();
+    const dialog = page.getByRole('dialog', { name: 'Settings' });
+
+    // OpenRouter is a top-level quick add (no buried preset dropdown search).
+    const addOpenRouter = dialog.getByRole('button', { name: 'Add OpenRouter…' });
+    await expect(addOpenRouter).toBeVisible();
+    await addOpenRouter.click();
+    await expect(dialog.locator('#new-connection-preset')).toHaveValue('openrouter');
+    await expect(dialog.locator('input[aria-label="Base URL"]')).toHaveValue(
+      'https://openrouter.ai/api/v1',
+    );
+    await expect(dialog.locator('input[aria-label="Default model"]')).toHaveValue('openrouter/free');
+
+    // Existing connection form: labels, autocomplete/spellcheck, keyless copy,
+    // and Test connection next to the API key (before Base URL in the DOM).
+    await dialog.getByRole('button', { name: 'Local Ollama', exact: true }).click();
+    await expect(dialog.locator('label[for="settings-api-key-input"]')).toBeVisible();
+    await expect(dialog.locator('label[for="settings-base-url-input"]')).toBeVisible();
+    await expect(dialog.locator('label[for="settings-default-model-input"]')).toBeVisible();
+    const keyInput = dialog.locator('#settings-api-key-input');
+    await expect(keyInput).toHaveAttribute('autocomplete', 'off');
+    await expect(keyInput).toHaveAttribute('spellcheck', 'false');
+    await expect(dialog.locator('#settings-base-url-input')).toHaveAttribute('autocomplete', 'off');
+    await expect(dialog.locator('#settings-default-model-input')).toHaveAttribute(
+      'spellcheck',
+      'false',
+    );
+    await expect(
+      dialog.getByText('Local server — no key required. Use Test connection to verify.'),
+    ).toBeVisible();
+    const baseUrlHandle = await dialog.locator('#settings-base-url-input').elementHandle();
+    const testButtonBeforeBaseUrl = await dialog
+      .getByRole('button', { name: 'Test connection', exact: true })
+      .evaluate(
+        (btn, other) =>
+          Boolean(
+            btn.compareDocumentPosition(other as Node) & Node.DOCUMENT_POSITION_FOLLOWING,
+          ),
+        baseUrlHandle,
+      );
+    expect(testButtonBeforeBaseUrl).toBe(true);
+  });
+
+  test('switching a preset does not mutate the active thread model', async ({ page }) => {
+    await page.addInitScript(() => {
+      const now = Date.now();
+      const settings = {
+        theme: 'dark',
+        providers: {
+          'openai-compatible:deepseek': {
+            apiKey: 'sk-ds-test',
+            baseUrl: 'https://api.deepseek.com/v1',
+            customModel: 'deepseek-flash',
+            openAiApiStyle: 'chat_completions',
+            name: 'DeepSeek',
+            preset: 'deepseek',
+            models: ['deepseek-flash'],
+          },
+        },
+      };
+      const threads = {
+        activeThreadId: 't-deepseek',
+        threads: [
+          {
+            id: 't-deepseek',
+            title: 'DeepSeek thread',
+            providerId: 'openai-compatible:deepseek',
+            model: 'deepseek-flash',
+            openAiApiStyle: 'chat_completions',
+            messages: [],
+            workspacePath: null,
+            createdAt: now - 1000,
+            updatedAt: now - 1000,
+          },
+        ],
+      };
+      localStorage.setItem('nexus-agent:settings_v1', JSON.stringify(settings));
+      localStorage.setItem('nexus-agent:threads_v1', JSON.stringify(threads));
+    });
+    await page.goto('/');
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+    await page.getByRole('button', { name: 'Settings' }).first().click();
+    const dialog = page.getByRole('dialog', { name: 'Settings' });
+    await dialog.getByRole('button', { name: 'DeepSeek', exact: true }).click();
+    const preset = dialog.locator('select').first();
+    await expect(preset).toHaveValue('deepseek');
+    await preset.selectOption('openrouter');
+    await expect(dialog.locator('input[aria-label="Connection name"]')).toHaveValue('OpenRouter');
+
+    const stored = await page.evaluate(() =>
+      JSON.parse(localStorage.getItem('nexus-agent:threads_v1') || '{}'),
+    );
+    const thread = stored.threads?.find((t: { id: string }) => t.id === 't-deepseek');
+    expect(thread?.model).toBe('deepseek-flash');
+    expect(thread?.openAiApiStyle).toBe('chat_completions');
+  });
+
+  test('OpenRouter sends slim prompt + reasoning headers, adds get_app_help and shows the routed model', async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      const now = Date.now();
+      const settings = {
+        theme: 'dark',
+        providers: {
+          'openai-compatible:openrouter': {
+            apiKey: 'sk-or-test',
+            baseUrl: 'https://openrouter.ai/api/v1',
+            customModel: 'openrouter/free',
+            openAiApiStyle: 'chat_completions',
+            name: 'OpenRouter',
+            preset: 'openrouter',
+            models: ['openrouter/free'],
+          },
+        },
+      };
+      const threads = {
+        activeThreadId: 't-openrouter',
+        threads: [
+          {
+            id: 't-openrouter',
+            title: 'OpenRouter thread',
+            providerId: 'openai-compatible:openrouter',
+            model: 'openrouter/free',
+            openAiApiStyle: 'chat_completions',
+            messages: [],
+            workspacePath: null,
+            createdAt: now - 1000,
+            updatedAt: now - 1000,
+          },
+        ],
+      };
+      localStorage.setItem('nexus-agent:settings_v1', JSON.stringify(settings));
+      localStorage.setItem('nexus-agent:threads_v1', JSON.stringify(threads));
+    });
+    const cors = {
+      'access-control-allow-origin': '*',
+      'access-control-allow-headers': '*',
+      'access-control-allow-methods': 'GET, POST, OPTIONS',
+    };
+    let captured: {
+      messages?: Array<{ role?: string; content?: string }>;
+      tools?: Array<{ function?: { name?: string } }>;
+      model?: string;
+    } | null = null;
+    await page.route('https://openrouter.ai/api/v1/chat/completions', async (route) => {
+      if (route.request().method() === 'OPTIONS') {
+        return route.fulfill({ status: 204, headers: cors });
+      }
+      captured = JSON.parse(route.request().postData() || '{}');
+      const routed = 'nvidia/nemotron-3-ultra-550b-a55b:free';
+      const body = [
+        `data: ${JSON.stringify({ model: routed, choices: [{ delta: { content: 'Routed reply' } }] })}`,
+        `data: ${JSON.stringify({ model: routed, choices: [{ delta: {}, finish_reason: 'stop' }] })}`,
+        'data: [DONE]',
+        '',
+      ].join('\n\n');
+      return route.fulfill({
+        status: 200,
+        headers: { ...cors, 'content-type': 'text/event-stream' },
+        body,
+      });
+    });
+    await page.goto('/');
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+    await page.locator('#composer-input').fill('hello');
+    await page.locator('#send-message-btn').click();
+    await expect(page.getByText('Routed reply')).toBeVisible({ timeout: 10000 });
+    await expect.poll(() => captured).not.toBeNull();
+    expect(captured?.model).toBe('openrouter/free');
+    const system = captured?.messages?.[0]?.content ?? '';
+    expect(system).toContain('get_app_help');
+    expect(system).not.toContain('NexusAgent product guide (authoritative');
+    expect((captured?.tools ?? []).some((tool) => tool.function?.name === 'get_app_help')).toBe(
+      true,
+    );
+    await expect(page.getByText('nvidia/nemotron-3-ultra-550b-a55b:free').first()).toBeVisible();
+  });
+
+  test('browser preview marks local AI apps as desktop-only instead of 0 connected', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+    const panel = page.locator('#cli-status-panel');
+    await expect(panel.getByText('Desktop app only')).toBeVisible();
+    await expect(panel.getByRole('button', { name: /Re-detect local AI apps/ })).toBeDisabled();
+    await page.getByRole('button', { name: 'Settings' }).first().click();
+    const dialog = page.getByRole('dialog', { name: 'Settings' });
+    await dialog.getByRole('button', { name: /Local AI apps/ }).click();
+    await expect(dialog.getByRole('note')).toContainText(
+      'Local AI apps are detected in the NexusAgent desktop app only.',
+    );
+    await expect(dialog.getByRole('button', { name: 'Re-detect' })).toBeDisabled();
+  });
+});
