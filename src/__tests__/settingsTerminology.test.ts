@@ -11,6 +11,7 @@ const ALLOWED_SETTINGS_TABS = [
   'MCP Servers',
   'Agent & Behavior',
   'Diagnostics',
+  'Automation',
   'AI providers',
   'Claude',
   'OpenAI',

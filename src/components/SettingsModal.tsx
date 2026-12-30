@@ -13,6 +13,7 @@ import {
   CLI_TOOL_KEYS,
   DEFAULT_DEEPSEEK_CONNECTION_ID,
 } from '../providers';
+import { AutomationSection } from './settings/AutomationSection';
 import { DiagnosticsSection } from './settings/DiagnosticsSection';
 import { SettingsNav } from './settings/SettingsNav';
 import { LocalAppsSection } from './settings/LocalAppsSection';
@@ -222,6 +223,8 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
               <GeneralSection ctx={ctx} />
             ) : selectedTab === '__new__' ? (
               <NewConnectionSection ctx={ctx} />
+            ) : selectedTab === 'automation' ? (
+              <AutomationSection />
             ) : selectedTab === 'diagnostics' ? (
               <DiagnosticsSection
                 report={diagnosticsReport}

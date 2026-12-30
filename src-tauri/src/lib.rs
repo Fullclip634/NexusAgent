@@ -7,6 +7,7 @@ mod git_ops;
 mod http_fetch;
 mod keyring_store;
 mod mcp_client;
+mod remote_access;
 mod skills;
 mod terminal;
 mod web_tools;
@@ -1299,6 +1300,10 @@ pub fn run() {
             save_temp_attachment,
             write_workspace_file_safe,
             write_export_file,
+            remote_access_status,
+            remote_access_start,
+            remote_access_stop,
+            remote_access_set_state,
             delete_workspace_file_safe,
             read_skill_file_safe,
             revert_workspace_file,

@@ -6,6 +6,7 @@ import { getKeychainBackend,
   persistApiKey,
   resolveInitialApiKey } from '../../lib/keychain';
 import { readPersistedValue, writePersistedValue } from '../../lib/storage';
+import { normalizeScheduledTasks } from '../../lib/scheduledTasks';
 import { CURRENT_SCHEMA_VERSION,
   migratePersistedState,
   normalizeStoredSchemaVersion,
@@ -43,6 +44,7 @@ import { createDefaultCliProviders,
   STORAGE_KEY_WORKSPACE,
   STORAGE_KEY_CLI_USAGE,
   STORAGE_KEY_CLI_CONTEXT_WINDOWS,
+  STORAGE_KEY_SCHEDULED_TASKS,
   sessionGrants,
   apiKeySaveTimers,
   apiKeyErrorNotifiedAt,
@@ -72,6 +74,7 @@ export function createSettingsActions(set: StoreSet, get: StoreGet): Pick<AppSta
       rawCliUsage,
       rawCliContextWindows,
       rawSchemaVersion,
+      rawScheduledTasks,
     ] = await Promise.all([
       readPersistedValue<Partial<AppSettings>>(STORAGE_KEY_SETTINGS),
       readPersistedValue<PersistedThreadsPayload>(STORAGE_KEY_THREADS),
@@ -79,6 +82,7 @@ export function createSettingsActions(set: StoreSet, get: StoreGet): Pick<AppSta
       readPersistedValue<Partial<Record<CliToolKey, CliUsageSnapshot>>>(STORAGE_KEY_CLI_USAGE),
       readPersistedValue<Record<string, string>>(STORAGE_KEY_CLI_CONTEXT_WINDOWS),
       readPersistedValue<number>(SCHEMA_VERSION_KEY),
+      readPersistedValue<unknown>(STORAGE_KEY_SCHEDULED_TASKS),
     ]);
     // Run the schema migrations before any persisted value is interpreted, then
     // stamp the version so older builds (which have no label) are upgraded once.
@@ -228,6 +232,7 @@ export function createSettingsActions(set: StoreSet, get: StoreGet): Pick<AppSta
         savedCliContextWindows && typeof savedCliContextWindows === 'object'
           ? savedCliContextWindows
           : {},
+      scheduledTasks: normalizeScheduledTasks(rawScheduledTasks),
     });
     // Immediately scrub any legacy plaintext keys from disk storage.
     persistSettings(mergedSettings);
