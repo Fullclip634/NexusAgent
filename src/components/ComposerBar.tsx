@@ -19,7 +19,6 @@ import {
   FileText,
   FolderOpen,
   Film,
-  Gauge,
   KeyRound,
   Loader2,
   MessageSquare,
@@ -33,7 +32,6 @@ import {
   Square,
   Terminal,
   Upload,
-  Wrench,
   X,
 } from 'lucide-react';
 import {
@@ -139,7 +137,6 @@ export function ComposerBar() {
   const [slashIndex, setSlashIndex] = useState(0);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [usagePanelOpen, setUsagePanelOpen] = useState(false);
-  const [permissionHelpOpen, setPermissionHelpOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
 
   // Rate-limit errors can ask the composer to open the model picker filtered to
@@ -196,7 +193,6 @@ export function ComposerBar() {
   const modelMenuRef = useRef<HTMLDivElement>(null);
   const attachMenuRef = useRef<HTMLDivElement>(null);
   const usagePanelRef = useRef<HTMLDivElement>(null);
-  const permissionHelpRef = useRef<HTMLDivElement>(null);
   const moreMenuRef = useRef<HTMLDivElement>(null);
   const modelButtonRef = useRef<HTMLButtonElement>(null);
   const attachButtonRef = useRef<HTMLButtonElement>(null);
@@ -359,6 +355,28 @@ export function ComposerBar() {
   };
   const effectiveSubagentsEnabled =
     Boolean(activeThread?.subagentsEnabled) || Boolean(settings.subagentsAuto);
+  const toggleThreadSubagents = () => {
+    if (!activeThread) return;
+    if (settings.subagentsAuto) {
+      useAppStore
+        .getState()
+        .pushToast(
+          'info',
+          'Automatic subagent delegation is on in Settings → Agent & Behavior.',
+        );
+      return;
+    }
+    const next = !activeThread.subagentsEnabled;
+    setThreadSubagentsEnabled(activeThread.id, next);
+    useAppStore
+      .getState()
+      .pushToast(
+        'info',
+        next
+          ? 'Subagents enabled for this thread: the model may delegate work on its own. You can also mention @explore, @plan, @general or @custom-agent per message.'
+          : 'Subagents off for this thread. Mention @explore, @plan, @general or @custom-agent in a message (or use /subagent <agent> <task>) to spawn one.',
+      );
+  };
   const filteredFiles = useMemo(() => {
     const query = attachSearch.trim().toLowerCase();
     if (!query) return allFiles.slice(0, 40);
@@ -416,9 +434,6 @@ export function ComposerBar() {
       if (usagePanelRef.current && !usagePanelRef.current.contains(target)) {
         setUsagePanelOpen(false);
       }
-      if (permissionHelpRef.current && !permissionHelpRef.current.contains(target)) {
-        setPermissionHelpOpen(false);
-      }
       if (moreMenuRef.current && !moreMenuRef.current.contains(target)) {
         setMoreMenuOpen(false);
       }
@@ -440,7 +455,6 @@ export function ComposerBar() {
           setAttachMenuOpen(false);
         }
         setUsagePanelOpen(false);
-        setPermissionHelpOpen(false);
         setMoreMenuOpen(false);
       }
     };
@@ -1497,10 +1511,9 @@ export function ComposerBar() {
             className="block max-h-[180px] min-h-[42px] w-full resize-none bg-transparent px-4 pt-3 pb-1.5 text-[14px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
           />
 
-          {/* Bottom controls bar — a fixed single row so provider switches never
-              move the textarea above it. */}
+          {/* Bottom controls bar — one clean row: attach, permissions and subagents on the left; effort, model and send on the right. */}
           <div className="flex items-center gap-2 px-2.5 pb-2.5 pt-1 @max-[620px]:gap-1.5">
-            <div className="flex min-w-0 flex-1 items-center gap-1.5 @max-[620px]:gap-1">
+            <div className="flex min-w-0 shrink-0 items-center gap-1.5 @max-[620px]:gap-1">
               {/* Attach files button */}
               <div className="relative" ref={attachMenuRef}>
                 <button
@@ -1624,89 +1637,150 @@ export function ComposerBar() {
                   void handleBrowserFiles(files);
                 }}
               />
-              {/* Permission mode for workspace tools — moves into the More popover in compact mode */}
-              <div className="flex items-center @max-[470px]:hidden">
-              <div
-                ref={permissionHelpRef}
-                className="relative flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5"
-                title={getPermissionModeSummary(
-                  effectivePermissionMode,
-                  currentCliToolKey,
-                  settings.cliApprovalBridge !== false,
-                )}
-              >
-                <Shield className="h-3 w-3 shrink-0 text-[var(--accent)]" />
-                <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)] @max-[620px]:hidden">
-                  Permissions
-                </span>
-                <select
-                  aria-label="Permissions"
-                  value={effectivePermissionMode}
-                  onChange={(e) =>
-                    void handlePermissionChange(e.target.value as PermissionMode)
-                  }
-                  className="h-8 max-w-[110px] cursor-pointer bg-transparent pr-1 text-[12px] font-medium text-[var(--text-primary)] outline-none sm:max-w-[140px] @max-[620px]:max-w-[92px]"
+
+              {/* Permissions and Subagents pills. In compact mode they move into the More popover. */}
+              <div className="flex items-center gap-1.5 @max-[620px]:gap-1 @max-[470px]:hidden">
+                <span
+                  aria-hidden="true"
+                  className="mx-0.5 h-5 w-px shrink-0 bg-[var(--border-subtle)]"
+                />
+                <div
+                  className="relative flex h-8 shrink-0 items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] pl-2 pr-1.5 transition-colors hover:border-[var(--border-strong)]"
+                  title={`${getPermissionModeSummary(
+                    effectivePermissionMode,
+                    currentCliToolKey,
+                    settings.cliApprovalBridge !== false,
+                  )}\n${getPermissionModeDescription(
+                    effectivePermissionMode,
+                    currentCliToolKey,
+                    settings.cliApprovalBridge !== false,
+                  )}`}
                 >
-                  {(Object.keys(PERMISSION_MODE_LABELS) as PermissionMode[]).map((mode) => (
-                    <option
-                      key={mode}
-                      value={mode}
-                      title={getPermissionModeLabel(
-                        mode,
-                        currentCliToolKey,
-                        settings.cliApprovalBridge !== false,
-                      )}
-                      className="bg-[var(--bg-elevated)] text-[var(--text-primary)]"
-                    >
-                      {getShortPermissionModeLabel(
-                        mode,
-                        currentCliToolKey,
-                        settings.cliApprovalBridge !== false,
-                      )}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  aria-label="What does this permission mode do?"
-                  aria-expanded={permissionHelpOpen}
-                  onClick={() => setPermissionHelpOpen((v) => !v)}
-                  title="What does this permission mode do?"
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]"
-                >
-                  <CircleHelp className="h-3.5 w-3.5" />
-                </button>
-                {permissionHelpOpen && (
-                  <div
-                    role="dialog"
-                    aria-label="Permission mode details"
-                    className="absolute bottom-10 left-0 z-[var(--z-popover)] w-[320px] max-w-[calc(100vw-2rem)] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-3 shadow-[var(--shadow-popover)] animate-fade-in"
+                  <Shield className="h-3 w-3 shrink-0 text-[var(--accent)]" aria-hidden="true" />
+                  <select
+                    aria-label="Permissions"
+                    value={effectivePermissionMode}
+                    onChange={(e) =>
+                      void handlePermissionChange(e.target.value as PermissionMode)
+                    }
+                    className="h-8 max-w-[104px] cursor-pointer appearance-none bg-transparent pl-1.5 pr-4 text-[12px] font-medium text-[var(--text-primary)] outline-none"
                   >
-                    <div className="text-[12px] font-semibold text-[var(--text-primary)]">
-                      {getPermissionModeLabel(
-                        effectivePermissionMode,
-                        currentCliToolKey,
-                        settings.cliApprovalBridge !== false,
-                      )}
-                    </div>
-                    <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-secondary)]">
-                      {getPermissionModeDescription(
-                        effectivePermissionMode,
-                        currentCliToolKey,
-                        settings.cliApprovalBridge !== false,
-                      )}
-                    </p>
-                    <p className="mt-2 text-[11px] leading-snug text-[var(--text-muted)]">
-                      Applies to this thread. Change the global default in Settings →
-                      Agent & Behavior.
-                    </p>
-                  </div>
+                    {(Object.keys(PERMISSION_MODE_LABELS) as PermissionMode[]).map((mode) => (
+                      <option
+                        key={mode}
+                        value={mode}
+                        title={getPermissionModeLabel(
+                          mode,
+                          currentCliToolKey,
+                          settings.cliApprovalBridge !== false,
+                        )}
+                        className="bg-[var(--bg-elevated)] text-[var(--text-primary)]"
+                      >
+                        {getShortPermissionModeLabel(
+                          mode,
+                          currentCliToolKey,
+                          settings.cliApprovalBridge !== false,
+                        )}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown
+                    className="pointer-events-none absolute right-1.5 h-3.5 w-3.5 text-[var(--text-muted)]"
+                    aria-hidden="true"
+                  />
+                </div>
+                {!currentIsCli && (
+                  <button
+                    type="button"
+                    id="composer-subagents-chip"
+                    onClick={toggleThreadSubagents}
+                    aria-pressed={effectiveSubagentsEnabled}
+                    aria-label={
+                      settings.subagentsAuto
+                        ? `Subagents: automatic via Settings. Thread override ${activeThread?.subagentsEnabled ? 'on' : 'off'}.`
+                        : `Subagents: ${effectiveSubagentsEnabled ? 'on' : 'off'} for this thread. Click to ${effectiveSubagentsEnabled ? 'turn off' : 'turn on'}.`
+                    }
+                    title={
+                      settings.subagentsAuto
+                        ? 'Automatic subagent delegation is on in Settings → Agent & Behavior. This chip toggles the per-thread override.'
+                        : 'Let the model spawn subagents on its own for this thread. Off by default: mention @explore, @plan, @general or @custom-agent in a message to allow subagents for that message only.'
+                    }
+                    className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-[12px] font-medium transition-colors ${
+                      effectiveSubagentsEnabled
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <Bot className="h-3.5 w-3.5" aria-hidden="true" />
+                    Subagents
+                  </button>
                 )}
               </div>
-              </div>
+            </div>
+
+            <div className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-1.5 @max-[620px]:gap-1">
+              {effortOptions.length > 0 && (
+                <div
+                  className={`relative flex h-8 shrink-0 items-center rounded-lg border bg-[var(--bg-elevated)] pl-2 pr-1.5 transition-colors @max-[470px]:hidden ${
+                    effortSelectionMissing
+                      ? 'border-amber-500/70'
+                      : 'border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
+                  }`}
+                  title={
+                    effortSelectionMissing
+                      ? 'Required: choose a reasoning effort for this Antigravity model before sending'
+                      : 'Reasoning effort for this thread'
+                  }
+                >
+                  <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)] @max-[620px]:hidden">
+                    Effort{effortSelectionMissing ? ' *' : ''}
+                  </span>
+                  <select
+                    aria-label={
+                      antigravityEffortRequired
+                        ? 'Reasoning effort (required)'
+                        : 'Reasoning effort'
+                    }
+                    aria-required={effortSelectionMissing || undefined}
+                    value={effortOptions.includes(currentEffort) ? currentEffort : ''}
+                    onChange={(e) => setThreadEffort(e.target.value || undefined)}
+                    className="h-8 max-w-[96px] cursor-pointer appearance-none bg-transparent pl-1.5 pr-4 text-[12px] font-medium text-[var(--text-primary)] outline-none"
+                  >
+                    {effortSelectionMissing ? (
+                      <option
+                        value=""
+                        disabled
+                        className="bg-[var(--bg-elevated)] text-[var(--text-primary)]"
+                      >
+                        Choose effort…
+                      </option>
+                    ) : !antigravityEffortRequired ? (
+                      <option
+                        value=""
+                        className="bg-[var(--bg-elevated)] text-[var(--text-primary)]"
+                      >
+                        Default
+                      </option>
+                    ) : null}
+                    {effortOptions.map((level) => (
+                      <option
+                        key={level}
+                        value={level}
+                        className="bg-[var(--bg-elevated)] text-[var(--text-primary)]"
+                      >
+                        {capitalizeLabel(level)}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown
+                    className="pointer-events-none absolute right-1.5 h-3.5 w-3.5 text-[var(--text-muted)]"
+                    aria-hidden="true"
+                  />
+                </div>
+              )}
 
               {/* Unified Agent & Auth Switcher */}
-              <div className="relative min-w-[132px] flex-1 max-w-[260px] @max-[620px]:min-w-[104px] @max-[470px]:min-w-[72px]" ref={modelMenuRef}>
+              <div className="relative min-w-0 shrink-0 max-w-[260px] @max-[620px]:min-w-[104px] @max-[620px]:flex-1 @max-[470px]:min-w-[72px]" ref={modelMenuRef}>
                 <button
                   id="model-switcher-btn"
                   ref={modelButtonRef}
@@ -2210,241 +2284,188 @@ export function ComposerBar() {
                   </div>
                 )}
               </div>
-            </div>
-
-            {/* Fixed-width effort slot: keeps the chip width (and therefore the
-                textarea above) identical whether the provider exposes effort or not. */}
-            <div className="flex h-8 w-[132px] shrink-0 items-center @max-[620px]:w-[92px] @max-[470px]:hidden">
-              {effortOptions.length > 0 && (
-                <div
-                  className={`flex h-8 w-full items-center gap-1 rounded-lg border bg-[var(--bg-elevated)] px-1.5 ${
-                    effortSelectionMissing
-                      ? 'border-amber-500/70'
-                      : 'border-[var(--border-subtle)]'
-                  }`}
-                  title={
-                    effortSelectionMissing
-                      ? 'Required: choose a reasoning effort for this Antigravity model before sending'
-                      : 'Reasoning effort for this thread'
-                  }
-                >
-                  <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)] @max-[620px]:hidden">
-                    Effort{effortSelectionMissing ? ' *' : ''}
-                  </span>
-                  <select
-                    aria-label={
-                      antigravityEffortRequired
-                        ? 'Reasoning effort (required)'
-                        : 'Reasoning effort'
-                    }
-                    aria-required={effortSelectionMissing || undefined}
-                    value={effortOptions.includes(currentEffort) ? currentEffort : ''}
-                    onChange={(e) => setThreadEffort(e.target.value || undefined)}
-                    className="h-8 min-w-0 flex-1 cursor-pointer bg-transparent pr-1 text-[12px] font-medium text-[var(--text-primary)] outline-none"
-                  >
-                    {effortSelectionMissing ? (
-                      <option
-                        value=""
-                        disabled
-                        className="bg-[var(--bg-elevated)] text-[var(--text-primary)]"
-                      >
-                        Choose effort…
-                      </option>
-                    ) : !antigravityEffortRequired ? (
-                      <option
-                        value=""
-                        className="bg-[var(--bg-elevated)] text-[var(--text-primary)]"
-                      >
-                        Default
-                      </option>
-                    ) : null}
-                    {effortOptions.map((level) => (
-                      <option
-                        key={level}
-                        value={level}
-                        className="bg-[var(--bg-elevated)] text-[var(--text-primary)]"
-                      >
-                        {capitalizeLabel(level)}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-            </div>
-
-            {/* Compact-mode overflow: permissions, reasoning effort. */}
-            <div className="relative hidden shrink-0 @max-[470px]:block" ref={moreMenuRef}>
-              <button
-                id="composer-more-btn"
-                type="button"
-                aria-label="More composer options"
-                aria-haspopup="dialog"
-                aria-expanded={moreMenuOpen}
-                onClick={() => setMoreMenuOpen((v) => !v)}
-                title="Permissions and reasoning effort"
-                className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-colors ${
-                  moreMenuOpen
-                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
-                    : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-              {moreMenuOpen && (
-                <div
-                  role="dialog"
+              {/* Compact-mode overflow: permissions, subagents, reasoning effort. */}
+              <div className="relative hidden shrink-0 @max-[470px]:block" ref={moreMenuRef}>
+                <button
+                  id="composer-more-btn"
+                  type="button"
                   aria-label="More composer options"
-                  className="absolute right-0 bottom-10 z-[var(--z-popover)] w-[300px] max-w-[calc(100vw-2rem)] space-y-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-3 shadow-[var(--shadow-popover)] animate-fade-in"
+                  aria-haspopup="dialog"
+                  aria-expanded={moreMenuOpen}
+                  onClick={() => setMoreMenuOpen((v) => !v)}
+                  title="Permissions, subagents and reasoning effort"
+                  className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-colors ${
+                    moreMenuOpen
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                  }`}
                 >
-                  <div>
-                    <label
-                      htmlFor="composer-more-permissions"
-                      className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]"
-                    >
-                      Permissions
-                    </label>
-                    <select
-                      id="composer-more-permissions"
-                      aria-label="Permissions"
-                      value={effectivePermissionMode}
-                      onChange={(e) => {
-                        void handlePermissionChange(e.target.value as PermissionMode);
-                        setMoreMenuOpen(false);
-                      }}
-                      className="h-9 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 text-[12px] font-medium text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
-                    >
-                      {(Object.keys(PERMISSION_MODE_LABELS) as PermissionMode[]).map((mode) => (
-                        <option key={mode} value={mode}>
-                          {getShortPermissionModeLabel(
-                            mode,
-                            currentCliToolKey,
-                            settings.cliApprovalBridge !== false,
-                          )}
-                        </option>
-                      ))}
-                    </select>
-                    <p className="mt-1.5 text-[11px] leading-snug text-[var(--text-secondary)]">
-                      {getPermissionModeDescription(
-                        effectivePermissionMode,
-                        currentCliToolKey,
-                        settings.cliApprovalBridge !== false,
-                      )}
-                    </p>
-                  </div>
-                  {effortOptions.length > 0 && (
+                  <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+                {moreMenuOpen && (
+                  <div
+                    role="dialog"
+                    aria-label="More composer options"
+                    className="absolute right-0 bottom-10 z-[var(--z-popover)] w-[300px] max-w-[calc(100vw-2rem)] space-y-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-3 shadow-[var(--shadow-popover)] animate-fade-in"
+                  >
                     <div>
                       <label
-                        htmlFor="composer-more-effort"
+                        htmlFor="composer-more-permissions"
                         className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]"
                       >
-                        Reasoning effort{effortSelectionMissing ? ' *' : ''}
+                        Permissions
                       </label>
                       <select
-                        id="composer-more-effort"
-                        aria-label={
-                          antigravityEffortRequired
-                            ? 'Reasoning effort (required)'
-                            : 'Reasoning effort'
-                        }
-                        aria-required={effortSelectionMissing || undefined}
-                        value={effortOptions.includes(currentEffort) ? currentEffort : ''}
+                        id="composer-more-permissions"
+                        aria-label="Permissions"
+                        value={effectivePermissionMode}
                         onChange={(e) => {
-                          setThreadEffort(e.target.value || undefined);
+                          void handlePermissionChange(e.target.value as PermissionMode);
                           setMoreMenuOpen(false);
                         }}
                         className="h-9 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 text-[12px] font-medium text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                       >
-                        {effortSelectionMissing ? (
-                          <option value="" disabled>
-                            Choose effort…
-                          </option>
-                        ) : !antigravityEffortRequired ? (
-                          <option value="">Default</option>
-                        ) : null}
-                        {effortOptions.map((level) => (
-                          <option key={level} value={level}>
-                            {capitalizeLabel(level)}
+                        {(Object.keys(PERMISSION_MODE_LABELS) as PermissionMode[]).map((mode) => (
+                          <option key={mode} value={mode}>
+                            {getShortPermissionModeLabel(
+                              mode,
+                              currentCliToolKey,
+                              settings.cliApprovalBridge !== false,
+                            )}
                           </option>
                         ))}
                       </select>
+                      <p className="mt-1.5 text-[11px] leading-snug text-[var(--text-secondary)]">
+                        {getPermissionModeDescription(
+                          effectivePermissionMode,
+                          currentCliToolKey,
+                          settings.cliApprovalBridge !== false,
+                        )}
+                      </p>
                     </div>
-                  )}
-                  <p className="text-[11px] leading-snug text-[var(--text-muted)]">
-                    Applies to this thread. Change the defaults in Settings → Agent &amp;
-                    Behavior.
-                  </p>
-                </div>
-              )}
-            </div>
+                    {!currentIsCli && (
+                      <div className="flex items-center justify-between gap-3 border-t border-[var(--border-subtle)] pt-3">
+                        <div className="min-w-0">
+                          <div
+                            id="composer-more-subagents-label"
+                            className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]"
+                          >
+                            Subagents
+                          </div>
+                          <p className="mt-0.5 text-[11px] leading-snug text-[var(--text-secondary)]">
+                            Let the model spawn subagents for this thread.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          id="composer-more-subagents"
+                          role="switch"
+                          aria-checked={effectiveSubagentsEnabled}
+                          aria-labelledby="composer-more-subagents-label"
+                          onClick={toggleThreadSubagents}
+                          className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${
+                            effectiveSubagentsEnabled
+                              ? 'bg-[var(--accent-solid)] shadow-[inset_0_0_0_1px_var(--accent-solid)]'
+                              : 'bg-[var(--bg-elevated)] shadow-[inset_0_0_0_1px_var(--border-strong)]'
+                          }`}
+                        >
+                          <span
+                            className={`absolute left-0.5 top-1/2 h-4.5 w-4.5 -translate-y-1/2 rounded-full bg-white transition-transform ${
+                              effectiveSubagentsEnabled
+                                ? 'translate-x-[calc(100%+0.25rem)]'
+                                : 'translate-x-0'
+                            }`}
+                          />
+                        </button>
+                      </div>
+                    )}
+                    {effortOptions.length > 0 && (
+                      <div className="border-t border-[var(--border-subtle)] pt-3">
+                        <label
+                          htmlFor="composer-more-effort"
+                          className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]"
+                        >
+                          Reasoning effort{effortSelectionMissing ? ' *' : ''}
+                        </label>
+                        <select
+                          id="composer-more-effort"
+                          aria-label={
+                            antigravityEffortRequired
+                              ? 'Reasoning effort (required)'
+                              : 'Reasoning effort'
+                          }
+                          aria-required={effortSelectionMissing || undefined}
+                          value={effortOptions.includes(currentEffort) ? currentEffort : ''}
+                          onChange={(e) => {
+                            setThreadEffort(e.target.value || undefined);
+                            setMoreMenuOpen(false);
+                          }}
+                          className="h-9 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 text-[12px] font-medium text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                        >
+                          {effortSelectionMissing ? (
+                            <option value="" disabled>
+                              Choose effort…
+                            </option>
+                          ) : !antigravityEffortRequired ? (
+                            <option value="">Default</option>
+                          ) : null}
+                          {effortOptions.map((level) => (
+                            <option key={level} value={level}>
+                              {capitalizeLabel(level)}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                    <p className="text-[11px] leading-snug text-[var(--text-muted)]">
+                      Applies to this thread. Change the defaults in Settings → Agent &amp;
+                      Behavior.
+                    </p>
+                  </div>
+                )}
+              </div>
 
-            {/* Send / Stop buttons */}
-            <div className="ml-auto flex shrink-0 items-center gap-1.5">
-              {isRunning && (
+              {/* Send / Stop buttons — high-contrast primary action */}
+              <div className="flex shrink-0 items-center gap-1.5">
+                {isRunning && (
+                  <button
+                    id="stop-stream-btn"
+                    type="button"
+                    onClick={() => stopStreaming(activeThreadId)}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--text-primary)] text-[var(--bg-canvas)] transition-opacity hover:opacity-90"
+                    title="Stop this run and clear queued messages"
+                  >
+                    <Square className="h-3.5 w-3.5 fill-current" />
+                  </button>
+                )}
                 <button
-                  id="stop-stream-btn"
+                  id="send-message-btn"
                   type="button"
-                  onClick={() => stopStreaming(activeThreadId)}
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--text-primary)] text-[var(--bg-canvas)] transition-opacity hover:opacity-90"
-                  title="Stop this run and clear queued messages"
+                  disabled={!draft.trim() || !canSend || effortSelectionMissing}
+                  onClick={handleSubmit}
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--text-primary)] text-[var(--bg-canvas)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:bg-[var(--bg-elevated)] disabled:text-[var(--text-muted)] disabled:opacity-100"
+                  title={
+                    !canSend
+                      ? providerChecking
+                        ? 'Checking local AI apps…'
+                        : providerUnset
+                          ? 'Choose a model to send messages'
+                          : 'Connect a model to send messages'
+                      : isRunning
+                        ? 'Queue message (runs after the current turn finishes)'
+                        : 'Send message (Enter)'
+                  }
                 >
-                  <Square className="h-3.5 w-3.5 fill-current" />
+                  <ArrowUp className="h-4 w-4" />
                 </button>
-              )}
-              <button
-                id="send-message-btn"
-                type="button"
-                disabled={!draft.trim() || !canSend || effortSelectionMissing}
-                onClick={handleSubmit}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-solid)] text-white transition-colors hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:bg-[var(--bg-elevated)] disabled:text-[var(--text-muted)]"
-                title={
-                  !canSend
-                    ? providerChecking
-                      ? 'Checking local AI apps…'
-                      : providerUnset
-                        ? 'Choose a model to send messages'
-                        : 'Connect a model to send messages'
-                    : isRunning
-                      ? 'Queue message (runs after the current turn finishes)'
-                      : 'Send message (Enter)'
-                }
-              >
-                <ArrowUp className="h-4 w-4" />
-              </button>
+              </div>
             </div>
           </div>
         </div>
 
-        {/* Context meter and quick compaction */}
-        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1 text-[11px] text-[var(--text-muted)]">
-          <div ref={usagePanelRef} className="relative flex items-center gap-2">
-            <button
-              type="button"
-              id="context-meter-btn"
-              onClick={() => setUsagePanelOpen((open) => !open)}
-              aria-expanded={usagePanelOpen}
-              aria-controls={usagePanelOpen ? 'usage-panel' : undefined}
-              className="inline-flex min-h-8 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-secondary)]"
-              title="Context window usage — ≥ means reported by the provider, ≈ is a local estimate. Also shows thread token totals and CLI account limits."
-            >
-              <Gauge className="h-3 w-3 shrink-0 text-[var(--accent)]" aria-hidden="true" />
-              <span>{contextStats.label}</span>
-              {contextStats.pct !== null && (
-                <span className="h-1 w-16 overflow-hidden rounded-full bg-[var(--border-subtle)]">
-                  <span
-                    className={`block h-full rounded-full ${
-                      contextStats.pct >= 85
-                        ? 'bg-[var(--danger)]'
-                        : contextStats.pct >= 65
-                          ? 'bg-amber-500'
-                          : 'bg-[var(--accent)]'
-                    }`}
-                    style={{ width: `${contextStats.pct}%` }}
-                  />
-                </span>
-              )}
-            </button>
-            {/* Compact workspace indicator in the composer: names the active
-                folder, or offers to open one (file tools are off without it). */}
+        {/* Footer: one quiet status line under the composer — folder & context on the left, hints & Compact on the right. */}
+        <div className="mt-1.5 flex min-h-7 flex-wrap items-center justify-between gap-x-3 gap-y-0.5 px-1 text-[11px] text-[var(--text-muted)]">
+          <div ref={usagePanelRef} className="relative flex min-w-0 items-center gap-1.5">
             <button
               type="button"
               id="composer-workspace-chip"
@@ -2459,10 +2480,10 @@ export function ComposerBar() {
                   ? `Workspace folder: ${workspaceFolderName}. Click to switch folder.`
                   : 'No project folder open. Click to open a folder.'
               }
-              className={`inline-flex min-h-8 min-w-0 max-w-[180px] items-center gap-1.5 rounded-md px-1.5 py-0.5 transition-colors hover:bg-[var(--bg-elevated)] @max-[620px]:max-w-[118px] ${
+              className={`inline-flex min-h-7 min-w-0 max-w-[180px] items-center gap-1 rounded-md px-1 py-0.5 transition-colors hover:bg-[var(--bg-elevated)] @max-[620px]:max-w-[118px] ${
                 workspacePath
                   ? 'hover:text-[var(--text-secondary)]'
-                  : 'text-amber-500'
+                  : 'text-[var(--accent-text)] hover:text-[var(--accent-text)]'
               }`}
             >
               <FolderOpen
@@ -2471,6 +2492,61 @@ export function ComposerBar() {
               />
               <span className="truncate">{workspaceFolderName ?? 'Open folder'}</span>
             </button>
+            <span aria-hidden="true" className="text-[var(--border-strong)]">
+              ·
+            </span>
+            <button
+              type="button"
+              id="context-meter-btn"
+              onClick={() => setUsagePanelOpen((open) => !open)}
+              aria-expanded={usagePanelOpen}
+              aria-controls={usagePanelOpen ? 'usage-panel' : undefined}
+              className="inline-flex min-h-7 items-center gap-1.5 rounded-md px-1 py-0.5 text-left transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-secondary)]"
+              title="Context window usage — ≥ means reported by the provider, ≈ is a local estimate. Also shows thread token totals and CLI account limits."
+            >
+              <span>{contextStats.label}</span>
+              {contextStats.pct !== null && (
+                <span className="h-1 w-14 overflow-hidden rounded-full bg-[var(--border-subtle)]">
+                  <span
+                    className={`block h-full rounded-full ${
+                      contextStats.pct >= 85
+                        ? 'bg-[var(--danger)]'
+                        : contextStats.pct >= 65
+                          ? 'bg-amber-500'
+                          : 'bg-[var(--accent)]'
+                    }`}
+                    style={{ width: `${contextStats.pct}%` }}
+                  />
+                </span>
+              )}
+            </button>
+            {mcpStatus && mcpStatus.total > 0 && (
+              <>
+                <span
+                  aria-hidden="true"
+                  className="hidden text-[var(--border-strong)] sm:inline"
+                >
+                  ·
+                </span>
+                <span
+                  className={`inline-flex shrink-0 items-center gap-1 px-0.5 ${
+                    mcpStatus.connected === 0
+                      ? 'text-[var(--danger)]'
+                      : mcpStatus.errors.length > 0
+                        ? 'text-amber-500'
+                        : 'text-[var(--text-muted)]'
+                  }`}
+                  title={
+                    mcpStatus.errors.length > 0
+                      ? `MCP: ${mcpStatus.connected}/${mcpStatus.total} connected · ${mcpStatus.tools} tools\n${mcpStatus.errors.join('\n')}`
+                      : `MCP: ${mcpStatus.connected}/${mcpStatus.total} connected · ${mcpStatus.tools} tools ready`
+                  }
+                >
+                  <Plug className="h-3 w-3" aria-hidden="true" />
+                  MCP {mcpStatus.connected}/{mcpStatus.total}
+                </span>
+              </>
+            )}
             {usagePanelOpen && (
               <UsagePanel
                 modelLabel={
@@ -2495,89 +2571,7 @@ export function ComposerBar() {
               />
             )}
           </div>
-          <div className="flex items-center gap-2">
-            {effectivePermissionMode === 'auto_edit' && (
-              <span className="hidden truncate text-[11px] text-amber-500 md:inline">
-                Auto-edit writes files immediately; shell still asks.
-              </span>
-            )}
-            {effectivePermissionMode === 'full_auto' && (
-              <span className="hidden truncate text-[11px] text-[var(--danger)] md:inline">
-                Full auto runs edits and shell without asking.
-              </span>
-            )}
-            {!currentIsCli && (
-              <button
-                type="button"
-                id="composer-subagents-chip"
-                onClick={() => {
-                  if (!activeThread) return;
-                  const next = !effectiveSubagentsEnabled;
-                  setThreadSubagentsEnabled(activeThread.id, next);
-                  useAppStore.getState().pushToast(
-                    'info',
-                    next
-                      ? 'Subagents enabled for this thread: the model may delegate work on its own. You can also mention @explore, @plan, @general or @custom-agent per message.'
-                      : 'Subagents off for this thread. Mention @explore, @plan, @general or @custom-agent in a message (or use /subagent <agent> <task>) to spawn one.',
-                  );
-                }}
-                aria-pressed={effectiveSubagentsEnabled}
-                aria-label={
-                  settings.subagentsAuto
-                    ? `Subagents: automatic via Settings. Thread override ${activeThread?.subagentsEnabled ? 'on' : 'off'}.`
-                    : `Subagents: ${effectiveSubagentsEnabled ? 'on' : 'off'} for this thread. Click to ${effectiveSubagentsEnabled ? 'turn off' : 'turn on'}.`
-                }
-                title={
-                  settings.subagentsAuto
-                    ? 'Automatic subagent delegation is on in Settings → Agent & Behavior. This chip toggles the per-thread override.'
-                    : 'Let the model spawn subagents on its own for this thread. Off by default: mention @explore, @plan, @general or @custom-agent in a message to allow subagents for that message only.'
-                }
-                className={`inline-flex min-h-8 shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 font-medium transition-colors ${
-                  effectiveSubagentsEnabled
-                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
-                    : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                <Bot className="h-3 w-3" aria-hidden="true" />
-                Subagents
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                const next = settings.promptMode === 'agentic' ? 'chat' : 'agentic';
-                updateSettings({ promptMode: next });
-                useAppStore
-                  .getState()
-                  .pushToast(
-                    'info',
-                    next === 'chat'
-                      ? 'Chat mode: answers without reading files, editing, or running commands.'
-                      : 'Agent mode: can read files, edit the workspace, and run commands (subject to Permissions).',
-                  );
-              }}
-              title={
-                settings.promptMode === 'agentic'
-                  ? 'Current mode: Agent — reads files, edits the workspace, and runs commands (subject to Permissions). Click to switch to Chat.'
-                  : 'Current mode: Chat — answers without touching files or running commands. Click to switch to Agent.'
-              }
-              aria-label={
-                settings.promptMode === 'agentic'
-                  ? 'Mode: Agent. Click to switch to Chat.'
-                  : 'Mode: Chat. Click to switch to Agent.'
-              }
-              className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 py-0.5 font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-            >
-              {settings.promptMode === 'agentic' ? (
-                <Wrench className="h-3 w-3" aria-hidden="true" />
-              ) : (
-                <MessageSquare className="h-3 w-3" aria-hidden="true" />
-              )}
-              {settings.promptMode === 'agentic' ? 'Agent' : 'Chat'}
-            </button>
-            <span className="hidden truncate sm:inline">
-              @ file or subagent · / for commands
-            </span>
+          <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-1.5 gap-y-0.5">
             {!mentionMatch && unresolvedMentions.length > 0 && (
               <span
                 className="truncate font-medium text-amber-500"
@@ -2586,40 +2580,35 @@ export function ComposerBar() {
                 Not found: {unresolvedMentions.map((m) => `@${m}`).join(', ')}
               </span>
             )}
-            {mcpStatus && mcpStatus.total > 0 && (
-              <span
-                className={`inline-flex shrink-0 items-center gap-1 rounded-md px-1 py-0.5 ${
-                  mcpStatus.connected === 0
-                    ? 'text-[var(--danger)]'
-                    : mcpStatus.errors.length > 0
-                      ? 'text-amber-500'
-                      : 'text-[var(--text-muted)]'
-                }`}
-                title={
-                  mcpStatus.errors.length > 0
-                    ? `MCP: ${mcpStatus.connected}/${mcpStatus.total} connected · ${mcpStatus.tools} tools\n${mcpStatus.errors.join('\n')}`
-                    : `MCP: ${mcpStatus.connected}/${mcpStatus.total} connected · ${mcpStatus.tools} tools ready`
-                }
-              >
-                <Plug className="h-3 w-3" aria-hidden="true" />
-                MCP {mcpStatus.connected}/{mcpStatus.total}
-              </span>
-            )}
+            <span className="hidden truncate sm:inline">
+              @ file or subagent · / for commands
+            </span>
+            <span
+              aria-hidden="true"
+              className="hidden text-[var(--border-strong)] sm:inline"
+            >
+              ·
+            </span>
             {redoStack.length > 0 && (
-              <button
-                type="button"
-                onClick={() => void redoLastUndo()}
-                className="inline-flex min-h-8 items-center rounded-md px-2 py-0.5 font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
-                title={`Redo: ${redoStack[redoStack.length - 1]?.label ?? 'last undo'}`}
-              >
-                Redo
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => void redoLastUndo()}
+                  className="inline-flex min-h-7 items-center rounded-md px-1.5 py-0.5 font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+                  title={`Redo: ${redoStack[redoStack.length - 1]?.label ?? 'last undo'}`}
+                >
+                  Redo
+                </button>
+                <span aria-hidden="true" className="text-[var(--border-strong)]">
+                  ·
+                </span>
+              </>
             )}
             <button
               type="button"
               disabled={isCompacting || isRunning || !hasMessages}
               onClick={() => void compactActiveThread()}
-              className="inline-flex min-h-8 min-w-[64px] items-center justify-end whitespace-nowrap rounded-md px-2 py-0.5 text-right font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-50"
+              className="inline-flex min-h-7 items-center whitespace-nowrap rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-50"
               title={
                 hasMessages
                   ? 'Compact: summarize older turns into a short recap to free context space (/compact). Recent messages are kept as-is.'

@@ -284,8 +284,8 @@ test.describe('narrow viewport and touch targets' , () => {
       page.locator('#model-switcher-btn'),
       page.locator('#composer-more-btn'),
       page.locator('#send-message-btn'),
+      page.locator('#composer-workspace-chip'),
       page.locator('#context-meter-btn'),
-      page.getByRole('button', { name: /^Mode:/ }),
       page.getByRole('button', { name: 'Compact', exact: true }),
     ]) {
       const box = await locator.first().boundingBox();
@@ -1331,4 +1331,88 @@ test.describe('clarity follow-ups (0.16.2)', () => {
       );
     }
   });
+
+  test('composer keeps one control row and one quiet footer line', async ({ page }) => {
+    await seedApi(page);
+    await page.goto('/');
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+    const layout = await page.evaluate(() => {
+      const box = (sel: string) => {
+        const el = document.querySelector(sel);
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return { l: Math.round(r.left), r: Math.round(r.right), t: Math.round(r.top), b: Math.round(r.bottom) };
+      };
+      const comp = document.querySelector('#composer-input')!.closest('.rounded-xl')!.getBoundingClientRect();
+      const compactBtn = [...document.querySelectorAll('button')].find(
+        (b) => b.textContent?.trim() === 'Compact',
+      );
+      const hint = [...document.querySelectorAll('span')].find(
+        (el) => (el.textContent || '').trim() === '@ file or subagent · / for commands',
+      );
+      const cr = compactBtn?.getBoundingClientRect();
+      return {
+        composer: { l: comp.left, r: comp.right, t: comp.top, b: comp.bottom },
+        attach: box('#attach-context-btn'),
+        perms: box('select[aria-label="Permissions"]'),
+        subagents: box('#composer-subagents-chip'),
+        model: box('#model-switcher-btn'),
+        send: box('#send-message-btn'),
+        workspace: box('#composer-workspace-chip'),
+        ctx: box('#context-meter-btn'),
+        compact: cr ? { t: cr.top, b: cr.bottom } : null,
+        hintVisible: hint ? getComputedStyle(hint).display !== 'none' : false,
+      };
+    });
+    // One control row inside the composer box.
+    for (const part of [layout.attach, layout.perms, layout.subagents, layout.model, layout.send]) {
+      expect(part).not.toBeNull();
+    }
+    expect(Math.abs(layout.attach!.t - layout.send!.t)).toBeLessThanOrEqual(2);
+    expect(Math.abs(layout.attach!.t - layout.subagents!.t)).toBeLessThanOrEqual(2);
+    expect(Math.abs(layout.attach!.t - layout.perms!.t)).toBeLessThanOrEqual(4);
+    expect(layout.subagents!.l).toBeGreaterThan(layout.composer.l);
+    expect(layout.subagents!.r).toBeLessThan(layout.composer.r);
+    expect(layout.send!.r).toBeLessThanOrEqual(layout.composer.r - 8);
+    // Footer is one quiet row below the composer: folder + context left, hints + Compact right.
+    expect(layout.workspace!.t).toBeGreaterThan(layout.composer.b);
+    expect(layout.ctx!.t).toBeGreaterThan(layout.composer.b);
+    expect(Math.abs(layout.ctx!.t - layout.workspace!.t)).toBeLessThanOrEqual(2);
+    expect(layout.compact).not.toBeNull();
+    expect(Math.abs(layout.compact!.t - layout.workspace!.t)).toBeLessThanOrEqual(2);
+    expect(layout.hintVisible).toBe(true);
+    // The composer no longer carries its own Agent/Chat chip — only the title-bar indicator remains.
+    expect(await page.getByRole('button', { name: /^Mode: (Agent|Chat)/ }).count()).toBe(1);
+
+    // Compact mobile: inline pills move into the More popover, single row, no overflow.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(200);
+    const mobile = await page.evaluate(() => {
+      const comp = document.querySelector('#composer-input')!.closest('.rounded-xl')!.getBoundingClientRect();
+      const sub = document.querySelector('#composer-subagents-chip')!.getBoundingClientRect();
+      const send = document.querySelector('#send-message-btn')!.getBoundingClientRect();
+      return {
+        compBottom: comp.bottom,
+        compRight: comp.right,
+        subW: sub.width,
+        sendBottom: send.bottom,
+        sendRight: send.right,
+        overflow: document.documentElement.scrollWidth - window.innerWidth,
+      };
+    });
+    expect(mobile.subW).toBe(0);
+    expect(mobile.sendBottom).toBeLessThanOrEqual(mobile.compBottom);
+    expect(mobile.compRight - mobile.sendRight).toBeLessThanOrEqual(12);
+    expect(mobile.overflow).toBe(0);
+    await page.locator('#composer-more-btn').click();
+    const popover = page.getByRole('dialog', { name: 'More composer options' });
+    await expect(popover).toBeVisible();
+    const sw = popover.getByRole('switch', { name: 'Subagents' });
+    await expect(sw).toBeVisible();
+    await expect(sw).toHaveAttribute('aria-checked', 'false');
+    await sw.click();
+    await expect(sw).toHaveAttribute('aria-checked', 'true');
+    await page.keyboard.press('Escape');
+  });
+
 });
