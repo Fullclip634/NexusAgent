@@ -9,7 +9,7 @@ vi.mock('../lib/tauriBridge', () => ({
   isTauriRuntime: () => false,
 }));
 
-import { openaiProvider } from '../providers/openai';
+import { isOpenRouterEndpoint, openaiProvider } from '../providers/openai';
 import { anthropicProvider } from '../providers/anthropic';
 import { geminiProvider } from '../providers/gemini';
 import { apiFetchWithRetry } from '../providers/retry';
@@ -253,6 +253,16 @@ describe('provider HTTP & stream behavior', () => {
 });
 
 describe('OpenRouter protocol', () => {
+  it('matches only the OpenRouter hostname, not spoofed hosts or query strings', () => {
+    expect(isOpenRouterEndpoint('https://openrouter.ai/api/v1')).toBe(true);
+    expect(isOpenRouterEndpoint('https://api.openrouter.ai/api/v1')).toBe(true);
+    expect(isOpenRouterEndpoint('openrouter.ai/api/v1')).toBe(true);
+    expect(isOpenRouterEndpoint('https://evil-openrouter.ai/api/v1')).toBe(false);
+    expect(isOpenRouterEndpoint('https://openrouter.ai.evil.test/v1')).toBe(false);
+    expect(isOpenRouterEndpoint('https://evil.test/v1?next=openrouter.ai')).toBe(false);
+    expect(isOpenRouterEndpoint('')).toBe(false);
+  });
+
   const openRouterCfg: ModelConfig = {
     ...baseCfg,
     providerId: 'openai-compatible:openrouter',

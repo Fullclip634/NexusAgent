@@ -1,9 +1,11 @@
 import {
+  Bot,
   FolderOpen,
   GitBranch,
   History,
   ListChecks,
   Loader2,
+  MessageSquare,
   Moon,
   PanelLeft,
   PanelRight,
@@ -17,6 +19,7 @@ import { modKeyLabel } from '../lib/platform';
 import {
   getConnectionLabel,
   getConnectionPreset,
+  getModelLabel,
   getProvider,
   isCliProvider,
   isOpenAiCompatibleProviderId,
@@ -129,7 +132,7 @@ export function TitleBar() {
           aria-label={
             workspacePath
               ? `Workspace folder: ${folderName ?? workspacePath}. Click to switch folder.`
-              : 'No project folder open. Click to open a folder.'
+              : 'No folder — no project folder open. Click to open a folder.'
           }
           className={`inline-flex h-8 min-w-0 max-w-[150px] shrink-0 items-center gap-1 rounded-md border px-1.5 text-[11px] font-medium transition-colors @max-[600px]:max-w-[88px] ${
             workspacePath
@@ -198,7 +201,9 @@ export function TitleBar() {
             {!usingCli && (
               <>
                 <span>·</span>
-                <span className="min-w-0 truncate font-mono text-[11px]">{activeThread.model}</span>
+                <span className="min-w-0 truncate font-mono text-[11px]">
+                  {getModelLabel(activeThread.providerId, activeThread.model, settings, cliStatuses)}
+                </span>
               </>
             )}
           </span>
@@ -210,28 +215,39 @@ export function TitleBar() {
           onClick={() => {
             const next = settings.promptMode === 'agentic' ? 'chat' : 'agentic';
             updateSettings({ promptMode: next });
-            useAppStore
-              .getState()
-              .pushToast(
-                'info',
-                next === 'chat'
-                  ? 'Chat mode: answers without reading files, editing, or running commands.'
-                  : 'Agent mode: can read files, edit the workspace, and run commands (subject to Permissions).',
-              );
+            // Direct API Chat mode shows a persistent notice above the composer;
+            // only surface a toast for local CLIs where that banner is hidden.
+            if (usingCli) {
+              useAppStore
+                .getState()
+                .pushToast(
+                  'info',
+                  next === 'chat'
+                    ? 'Chat mode: answers without reading files, editing, or running commands.'
+                    : 'Agent mode: can read files, edit the workspace, and run commands (subject to Permissions).',
+                );
+            }
           }}
           aria-label={
             settings.promptMode === 'agentic'
               ? 'Mode: Agent. Click to switch to Chat.'
               : 'Mode: Chat. Click to switch to Agent.'
           }
-          className="hidden h-8 shrink-0 items-center whitespace-nowrap rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] sm:inline-flex"
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center whitespace-nowrap rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] sm:w-auto sm:justify-start sm:px-2.5"
           title={
             settings.promptMode === 'agentic'
               ? 'Mode: Agent — can read files, edit the workspace and run commands. What it may do without asking is set by Permissions in the composer. Click to switch to Chat.'
               : 'Mode: Chat — answers without touching files or running commands; Permissions are ignored until you switch back to Agent. Click to switch.'
           }
         >
-          {settings.promptMode === 'agentic' ? 'Mode: Agent' : 'Mode: Chat'}
+          {settings.promptMode === 'agentic' ? (
+            <Bot className="h-3.5 w-3.5 sm:hidden" aria-hidden="true" />
+          ) : (
+            <MessageSquare className="h-3.5 w-3.5 sm:hidden" aria-hidden="true" />
+          )}
+          <span className="hidden sm:inline">
+            {settings.promptMode === 'agentic' ? 'Mode: Agent' : 'Mode: Chat'}
+          </span>
         </button>
 
         {backgroundTasks.length > 0 && (

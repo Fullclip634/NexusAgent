@@ -14,6 +14,7 @@ import {
   getOnboardingStatus,
   isOnboardingDismissed,
 } from '../lib/onboarding';
+import { isTauriRuntime } from '../lib/tauriBridge';
 import { useAppStore } from '../store/useAppStore';
 
 function StepRow({
@@ -92,6 +93,7 @@ export function OnboardingChecklist({
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
   const setHelpOpen = useAppStore((s) => s.setHelpOpen);
   const detectClis = useAppStore((s) => s.detectClis);
+  const pushToast = useAppStore((s) => s.pushToast);
   const hasAnyMessage = useAppStore((s) => s.threads.some((t) => t.messages.length > 0));
   const [dismissed, setDismissed] = useState(() => isOnboardingDismissed());
 
@@ -133,7 +135,7 @@ export function OnboardingChecklist({
           <p className="mt-0.5 text-[12px] text-[var(--text-muted)]">
             {status.allReady
               ? 'Everything is connected — send your first message below.'
-              : `${status.readyCount} of 2 setup steps done`}
+              : `${status.readyCount} of 2 setup steps done · then send your first message`}
           </p>
         </div>
         <button
@@ -189,7 +191,16 @@ export function OnboardingChecklist({
           <button
             type="button"
             disabled={isDetectingClis}
-            onClick={() => void detectClis()}
+            onClick={() => {
+              if (!isTauriRuntime()) {
+                pushToast(
+                  'info',
+                  'Local AI apps are detected in the NexusAgent desktop app.',
+                );
+                return;
+              }
+              void detectClis();
+            }}
             className="inline-flex min-h-8 items-center gap-1.5 rounded-md text-[12px] font-medium text-[var(--text-primary)] underline decoration-[var(--border-strong)] underline-offset-4 transition-colors hover:decoration-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 text-[var(--text-secondary)] ${isDetectingClis ? 'animate-spin' : ''}`} aria-hidden="true" />

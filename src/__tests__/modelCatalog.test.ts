@@ -179,9 +179,10 @@ describe('model catalog parsing', () => {
           architecture: { input_modalities: ['text', 'audio'], output_modalities: ['text', 'audio'] },
         },
         { id: 'legacy-no-architecture' },
+        { id: 'anthropic/claude-opus-5.6:batch' },
       ],
     });
-    // text+audio (music/audio generation) is not a chat model either.
+    // text+audio (music/audio generation) and async :batch variants are not chat models.
     expect(catalog.ids).toEqual(['legacy-no-architecture']);
     expect(catalog.entries['google/lyria-4']).toBeUndefined();
     expect(catalog.entries['google/gemini-omni']).toBeUndefined();
@@ -588,7 +589,7 @@ describe('model picker filters', () => {
 describe('context usage label', () => {
   it('marks reported prompt tokens as a lower bound', () => {
     const reported = describeContextUsage(1_938, '200k', true);
-    expect(reported.label).toBe('≥1.9k / 200.0k tokens (1%)');
+    expect(reported.label).toBe('1.9k / 200.0k tokens (1%)');
 
     const estimated = describeContextUsage(1_938, '200k', false);
     expect(estimated.label).toBe('≈1.9k / 200.0k tokens (1%)');

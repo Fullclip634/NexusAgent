@@ -286,7 +286,6 @@ test.describe('narrow viewport and touch targets' , () => {
       page.locator('#model-switcher-btn'),
       page.locator('#composer-more-btn'),
       page.locator('#send-message-btn'),
-      page.locator('#composer-workspace-chip'),
       page.locator('#context-meter-btn'),
       page.getByRole('button', { name: 'Compact', exact: true }),
     ]) {
@@ -314,9 +313,9 @@ test.describe('workspace clarity', () => {
     await expect(titleChip).toBeVisible();
     await expect(titleChip).toHaveText('No folder');
     await expect(titleChip).toHaveAttribute('aria-label', /No project folder open/i);
-    const composerChip = page.locator('#composer-workspace-chip');
-    await expect(composerChip).toBeVisible();
-    await expect(composerChip).toHaveText('Open folder');
+    // The composer footer omits the folder chip when no folder is open; the
+    // title bar and onboarding card already make that state explicit.
+    await expect(page.locator('#composer-workspace-chip')).toHaveCount(0);
     await expect(page.getByText('Open a project folder, pick a model, and describe what you need.')).toBeVisible();
   });
 
@@ -1904,8 +1903,8 @@ test.describe('QA audit fixes (0.19.0)', () => {
     await expect(dialog.getByRole('note')).toContainText(
       'Local AI apps are detected in the NexusAgent desktop app only.',
     );
-    await expect(dialog.getByText('Desktop app only').first()).toBeVisible();
     await expect(dialog.getByText('Not installed')).toHaveCount(0);
+    await expect(dialog.getByText('Desktop app only', { exact: true })).toHaveCount(0);
     await expect(dialog.getByRole('button', { name: 'Re-detect' })).toBeDisabled();
   });
 });
@@ -1965,6 +1964,20 @@ test.describe('QA audit fixes (0.20.0)', () => {
 
   test('subagent @mention names stay readable next to their descriptions', async ({ page }) => {
     await installMockDesktop(page);
+    await page.addInitScript(() => {
+      const raw = localStorage.getItem('nexus-agent:threads_v1');
+      const payload = raw ? JSON.parse(raw) : { activeThreadId: 't', threads: [] };
+      payload.threads = payload.threads.map((thread: { id: string; [key: string]: unknown }) =>
+        thread.id === payload.activeThreadId
+          ? { ...thread, workspacePath: '/home/user/projects/my-app' }
+          : thread,
+      );
+      localStorage.setItem('nexus-agent:threads_v1', JSON.stringify(payload));
+      localStorage.setItem(
+        'nexus-agent:workspace_v1',
+        JSON.stringify('/home/user/projects/my-app'),
+      );
+    });
     await page.goto('/');
     await expect(page.locator('#model-switcher-btn')).toBeVisible();
     const composer = page.locator('#composer-input');
@@ -2099,5 +2112,289 @@ test.describe('QA audit fixes (0.20.0)', () => {
       'Chat Completions API',
       'Responses API',
     ]);
+  });
+});
+
+test.describe('QA audit fixes (0.21.0)', () => {
+  test('mobile Agent/Chat access, permissions locked in Chat, no duplicate toast', async ({ page }) => {
+    await page.setViewportSize({ width: 600, height: 800 });
+    await page.goto('/');
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+    const mode = page.locator('#mode-indicator-btn');
+    await expect(mode).toBeVisible();
+    await expect(mode).toHaveAttribute('aria-label', /Mode: Agent/);
+    const permissions = page.locator('select[aria-label="Permissions"]');
+    await expect(permissions).toBeEnabled();
+    await mode.click();
+    await expect(page.locator('#chat-mode-notice')).toBeVisible();
+    await expect(permissions).toBeDisabled();
+    await expect(page.getByRole('region', { name: 'Notifications' })).toHaveCount(0);
+    await mode.click();
+    await expect(page.locator('#chat-mode-notice')).toHaveCount(0);
+    await expect(permissions).toBeEnabled();
+  });
+
+  test('first-run guards: @ requires folder, /subagent visible, detect/terminal/MCP browser notes', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+    const composer = page.locator('#composer-input');
+    await composer.fill('@');
+    await expect(
+      page.getByText('Open a project folder to mention workspace files or subagents.'),
+    ).toBeVisible();
+    await expect(page.getByRole('listbox', { name: 'Workspace files and subagents' })).toHaveCount(0);
+
+    await composer.fill('/');
+    const slash = page.getByRole('listbox', { name: 'Slash commands' });
+    await expect(slash).toBeVisible();
+    await expect(slash.getByText('/subagent', { exact: true })).toBeVisible();
+    await composer.fill('');
+
+    await page.getByRole('button', { name: 'Detect local AI apps', exact: true }).click();
+    await expect(page.getByRole('region', { name: 'Notifications' })).toContainText(
+      'Local AI apps are detected in the NexusAgent desktop app.',
+    );
+
+    await page.locator('#toggle-terminal-btn').click();
+    await expect(page.getByText('The terminal runs in the NexusAgent desktop app.')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Settings' }).first().click();
+    const dialog = page.getByRole('dialog', { name: 'Settings' });
+    // Background content is inert while a modal is open.
+    await expect(page.locator('[inert]')).toHaveCount(1);
+    await dialog.getByRole('button', { name: /MCP Servers/ }).click();
+    await expect(dialog.getByRole('note')).toContainText(
+      'MCP servers are managed by the NexusAgent desktop app.',
+    );
+    await expect(page.getByRole('button', { name: /Add Playwright Browser/ })).toBeDisabled();
+    await expect(page.getByRole('button', { name: /Add Chrome DevTools/ })).toBeDisabled();
+    await expect(dialog.getByRole('button', { name: 'Add Server', exact: true })).toBeDisabled();
+    await dialog.locator('[aria-label="Close settings"]').click();
+    await expect(page.locator('[inert]')).toHaveCount(0);
+  });
+
+  test('edit & resend, regenerate, fork and delete message actions work end-to-end', async ({ page }) => {
+    await page.addInitScript(() => {
+      const now = Date.now();
+      localStorage.setItem(
+        'nexus-agent:settings_v1',
+        JSON.stringify({
+          theme: 'dark',
+          providers: {
+            'openai-compatible:actions': {
+              apiKey: 'sk-test',
+              baseUrl: 'https://actions.test/v1',
+              customModel: 'test-model',
+              openAiApiStyle: 'chat_completions',
+              name: 'Actions Provider',
+              preset: 'custom',
+              models: ['test-model'],
+              modelsFetchedAt: now,
+            },
+          },
+        }),
+      );
+      localStorage.setItem(
+        'nexus-agent:threads_v1',
+        JSON.stringify({
+          activeThreadId: 't-actions',
+          threads: [
+            {
+              id: 't-actions',
+              title: 'Actions thread',
+              providerId: 'openai-compatible:actions',
+              model: 'test-model',
+              openAiApiStyle: 'chat_completions',
+              providerUnset: false,
+              messages: [
+                { id: 'u1', role: 'user', content: 'first prompt', createdAt: now - 2000 },
+                { id: 'a1', role: 'assistant', providerId: 'openai-compatible:actions', model: 'test-model', content: 'first reply', createdAt: now - 1000 },
+              ],
+              workspacePath: null,
+              createdAt: now - 3000,
+              updatedAt: now - 1000,
+            },
+          ],
+        }),
+      );
+    });
+    const cors = {
+      'access-control-allow-origin': '*',
+      'access-control-allow-headers': '*',
+      'access-control-allow-methods': 'GET, POST, OPTIONS',
+    };
+    const bodies: Array<{ messages?: Array<{ role?: string; content?: string }> }> = [];
+    let responseIndex = 0;
+    await page.route('https://actions.test/v1/chat/completions', async (route) => {
+      if (route.request().method() === 'OPTIONS') {
+        return route.fulfill({ status: 204, headers: cors });
+      }
+      bodies.push(JSON.parse(route.request().postData() || '{}'));
+      const replies = ['fresh answer', 'second answer'];
+      const reply = replies[Math.min(responseIndex, replies.length - 1)];
+      responseIndex += 1;
+      const body = [
+        `data: ${JSON.stringify({ choices: [{ delta: { content: reply } }] })}`,
+        `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}`,
+        'data: [DONE]',
+        '',
+      ].join('\n\n');
+      return route.fulfill({
+        status: 200,
+        headers: { ...cors, 'content-type': 'text/event-stream' },
+        body,
+      });
+    });
+    await page.goto('/');
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+    await expect(page.getByText('first reply')).toBeVisible();
+
+    // Edit & resend the user message.
+    await page.getByRole('button', { name: 'Edit & resend' }).click();
+    const editBox = page.getByLabel('Edit message');
+    await expect(editBox).toHaveValue('first prompt');
+    await editBox.fill('edited prompt');
+    await page.getByRole('button', { name: 'Save & resend' }).click();
+    await expect(page.getByText('fresh answer')).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText('first reply')).toHaveCount(0);
+    const firstBody = bodies[0];
+    const firstUserMsgs = (firstBody.messages ?? []).filter((m) => m.role === 'user');
+    expect(firstUserMsgs.map((m) => m.content)).toEqual(['edited prompt']);
+
+    // Regenerate the assistant reply.
+    await page.getByRole('button', { name: 'Regenerate reply' }).click();
+    await expect(page.getByText('second answer')).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText('fresh answer')).toHaveCount(0);
+    expect(bodies.length).toBe(2);
+
+    // Fork from this reply.
+    await page.getByRole('button', { name: 'Fork from this reply' }).click();
+    const sidebar = page.locator('[aria-label="Threads and workspace"]');
+    await expect(sidebar.getByText('Actions thread (fork)')).toBeVisible();
+    await expect(page.getByText('second answer')).toBeVisible();
+
+    // Delete the reply in the fork.
+    await page.getByRole('button', { name: 'Delete reply' }).click();
+    await expect(page.getByText('second answer')).toHaveCount(0);
+    await expect(page.getByText('edited prompt')).toBeVisible();
+  });
+
+  test('settings verification placement, fetch dedupe, max tokens validity, new-connection test flow', async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem(
+        'nexus-agent:settings_v1',
+        JSON.stringify({
+          theme: 'dark',
+          providers: {
+            'openai-compatible:or-verify': {
+              apiKey: 'sk-or-valid',
+              baseUrl: 'https://openrouter.ai/api/v1',
+              customModel: 'openrouter/free',
+              openAiApiStyle: 'chat_completions',
+              name: 'OpenRouter Verify',
+              preset: 'openrouter',
+              models: ['openrouter/free', 'acme/paid'],
+              modelCatalog: {
+                'openrouter/free': { contextLength: 200000 },
+                'acme/paid': {
+                  displayName: 'Acme Paid Model',
+                  contextLength: 1048576,
+                  promptPricePerToken: 0.0000003,
+                  completionPricePerToken: 0.0000015,
+                },
+              },
+              modelsFetchedAt: Date.now(),
+            },
+          },
+        }),
+      );
+    });
+    const cors = {
+      'access-control-allow-origin': '*',
+      'access-control-allow-headers': '*',
+      'access-control-allow-methods': 'GET, POST, OPTIONS',
+    };
+    let modelHits = 0;
+    await page.route('https://openrouter.ai/api/v1/key', (route) =>
+      route.request().method() === 'OPTIONS'
+        ? route.fulfill({ status: 204, headers: cors })
+        : route.fulfill({
+            status: 200,
+            headers: { ...cors, 'content-type': 'application/json' },
+            body: JSON.stringify({ data: { label: 'ok' } }),
+          }),
+    );
+    await page.route('https://openrouter.ai/api/v1/models', (route) => {
+      if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+      modelHits += 1;
+      return route.fulfill({
+        status: 200,
+        headers: { ...cors, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          data: [
+            { id: 'openrouter/free', context_length: 200000, pricing: { prompt: '0', completion: '0' } },
+            {
+              id: 'acme/paid',
+              name: 'Acme Paid Model',
+              context_length: 1048576,
+              pricing: { prompt: '0.0000003', completion: '0.0000015' },
+              architecture: { output_modalities: ['text'] },
+            },
+          ],
+        }),
+      });
+    });
+    await page.goto('/');
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+    await page.getByRole('button', { name: 'Settings' }).first().click();
+    const dialog = page.getByRole('dialog', { name: 'Settings' });
+    await dialog.getByRole('button', { name: 'OpenRouter Verify', exact: true }).click();
+
+    // Verification badge sits under the API key, before Base URL in the DOM.
+    await dialog.getByRole('button', { name: 'Test connection', exact: true }).click();
+    const verified = dialog.locator('p', { hasText: /^Verified/ });
+    await expect(verified).toBeVisible();
+    const verifiedBeforeBaseUrl = await verified.evaluate(
+      (node, baseUrl) =>
+        Boolean(node.compareDocumentPosition(baseUrl as Node) & Node.DOCUMENT_POSITION_FOLLOWING),
+      await dialog.locator('#settings-base-url-input').elementHandle(),
+    );
+    expect(verifiedBeforeBaseUrl).toBe(true);
+
+    // Fetch Models right after Test connection reuses the fresh catalog.
+    await dialog.getByRole('button', { name: 'Fetch Models', exact: true }).click();
+    await expect(page.getByRole('region', { name: 'Notifications' })).toContainText(
+      'Models were refreshed a moment ago',
+    );
+    expect(modelHits).toBe(1);
+    // Paid price shows direction (input per 1M tokens).
+    await expect(dialog.getByText('$0.30/M in')).toBeVisible();
+    await expect(dialog.getByText(/OpenRouter’s free tier/)).toBeVisible();
+
+    // Max output tokens default passes HTML5 validation with step 256.
+    await dialog.getByRole('tab').count();
+    await dialog.locator('#settings-tab-general').click();
+    const maxTokens = dialog.locator('#settings-max-output-tokens');
+    await expect(maxTokens).toHaveValue('16384');
+    await expect(maxTokens).toHaveAttribute('step', '256');
+    expect(await maxTokens.evaluate((el) => (el as HTMLInputElement).validity.valid)).toBe(true);
+    await expect(dialog.getByText(/Default is 16384/)).toBeVisible();
+
+    // New connection flow: prefilled name, key eye toggle, Test connection before Add.
+    await dialog.locator('#settings-add-openrouter').click();
+    await expect(dialog.locator('input[aria-label="Connection name"]')).toHaveValue('OpenRouter');
+    const newKey = dialog.locator('#new-connection-api-key');
+    await expect(newKey).toHaveAttribute('type', 'password');
+    await dialog.getByRole('button', { name: 'Test connection', exact: true }).click();
+    await expect(dialog.getByRole('alert')).toContainText('Enter an API key first.');
+    await newKey.fill('sk-or-new');
+    await dialog.getByRole('button', { name: 'Show API key' }).click();
+    await expect(newKey).toHaveAttribute('type', 'text');
+    await dialog.getByRole('button', { name: 'Test connection', exact: true }).click();
+    await expect(dialog.getByText(/Connection works — Key accepted/)).toBeVisible();
   });
 });

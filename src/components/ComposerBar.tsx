@@ -89,9 +89,9 @@ import {
   getCliConnectionState,
 } from '../lib/cliStatus';
 import { USAGE_CAPABLE_CLI_TOOLS } from '../lib/cliUsage';
-import { getModelPricing, monthlySpendUsd } from '../lib/cost';
+import { formatPricePerMillion, getModelPricing, monthlySpendUsd } from '../lib/cost';
 import { toErrorMessage } from '../lib/errors';
-import { capitalizeLabel } from '../lib/labels';
+import { effortLevelLabel, sortEffortLevels } from '../lib/effort';
 import { isTauriRuntime, pickLocalFiles, readLocalFile } from '../lib/tauriBridge';
 import { useAppStore } from '../store/useAppStore';
 import { ProviderBadge, ProviderIcon } from './ProviderIcon';
@@ -856,6 +856,9 @@ export function ComposerBar() {
     effortOptions.length > 0 &&
     !effortOptions.includes(currentEffort);
   const effectivePermissionMode = activeThread?.permissionMode ?? settings.permissionMode;
+  const permissionCliKey = providerUnset ? undefined : currentCliToolKey;
+  const permissionsLocked =
+    settings.promptMode === 'chat' && (!currentIsCli || providerUnset);
   const hasMessages = (activeThread?.messages.length ?? 0) > 0;
 
   const contextWindowResolution = useMemo(
@@ -887,9 +890,17 @@ export function ComposerBar() {
     // Providers and CLIs report the real prompt size of their latest request;
     // prefer it over the local text estimate so the meter reflects system
     // prompts, tool output and cached context too.
-    const last = msgs[msgs.length - 1];
-    const reported =
-      last?.role === 'assistant' ? (last.tokenUsage?.contextTokens ?? 0) : 0;
+    // Prefer the latest provider-reported context count even if the newest
+    // message is an error/stopped placeholder (e.g. after switching to an
+    // invalid model) so the meter does not drop to a local-only estimate.
+    let reported = 0;
+    for (let i = msgs.length - 1; i >= 0; i -= 1) {
+      const msg = msgs[i];
+      if (msg.role === 'assistant' && (msg.tokenUsage?.contextTokens ?? 0) > 0) {
+        reported = msg.tokenUsage?.contextTokens ?? 0;
+        break;
+      }
+    }
     const used = reported > 0 ? Math.max(tokens, reported) : tokens;
     return describeContextUsage(used, contextWindowResolution.value, reported > 0);
   }, [
@@ -962,11 +973,11 @@ export function ComposerBar() {
       { name: 'compact', hint: 'Summarize older turns to free context' },
       { name: 'clear', hint: 'Clear this thread’s messages' },
       { name: 'plan', hint: 'Switch to Plan (read-only) mode' },
+      { name: 'subagent', hint: 'Delegate one task: /subagent <agent> <task>' },
       { name: 'review', hint: 'Review code for bugs and security issues' },
       { name: 'explain', hint: 'Explain how the code works' },
       { name: 'test', hint: 'Write and run tests for code' },
       { name: 'fix', hint: 'Diagnose and fix an issue' },
-      { name: 'subagent', hint: 'Delegate one task: /subagent <agent> <task>' },
       { name: 'help', hint: 'List all commands and tips' },
     ];
     const builtinNames = new Set(all.map((c) => c.name.toLowerCase()));
@@ -1006,21 +1017,25 @@ export function ComposerBar() {
   const mentionSuggestions = useMemo<MentionSuggestion[]>(() => {
     if (!mentionMatch) return [];
     const q = mentionMatch.query;
-    const agents: MentionSuggestion[] = registeredAgents
-      .filter(
-        (agent) =>
-          !q ||
-          agent.name.toLowerCase().includes(q) ||
-          agent.description.toLowerCase().includes(q),
-      )
-      .slice(0, 4)
-      .map((agent) => ({ kind: 'agent' as const, key: `agent:${agent.name}`, agent }));
+    // Subagents need a workspace folder, so do not suggest @explore/@plan/@general
+    // when no folder is open.
+    const agents: MentionSuggestion[] = !workspacePath
+      ? []
+      : registeredAgents
+          .filter(
+            (agent) =>
+              !q ||
+              agent.name.toLowerCase().includes(q) ||
+              agent.description.toLowerCase().includes(q),
+          )
+          .slice(0, 4)
+          .map((agent) => ({ kind: 'agent' as const, key: `agent:${agent.name}`, agent }));
     const files: MentionSuggestion[] = allFiles
       .filter((file) => !q || file.relativePath.toLowerCase().includes(q))
       .slice(0, Math.max(0, 8 - agents.length))
       .map((file) => ({ kind: 'file' as const, key: `file:${file.relativePath}`, file }));
     return [...agents, ...files];
-  }, [mentionMatch, allFiles, registeredAgents]);
+  }, [mentionMatch, allFiles, registeredAgents, workspacePath]);
 
   const unresolvedMentions = useMemo(() => {
     if (!draft.includes('@') || allFiles.length === 0) return [];
@@ -1068,7 +1083,7 @@ export function ComposerBar() {
       } bg-[var(--bg-canvas)] px-4 pb-4 pt-3`}
     >
       <div className="@container mx-auto w-full max-w-3xl">
-        {settings.promptMode === 'chat' && !currentIsCli && (
+        {settings.promptMode === 'chat' && (!currentIsCli || providerUnset) && (
           <div
             id="chat-mode-notice"
             role="status"
@@ -1085,15 +1100,7 @@ export function ComposerBar() {
             <button
               type="button"
               id="chat-mode-switch-btn"
-              onClick={() => {
-                updateSettings({ promptMode: 'agentic' });
-                useAppStore
-                  .getState()
-                  .pushToast(
-                    'info',
-                    'Agent mode: can read files, edit the workspace, and run commands (subject to Permissions).',
-                  );
-              }}
+              onClick={() => updateSettings({ promptMode: 'agentic' })}
               className="inline-flex min-h-7 shrink-0 items-center rounded-md border border-[var(--accent)] bg-[var(--accent-soft)] px-2.5 text-[11px] font-semibold text-[var(--accent-text)] transition-colors hover:border-[var(--accent)]"
             >
               Switch to Agent mode
@@ -1141,7 +1148,7 @@ export function ComposerBar() {
           </div>
         )}
         <div
-          className={`relative rounded-xl border bg-[var(--bg-input)] transition-colors focus-within:border-[var(--accent)]/60 ${
+          className={`relative rounded-xl border bg-[var(--bg-input)] transition-colors focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[var(--accent)]/25 ${
             isDraggingFiles
               ? 'border-[var(--accent)] ring-2 ring-[var(--accent)]/25'
               : 'border-[var(--border-strong)]'
@@ -1341,7 +1348,9 @@ export function ComposerBar() {
           )}
           {mentionMatch && mentionSuggestions.length === 0 && (
             <div className="mx-2 mt-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-[12px] text-[var(--text-muted)]">
-              No files or subagents match “{mentionMatch.query}”.
+              {workspacePath
+                ? `No files or subagents match “${mentionMatch.query}”.`
+                : 'Open a project folder to mention workspace files or subagents.'}
             </div>
           )}
 
@@ -1513,7 +1522,7 @@ export function ComposerBar() {
           )}
 
           {/* Auto-expanding textarea */}
-          <textarea
+          <textarea name="composerbar-composer-input"
             id="composer-input"
             data-no-focus-ring
             aria-label="Message NexusAgent"
@@ -1599,6 +1608,7 @@ export function ComposerBar() {
                         </p>
                         <button
                           type="button"
+                          role="menuitem"
                           onClick={() => {
                             setAttachMenuOpen(false);
                             void selectWorkspaceFolder();
@@ -1611,7 +1621,7 @@ export function ComposerBar() {
                     ) : (
                       <>
                         <div className="border-b border-[var(--border-subtle)] p-2">
-                          <input
+                          <input name="composerbar-filter-workspace-files"
                             // biome-ignore lint/a11y/noAutofocus: the attach popover opens on demand; focus search immediately
                             autoFocus
                             aria-label="Filter workspace files"
@@ -1662,6 +1672,8 @@ export function ComposerBar() {
 
               <input
                 ref={fileInputRef}
+                id="composer-file-input"
+                name="composerFiles"
                 type="file"
                 multiple
                 className="hidden"
@@ -1679,25 +1691,32 @@ export function ComposerBar() {
                   className="mx-0.5 h-5 w-px shrink-0 bg-[var(--border-subtle)]"
                 />
                 <div
-                  className="relative flex h-8 shrink-0 items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] pl-2 pr-1.5 transition-colors hover:border-[var(--border-strong)]"
-                  title={`${getPermissionModeSummary(
-                    effectivePermissionMode,
-                    currentCliToolKey,
-                    settings.cliApprovalBridge !== false,
-                  )}\n${getPermissionModeDescription(
-                    effectivePermissionMode,
-                    currentCliToolKey,
-                    settings.cliApprovalBridge !== false,
-                  )}`}
+                  className={`relative flex h-8 shrink-0 items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] pl-2 pr-1.5 transition-colors hover:border-[var(--border-strong)] ${
+                    permissionsLocked ? 'cursor-not-allowed opacity-60' : ''
+                  }`}
+                  title={
+                    permissionsLocked
+                      ? 'Permissions are ignored in Chat mode. Switch to Agent mode to use them.'
+                      : `${getPermissionModeSummary(
+                          effectivePermissionMode,
+                          permissionCliKey,
+                          settings.cliApprovalBridge !== false,
+                        )}\n${getPermissionModeDescription(
+                          effectivePermissionMode,
+                          permissionCliKey,
+                          settings.cliApprovalBridge !== false,
+                        )}`
+                  }
                 >
                   <Shield className="h-3 w-3 shrink-0 text-[var(--accent)]" aria-hidden="true" />
-                  <select
+                  <select name="composerbar-permissions"
                     aria-label="Permissions"
+                    disabled={permissionsLocked}
                     value={effectivePermissionMode}
                     onChange={(e) =>
                       void handlePermissionChange(e.target.value as PermissionMode)
                     }
-                    className="h-8 max-w-[104px] cursor-pointer appearance-none bg-transparent pl-1.5 pr-4 text-[12px] font-medium text-[var(--text-primary)] outline-none"
+                    className="h-8 max-w-[104px] cursor-pointer appearance-none bg-transparent pl-1.5 pr-4 text-[12px] font-medium text-[var(--text-primary)] outline-none disabled:cursor-not-allowed"
                   >
                     {(Object.keys(PERMISSION_MODE_LABELS) as PermissionMode[]).map((mode) => (
                       <option
@@ -1705,14 +1724,14 @@ export function ComposerBar() {
                         value={mode}
                         title={getPermissionModeLabel(
                           mode,
-                          currentCliToolKey,
+                          permissionCliKey,
                           settings.cliApprovalBridge !== false,
                         )}
                         className="bg-[var(--bg-elevated)] text-[var(--text-primary)]"
                       >
                         {getShortPermissionModeLabel(
                           mode,
-                          currentCliToolKey,
+                          permissionCliKey,
                           settings.cliApprovalBridge !== false,
                         )}
                       </option>
@@ -1769,7 +1788,7 @@ export function ComposerBar() {
                   <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)] @max-[620px]:hidden">
                     Effort{effortSelectionMissing ? ' *' : ''}
                   </span>
-                  <select
+                  <select name="composerbar-field-1790"
                     aria-label={
                       antigravityEffortRequired
                         ? 'Reasoning effort (required)'
@@ -1796,13 +1815,13 @@ export function ComposerBar() {
                         Default
                       </option>
                     ) : null}
-                    {effortOptions.map((level) => (
+                    {sortEffortLevels(effortOptions).map((level) => (
                       <option
                         key={level}
                         value={level}
                         className="bg-[var(--bg-elevated)] text-[var(--text-primary)]"
                       >
-                        {capitalizeLabel(level)}
+                        {effortLevelLabel(level)}
                       </option>
                     ))}
                   </select>
@@ -1863,7 +1882,7 @@ export function ComposerBar() {
                     <div className="border-b border-[var(--border-subtle)] p-2">
                       <div className="flex items-center gap-1.5 rounded-lg bg-[var(--bg-input)] px-2 ring-1 ring-[var(--border-subtle)] focus-within:ring-[var(--accent)]">
                         <Search className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
-                        <input
+                        <input name="composerbar-field-1884"
                           data-model-search
                           data-no-focus-ring
                           type="text"
@@ -1889,7 +1908,7 @@ export function ComposerBar() {
                           {freeOnly ? 'Showing free models only' : 'All prices'}
                         </span>
                         <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
-                          <input
+                          <input name="composerbar-field-1910"
                             type="checkbox"
                             checked={freeOnly}
                             onChange={(e) => setFreeOnly(e.target.checked)}
@@ -1898,6 +1917,11 @@ export function ComposerBar() {
                           Free only
                         </label>
                       </div>
+                      {freeOnly && (
+                        <p className="mt-1 px-0.5 text-[10px] leading-snug text-[var(--text-muted)]">
+                          Free tiers may be rate-limited (OpenRouter ≈20 RPM / 50 RPD without credits).
+                        </p>
+                      )}
                       {isRunning && (
                         <p className="mt-1.5 rounded-md bg-[var(--accent-soft)] px-2 py-1 text-[11px] leading-snug text-[var(--accent-text)]">
                           Applies to your next message — the running turn keeps its current model.
@@ -2127,7 +2151,7 @@ export function ComposerBar() {
                           );
                           const groupLabel = isConnection
                             ? getConnectionLabel(providerId, settings.providers)
-                            : getProvider(providerId).displayName;
+                            : getProvider(providerId).shortName;
                           const groupPresetKey = getConnectionPreset(providerId, cfg)?.key;
                           const groupKey = `api:${providerId}`;
                           const isActiveGroup = currentProviderId === providerId;
@@ -2172,9 +2196,14 @@ export function ComposerBar() {
                                   {!configured && <span>API key missing</span>}
                                   <button
                                     type="button"
+                                    disabled={!configured}
                                     onClick={() => void refreshProviderModels(providerId)}
-                                    className="flex h-4 w-4 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
-                                    title={`Refresh models for ${groupLabel}`}
+                                    className="flex h-4 w-4 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-40"
+                                    title={
+                                      configured
+                                        ? `Refresh models for ${groupLabel}`
+                                        : 'Add an API key first to refresh models'
+                                    }
                                     aria-label={`Refresh models for ${groupLabel}`}
                                   >
                                     <RefreshCw className="h-3 w-3" />
@@ -2193,12 +2222,31 @@ export function ComposerBar() {
                                     resolveApiModelId(providerId, modelForLabel, settings) ===
                                       option.id;
                                   const meta: ReactNode[] = [];
-                                  if (isFreeModel(option)) {
+                                  const freeOption = isFreeModel(option);
+                                  if (freeOption) {
                                     meta.push(
                                       <span key="free" className="font-medium text-[var(--success)]">
                                         Free
                                       </span>,
                                     );
+                                  } else {
+                                    const inputPrice = formatPricePerMillion(
+                                      option.promptPricePerToken,
+                                    );
+                                    const outputPrice = formatPricePerMillion(
+                                      option.completionPricePerToken,
+                                    );
+                                    if (inputPrice) {
+                                      meta.push(
+                                        <span
+                                          key="price"
+                                          className="font-mono"
+                                          title={`Input ${inputPrice}${outputPrice ? ` · Output ${outputPrice}` : ''} per 1M tokens`}
+                                        >
+                                          {inputPrice} in
+                                        </span>,
+                                      );
+                                    }
                                   }
                                   if (isExpiredModel(option)) {
                                     meta.push(
@@ -2322,7 +2370,7 @@ export function ComposerBar() {
                         </span>
                       </div>
                       <div className="flex items-center gap-1.5">
-                        <input
+                        <input name="composerbar-field-2372"
                           value={customModelInput}
                           onChange={(e) => setCustomModelInput(e.target.value)}
                           onKeyDown={(e) => {
@@ -2384,32 +2432,35 @@ export function ComposerBar() {
                       >
                         Permissions
                       </label>
-                      <select
+                      <select name="composerbar-composer-more-permissions"
                         id="composer-more-permissions"
                         aria-label="Permissions"
+                        disabled={permissionsLocked}
                         value={effectivePermissionMode}
                         onChange={(e) => {
                           void handlePermissionChange(e.target.value as PermissionMode);
                           setMoreMenuOpen(false);
                         }}
-                        className="h-9 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 text-[12px] font-medium text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                        className="h-9 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 text-[12px] font-medium text-[var(--text-primary)] outline-none focus:border-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-60"
                       >
                         {(Object.keys(PERMISSION_MODE_LABELS) as PermissionMode[]).map((mode) => (
                           <option key={mode} value={mode}>
                             {getShortPermissionModeLabel(
                               mode,
-                              currentCliToolKey,
+                              permissionCliKey,
                               settings.cliApprovalBridge !== false,
                             )}
                           </option>
                         ))}
                       </select>
                       <p className="mt-1.5 text-[11px] leading-snug text-[var(--text-secondary)]">
-                        {getPermissionModeDescription(
-                          effectivePermissionMode,
-                          currentCliToolKey,
-                          settings.cliApprovalBridge !== false,
-                        )}
+                        {permissionsLocked
+                          ? 'Permissions are ignored in Chat mode. Switch to Agent mode to use them.'
+                          : getPermissionModeDescription(
+                              effectivePermissionMode,
+                              permissionCliKey,
+                              settings.cliApprovalBridge !== false,
+                            )}
                       </p>
                     </div>
                     {!currentIsCli && workspacePath && (
@@ -2456,7 +2507,7 @@ export function ComposerBar() {
                         >
                           Reasoning effort{effortSelectionMissing ? ' *' : ''}
                         </label>
-                        <select
+                        <select name="composerbar-composer-more-effort"
                           id="composer-more-effort"
                           aria-label={
                             antigravityEffortRequired
@@ -2478,9 +2529,9 @@ export function ComposerBar() {
                           ) : !antigravityEffortRequired ? (
                             <option value="">Default</option>
                           ) : null}
-                          {effortOptions.map((level) => (
+                          {sortEffortLevels(effortOptions).map((level) => (
                             <option key={level} value={level}>
-                              {capitalizeLabel(level)}
+                              {effortLevelLabel(level)}
                             </option>
                           ))}
                         </select>
@@ -2535,6 +2586,7 @@ export function ComposerBar() {
         {/* Footer: one quiet status line under the composer — folder & context on the left, hints & Compact on the right. */}
         <div className="mt-1.5 flex min-h-7 flex-wrap items-center justify-between gap-x-3 gap-y-0.5 px-1 text-[11px] text-[var(--text-muted)]">
           <div ref={usagePanelRef} className="relative flex min-w-0 items-center gap-1.5">
+            {workspacePath && (
             <button
               type="button"
               id="composer-workspace-chip"
@@ -2547,7 +2599,7 @@ export function ComposerBar() {
               aria-label={
                 workspacePath
                   ? `Workspace folder: ${workspaceFolderName}. Click to switch folder.`
-                  : 'No project folder open. Click to open a folder.'
+                  : 'Open folder — no project folder open. Click to open a folder.'
               }
               className={`inline-flex min-h-7 min-w-0 max-w-[180px] items-center gap-1 rounded-md px-1 py-0.5 transition-colors hover:bg-[var(--bg-elevated)] @max-[620px]:max-w-[118px] ${
                 workspacePath
@@ -2559,13 +2611,16 @@ export function ComposerBar() {
                 className="h-3 w-3 shrink-0 text-[var(--accent)]"
                 aria-hidden="true"
               />
-              <span className="truncate">{workspaceFolderName ?? 'Open folder'}</span>
+              <span className="truncate">{workspaceFolderName}</span>
             </button>
+            )}
             {!providerUnset && (
               <>
-                <span aria-hidden="true" className="text-[var(--border-strong)]">
-                  ·
-                </span>
+                {workspacePath && (
+                  <span aria-hidden="true" className="text-[var(--border-strong)]">
+                    ·
+                  </span>
+                )}
                 <button
                   type="button"
                   id="context-meter-btn"

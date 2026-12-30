@@ -424,6 +424,8 @@ export interface ModelOption {
   free?: boolean;
   /** Advertised input price in USD per token (OpenRouter reports per-token prices). */
   promptPricePerToken?: number;
+  /** Advertised output price in USD per token. */
+  completionPricePerToken?: number;
   /** Catalog expiration timestamp in epoch ms (OpenRouter `expiration_date`). */
   expiresAt?: number;
   /** True when the catalog says reasoning cannot be disabled. */
@@ -524,6 +526,9 @@ export function getApiModelOptions(
     else if (id.endsWith(':free')) option.free = true;
     if (typeof entry?.promptPricePerToken === 'number') {
       option.promptPricePerToken = entry.promptPricePerToken;
+    }
+    if (typeof entry?.completionPricePerToken === 'number') {
+      option.completionPricePerToken = entry.completionPricePerToken;
     }
     if (entry?.effortLevels?.length) option.effortLevels = entry.effortLevels;
     if (entry?.defaultEffort) option.defaultEffort = entry.defaultEffort;

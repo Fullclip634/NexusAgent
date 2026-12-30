@@ -167,7 +167,7 @@ export const APP_HELP_SECTIONS: HelpSection[] = [
 
 /** Compact orientation line kept in every system prompt (replaces the full guide). */
 export const APP_HELP_SUMMARY =
-  'NexusAgent is a desktop AI coding workbench: threads + workspace file tree, chat with inline file diffs, right-panel tabs Artifacts / Code / Git / Tasks, a built-in terminal, checkpoints, and Settings. For detailed questions about NexusAgent itself (setup, settings, modes, shortcuts, features), call the get_app_help tool when it is available instead of guessing; otherwise say you are unsure and point the user to Help.';
+  'NexusAgent is a desktop AI coding workbench. For questions about NexusAgent itself (setup, settings, modes, shortcuts, features), call get_app_help when available instead of guessing; otherwise say you are unsure and point the user to Help.';
 
 /** Full plain-text guide (Help tests, docs). */
 export const APP_HELP_PROMPT = [

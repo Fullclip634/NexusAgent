@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Bell,
   BellOff,
@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { formatRelativeTime } from '../lib/diffUtils';
 import { isTauriRuntime } from '../lib/tauriBridge';
-import { getPresetLabel, getProvider, isCliProvider } from '../providers';
+import { getModelLabel, getPresetLabel, getProvider, isCliProvider } from '../providers';
 import { useAppStore } from '../store/useAppStore';
 import { getConnectionPreset } from '../providers';
 import type { ApiProviderId, ProviderId } from '../types';
@@ -27,13 +27,18 @@ import { FileTree } from './FileTree';
 import { ProviderIcon } from './ProviderIcon';
 import { WorktreeDialog } from './WorktreeDialog';
 
-function formatThreadModel(providerId: ProviderId, model: string): string {
+function formatThreadModel(
+  providerId: ProviderId,
+  model: string,
+  settings: import('../types').AppSettings,
+  cliStatuses: import('../types').CliStatus[],
+): string {
   if (isCliProvider(providerId)) {
     const short = getProvider(providerId).shortName;
     return model.trim() ? `${short} · ${model.trim()}` : short;
   }
-  if (providerId === 'custom' || providerId.startsWith('openai-compatible:')) {
-    return model;
+  if (model.trim() && (providerId === 'custom' || providerId.startsWith('openai-compatible:'))) {
+    return getModelLabel(providerId, model, settings, cliStatuses);
   }
   return getPresetLabel(providerId, model).replace(/ \((?:API|Responses API)\)$/, '');
 }
@@ -48,7 +53,9 @@ export function LeftSidebar() {
   const runStates = useAppStore((s) => s.runStates);
   const threadQueues = useAppStore((s) => s.threadQueues);
   const isCompacting = useAppStore((s) => s.isCompacting);
-  const providers = useAppStore((s) => s.settings.providers);
+  const settings = useAppStore((s) => s.settings);
+  const providers = settings.providers;
+  const cliStatuses = useAppStore((s) => s.cliStatuses);
 
   const createThread = useAppStore((s) => s.createThread);
   const createThreadInWorktree = useAppStore((s) => s.createThreadInWorktree);
@@ -65,6 +72,17 @@ export function LeftSidebar() {
   const [draftTitle, setDraftTitle] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [worktreeDialogOpen, setWorktreeDialogOpen] = useState(false);
+  useEffect(() => {
+    if (!confirmDeleteId) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setConfirmDeleteId(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [confirmDeleteId]);
   const [activeSection, setActiveSection] = useState<'threads' | 'workspace'>('threads');
 
   const folderName = workspacePath?.split(/[\\/]/).filter(Boolean).pop();
@@ -200,7 +218,7 @@ export function LeftSidebar() {
                 >
                   {isEditing ? (
                     <div className="flex items-center gap-1 px-2 py-1.5">
-                      <input
+                      <input name="leftsidebar-thread-title"
                         // biome-ignore lint/a11y/noAutofocus: inline rename input is revealed by an explicit user action
                         autoFocus
                         aria-label="Thread title"
@@ -230,7 +248,7 @@ export function LeftSidebar() {
                       </button>
                     </div>
                   ) : (
-                    <div className="flex items-center justify-between py-1.5 pl-2.5 pr-1.5">
+                    <div className="relative flex items-center justify-between py-1.5 pl-2.5 pr-1.5">
                       <button
                         type="button"
                         onClick={() => void selectThread(thread.id)}
@@ -284,7 +302,7 @@ export function LeftSidebar() {
                                 size={12}
                               />
                               <span className="min-w-0 truncate">
-                                {formatThreadModel(thread.providerId, thread.model)}
+                                {formatThreadModel(thread.providerId, thread.model, settings, cliStatuses)}
                               </span>
                             </>
                           )}
@@ -331,9 +349,7 @@ export function LeftSidebar() {
                       </button>
 
                       <div
-                        className={`ml-1 flex shrink-0 items-center gap-0.5 transition-opacity focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100 ${
-                          isActive ? 'opacity-100' : 'opacity-0'
-                        }`}
+                        className="absolute right-1 top-1/2 z-10 flex -translate-y-1/2 items-center gap-0.5 rounded-md bg-[var(--bg-elevated)]/95 px-0.5 shadow-sm opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
                       >
                         <button
                           type="button"

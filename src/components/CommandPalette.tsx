@@ -66,6 +66,7 @@ export function CommandPalette() {
   const toggleTheme = useAppStore((s) => s.toggleTheme);
 
   const modKey = modKeyLabel();
+  const promptMode = useAppStore((s) => s.settings.promptMode);
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(0);
   const [searchGroups, setSearchGroups] = useState<SearchGroup[]>([]);
@@ -214,6 +215,21 @@ export function CommandPalette() {
           run: () => setDrawerTab('tasks'),
         },
         {
+          id: 'cmd-mode',
+          label: promptMode === 'agentic' ? 'Switch to Chat mode' : 'Switch to Agent mode',
+          hint:
+            promptMode === 'agentic'
+              ? 'Chat without file, web or shell tools'
+              : 'Enable workspace tools (subject to Permissions)',
+          icon: <MessageSquare className="h-3.5 w-3.5" />,
+          run: () => {
+            const store = useAppStore.getState();
+            store.updateSettings({
+              promptMode: store.settings.promptMode === 'agentic' ? 'chat' : 'agentic',
+            });
+          },
+        },
+        {
           id: 'cmd-settings',
           label: 'Open settings',
           hint: 'Providers, local apps and behavior',
@@ -302,6 +318,7 @@ export function CommandPalette() {
     mode,
     query,
     modKey,
+    promptMode,
     threads,
     activeThreadId,
     files,
@@ -402,7 +419,7 @@ export function CommandPalette() {
       >
         <div className="flex shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] px-3.5 py-2.5 focus-within:ring-1 focus-within:ring-inset focus-within:ring-[var(--border-strong)]">
           <Search className="h-4 w-4 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
-          <input
+          <input name="commandpalette-field-422"
             ref={inputRef}
             data-no-focus-ring
             value={query}

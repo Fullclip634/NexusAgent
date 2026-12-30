@@ -9,14 +9,18 @@ import {
   ExternalLink,
   FileCode2,
   FileText,
+  GitFork,
   Layers,
   MessageSquare,
   Paperclip,
+  Pencil,
   RefreshCw,
   RotateCcw,
   Settings,
   Sparkles,
   Square,
+  Trash2,
+  X,
 } from 'lucide-react';
 import { stripControlTags } from '../lib/controlTags';
 import { formatUsd } from '../lib/cost';
@@ -171,6 +175,34 @@ function CopyMessageButton({ text, label }: { text: string; label: string }) {
   );
 }
 
+function MessageActionButton({
+  icon,
+  label,
+  onClick,
+  danger = false,
+}: {
+  icon: ReactNode;
+  label: string;
+  onClick: () => void;
+  danger?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={label}
+      title={label}
+      className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] opacity-0 transition-opacity hover:bg-[var(--bg-elevated)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] group-hover/msg:opacity-100 [@media(hover:none)]:opacity-100 ${
+        danger
+          ? 'hover:text-[var(--danger)]'
+          : 'hover:text-[var(--text-primary)]'
+      }`}
+    >
+      {icon}
+    </button>
+  );
+}
+
 interface MessageItemProps {
   message: ChatMessage;
 }
@@ -209,7 +241,13 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
   const rejectAllFileEdits = useAppStore((s) => s.rejectAllFileEdits);
   const rollbackTurn = useAppStore((s) => s.rollbackTurn);
   const retryMessage = useAppStore((s) => s.retryMessage);
+  const editAndResendMessage = useAppStore((s) => s.editAndResendMessage);
+  const deleteMessage = useAppStore((s) => s.deleteMessage);
+  const forkThreadFromMessage = useAppStore((s) => s.forkThreadFromMessage);
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
+  const [editing, setEditing] = useState(false);
+  const [editDraft, setEditDraft] = useState(message.content);
+  const [savingEdit, setSavingEdit] = useState(false);
   const providerSettings = useAppStore((s) =>
     message.providerId ? s.settings.providers[message.providerId] : undefined,
   );
@@ -245,6 +283,56 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
             Skill · {message.skillName}
           </span>
         )}
+        {editing ? (
+          <div className="w-full max-w-[82%] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-user-bubble)] p-3">
+            <textarea name="messageitem-edit-message"
+              // biome-ignore lint/a11y/noAutofocus: edit mode is opened by an explicit user action
+              autoFocus
+              aria-label="Edit message"
+              value={editDraft}
+              rows={Math.min(8, Math.max(2, editDraft.split('\n').length))}
+              onChange={(e) => setEditDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setEditing(false);
+                  setEditDraft(message.content);
+                }
+              }}
+              className="w-full resize-y rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-[13px] leading-relaxed text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+            />
+            <div className="mt-2 flex flex-wrap items-center justify-end gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setEditing(false);
+                  setEditDraft(message.content);
+                }}
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 text-[12px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              >
+                <X className="h-3 w-3" aria-hidden="true" />
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={savingEdit || !editDraft.trim()}
+                onClick={() => {
+                  const next = editDraft.trim();
+                  if (!next) return;
+                  setSavingEdit(true);
+                  setEditing(false);
+                  void editAndResendMessage(message.id, next).finally(() =>
+                    setSavingEdit(false),
+                  );
+                }}
+                className="inline-flex h-7 items-center gap-1 rounded-md bg-[var(--primary-bg)] px-2.5 text-[12px] font-medium text-[var(--primary-fg)] hover:bg-[var(--primary-hover)] disabled:opacity-50"
+              >
+                <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                Save &amp; resend
+              </button>
+            </div>
+          </div>
+        ) : (
         <div className="max-w-[82%] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-user-bubble)] px-4 py-2.5 text-[14px] leading-relaxed text-[var(--text-primary)]">
           <MarkdownView content={message.content} />
           {message.attachedImages && message.attachedImages.length > 0 && (
@@ -291,11 +379,31 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
             </div>
           )}
         </div>
-        {message.content.trim().length > 0 && (
-          <div className="flex items-center pr-1">
-            <CopyMessageButton text={message.content} label="Copy message" />
-          </div>
         )}
+        <div className="flex items-center gap-0.5 pr-1">
+          {message.content.trim().length > 0 && (
+            <CopyMessageButton text={message.content} label="Copy message" />
+          )}
+          <MessageActionButton
+            icon={<Pencil className="h-3.5 w-3.5" aria-hidden="true" />}
+            label="Edit & resend"
+            onClick={() => {
+              setEditDraft(message.content);
+              setEditing(true);
+            }}
+          />
+          <MessageActionButton
+            icon={<GitFork className="h-3.5 w-3.5" aria-hidden="true" />}
+            label="Fork from this message"
+            onClick={() => void forkThreadFromMessage(message.id)}
+          />
+          <MessageActionButton
+            icon={<Trash2 className="h-3.5 w-3.5" aria-hidden="true" />}
+            label="Delete message"
+            danger
+            onClick={() => void deleteMessage(message.id)}
+          />
+        </div>
       </div>
     );
   }
@@ -347,11 +455,29 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
             streaming…
           </span>
         )}
-        {!message.isStreaming && !message.isCompactSummary && message.content.trim().length > 0 && (
-          <div className="ml-auto flex shrink-0 items-center gap-1">
-            <CopyMessageButton
-              text={stripControlTags(message.content)}
-              label="Copy reply"
+        {!message.isStreaming && !message.isCompactSummary && (
+          <div className="ml-auto flex shrink-0 items-center gap-0.5">
+            {message.content.trim().length > 0 && (
+              <CopyMessageButton
+                text={stripControlTags(message.content)}
+                label="Copy reply"
+              />
+            )}
+            <MessageActionButton
+              icon={<RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />}
+              label="Regenerate reply"
+              onClick={() => void retryMessage(message.id)}
+            />
+            <MessageActionButton
+              icon={<GitFork className="h-3.5 w-3.5" aria-hidden="true" />}
+              label="Fork from this reply"
+              onClick={() => void forkThreadFromMessage(message.id)}
+            />
+            <MessageActionButton
+              icon={<Trash2 className="h-3.5 w-3.5" aria-hidden="true" />}
+              label="Delete reply"
+              danger
+              onClick={() => void deleteMessage(message.id)}
             />
           </div>
         )}
@@ -566,7 +692,7 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
                     : 'Stopped before any output'}
               </span>
             </span>
-            {message.interrupted && (
+            {(message.interrupted || message.stopped) && (
               <button
                 type="button"
                 onClick={() => void retryMessage(message.id)}
@@ -597,7 +723,11 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
                 </button>
                 <button
                   type="button"
-                  onClick={() => setSettingsOpen(true)}
+                  onClick={() => {
+                    if (typeof window !== 'undefined') {
+                      window.dispatchEvent(new CustomEvent('nexus:open-model-picker'));
+                    }
+                  }}
                   className="inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] px-2 py-0.5 font-medium transition-colors hover:border-[var(--accent)]"
                 >
                   <Settings className="h-3 w-3" aria-hidden="true" />

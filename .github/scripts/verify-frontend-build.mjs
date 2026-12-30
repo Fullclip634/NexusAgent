@@ -29,6 +29,13 @@ if (!existsSync(htmlPath)) {
   if (html.includes('/src/main.tsx')) {
     failures.push('index.html still points at the dev entry');
   }
+  // Monaco/PDF are lazy-loaded on demand; they must not be preloaded by index.html.
+  if (/rel=["']modulepreload["'][^>]*monaco-(?:core|languages)/i.test(html)) {
+    failures.push('index.html eagerly modulepreloads Monaco');
+  }
+  if (/rel=["']stylesheet["'][^>]*monaco-core/i.test(html)) {
+    failures.push('index.html eagerly loads Monaco CSS');
+  }
 }
 
 const assetsDir = join(dist, 'assets');

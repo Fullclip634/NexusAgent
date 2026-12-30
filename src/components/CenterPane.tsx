@@ -328,7 +328,7 @@ export function CenterPane() {
       <div
         className={
           isTerminalOpen
-            ? 'h-[38%] min-h-[180px] shrink-0'
+            ? 'h-[28%] min-h-[160px] shrink-0'
             : 'hidden'
         }
       >

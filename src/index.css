@@ -439,3 +439,22 @@ body,
 [role="alertdialog"]:focus-visible {
   outline: none !important;
 }
+
+
+/* Code must stay copy-safe: disable JetBrains Mono ligatures (e.g. <= must not
+   look like ≤) and keep horizontal scroll affordances visible on code blocks. */
+pre,
+code,
+kbd,
+samp,
+textarea,
+input.font-mono,
+.font-mono {
+  font-feature-settings: "liga" 0, "calt" 0;
+  font-variant-ligatures: none;
+}
+
+.nexus-prose pre {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}

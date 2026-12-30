@@ -37,7 +37,8 @@ import {
 } from '../lib/tauriBridge';
 import { createId } from '../lib/diffUtils';
 import { toErrorMessage } from '../lib/errors';
-import { capitalizeLabel } from '../lib/labels';
+import { formatPricePerMillion } from '../lib/cost';
+import { effortLevelLabel, sortEffortLevels } from '../lib/effort';
 import { useDialogA11y } from '../hooks/useDialogA11y';
 import { disconnectMcpServer, testMcpServer } from '../lib/mcpBridge';
 import {
@@ -95,6 +96,7 @@ import {
   splitCustomArgs,
   supportsNativeWebSearch,
 } from '../providers';
+import { verifyOpenAiCompatibleConnection } from '../providers/openai';
 import { useAppStore } from '../store/useAppStore';
 import { McpBadge, McpIcon } from './McpIcon';
 import { ProviderBadge, ProviderIcon } from './ProviderIcon';
@@ -317,6 +319,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
   const prevHydratedRef = useRef(hydrated);
   const [updateState, setUpdateState] = useState<UpdateUiState>({ kind: 'idle' });
   const appUpdateRef = useRef<AppUpdateHandle | null>(null);
+  const recentTestFetchRef = useRef<{ providerId: string; at: number } | null>(null);
   const [discoveredModels, setDiscoveredModels] = useState<string[]>([]);
   const [modelFilter, setModelFilter] = useState('');
   const [modelFreeOnly, setModelFreeOnly] = useState(false);
@@ -375,6 +378,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
     getApiConnectionPreset('deepseek')?.apiStyle ?? 'chat_completions',
   );
   const [newConnKey, setNewConnKey] = useState('');
+  const [newConnTest, setNewConnTest] = useState<{ state: 'testing' | 'ok' | 'error'; detail?: string } | null>(null);
 
   const [mcpName, setMcpName] = useState('');
   const [mcpTransport, setMcpTransport] = useState<McpTransport>('stdio');
@@ -578,6 +582,10 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
   };
 
   const handleAddMcpServer = async () => {
+    if (!isTauriRuntime()) {
+      pushToast('info', 'MCP servers are managed in the NexusAgent desktop app.');
+      return;
+    }
     const name = mcpName.trim();
     const isRemote = mcpTransport === 'http' || mcpTransport === 'sse';
     const command = mcpCommand.trim();
@@ -667,6 +675,10 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
   };
 
   const handleAddBrowserMcpPreset = (preset: BrowserMcpPreset) => {
+    if (!isTauriRuntime()) {
+      pushToast('info', 'MCP servers are managed in the NexusAgent desktop app.');
+      return;
+    }
     if (isBrowserMcpPresetInstalled(settings.mcpServers, preset)) return;
     const server = buildBrowserMcpPresetServer(preset, createId('mcp'));
     updateSettings({ mcpServers: [...settings.mcpServers, server] });
@@ -879,6 +891,20 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
       setModelsError('Enter a base URL before fetching models.');
       return;
     }
+    // Test connection already refreshed the catalog moments ago — reuse it
+    // instead of firing a duplicate /models request and toast.
+    if (
+      recentTestFetchRef.current?.providerId === providerId &&
+      Date.now() - recentTestFetchRef.current.at < 10_000 &&
+      (cfg.models?.length ?? 0) > 0
+    ) {
+      setDiscoveredModels(cfg.models ?? []);
+      pushToast(
+        'info',
+        `Models were refreshed a moment ago (${cfg.models?.length ?? 0}).`,
+      );
+      return;
+    }
     setLoadingModels(true);
     setModelsError(null);
     try {
@@ -903,6 +929,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
     try {
       const check = await testConnection(providerId);
       if (check.state === 'ok') {
+        recentTestFetchRef.current = { providerId, at: Date.now() };
         pushToast(
           'success',
           `Connection works — ${check.modelCount ?? 0} model${check.modelCount === 1 ? '' : 's'} in ${check.latencyMs ?? 0} ms.`,
@@ -950,11 +977,12 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
       getApiConnectionPreset(presetKey) ?? getApiConnectionPreset('deepseek');
     setNewConnectionEntry(preset?.key === 'openrouter' ? 'openrouter' : 'default');
     setNewPresetKey(preset?.key ?? 'deepseek');
-    setNewConnName('');
+    setNewConnName(preset?.name ?? '');
     setNewConnBaseUrl(preset?.baseUrl ?? '');
     setNewConnModel(preset?.model ?? '');
     setNewConnStyle(preset?.apiStyle ?? 'chat_completions');
     setNewConnKey('');
+    setNewConnTest(null);
     setDiscoveredModels([]);
     selectTab('__new__');
   };
@@ -962,10 +990,43 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
   const handleNewPresetChange = (presetKey: string) => {
     const preset = getApiConnectionPreset(presetKey);
     if (!preset) return;
+    const previousName = getApiConnectionPreset(newPresetKey)?.name;
+    setNewConnName((current) =>
+      !current.trim() || current.trim() === previousName ? preset.name : current,
+    );
     setNewPresetKey(presetKey);
     setNewConnBaseUrl(preset.baseUrl);
     setNewConnModel(preset.model);
     setNewConnStyle(preset.apiStyle);
+    setNewConnTest(null);
+  };
+
+  const handleTestNewConnection = async () => {
+    const preset = getApiConnectionPreset(newPresetKey);
+    const baseUrl = newConnBaseUrl.trim() || preset?.baseUrl || '';
+    const model = newConnModel.trim() || preset?.model || '';
+    if (!baseUrl) {
+      setNewConnTest({ state: 'error', detail: 'Base URL is required.' });
+      return;
+    }
+    if (preset?.requiresKey && !newConnKey.trim()) {
+      setNewConnTest({ state: 'error', detail: 'Enter an API key first.' });
+      return;
+    }
+    setNewConnTest({ state: 'testing' });
+    try {
+      const res = await verifyOpenAiCompatibleConnection(baseUrl, newConnKey.trim(), model);
+      setNewConnTest(
+        res.ok
+          ? { state: 'ok', detail: res.detail ?? 'Key accepted.' }
+          : { state: 'error', detail: res.detail ?? 'Connection failed.' },
+      );
+    } catch (err) {
+      setNewConnTest({
+        state: 'error',
+        detail: toErrorMessage(err, 'Could not reach the provider.'),
+      });
+    }
   };
 
   const handleCreateConnection = async () => {
@@ -1168,15 +1229,6 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
               <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                 AI providers
               </span>
-              <button
-                type="button"
-                onClick={() => handleOpenNewConnection()}
-                title="Add an OpenAI-compatible connection"
-                aria-label="Add OpenAI-compatible connection"
-                className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
-              >
-                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
             </div>
             {apiTabIds.map((id) => {
               const configured = isConnectionConfigured(id, settings.providers);
@@ -1415,7 +1467,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                   </div>
                 )}
 
-                {CLI_TOOL_KEYS.map((key) => {
+                {isTauriRuntime() && CLI_TOOL_KEYS.map((key) => {
                   const status = cliStatuses.find((s) => s.provider === key);
                   const cfg = settings.cliProviders[key];
                   const meta = CLI_META[key];
@@ -1547,7 +1599,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                             Program path (optional)
                           </div>
                           <div className="flex items-center gap-1.5">
-                            <input
+                            <input name="settingsmodal-program-path-optional"
                               aria-label="Program path (optional)"
                               type="text"
                               value={cfg.binaryPath}
@@ -1573,7 +1625,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                           <div className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
                             Extra launch options (optional)
                           </div>
-                          <input
+                          <input name="settingsmodal-extra-launch-options-optional"
                             aria-label="Extra launch options (optional)"
                             type="text"
                             value={cfg.customArgs}
@@ -1596,7 +1648,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                             <div className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
                               Custom models (comma separated)
                             </div>
-                            <input
+                            <input name="settingsmodal-custom-models-comma-separated"
                               aria-label="Custom models (comma separated)"
                               type="text"
                               value={cfg.customModels ?? ''}
@@ -1611,7 +1663,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                             <div className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
                               Effort levels override
                             </div>
-                            <input
+                            <input name="settingsmodal-effort-levels-override"
                               aria-label="Effort levels override"
                               type="text"
                               value={cfg.effortValues ?? ''}
@@ -1630,7 +1682,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                             <div className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
                               Run timeout (minutes, 0 = no limit)
                             </div>
-                            <input
+                            <input name="settingsmodal-run-timeout-in-minutes"
                               aria-label="Run timeout in minutes"
                               type="number"
                               min={0}
@@ -1647,7 +1699,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                             <div className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
                               Model flag override
                             </div>
-                            <input
+                            <input name="settingsmodal-model-flag-override"
                               aria-label="Model flag override"
                               type="text"
                               value={cfg.modelFlag ?? ''}
@@ -1666,7 +1718,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                             <div className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
                               Effort flag override
                             </div>
-                            <input
+                            <input name="settingsmodal-effort-flag-override"
                               aria-label="Effort flag override"
                               type="text"
                               title="Flag used to pass the effort level. Use {value} where the level goes, for example -c model_reasoning_effort={value}."
@@ -1686,7 +1738,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                             <div className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
                               Context window hint
                             </div>
-                            <input
+                            <input name="settingsmodal-context-window-hint"
                               aria-label="Context window hint"
                               type="text"
                               value={cfg.contextWindow ?? ''}
@@ -1753,6 +1805,15 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                     Copilot, Codex, and OpenCode CLIs receive these servers automatically;
                     Antigravity, Cline, Gemini, Kilo, Pi, and Hermes keep their own MCP settings.
                   </p>
+                  {!isTauriRuntime() && (
+                    <div
+                      role="note"
+                      className="mt-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-[12px] leading-relaxed text-[var(--text-secondary)]"
+                    >
+                      MCP servers are managed by the NexusAgent desktop app. Browser preview is
+                      view-only; adding, editing and testing servers requires the desktop app.
+                    </div>
+                  )}
                 </div>
 
                 <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5">
@@ -1779,11 +1840,13 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                           key={preset.key}
                           id={`mcp-preset-${preset.key}`}
                           type="button"
-                          disabled={installed}
+                          disabled={installed || !isTauriRuntime()}
                           title={
-                            installed
-                              ? `${preset.name} is already configured`
-                              : preset.description
+                            !isTauriRuntime()
+                              ? 'MCP servers require the NexusAgent desktop app'
+                              : installed
+                                ? `${preset.name} is already configured`
+                                : preset.description
                           }
                           onClick={() => handleAddBrowserMcpPreset(preset)}
                           className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated-hover)] hover:text-[var(--text-primary)] disabled:cursor-default disabled:opacity-55"
@@ -1946,7 +2009,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                     </span>
                   </div>
                   <div className="grid gap-2 sm:grid-cols-2">
-                    <input
+                    <input name="settingsmodal-server-name"
                       aria-label="Server name"
                       type="text"
                       value={mcpName}
@@ -1954,7 +2017,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                       placeholder="Server name (e.g. filesystem)"
                       className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                     />
-                    <select
+                    <select name="settingsmodal-field-2018"
                       value={mcpTransport}
                       onChange={(e) => setMcpTransport(e.target.value as McpTransport)}
                       aria-label="MCP transport"
@@ -1967,7 +2030,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                   </div>
                   {mcpTransport === 'stdio' ? (
                     <>
-                      <input
+                      <input name="settingsmodal-command"
                         aria-label="Command"
                         type="text"
                         value={mcpCommand}
@@ -1975,7 +2038,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                         placeholder="Command (e.g. npx, node, uvx, python)"
                         className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                       />
-                      <input
+                      <input name="settingsmodal-arguments"
                         aria-label="Arguments"
                         type="text"
                         value={mcpArgs}
@@ -1983,7 +2046,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                         placeholder="Arguments (e.g. -y @modelcontextprotocol/server-memory)"
                         className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                       />
-                      <textarea
+                      <textarea name="settingsmodal-environment-secrets"
                         aria-label="Environment secrets"
                         value={mcpEnvText}
                         onChange={(e) => setMcpEnvText(e.target.value)}
@@ -2000,7 +2063,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                     </>
                   ) : (
                     <>
-                      <input
+                      <input name="settingsmodal-server-url"
                         aria-label="Server URL"
                         type="text"
                         value={mcpUrl}
@@ -2012,7 +2075,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                         }
                         className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                       />
-                      <textarea
+                      <textarea name="settingsmodal-http-headers"
                         aria-label="HTTP headers"
                         value={mcpHeadersText}
                         onChange={(e) => setMcpHeadersText(e.target.value)}
@@ -2031,8 +2094,14 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
+                      disabled={!isTauriRuntime()}
+                      title={
+                        !isTauriRuntime()
+                          ? 'MCP servers require the NexusAgent desktop app'
+                          : undefined
+                      }
                       onClick={() => void handleAddMcpServer()}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary-bg)] px-3 py-1.5 text-[12px] font-medium text-[var(--primary-fg)] hover:bg-[var(--primary-hover)]"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary-bg)] px-3 py-1.5 text-[12px] font-medium text-[var(--primary-fg)] hover:bg-[var(--primary-hover)] disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       <Plus className="h-3.5 w-3.5" />
                       {editingMcpId ? 'Save Changes' : 'Add Server'}
@@ -2507,7 +2576,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                     >
                       Monthly budget warning (USD)
                     </label>
-                    <input
+                    <input name="settingsmodal-settings-monthly-budget"
                       id="settings-monthly-budget"
                       type="number"
                       min={0}
@@ -2669,7 +2738,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                     <div className="mb-1.5 block text-[13px] font-medium text-[var(--text-primary)]">
                       Temperature ({settings.temperature.toFixed(1)})
                     </div>
-                    <input
+                    <input name="settingsmodal-temperature"
                       aria-label="Temperature"
                       type="range"
                       min={0}
@@ -2691,11 +2760,13 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                       Max Output Tokens
                     </div>
                     <input
+                      id="settings-max-output-tokens"
+                      name="maxOutputTokens"
                       aria-label="Max output tokens"
                       type="number"
                       min={256}
                       max={131072}
-                      step={1024}
+                      step={256}
                       value={settings.maxTokens}
                       onChange={(e) =>
                         updateSettings({
@@ -2705,8 +2776,8 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                       className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 font-mono text-[13px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                     />
                     <p className="mt-1 text-[11px] leading-snug text-[var(--text-muted)]">
-                      Longest reply the model may return, in tokens. 4096 is a safe
-                      default.
+                      Longest reply the model may return, in tokens. Default is 16384;
+                      4096 is a safe lower setting.
                     </p>
                   </div>
                 </div>
@@ -2716,7 +2787,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                     <div className="mb-1.5 block text-[13px] font-medium text-[var(--text-primary)]">
                       Default Reasoning Effort (threads can override per model)
                     </div>
-                    <select
+                    <select name="settingsmodal-default-reasoning-effort"
                       aria-label="Default reasoning effort"
                       value={settings.reasoningEffort ?? ''}
                       onChange={(e) =>
@@ -2727,9 +2798,9 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                       className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 text-[13px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                     >
                       <option value="">Default (provider decides)</option>
-                      {globalEffortOptions.map((level) => (
+                      {sortEffortLevels(globalEffortOptions).map((level) => (
                         <option key={level} value={level}>
-                          {capitalizeLabel(level)}
+                          {effortLevelLabel(level)}
                         </option>
                       ))}
                     </select>
@@ -2742,7 +2813,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                     <div className="mb-1.5 block text-[13px] font-medium text-[var(--text-primary)]">
                       Max Tool Rounds per Turn
                     </div>
-                    <input
+                    <input name="settingsmodal-max-tool-rounds-per-turn"
                       aria-label="Max tool rounds per turn"
                       type="number"
                       min={1}
@@ -2769,7 +2840,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                   <div className="mb-1.5 block text-[13px] font-medium text-[var(--text-primary)]">
                     Additional System Instructions
                   </div>
-                  <textarea
+                  <textarea name="settingsmodal-additional-system-instructions"
                     aria-label="Additional system instructions"
                     rows={3}
                     value={settings.customSystemPrompt}
@@ -2794,7 +2865,9 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                   <p className="mt-0.5 text-[12px] leading-relaxed text-[var(--text-muted)]">
                     Connect DeepSeek, OpenRouter, Groq, Ollama, LM Studio, or any
                     OpenAI-compatible endpoint. Each connection keeps its own base URL,
-                    model, and API key stored in the OS keychain.
+                    model, and API key — {isTauriRuntime()
+                      ? 'stored in your OS keychain.'
+                      : 'kept in browser storage in preview (the desktop app uses the OS keychain).'}
                   </p>
                 </div>
 
@@ -2805,7 +2878,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                   >
                     Preset
                   </label>
-                  <select
+                  <select name="settingsmodal-new-connection-preset"
                     id="new-connection-preset"
                     value={newPresetKey}
                     onChange={(e) => handleNewPresetChange(e.target.value)}
@@ -2828,7 +2901,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                     <div className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
                       Connection Name
                     </div>
-                    <input
+                    <input name="settingsmodal-connection-name"
                       aria-label="Connection name"
                       type="text"
                       value={newConnName}
@@ -2843,17 +2916,44 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                     <div className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
                       API Key
                     </div>
-                    <input
-                      aria-label="API key"
-                      type="password"
-                      value={newConnKey}
-                      onChange={(e) => setNewConnKey(e.target.value)}
-                      placeholder={
-                        getApiConnectionPreset(newPresetKey)?.keyPlaceholder ??
-                        'Bearer token'
-                      }
-                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
-                    />
+                    <div className="relative flex items-center">
+                      <input
+                        id="new-connection-api-key"
+                        name="newConnectionApiKey"
+                        aria-label="API key"
+                        autoComplete="off"
+                        spellCheck={false}
+                        type={showKey.__new__ ? 'text' : 'password'}
+                        value={newConnKey}
+                        onChange={(e) => {
+                          setNewConnKey(e.target.value);
+                          setNewConnTest(null);
+                        }}
+                        placeholder={
+                          getApiConnectionPreset(newPresetKey)?.keyPlaceholder ??
+                          'Bearer token'
+                        }
+                        className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] py-2 pl-3 pr-9 font-mono text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setShowKey((state) => ({
+                            ...state,
+                            __new__: !state.__new__,
+                          }))
+                        }
+                        className="absolute right-1.5 flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                        title={showKey.__new__ ? 'Hide key' : 'Show key'}
+                        aria-label={showKey.__new__ ? 'Hide API key' : 'Show API key'}
+                      >
+                        {showKey.__new__ ? (
+                          <EyeOff className="h-3.5 w-3.5" />
+                        ) : (
+                          <Eye className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    </div>
                   </div>
                 </div>
 
@@ -2861,7 +2961,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                   <div className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
                     Base URL
                   </div>
-                  <input
+                  <input name="settingsmodal-base-url"
                     aria-label="Base URL"
                     type="text"
                     value={newConnBaseUrl}
@@ -2876,7 +2976,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                     <div className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
                       Default Model
                     </div>
-                    <input
+                    <input name="settingsmodal-default-model"
                       aria-label="Default model"
                       type="text"
                       value={newConnModel}
@@ -2889,7 +2989,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                     <div className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
                       API Protocol
                     </div>
-                    <select
+                    <select name="settingsmodal-api-protocol"
                       aria-label="API protocol"
                       value={newConnStyle}
                       onChange={(e) =>
@@ -2907,7 +3007,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => void handleCreateConnection()}
@@ -2918,11 +3018,33 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                   </button>
                   <button
                     type="button"
+                    disabled={newConnTest?.state === 'testing'}
+                    onClick={() => void handleTestNewConnection()}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--accent-soft)] disabled:cursor-wait disabled:opacity-60"
+                  >
+                    <Zap className="h-3.5 w-3.5" />
+                    {newConnTest?.state === 'testing' ? 'Testing…' : 'Test connection'}
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => selectTab(DEFAULT_DEEPSEEK_CONNECTION_ID)}
                     className="rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-[12px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                   >
                     Cancel
                   </button>
+                  {newConnTest && newConnTest.state !== 'testing' && (
+                    <span
+                      role={newConnTest.state === 'error' ? 'alert' : 'status'}
+                      className={`text-[12px] ${
+                        newConnTest.state === 'ok'
+                          ? 'text-[var(--success)]'
+                          : 'text-[var(--danger)]'
+                      }`}
+                    >
+                      {newConnTest.state === 'ok' ? 'Connection works — ' : ''}
+                      {newConnTest.detail}
+                    </span>
+                  )}
                 </div>
               </div>
             ) : activeProviderCfg && isApiTab && activeProviderId ? (
@@ -2968,7 +3090,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                       <div className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
                         Connection Name
                       </div>
-                      <input
+                      <input name="settingsmodal-connection-name-2"
                         aria-label="Connection name"
                         type="text"
                         value={activeProviderCfg.name ?? ''}
@@ -2988,7 +3110,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                       >
                         Preset
                       </label>
-                      <select
+                      <select name="settingsmodal-active-connection-preset"
                         id="active-connection-preset"
                         value={activePreset?.key ?? ''}
                         onChange={(e) => {
@@ -3054,7 +3176,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                     </div>
                   </div>
                   <div className="relative flex items-center">
-                    <input
+                    <input name="settingsmodal-settings-api-key-input"
                       id="settings-api-key-input"
                       aria-label="API key"
                       autoComplete="off"
@@ -3108,6 +3230,42 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                       )}
                     </button>
                   </div>
+                  {(() => {
+                    if (apiKeyErrors[activeProviderId]) return null;
+                    const check = connectionChecks[activeProviderId];
+                    if (!check) {
+                      const keylessServer = Boolean(activePreset && !activePreset.requiresKey);
+                      return isConnectionConfigured(
+                        activeProviderId,
+                        settings.providers,
+                      ) ? (
+                        <p className="mt-1.5 text-[11px] text-[var(--warning)]">
+                          {keylessServer
+                            ? 'Local server — no key required. Use Test connection to verify.'
+                            : 'Key saved — not verified yet. Use Test connection to check it.'}
+                        </p>
+                      ) : null;
+                    }
+                    if (check.state === 'ok') {
+                      return (
+                        <p className="mt-1.5 flex items-center gap-1 text-[11px] text-[var(--success)]">
+                          <CheckCircle2 className="h-3 w-3 shrink-0" />
+                          Verified {new Date(check.checkedAt).toLocaleTimeString()} ·{' '}
+                          {check.modelCount ?? 0} model
+                          {(check.modelCount ?? 0) === 1 ? '' : 's'} ·{' '}
+                          {check.latencyMs ?? 0} ms
+                        </p>
+                      );
+                    }
+                    return (
+                      <p className="mt-1.5 flex items-start gap-1 text-[11px] text-[var(--danger)]">
+                        <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" />
+                        <span className="break-words">
+                          Last check failed: {check.detail ?? 'unknown error'}
+                        </span>
+                      </p>
+                    );
+                  })()}
                 </div>
 
                 <div>
@@ -3117,7 +3275,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                   >
                     Base URL
                   </label>
-                  <input
+                  <input name="settingsmodal-settings-base-url-input"
                     id="settings-base-url-input"
                     aria-label="Base URL"
                     autoComplete="off"
@@ -3155,43 +3313,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                       </button>
                     </div>
                   </div>
-                  {(() => {
-                    if (apiKeyErrors[activeProviderId]) return null;
-                    const check = connectionChecks[activeProviderId];
-                    if (!check) {
-                      const keylessServer = Boolean(activePreset && !activePreset.requiresKey);
-                      return isConnectionConfigured(
-                        activeProviderId,
-                        settings.providers,
-                      ) ? (
-                        <p className="mt-1.5 text-[11px] text-[var(--warning)]">
-                          {keylessServer
-                            ? 'Local server — no key required. Use Test connection to verify.'
-                            : 'Key saved — not verified yet. Use Test connection to check it.'}
-                        </p>
-                      ) : null;
-                    }
-                    if (check.state === 'ok') {
-                      return (
-                        <p className="mt-1.5 flex items-center gap-1 text-[11px] text-[var(--success)]">
-                          <CheckCircle2 className="h-3 w-3 shrink-0" />
-                          Verified {new Date(check.checkedAt).toLocaleTimeString()} ·{' '}
-                          {check.modelCount ?? 0} model
-                          {(check.modelCount ?? 0) === 1 ? '' : 's'} ·{' '}
-                          {check.latencyMs ?? 0} ms
-                        </p>
-                      );
-                    }
-                    return (
-                      <p className="mt-1.5 flex items-start gap-1 text-[11px] text-[var(--danger)]">
-                        <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" />
-                        <span className="break-words">
-                          Last check failed: {check.detail ?? 'unknown error'}
-                        </span>
-                      </p>
-                    );
-                  })()}
-                  <input
+                  <input name="settingsmodal-settings-default-model-input"
                     id="settings-default-model-input"
                     aria-label="Default model ID"
                     autoComplete="off"
@@ -3233,6 +3355,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                             ? formatContextWindowSize(meta.contextLength)
                             : undefined),
                         promptPricePerToken: meta?.promptPricePerToken,
+                        completionPricePerToken: meta?.completionPricePerToken,
                       };
                     });
                     const filtered = filterModelOptions(
@@ -3248,7 +3371,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                             className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]"
                             aria-hidden="true"
                           />
-                          <input
+                          <input name="settingsmodal-field-3372"
                             type="text"
                             value={modelFilter}
                             onChange={(e) => {
@@ -3275,7 +3398,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                             {modelFreeOnly ? 'Showing free models only' : 'All prices'}
                           </span>
                           <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
-                            <input
+                            <input name="settingsmodal-field-3399"
                               type="checkbox"
                               checked={modelFreeOnly}
                               onChange={(e) => {
@@ -3293,6 +3416,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                             {modelFreeOnly ? ' Try turning off “Free only”.' : ''}
                           </p>
                         ) : (
+                          <div className="relative">
                           <div className="max-h-64 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-1">
                             {visible.map((option) => {
                               const active = activeProviderCfg.customModel === option.id;
@@ -3318,16 +3442,16 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                                   <span className="ml-2 flex shrink-0 items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
                                     {free ? (
                                       <span className="font-medium text-[var(--success)]">Free</span>
-                                    ) : option.promptPricePerToken !== undefined &&
-                                      Number.isFinite(option.promptPricePerToken) ? (
+                                    ) : formatPricePerMillion(option.promptPricePerToken) ? (
                                       <span
-                                        title="Input price per million tokens"
+                                        title={`Input ${formatPricePerMillion(option.promptPricePerToken)}${formatPricePerMillion(option.completionPricePerToken) ? ` · Output ${formatPricePerMillion(option.completionPricePerToken)}` : ''} per 1M tokens`}
                                         className="font-mono"
                                       >
-                                        ${(option.promptPricePerToken * 1_000_000).toFixed(2)}/M
+                                        {formatPricePerMillion(option.promptPricePerToken)} in
                                       </span>
                                     ) : null}
-                                    {free && option.contextWindow ? (
+                                    {(free || formatPricePerMillion(option.promptPricePerToken)) &&
+                                    option.contextWindow ? (
                                       <span aria-hidden="true">·</span>
                                     ) : null}
                                     {option.contextWindow ? (
@@ -3355,6 +3479,11 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                               </button>
                             )}
                           </div>
+                          <div
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-x-0 bottom-0 h-6 rounded-b-lg bg-gradient-to-t from-[var(--bg-canvas)] to-transparent"
+                          />
+                          </div>
                         )}
                       </div>
                     );
@@ -3367,6 +3496,12 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                       ? new Date(activeProviderCfg.modelsFetchedAt).toLocaleString()
                       : 'never'}
                   </p>
+                  {(activePreset?.key === 'openrouter' || modelFreeOnly) && (
+                    <p className="mt-1 text-[11px] leading-snug text-[var(--text-muted)]">
+                      Free models can be rate-limited by the provider (OpenRouter’s free
+                      tier is about 20 requests/min and 50/day without credits).
+                    </p>
+                  )}
                   {modelsError && (
                     <div className="mt-2 flex items-start gap-2 rounded-lg border border-[var(--danger)]/30 bg-[var(--danger-soft)] px-2.5 py-2 text-[11px] text-[var(--danger)]">
                       <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
@@ -3428,7 +3563,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                         <div className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
                           API Protocol
                         </div>
-                        <select
+                        <select name="settingsmodal-api-protocol-2"
                           aria-label="API protocol"
                           value={activeProviderCfg.openAiApiStyle ?? 'chat_completions'}
                           onChange={(e) =>
@@ -3451,7 +3586,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                       activeProviderCfg.openAiApiStyle,
                     ) && (
                       <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2">
-                        <input
+                        <input name="settingsmodal-use-provider-native-web-search"
                           type="checkbox"
                           aria-label="Use provider-native web search"
                           className="mt-0.5 h-3.5 w-3.5 accent-[var(--accent)]"
@@ -3481,7 +3616,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                       <div className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
                         Thinking / reasoning parameters
                       </div>
-                      <select
+                      <select name="settingsmodal-thinking-and-reasoning-parameters"
                         aria-label="Thinking and reasoning parameters"
                         value={activeProviderCfg.reasoningMode ?? 'auto'}
                         onChange={(e) =>
@@ -3491,13 +3626,14 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                         }
                         className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-[13px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                       >
-                        <option value="auto">Auto — detect from the model name</option>
+                        <option value="auto">Auto — use catalog metadata or model name</option>
                         <option value="on">On — force reasoning/thinking parameters</option>
                         <option value="off">Off — plain completion parameters</option>
                       </select>
                       <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">
-                        Use this when a newly released model is not recognized
-                        automatically — no code update needed.
+                        Auto reads a provider catalog’s reasoning flags when available and
+                        falls back to the model name. Set On/Off for a newly released model —
+                        no code update needed.
                       </p>
                     </div>
 
@@ -3506,7 +3642,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                     <div className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
                       Custom models (comma separated)
                     </div>
-                    <input
+                    <input name="settingsmodal-custom-models-comma-separated-2"
                       aria-label="Custom models (comma separated)"
                       type="text"
                       value={customModelsText}
@@ -3524,7 +3660,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                     <div className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
                       Effort levels override (comma separated)
                     </div>
-                    <input
+                    <input name="settingsmodal-effort-levels-override-comma-separated"
                       aria-label="Effort levels override (comma separated)"
                       type="text"
                       value={effortLevelsText}
@@ -3536,21 +3672,22 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                       }
                       placeholder={
                         effortDefaults.length > 0
-                          ? `Empty = ${effortDefaults.join(', ')}`
+                          ? `Empty = ${sortEffortLevels(effortDefaults).join(', ')}`
                           : 'Empty = provider defaults'
                       }
                       className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
                     />
                     <p className="mt-1.5 text-[11px] leading-snug text-[var(--text-muted)]">
-                      Replaces the built-in list for this provider — include every level you
-                      want to keep. Leave empty to use the defaults shown in the placeholder.
+                      Connection-wide override for every model on this provider (a model
+                      catalog can still narrow its own list). Include every level you want to
+                      keep; leave empty to use the provider defaults shown in the placeholder.
                     </p>
                   </div>
                   <div>
                     <div className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
                       Context window (optional)
                     </div>
-                    <input
+                    <input name="settingsmodal-context-window"
                       aria-label="Context window"
                       type="text"
                       value={activeProviderCfg.contextWindow ?? ''}
@@ -3565,9 +3702,9 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                   </div>
                     </div>
                     <p className="text-[11px] leading-relaxed text-[var(--text-muted)]">
-                      Network: requests use your system&apos;s certificate store and honour
-                      HTTPS_PROXY / HTTP_PROXY / NO_PROXY and SSL_CERT_FILE, so corporate
-                      proxies and private certificate authorities work without extra setup.
+                      {isTauriRuntime()
+                        ? 'Network: requests use your system’s certificate store and honour HTTPS_PROXY / HTTP_PROXY / NO_PROXY and SSL_CERT_FILE, so corporate proxies and private certificate authorities work without extra setup.'
+                        : 'Network: browser preview sends requests directly from this tab and is subject to browser CORS rules. The desktop app adds system certificates and HTTPS_PROXY / SSL_CERT_FILE support.'}
                     </p>
                   </div>
                 </details>

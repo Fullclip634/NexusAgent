@@ -6,6 +6,7 @@ import remarkGfm from 'remark-gfm';
 import { Check, Code2, Copy, Eye, Layers } from 'lucide-react';
 import { isTauriRuntime, openExternalUrlSafe } from '../lib/tauriBridge';
 import { readThemeToken } from '../lib/themeTokens';
+import { injectArtifactCspMeta } from '../lib/preview';
 import { useAppStore } from '../store/useAppStore';
 import type { ArtifactItem } from '../types';
 
@@ -30,9 +31,11 @@ export function ArtifactPreviewBody({
 
   const srcDoc = useMemo(() => {
     if (artifact.type === 'svg') {
-      return `<!doctype html><html><head><meta charset="utf-8"/><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:${previewBg};padding:24px;box-sizing:border-box;}svg{max-width:100%;height:auto;}</style></head><body>${artifact.content}</body></html>`;
+      return injectArtifactCspMeta(
+        `<!doctype html><html><head><meta charset="utf-8"/><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:${previewBg};padding:24px;box-sizing:border-box;}svg{max-width:100%;height:auto;}</style></head><body>${artifact.content}</body></html>`,
+      );
     }
-    return artifact.content;
+    return injectArtifactCspMeta(artifact.content);
   }, [artifact, previewBg]);
 
   // Serve HTML/SVG previews from the dedicated `artifact:` protocol so they get

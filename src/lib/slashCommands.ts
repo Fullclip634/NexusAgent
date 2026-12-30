@@ -95,7 +95,7 @@ export interface ContextUsage {
   windowSize: number | null;
   /** Percentage of the window used, or null when the limit is unknown. */
   pct: number | null;
-  /** Meter text: "≈1.2k tokens" when unknown, "≈1.2k / 200.0k tokens (1%)" when known. */
+  /** Meter text: "≈1.2k tokens" when estimated, "1.2k / 200.0k tokens (1%)" when reported. */
   label: string;
 }
 
@@ -104,9 +104,9 @@ export function describeContextUsage(
   contextWindow?: string,
   reported = false,
 ): ContextUsage {
-  // Reported prompt tokens are a lower bound on the context in use; local
-  // estimates are approximate. Mark them differently so the meter is honest.
-  const prefix = reported ? '≥' : '≈';
+  // Reported prompt tokens are shown as plain numbers; local estimates keep
+  // the ≈ prefix so the meter stays honest without a non-standard ≥ symbol.
+  const prefix = reported ? '' : '≈';
   const windowSize = parseContextWindowSize(contextWindow);
   if (windowSize === null) {
     return {

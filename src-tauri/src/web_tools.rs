@@ -3,7 +3,7 @@
 //! and the API provider origin allowlist in `http_fetch` are not involved.
 
 use serde::Serialize;
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 use url::Url;
 
@@ -347,14 +347,21 @@ pub fn parse_search_results(html: &str, limit: usize) -> Vec<WebSearchHit> {
 fn is_blocked_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
-            let octets = v4.octets();
+            let o = v4.octets();
+            let reserved_doc_or_benchmark = (o[0] == 192 && o[1] == 0 && o[2] == 2)
+                || (o[0] == 198 && (o[1] == 18 || o[1] == 19))
+                || (o[0] == 198 && o[1] == 51 && o[2] == 100)
+                || (o[0] == 203 && o[1] == 0 && o[2] == 113);
             v4.is_loopback()
                 || v4.is_private()
                 || v4.is_link_local()
                 || v4.is_unspecified()
                 || v4.is_multicast()
                 || v4.is_broadcast()
-                || (octets[0] == 100 && (64..128).contains(&octets[1]))
+                // 0.0.0.0/8 ("this network") and carrier-grade NAT 100.64.0.0/10.
+                || o[0] == 0
+                || (o[0] == 100 && (64..128).contains(&o[1]))
+                || reserved_doc_or_benchmark
         }
         IpAddr::V6(v6) => {
             if let Some(mapped) = v6.to_ipv4_mapped() {
@@ -381,7 +388,7 @@ fn host_literal_blocked(host: &str) -> bool {
 }
 
 /// Rejects local/private targets before every request and redirect hop.
-async fn ensure_public_target(url: &Url) -> Result<(), String> {
+async fn resolve_public_target(url: &Url) -> Result<(String, Vec<SocketAddr>), String> {
     let Some(host) = url.host_str() else {
         return Err("The URL has no host.".to_string());
     };
@@ -394,7 +401,7 @@ async fn ensure_public_target(url: &Url) -> Result<(), String> {
     let port = url
         .port_or_known_default()
         .unwrap_or(if url.scheme() == "https" { 443 } else { 80 });
-    let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host, port))
+    let addrs: Vec<SocketAddr> = tokio::net::lookup_host((host, port))
         .await
         .map_err(|e| format!("Could not resolve host {host}: {e}"))?
         .collect();
@@ -406,7 +413,12 @@ async fn ensure_public_target(url: &Url) -> Result<(), String> {
             "Refusing to fetch a host that resolves to a local or private address.".to_string(),
         );
     }
-    Ok(())
+    Ok((host.to_string(), addrs))
+}
+
+#[cfg(test)]
+async fn ensure_public_target(url: &Url) -> Result<(), String> {
+    resolve_public_target(url).await.map(|_| ())
 }
 
 fn build_client() -> Result<reqwest::Client, String> {
@@ -417,6 +429,22 @@ fn build_client() -> Result<reqwest::Client, String> {
         .connect_timeout(Duration::from_secs(8))
         .redirect(reqwest::redirect::Policy::none())
         .user_agent(USER_AGENT)
+        .build()
+        .map_err(|e| format!("Could not create HTTP client: {e}"))
+}
+
+/// Builds a client whose DNS answer is pinned to the already-validated addresses
+/// for this hop, preventing DNS rebinding between validation and the request.
+fn build_pinned_client(host: &str, addrs: &[SocketAddr]) -> Result<reqwest::Client, String> {
+    let mut builder = reqwest::Client::builder()
+        .timeout(REQUEST_TIMEOUT)
+        .connect_timeout(Duration::from_secs(8))
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent(USER_AGENT);
+    if host.parse::<IpAddr>().is_err() {
+        builder = builder.resolve_to_addrs(host, addrs);
+    }
+    builder
         .build()
         .map_err(|e| format!("Could not create HTTP client: {e}"))
 }
@@ -455,11 +483,11 @@ pub async fn web_fetch_url(
     if !matches!(parsed.scheme(), "http" | "https") {
         return Err("Only http:// and https:// URLs can be fetched.".to_string());
     }
-    let client = build_client()?;
     let mut current = parsed;
     let mut hops = 0usize;
     let response = loop {
-        ensure_public_target(&current).await?;
+        let (host, addrs) = resolve_public_target(&current).await?;
+        let client = build_pinned_client(&host, &addrs)?;
         let response = client
             .get(current.clone())
             .header(
@@ -630,7 +658,13 @@ mod tests {
             "192.168.0.5",
             "169.254.169.254",
             "0.0.0.0",
+            "0.1.2.3",
             "100.64.0.1",
+            "192.0.2.10",
+            "198.18.0.1",
+            "198.19.255.1",
+            "198.51.100.7",
+            "203.0.113.9",
             "255.255.255.255",
             "::1",
             "fe80::1",

@@ -60,6 +60,21 @@ export function estimateCostUsd(
   return Math.max(0, input) * pricing.promptPerToken + Math.max(0, output) * pricing.completionPerToken;
 }
 
+/** Formats a per-token catalog price as "$0.30/M" (or undefined when unknown). */
+export function formatPricePerMillion(pricePerToken: number | undefined): string | undefined {
+  if (typeof pricePerToken !== 'number' || !Number.isFinite(pricePerToken) || pricePerToken < 0) {
+    return undefined;
+  }
+  const perM = pricePerToken * 1_000_000;
+  const text =
+    perM === 0
+      ? '0'
+      : perM < 0.01
+        ? perM.toFixed(4).replace(/0+$/, '').replace(/\.$/, '')
+        : perM.toFixed(2);
+  return `$${text}/M`;
+}
+
 export function formatUsd(amount: number | undefined): string {
   if (amount === undefined || !Number.isFinite(amount)) return '—';
   if (amount === 0) return '$0.00';
