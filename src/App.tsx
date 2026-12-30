@@ -173,6 +173,12 @@ export function App() {
         useAppStore.getState().setSettingsOpen(true);
         return;
       }
+      if (key === 'n' && !e.shiftKey) {
+        if (e.repeat) return;
+        e.preventDefault();
+        void useAppStore.getState().createThread();
+        return;
+      }
       if (key === 'k' && !e.shiftKey) {
         e.preventDefault();
         useAppStore.getState().setPaletteMode('commands');

@@ -5,6 +5,23 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.21.8] - 2026-12-30
+
+### Added
+
+- **Copy conversation as Markdown.** Ctrl/Cmd+K → “Copy conversation as Markdown” copies the open thread (title, model, created/exported timestamps, each User/Assistant message with code fences intact, `stopped` / `interrupted` / skill / model tags and error notes) to the clipboard via a shared clipboard helper (async Clipboard API with textarea fallback). An empty thread shows a “Nothing to copy” notice, and credentials are never part of the transcript.
+- **Ctrl/Cmd+N — new thread.** Standard new-chat shortcut (ignored on key repeat). Like the New Thread button it reuses an already-empty active thread instead of stacking blank ones.
+- Built-in Help → Keyboard shortcuts now lists Ctrl/Cmd+N and the Markdown export path.
+
+### Changed
+
+- Diagnostics “Copy diagnostics” now uses the shared `copyTextToClipboard` helper (same clipboard fallback behaviour).
+
+### Tests
+
+- **552 unit tests** across 82 files (new `exportMarkdown.test.ts`: header/roles/code fences/error notes/empty thread).
+- **55 Playwright tests** (new: Ctrl+N creates a second thread from a thread with history; the palette copies the open thread as Markdown, clipboard content verified and free of API keys).
+
 ## [0.21.7] - 2026-12-30
 
 ### Added

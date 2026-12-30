@@ -146,4 +146,97 @@ test.describe('QA follow-ups (0.21.5)', () => {
     await copy.click();
     await expect(dialog.getByText('Copied to clipboard.').first()).toBeVisible();
   });
+  test('Ctrl+N starts a new thread', async ({ page }) => {
+    await installMockDesktop(page);
+    await page.addInitScript(() => {
+      const now = Date.now();
+      localStorage.setItem(
+        'nexus-agent:threads_v1',
+        JSON.stringify({
+          activeThreadId: 't-ctrl-n',
+          threads: [
+            {
+              id: 't-ctrl-n',
+              title: 'Thread with history',
+              providerId: 'openai-compatible:deepseek',
+              model: 'deepseek-flash',
+              openAiApiStyle: 'chat_completions',
+              // A thread with history is not reused by New thread.
+              messages: [
+                { id: 'u1', role: 'user', content: 'hello', createdAt: now - 2000 },
+                {
+                  id: 'a1',
+                  role: 'assistant',
+                  content: 'hi there',
+                  model: 'deepseek-flash',
+                  createdAt: now - 1000,
+                },
+              ],
+              workspacePath: null,
+              createdAt: now - 3000,
+              updatedAt: now - 1000,
+            },
+          ],
+        }),
+      );
+    });
+    await page.goto('/');
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+    await expect(page.getByRole('tab', { name: 'Threads (1)' })).toBeVisible();
+    await page.keyboard.press('Control+n');
+    await expect(page.getByRole('tab', { name: 'Threads (2)' })).toBeVisible();
+  });
+
+  test('command palette copies the open thread as Markdown', async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {});
+    await installMockDesktop(page);
+    await page.addInitScript(() => {
+      const now = Date.now();
+      localStorage.setItem(
+        'nexus-agent:threads_v1',
+        JSON.stringify({
+          activeThreadId: 't-export',
+          threads: [
+            {
+              id: 't-export',
+              title: 'QA export thread',
+              providerId: 'openai-compatible:deepseek',
+              model: 'deepseek-flash',
+              openAiApiStyle: 'chat_completions',
+              messages: [
+                { id: 'u1', role: 'user', content: 'Why does login fail?', createdAt: now - 2000 },
+                {
+                  id: 'a1',
+                  role: 'assistant',
+                  content: 'Because the token expires.',
+                  model: 'deepseek-flash',
+                  createdAt: now - 1000,
+                },
+              ],
+              workspacePath: null,
+              createdAt: now - 3000,
+              updatedAt: now - 1000,
+            },
+          ],
+        }),
+      );
+    });
+    await page.goto('/');
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+    await page.keyboard.press('Control+k');
+    const palette = page.getByRole('dialog', { name: 'Commands' });
+    await expect(palette).toBeVisible();
+    await palette.getByRole('combobox').fill('markdown');
+    const option = palette.getByRole('option', { name: /Copy conversation as Markdown/ });
+    await expect(option).toBeVisible();
+    await option.click();
+    await expect(page.getByText('Conversation copied as Markdown.').first()).toBeVisible();
+    const clip = await page.evaluate(() => navigator.clipboard.readText());
+    expect(clip).toContain('# QA export thread');
+    expect(clip).toContain('## User');
+    expect(clip).toContain('Why does login fail?');
+    expect(clip).toContain('## Assistant (deepseek-flash)');
+    expect(clip).toContain('Because the token expires.');
+    expect(clip).not.toContain('sk-visual-mock');
+  });
 });
