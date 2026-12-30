@@ -5,6 +5,17 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.21.13] - 2026-12-30
+
+### Changed
+
+- **Composer decomposition complete (no behaviour change).** `ComposerBar.tsx` 1208 → 467 lines: `composer/ComposerControls.tsx` (578 lines — the whole bottom controls bar: attach, permissions/subagents, effort, model trigger, compact "More" popover, send/stop) and `composer/ComposerFooter.tsx` (207 lines — workspace chip, context meter, usage panel, hints, Redo/Compact) now read the controller via `ctx`; the shell keeps notices, attachments, textarea and the footer wiring. Empty `import { } from …` leftovers from the earlier automated prune were removed across `composer/` and `settings/`.
+- **Store decomposition, phase 1.** `store/storeSupport.ts` (894 lines) now holds the module-level support layer moved out of `useAppStore.ts` (~900 lines): default settings/providers, storage keys, default/retarget thread targets, thread title derivation, token-usage merge/sum, request-history building, conversation normalization, theme/focus helpers, persistence helpers and the shared runtime queues/maps (active runs, subagent controllers, approval/confirm queues, session grants). `useAppStore.ts` 7319 → 6540 lines and re-exports `deriveThreadTitle`. Behaviour unchanged; type-only imports auto-converted (`useImportType`) after the move.
+
+### Tests
+
+- **559 unit tests** across 83 files; **55 Playwright tests** unchanged and green; `tsc -b` and `biome check src tests` clean; build smoke unchanged.
+
 ## [0.21.12] - 2026-12-30
 
 ### Changed
