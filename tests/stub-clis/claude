@@ -1,0 +1,44 @@
+#!/usr/bin/env node
+// Fake Claude Code CLI for NexusAgent contract tests. Speaks just enough of the
+// real surface: --version, --help (capabilities + model aliases), `auth status`
+// (JSON login state) and a canned stream-json run read from the shared fixture.
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const args = process.argv.slice(2);
+const out = (line) => process.stdout.write(`${line}\n`);
+process.stdout.on('error', (err) => {
+  if (err.code === 'EPIPE') process.exit(0);
+});
+
+if (args.includes('--version')) {
+  out('2.1.318 (Claude Code)');
+  process.exit(0);
+}
+if (args[0] === 'auth' && args[1] === 'status') {
+  out(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', loginExpiresAt: null }));
+  process.exit(0);
+}
+if (args.includes('--help') || args.includes('-h')) {
+  out('Usage: claude [options] [prompt]');
+  out('  -p, --print                     Print response and exit');
+  out('  --output-format <format>        Output format: text, json, stream-json');
+  out("  --model <model>                 Model for the current session: 'sonnet' or 'opus' or a full model name");
+  out('  --effort <level>                Reasoning effort: low, medium, high, max');
+  out('  --permission-mode <mode>        Permission mode: default, acceptEdits, plan, bypassPermissions');
+  out('  --resume <session-id>           Resume a previous session');
+  out('  --append-system-prompt <text>   Append text to the system prompt');
+  process.exit(0);
+}
+
+const fixture = readFileSync(
+  join(here, '..', 'contract', 'cli', 'claude-session.jsonl'),
+  'utf8',
+).trim().split('\n');
+const delay = Number(process.env.STUB_STREAM_DELAY_MS || '0');
+for (const line of fixture) {
+  out(line);
+  if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+}

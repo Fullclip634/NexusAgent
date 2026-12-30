@@ -1,0 +1,7 @@
+{"type":"thread.started","thread_id":"stub-codex-thread"}
+{"type":"turn.started"}
+{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"ls -la","status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"ls -la","aggregated_output":"README.md\nsrc\n","exit_code":0,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_2","type":"reasoning","text":"Checked the workspace files."}}
+{"type":"item.completed","item":{"id":"item_3","type":"agent_message","text":"The workspace has README.md and src."}}
+{"type":"turn.completed","usage":{"input_tokens":1200,"cached_input_tokens":300,"output_tokens":80}}

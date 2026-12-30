@@ -1,0 +1,5 @@
+{"event":"init","conversation_id":"stub-agy-conversation"}
+{"event":"step_update","step_update":{"conversation_id":"stub-agy-conversation","step_type":"agent_response","text_delta":"Working on it","usage":{"input_tokens":50,"output_tokens":5,"total_tokens":55}}}
+{"event":"step_update","step_update":{"conversation_id":"stub-agy-conversation","step_type":"agent_response","text_delta":" now.","usage":{"input_tokens":50,"output_tokens":9,"total_tokens":59}}}
+{"event":"step_update","step_update":{"conversation_id":"stub-agy-conversation","step_type":"tool","tool_name":"read_file","tool_info":{"parameters":{"path":"README.md"}},"state":"DONE","step_id":"agy-step-1"}}
+{"event":"result","conversation_id":"stub-agy-conversation","status":"success"}
