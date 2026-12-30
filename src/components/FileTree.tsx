@@ -53,7 +53,7 @@ function splitParent(relativePath: string): { parent: string; name: string } {
 }
 
 const rowActionClass =
-  'flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] opacity-0 transition-opacity hover:bg-[var(--bg-elevated-hover)] hover:text-[var(--text-primary)] focus-visible:opacity-100 group-hover:opacity-100';
+  'flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] opacity-0 transition-opacity hover:bg-[var(--bg-elevated-hover)] hover:text-[var(--text-primary)] focus-visible:opacity-100 group-hover:opacity-100';
 
 interface TreeRowProps {
   node: WorkspaceNode;
@@ -113,7 +113,7 @@ function TreeRow({ node, depth, onContextMenu, renameSignal }: TreeRowProps) {
         title="Reveal in file manager"
         aria-label={`Reveal ${node.name} in file manager`}
       >
-        <FolderOpen className="h-3 w-3" />
+        <FolderOpen className="h-3.5 w-3.5" />
       </button>
       <button
         type="button"
@@ -125,7 +125,7 @@ function TreeRow({ node, depth, onContextMenu, renameSignal }: TreeRowProps) {
         title="Rename"
         aria-label={`Rename ${node.name}`}
       >
-        <Pencil className="h-3 w-3" />
+        <Pencil className="h-3.5 w-3.5" />
       </button>
       <button
         type="button"
@@ -137,7 +137,7 @@ function TreeRow({ node, depth, onContextMenu, renameSignal }: TreeRowProps) {
         title="Delete"
         aria-label={`Delete ${node.name}`}
       >
-        <Trash2 className="h-3 w-3" />
+        <Trash2 className="h-3.5 w-3.5" />
       </button>
     </div>
   );
@@ -251,7 +251,7 @@ function TreeRow({ node, depth, onContextMenu, renameSignal }: TreeRowProps) {
         title={isAttached ? 'Attached to prompt' : 'Attach file to prompt context'}
         aria-label={isAttached ? `${node.name} attached to prompt` : `Attach ${node.name} to prompt`}
       >
-        <Paperclip className="h-3 w-3" />
+        <Paperclip className="h-3.5 w-3.5" />
       </button>
       {actionButtons}
     </div>

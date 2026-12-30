@@ -709,6 +709,8 @@ interface AppState {
   /** Background editor tabs kept open next to the active inspector file. */
   editorTabs: InspectorState[];
   isSettingsOpen: boolean;
+  /** Provider/tab id the Settings dialog should open on (deep link), or null. */
+  settingsTab: string | null;
   /** Checkpoints & rewind dialog (per-turn file snapshots). */
   isCheckpointsOpen: boolean;
   /** Built-in Help & getting started dialog. */
@@ -748,7 +750,8 @@ interface AppState {
     tool: CliToolKey,
     partial: Partial<CliProviderSettings>,
   ) => void;
-  setSettingsOpen: (open: boolean) => void;
+  /** Opens/closes Settings; `tab` deep-links to a provider or special tab (e.g. '__new__', 'clis', 'mcp', 'general'). */
+  setSettingsOpen: (open: boolean, tab?: string) => void;
   setCheckpointsOpen: (open: boolean) => void;
   setHelpOpen: (open: boolean) => void;
   /** Opens a read-only diff of a checkpoint file: current disk state → restore target. */
@@ -853,6 +856,8 @@ interface AppState {
   ) => Promise<{ ok: boolean; ids: string[]; error?: string }>;
   /** Runs an authenticated, token-free request and records latency/model count. */
   testConnection: (providerId: ApiProviderId) => Promise<ConnectionCheck>;
+  /** Records a connection check without re-probing (e.g. carrying a just-passed new-connection test onto the saved connection). */
+  recordConnectionCheck: (providerId: ApiProviderId, check: ConnectionCheck) => void;
 
   sendMessage: (text: string) => Promise<void>;
   /** Removes a failed reply and re-runs the user message that produced it. */
@@ -1507,7 +1512,7 @@ export const useAppStore = create<AppState>((set, get) => {
           ? `${providerName} isn’t installed or signed in yet. Finish setup in Settings to send messages.`
           : `${providerName} isn’t connected yet. Add an API key in Settings to send messages.`,
       );
-      get().setSettingsOpen(true);
+      get().setSettingsOpen(true, isCli ? 'clis' : providerId);
       return;
     }
 
@@ -3794,6 +3799,7 @@ export const useAppStore = create<AppState>((set, get) => {
   inspector: null,
   editorTabs: [],
   isSettingsOpen: false,
+  settingsTab: null,
   isCheckpointsOpen: false,
   isHelpOpen: false,
   paletteMode: null,
@@ -4165,7 +4171,8 @@ export const useAppStore = create<AppState>((set, get) => {
     persistSettings(next);
   },
 
-  setSettingsOpen: (open) => set({ isSettingsOpen: open }),
+  setSettingsOpen: (open, tab) =>
+    set({ isSettingsOpen: open, settingsTab: open ? (tab ?? null) : null }),
   setCheckpointsOpen: (open) => set({ isCheckpointsOpen: open }),
   setHelpOpen: (open) => set({ isHelpOpen: open }),
 
@@ -6009,6 +6016,9 @@ export const useAppStore = create<AppState>((set, get) => {
     return result.ids;
   },
 
+  recordConnectionCheck: (providerId, check) =>
+    set({ connectionChecks: { ...get().connectionChecks, [providerId]: check } }),
+
   testConnection: async (providerId) => {
     const state = get();
     const cfg = state.settings.providers[providerId];
@@ -6168,7 +6178,7 @@ export const useAppStore = create<AppState>((set, get) => {
           ? `${providerName} isn’t installed or signed in yet. Finish setup in Settings to retry.`
           : `${providerName} isn’t connected yet. Add an API key in Settings to retry.`,
       );
-      get().setSettingsOpen(true);
+      get().setSettingsOpen(true, isCliProvider(thread.providerId) ? 'clis' : thread.providerId);
       return;
     }
     const nextThreads: Thread[] = get().threads.map((t) =>
@@ -6239,7 +6249,7 @@ export const useAppStore = create<AppState>((set, get) => {
           ? `${providerName} isn’t installed or signed in yet. Finish setup in Settings to resend.`
           : `${providerName} isn’t connected yet. Add an API key in Settings to resend.`,
       );
-      get().setSettingsOpen(true);
+      get().setSettingsOpen(true, isCliProvider(thread.providerId) ? 'clis' : thread.providerId);
       return;
     }
     const edited: ChatMessage = { ...target, content: trimmed };

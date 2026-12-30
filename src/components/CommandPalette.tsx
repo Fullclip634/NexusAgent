@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ModalBackdrop } from './ModalBackdrop';
 import {
+  CircleHelp,
   Command,
   FileText,
+  FolderOpen,
   GitBranch,
   History,
   ListChecks,
@@ -59,6 +61,8 @@ export function CommandPalette() {
   const selectThread = useAppStore((s) => s.selectThread);
   const createThread = useAppStore((s) => s.createThread);
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
+  const setHelpOpen = useAppStore((s) => s.setHelpOpen);
+  const selectWorkspaceFolder = useAppStore((s) => s.selectWorkspaceFolder);
   const setTerminalOpen = useAppStore((s) => s.setTerminalOpen);
   const setSidebarOpen = useAppStore((s) => s.setSidebarOpen);
   const setDrawerOpen = useAppStore((s) => s.setDrawerOpen);
@@ -176,6 +180,13 @@ export function CommandPalette() {
           run: () => void createThread(),
         },
         {
+          id: 'cmd-open-folder',
+          label: workspacePath ? 'Switch project folder…' : 'Open project folder…',
+          hint: 'Choose the workspace folder NexusAgent may read and edit',
+          icon: <FolderOpen className="h-3.5 w-3.5" />,
+          run: () => void selectWorkspaceFolder(),
+        },
+        {
           id: 'cmd-search-workspace',
           label: 'Search in workspace…',
           hint: 'Find text across files',
@@ -243,6 +254,13 @@ export function CommandPalette() {
           shortcut: `${modKey}+,`,
           icon: <Settings className="h-3.5 w-3.5" />,
           run: () => setSettingsOpen(true),
+        },
+        {
+          id: 'cmd-help',
+          label: 'Help & getting started',
+          hint: 'Setup guide, features and shortcuts',
+          icon: <CircleHelp className="h-3.5 w-3.5" />,
+          run: () => setHelpOpen(true),
         },
         {
           id: 'cmd-terminal',
@@ -333,6 +351,9 @@ export function CommandPalette() {
     setPaletteMode,
     setDrawerTab,
     setSettingsOpen,
+    setHelpOpen,
+    selectWorkspaceFolder,
+    workspacePath,
     setTerminalOpen,
     setSidebarOpen,
     setDrawerOpen,

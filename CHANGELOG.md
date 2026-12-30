@@ -5,6 +5,22 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.21.5] - 2026-12-30
+
+### Fixed
+
+- **"Set up in Settings" opens the connection that needs attention.** The composer banner on a thread whose connection is missing its key (or local CLI login) now deep-links Settings to that connection — or the Local AI apps tab for a CLI — instead of the default landing tab; send/retry/resend redirects do the same, and the banner names the connection (e.g. a custom connection name) rather than the generic provider label. Settings ignores unknown deep-link targets instead of rendering an empty pane.
+- **A passing "Test connection" is kept when adding the connection.** Adding a new API connection after a successful test carries the verified result onto the saved connection (Verified dot/label instead of "Key saved — not verified yet"). Editing Base URL, Default Model or API protocol after a test clears the result so a changed target can never inherit a stale pass.
+- **Slash menu lists every built-in command.** Typing `/` shows all nine built-ins — `/compact`, `/clear`, `/plan`, `/subagent`, `/review`, `/explain`, `/test`, `/fix`, `/help` — in a scrollable list, instead of truncating to six and hiding `/test`, `/fix` and `/help` behind their prefix.
+- **File-tree actions are full-size hit targets.** Reveal / Rename / Delete and Attach grew from 19–22 px to 24 px (icons 14 px), and the "Install automatically" button and the setup-guide link now meet the 24 px minimum height.
+- **Command palette: folder and Help commands.** Ctrl+K now offers "Open project folder… / Switch project folder…" and "Help & getting started".
+- **Window size and position persist across launches.** The main window restores its last logical size/position (clamped to the primary monitor; an off-screen position from an unplugged display falls back to centered; a maximized frame never overwrites the restored size), saved to `window-state.json` in the app data directory on move/resize (throttled) and close. Minimum window width is lowered from 960 px to 760 px so the narrow layout is usable on small or tiled windows.
+
+### Tests
+
+- **540 unit tests** across 78 files (new: Settings deep-link state and `recordConnectionCheck` bookkeeping), plus 3 new Rust `window_state` tests (default bounds, sanitize/off-screen clamping, save/load round trip).
+- **52 Playwright tests** (new: the banner deep-link lands on the missing-key connection; the slash menu lists all nine built-ins; the palette has Help and folder commands).
+
 ## [0.21.4] - 2026-12-30
 
 ### Fixed
