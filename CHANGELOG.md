@@ -5,6 +5,16 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.21.12] - 2026-12-30
+
+### Changed
+
+- **Composer decomposition, phase 1 (no behaviour change).** `ComposerBar.tsx` 2806 → 1208 lines: the logic moved verbatim into `composer/useComposerController.ts` (1226 lines, typed `ComposerController`), the shared constants/helpers into `composer/composerHelpers.ts`, and three JSX blocks into components that read the controller via `ctx`: `composer/ComposerModelMenu.tsx` (627 lines, the portaled model picker, still `createPortal(..., document.body)` with the same guards), `composer/ComposerSlashMenu.tsx` and `composer/ComposerMentionMenu.tsx` (same listbox markup, ids, aria labels and keyboard handlers). All ids (`composer-input`, `model-switcher-btn`, `model-switcher-menu`, …), classes and handlers are unchanged.
+
+### Tests
+
+- **559 unit tests** across 83 files; **55 Playwright tests** — both unchanged and green; `tsc -b` / `biome check src` clean; build smoke unchanged.
+
 ## [0.21.11] - 2026-12-30
 
 ### Changed
