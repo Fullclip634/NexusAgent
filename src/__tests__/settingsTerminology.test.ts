@@ -78,10 +78,10 @@ describe('settings terminology', () => {
   });
 
   it('settings navigation items expose stable ids', () => {
-    const modal = readFileSync(join(SRC_DIR, 'components/SettingsModal.tsx'), 'utf8');
-    expect(modal).toContain('id="settings-tab-clis"');
-    expect(modal).toContain('id="settings-tab-mcp"');
-    expect(modal).toContain('id="settings-tab-general"');
-    expect(modal).toContain('id="settings-tab-diagnostics"');
+    const nav = readFileSync(join(SRC_DIR, 'components/settings/SettingsNav.tsx'), 'utf8');
+    expect(nav).toContain('id="settings-tab-clis"');
+    expect(nav).toContain('id="settings-tab-mcp"');
+    expect(nav).toContain('id="settings-tab-general"');
+    expect(nav).toContain('id="settings-tab-diagnostics"');
   });
 });
