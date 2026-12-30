@@ -5,6 +5,20 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.21.1] - 2026-12-30
+
+### Fixed
+
+- **Offline / unreachable providers now say so.** A request that never reaches the provider (no internet, DNS failure, connection timeout, no route, refused connection) now shows "Could not reach the provider. Check your internet connection, base URL, and API key, then try again." instead of the generic "The request could not be completed". The previous mapping only recognised browser `Failed to fetch` text; the flat error chain produced by the desktop HTTP bridge (`error sending request`, `dns error`, `failed to lookup address information`, `operation timed out`, `network is unreachable`) fell through to the generic fallback.
+- **The "No model connected yet — choose one way to start" primer is no longer shown above an API key form.** It is the chooser on the landing tab only; once a provider tab is open, the key form is the next step and the primer is hidden.
+- **Chat mode on a new chat explains itself once.** The duplicate "Chat mode is on — …tools are off" sentence in the empty state is gone; the persistent notice above the composer (with its Switch to Agent mode button) is the single source.
+- **Chat mode composer placeholder no longer promises edits:** it now reads "Ask NexusAgent to explain or discuss…" instead of "Ask NexusAgent to code, explain, or propose edits…".
+
+### Tests
+
+- **536 unit tests** across 77 files (new: desktop-bridge DNS/timeout/send failure mapping, primer hidden on an API tab, Chat mode notice/placeholder expectations in the visual suite).
+- Visual: Chat mode test asserts the notice appears once and the placeholder no longer mentions edits.
+
 ## [0.21.0] - 2026-12-30
 
 ### Fixed

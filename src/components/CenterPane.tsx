@@ -4,7 +4,6 @@ import { ArrowDown, Code2, FileDiff, FolderOpen, Play } from 'lucide-react';
 import { createBadgeState, updateBadgeState } from '../lib/newMessageBadge';
 import { getOnboardingStatus, isOnboardingDismissed } from '../lib/onboarding';
 import { useAppStore } from '../store/useAppStore';
-import { isCliProvider } from '../providers';
 import { ComposerBar } from './ComposerBar';
 import { MessageItem } from './MessageItem';
 import { OnboardingChecklist } from './OnboardingChecklist';
@@ -45,7 +44,6 @@ export function CenterPane() {
   const workspacePath = useAppStore((s) => s.workspacePath);
   const cliStatuses = useAppStore((s) => s.cliStatuses);
   const providers = useAppStore((s) => s.settings.providers);
-  const promptMode = useAppStore((s) => s.settings.promptMode);
   const activeProviderUnset = useAppStore((s) => {
     const thread = s.threads.find((t) => t.id === s.activeThreadId);
     return thread ? Boolean(thread.providerUnset) : true;
@@ -56,11 +54,10 @@ export function CenterPane() {
   const workspaceLabel = workspaceFolderName ?? 'your project folder';
   // Name the active folder right in the empty state so the user always knows
   // where the thread works (or that no folder is open and file tools are off).
-  const chatModeToolsOff =
-    promptMode === 'chat' && !(activeThread && isCliProvider(activeThread.providerId));
-  const emptySubtitle = chatModeToolsOff
-    ? 'Chat mode is on — file, web and command tools are off; replies use the conversation only. Switch to Agent mode to work with your workspace.'
-    : onboarding.workspaceReady && modelReady
+  // Chat mode is explained once, by the persistent notice above the composer
+  // (which also carries the Switch to Agent mode button) — not repeated here.
+  const emptySubtitle =
+    onboarding.workspaceReady && modelReady
       ? `Working in ${workspaceLabel} — describe what you need.`
       : onboarding.workspaceReady
         ? `Working in ${workspaceLabel}. Pick a model, then describe what you need.`

@@ -1549,7 +1549,9 @@ export function ComposerBar() {
                     : `Message ${currentProvider.shortName} inside your workspace…`
                   : compactPlaceholder
                     ? 'Message NexusAgent…'
-                    : 'Ask NexusAgent to code, explain, or propose edits…'
+                    : settings.promptMode === 'chat'
+                      ? 'Ask NexusAgent to explain or discuss…'
+                      : 'Ask NexusAgent to code, explain, or propose edits…'
             }
             className="block max-h-[180px] min-h-[42px] w-full resize-none bg-transparent px-4 pt-3 pb-1.5 text-[14px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
           />

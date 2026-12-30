@@ -104,12 +104,25 @@ describe('settings screen smoke test', () => {
   });
 
   it('shows a plain-language starting point until a model is connected', () => {
-    const html = renderToStaticMarkup(<SettingsModal />);
+    // The primer is the chooser on the landing tab (Local AI apps in the desktop app).
+    vi.stubGlobal('window', { __TAURI_INTERNALS__: {} });
+    let html = '';
+    try {
+      html = renderToStaticMarkup(<SettingsModal />);
+    } finally {
+      vi.unstubAllGlobals();
+    }
     expect(html).toContain('id="settings-start-here"');
     expect(html).toContain('No model connected yet');
     expect(html).toContain('Use a local AI app');
     expect(html).toContain('Use an API key');
     expect(html).toContain('Open the setup guide');
+  });
+
+  it('does not put the starting point above an API key form', () => {
+    const html = renderToStaticMarkup(<SettingsModal initialTab="openai" />);
+    expect(html).toContain('aria-label="API key"');
+    expect(html).not.toContain('id="settings-start-here"');
   });
 
   it('hides the starting point once an API key is configured', () => {

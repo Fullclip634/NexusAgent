@@ -183,3 +183,32 @@ describe('local/git errors stay actionable', () => {
     expect(isRateLimitError('HTTP 401: unauthorized')).toBe(false);
   });
 });
+
+describe('offline and unreachable provider errors', () => {
+  const unreachable = /Could not reach the provider/i;
+
+  it('maps the desktop bridge DNS / timeout / send failures to "could not reach the provider"', () => {
+    // Shapes produced by describe_request_error() in src-tauri/src/http_fetch.rs.
+    for (const raw of [
+      'HTTP request failed: error sending request for url (https://api.deepseek.com/chat/completions) — error trying to connect: dns error: failed to lookup address information: Temporary failure in name resolution',
+      'HTTP request failed: error sending request for url (https://api.openai.com/v1/chat/completions) — error trying to connect: dns error: failed to lookup address information: Name or service not known',
+      'HTTP request failed: error sending request for url (https://api.deepseek.com/chat/completions): operation timed out',
+      'error sending request for url (https://api.openai.com/v1/chat/completions)',
+      'HTTP request failed: error sending request for url (https://x.test/v1/chat) — error trying to connect: tcp connect error: Network is unreachable (os error 101)',
+    ]) {
+      const msg = friendlyErrorMessage(raw);
+      expect(msg, raw).toMatch(unreachable);
+      expect(msg, raw).not.toMatch(/could not be completed/i);
+    }
+  });
+
+  it('still maps browser fetch failures and connection resets', () => {
+    expect(friendlyErrorMessage('TypeError: Failed to fetch')).toMatch(unreachable);
+    expect(friendlyErrorMessage('TypeError: fetch failed')).toMatch(unreachable);
+    expect(
+      friendlyErrorMessage(
+        'HTTP request failed: error sending request for url (https://api.deepseek.com/chat/completions) — error trying to connect: tcp connect error: Connection refused (os error 111)',
+      ),
+    ).toMatch(unreachable);
+  });
+});
