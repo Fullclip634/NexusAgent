@@ -5,6 +5,17 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.21.11] - 2026-12-30
+
+### Changed
+
+- **Settings decomposition complete (no behaviour change).** `SettingsModal.tsx` is now a 264-line shell (header, primer, footer, tab switch); the logic lives in `settings/useSettingsController.ts` (1176 lines, the existing hooks/handlers moved verbatim, no early return inside the hook) and the five tabs are components in `src/components/settings/`: `McpSection`, `GeneralSection`, `NewConnectionSection`, `ProviderSection`, plus the earlier `LocalAppsSection` / `DiagnosticsSection` / `SettingsNav`. Each section reads the controller through a typed `ctx` prop and narrows nullable provider fields itself. `settingsHelpers.tsx` holds the update/render helpers (`UpdateUiState`, `getUpdateSummary`, `getUpdateButtonLabel`, `renderInlineCode`, `providerEditSignature`).
+- `SettingsModal.tsx` 3278 → 264 lines; hook 1176 + sections 393/784/242/758 lines. Every `id`, `aria-*`, label and handler is unchanged.
+
+### Tests
+
+- **559 unit tests** across 83 files; **55 Playwright tests** — both unchanged and green; `tsc -b` and `biome check src` clean; build smoke check unchanged.
+
 ## [0.21.10] - 2026-12-30
 
 ### Changed
