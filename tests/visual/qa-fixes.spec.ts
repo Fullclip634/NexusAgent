@@ -108,4 +108,42 @@ test.describe('QA follow-ups (0.21.5)', () => {
       palette.getByRole('option', { name: /Detect local AI apps/ }),
     ).toBeVisible();
   });
+  test('Settings → Diagnostics shows a copyable report without API keys; hydrate stamps the schema version', async ({
+    page,
+    context,
+  }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {});
+    await installMockDesktop(page);
+    await page.goto('/');
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+
+    // The schema version label is written once the persisted state has been read/migrated.
+    await expect
+      .poll(async () => page.evaluate(() => localStorage.getItem('nexus-agent:schema_version')))
+      .toBe('1');
+
+    await page.getByRole('button', { name: 'Settings' }).first().click();
+    const dialog = page.getByRole('dialog', { name: 'Settings' });
+    await expect(dialog).toBeVisible();
+    await dialog.locator('#settings-tab-diagnostics').click();
+
+    const report = dialog.locator('#diagnostics-report');
+    await expect(report).toBeVisible();
+    const text = await report.innerText();
+    expect(text).toContain('NexusAgent diagnostics');
+    expect(text).toContain('App version:');
+    expect(text).toContain('DeepSeek');
+    expect(text).toContain('key: present');
+    expect(text).toContain('AI connections');
+    expect(text).toContain('Local AI apps');
+    expect(text).toContain('Recent errors');
+    // API keys never appear in the report.
+    expect(text).not.toContain('sk-visual-mock');
+    expect(text).not.toContain('sk-ant-visual-mock');
+
+    const copy = dialog.locator('#diagnostics-copy-btn');
+    await expect(copy).toBeVisible();
+    await copy.click();
+    await expect(dialog.getByText('Copied to clipboard.').first()).toBeVisible();
+  });
 });

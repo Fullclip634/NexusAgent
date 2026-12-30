@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ModalBackdrop } from './ModalBackdrop';
 import { invoke } from '@tauri-apps/api/core';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import {
+  Activity,
   AlertCircle,
   ArrowLeftRight,
   Blocks,
@@ -98,6 +99,11 @@ import {
 } from '../providers';
 import { verifyOpenAiCompatibleConnection } from '../providers/openai';
 import { useAppStore } from '../store/useAppStore';
+import {
+  buildDiagnosticsReport,
+  type DiagnosticsCliRow,
+  type DiagnosticsProviderRow,
+} from '../lib/diagnostics';
 import { McpBadge, McpIcon } from './McpIcon';
 import { ProviderBadge, ProviderIcon } from './ProviderIcon';
 import { CliInstallBox } from './CliInstallBox';
@@ -288,6 +294,10 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
   const testConnection = useAppStore((s) => s.testConnection);
   const recordConnectionCheck = useAppStore((s) => s.recordConnectionCheck);
   const connectionChecks = useAppStore((s) => s.connectionChecks) ?? {};
+  const recentErrors = useAppStore((s) => s.recentErrors);
+  const activeThread = useAppStore(
+    (s) => s.threads.find((t) => t.id === s.activeThreadId) ?? null,
+  );
   const detectClis = useAppStore((s) => s.detectClis);
   const loadCliInstallPlans = useAppStore((s) => s.loadCliInstallPlans);
   const launchLogin = useAppStore((s) => s.launchLogin);
@@ -317,6 +327,7 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
   const [modelsError, setModelsError] = useState<string | null>(null);
   const [testingConnection, setTestingConnection] = useState(false);
   const [savedFlash, setSavedFlash] = useState(false);
+  const [diagnosticsCopied, setDiagnosticsCopied] = useState(false);
   const prevProvidersRef = useRef(providerEditSignature(settings.providers));
   const prevHydratedRef = useRef(hydrated);
   const [updateState, setUpdateState] = useState<UpdateUiState>({ kind: 'idle' });
@@ -480,13 +491,99 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
     };
   }, []);
 
+  // Diagnostics report is built only while its tab is open: no keys ever enter
+  // it (providers pass a `configured` boolean), and free text is redacted by
+  // buildDiagnosticsReport before it reaches the clipboard.
+  const diagnosticsReport = useMemo(() => {
+    if (!isOpen || selectedTab !== 'diagnostics') return '';
+    const providers: DiagnosticsProviderRow[] = [];
+    const apiIds: string[] = [...API_PROVIDER_ORDER];
+    for (const id of Object.keys(settings.providers)) {
+      if (!apiIds.includes(id)) apiIds.push(id);
+    }
+    for (const id of apiIds) {
+      const providerId = id as ApiProviderId;
+      const cfg = settings.providers[providerId];
+      providers.push({
+        id,
+        label: getConnectionLabel(providerId, settings.providers),
+        kind: 'api',
+        configured: Boolean(cfg?.apiKey?.trim()),
+        check: connectionChecks[providerId] ?? null,
+        model: cfg?.customModel?.trim() || null,
+      });
+    }
+    const clis: DiagnosticsCliRow[] = cliStatuses.map((status) => ({
+      label: CLI_TOOL_LABELS[status.provider] ?? status.provider,
+      installed: status.installed,
+      auth: status.auth ?? 'unknown',
+      version: status.version,
+    }));
+    return buildDiagnosticsReport({
+      appVersion: runtimeInfo?.version ?? __APP_VERSION__,
+      runtime: {
+        desktop: isTauriRuntime(),
+        os: runtimeInfo?.os ?? null,
+        arch: runtimeInfo?.arch ?? null,
+        runtimeVersion: runtimeInfo?.version ?? null,
+        mcpSupported: runtimeInfo?.mcpSupported ?? null,
+      },
+      keychain: {
+        available: keychainAvailable,
+        backend: isTauriRuntime() ? keychainBackend : null,
+      },
+      workspacePath,
+      providers,
+      clis,
+      activeModel:
+        activeThread && !activeThread.providerUnset
+          ? { provider: activeThread.providerId, model: activeThread.model }
+          : null,
+      recentErrors,
+    });
+  }, [
+    isOpen,
+    selectedTab,
+    settings.providers,
+    connectionChecks,
+    cliStatuses,
+    runtimeInfo,
+    keychainBackend,
+    keychainAvailable,
+    workspacePath,
+    activeThread,
+    recentErrors,
+  ]);
+
+  const copyDiagnostics = useCallback(async () => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(diagnosticsReport);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = diagnosticsReport;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+      }
+      setDiagnosticsCopied(true);
+      window.setTimeout(() => setDiagnosticsCopied(false), 1600);
+    } catch {
+      pushToast('error', 'Could not copy diagnostics — select the report text and copy it manually.');
+    }
+  }, [diagnosticsReport, pushToast]);
+
   if (!isOpen) return null;
 
   const isApiTab =
     selectedTab !== 'clis' &&
     selectedTab !== 'mcp' &&
     selectedTab !== 'general' &&
-    selectedTab !== '__new__';
+    selectedTab !== '__new__' &&
+    selectedTab !== 'diagnostics';
   const activeProviderId = isApiTab ? (selectedTab as ApiProviderId) : null;
   // True once at least one local CLI or API connection can actually run a turn;
   // until then the content pane shows a short "pick one way to start" primer.
@@ -1384,6 +1481,20 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
               }`}
             >
               Agent &amp; Behavior
+            </button>
+            <button
+              id="settings-tab-diagnostics"
+              type="button"
+              aria-current={selectedTab === 'diagnostics' ? 'page' : undefined}
+              onClick={() => selectTab('diagnostics')}
+              className={`settings-nav-item flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-[13px] font-medium transition-colors ${
+                selectedTab === 'diagnostics'
+                  ? 'bg-[var(--bg-elevated)]/70 text-[var(--text-primary)]'
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/40 hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <Activity className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              Diagnostics
             </button>
           </nav>
 
@@ -3081,6 +3192,43 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
                     </span>
                   )}
                 </div>
+              </div>
+            ) : selectedTab === 'diagnostics' ? (
+              <div className="space-y-4">
+                <div>
+                  <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">
+                    Diagnostics
+                  </h3>
+                  <p className="mt-0.5 text-[12px] text-[var(--text-muted)]">
+                    App version, runtime, connections, local AI apps and recent errors.
+                    API keys are never included — copy this when reporting a problem.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    id="diagnostics-copy-btn"
+                    onClick={() => void copyDiagnostics()}
+                    className="inline-flex min-h-7 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)]"
+                  >
+                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                    {diagnosticsCopied ? 'Copied' : 'Copy diagnostics'}
+                  </button>
+                  <span
+                    role="status"
+                    aria-live="polite"
+                    className="text-[11px] text-[var(--text-muted)]"
+                  >
+                    {diagnosticsCopied ? 'Copied to clipboard.' : ''}
+                  </span>
+                </div>
+                <pre
+                  id="diagnostics-report"
+                  aria-label="Diagnostics report"
+                  className="max-h-[440px] overflow-auto whitespace-pre-wrap break-words rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 font-mono text-[11px] leading-relaxed text-[var(--text-secondary)]"
+                >
+                  {diagnosticsReport}
+                </pre>
               </div>
             ) : activeProviderCfg && isApiTab && activeProviderId ? (
               <div className="space-y-4">

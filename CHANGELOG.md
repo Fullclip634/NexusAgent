@@ -5,6 +5,18 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.21.7] - 2026-12-30
+
+### Added
+
+- **Saved-data schema version and migration runner.** Persisted state (settings, threads, workspace, CLI usage/context caches) now carries a `schema_version` label in the app data store. On launch, `migratePersistedState` runs ordered N → N+1 migrations before any persisted value is interpreted and stamps the current version; unversioned legacy data is upgraded once, and data written by a newer build is left untouched instead of being rewritten. Version 1 is the baseline (no payload shape change today) — future format changes only need a migration entry.
+- **Settings → Diagnostics.** A new Diagnostics tab (also in the Ctrl+K palette) shows a copyable health report: app/runtime version, platform, workspace folder, keychain availability and backend, every API connection with key-present / last-check status (never the key itself), local AI app detection and auth state, the active model, and the last 20 session error messages. “Copy diagnostics” copies the report for bug reports; free text is passed through a secret redactor (`sk-…`, `ghp_…`, `AIza…`, `Bearer …`, `?api_key=…`).
+
+### Tests
+
+- **549 unit tests** across 81 files (new: schema-version normalization, migration runner including the “newer build” guard; diagnostics report builder incl. secret redaction).
+- **53 Playwright tests** (new: Settings → Diagnostics renders without any API key, copies the report, and hydrate writes `schema_version = 1`).
+
 ## [0.21.6] - 2026-12-30
 
 ### Changed

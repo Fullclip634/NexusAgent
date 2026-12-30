@@ -10,6 +10,7 @@ const ALLOWED_SETTINGS_TABS = [
   'Local AI apps',
   'MCP Servers',
   'Agent & Behavior',
+  'Diagnostics',
   'AI providers',
   'Claude',
   'OpenAI',
@@ -81,5 +82,6 @@ describe('settings terminology', () => {
     expect(modal).toContain('id="settings-tab-clis"');
     expect(modal).toContain('id="settings-tab-mcp"');
     expect(modal).toContain('id="settings-tab-general"');
+    expect(modal).toContain('id="settings-tab-diagnostics"');
   });
 });
