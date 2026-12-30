@@ -5,6 +5,20 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.21.16] - 2026-12-30
+
+### Added
+
+- **Export conversation to a Markdown file.** Ctrl/Cmd+K → “Export conversation to Markdown file…” opens the OS save dialog (default name `<thread-title>.md` via `suggestMarkdownFilename`), writes the same transcript as “Copy conversation as Markdown” through the new Rust command `write_export_file` (8 MB cap, rejects empty paths/directories, creates the parent folder, atomic write) and confirms with a toast. Browser preview explains it needs the desktop app.
+
+### Changed
+
+- **Readability pass 2:** sidebar thread/workspace metadata and the composer footer (workspace/context chips, hints, Redo/Compact) raised from 11 px to 12 px.
+
+### Tests
+
+- **562 unit tests** across 83 files (new `suggestMarkdownFilename` cases); **56 Playwright tests** (palette now also asserts the export command); `rustfmt --check` clean.
+
 ## [0.21.15] - 2026-12-30
 
 ### Added

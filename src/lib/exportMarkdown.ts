@@ -59,3 +59,15 @@ export function buildThreadMarkdown(
   if (lines[lines.length - 1] === '') lines.pop();
   return `${lines.join('\n')}\n`;
 }
+
+/** Safe default file name for the "Export conversation to Markdown file…" action. */
+export function suggestMarkdownFilename(title: string): string {
+  const base = (title || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60)
+    .replace(/-+$/g, '');
+  return `${base || 'thread'}.md`;
+}

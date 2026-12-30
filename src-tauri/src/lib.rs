@@ -778,6 +778,33 @@ fn write_workspace_file_safe(
         .map_err(|e| format!("Failed to write `{relative_path}`: {e}"))
 }
 
+/// Writes a user-chosen export file (the Markdown transcript saved through the
+/// native save dialog). The path comes from that dialog, so any location is
+/// allowed; the payload is size-capped and written atomically.
+#[tauri::command]
+fn write_export_file(path: String, content: String) -> Result<(), String> {
+    const MAX_EXPORT_BYTES: usize = 8 * 1024 * 1024;
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("Export path is empty.".to_string());
+    }
+    if content.len() > MAX_EXPORT_BYTES {
+        return Err("Export is too large to save (limit 8 MB).".to_string());
+    }
+    let target = PathBuf::from(trimmed);
+    if target.is_dir() {
+        return Err("Export path is a directory.".to_string());
+    }
+    if let Some(parent) = target.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("Failed to create export folder: {e}"))?;
+        }
+    }
+    atomic_write_bytes(&target, content.as_bytes())
+        .map_err(|e| format!("Failed to write export file: {e}"))
+}
+
 #[tauri::command]
 fn delete_workspace_file_safe(workspace_path: String, relative_path: String) -> Result<(), String> {
     let target = resolve_contained_path(&workspace_path, &relative_path)?;
@@ -1271,6 +1298,7 @@ pub fn run() {
             read_external_file,
             save_temp_attachment,
             write_workspace_file_safe,
+            write_export_file,
             delete_workspace_file_safe,
             read_skill_file_safe,
             revert_workspace_file,

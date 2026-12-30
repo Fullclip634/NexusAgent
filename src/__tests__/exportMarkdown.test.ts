@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildThreadMarkdown } from '../lib/exportMarkdown';
+import { buildThreadMarkdown, suggestMarkdownFilename } from '../lib/exportMarkdown';
 import type { Thread } from '../types';
 
 const CREATED = Date.UTC(2026, 11, 30, 10, 0, 0);
@@ -107,5 +107,16 @@ describe('thread Markdown export', () => {
     expect(md).toContain('- Model: openai-compatible:deepseek · deepseek-flash');
     expect(md).not.toContain('## User');
     expect(md).not.toContain('---');
+  });
+});
+
+describe('suggestMarkdownFilename', () => {
+  it('slugifies the thread title into a safe .md name', () => {
+    expect(suggestMarkdownFilename('Fix the login bug')).toBe('fix-the-login-bug.md');
+    expect(suggestMarkdownFilename('  Q&A: "v2" — plan!!  ')).toBe('q-a-v2-plan.md');
+    expect(suggestMarkdownFilename('')).toBe('thread.md');
+    expect(suggestMarkdownFilename('!!!')).toBe('thread.md');
+    expect(suggestMarkdownFilename('a'.repeat(200))).toHaveLength(63);
+    expect(suggestMarkdownFilename('trailing dashes ---')).toBe('trailing-dashes.md');
   });
 });
