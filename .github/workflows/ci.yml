@@ -32,6 +32,12 @@ jobs:
   rust:
     name: Rust / Tauri (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    # Hosted macOS runners are intermittently unavailable; GitHub cancels the
+    # job after 15 min with "not acquired by Runner", which marks the whole
+    # post-merge main run red even though all required checks passed. macOS is
+    # still built and tested on every pull request (before merge) and by the
+    # release workflow, so skip it only on push-to-main runs.
+    if: github.event_name != 'push' || matrix.os != 'macos-latest'
     strategy:
       fail-fast: false
       matrix:
