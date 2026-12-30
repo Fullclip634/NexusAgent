@@ -16,7 +16,7 @@ vi.mock('../lib/tauriBridge', () => ({
 }));
 
 import { checkForAppUpdate, type UpdateInstallEvent } from '../lib/appUpdater';
-import { computeUpdateProgress } from '../lib/updateCheck';
+import { computeUpdateProgress, describeUpdateError } from '../lib/updateCheck';
 
 interface FakeUpdate {
   version: string;
@@ -144,5 +144,33 @@ describe('checkForAppUpdate', () => {
       /signature mismatch/,
     );
     expect(relaunchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('describeUpdateError', () => {
+  it('explains offline and connectivity failures', () => {
+    expect(describeUpdateError(new Error('nope'), 'check', false)).toMatch(/appear to be offline/i);
+    expect(describeUpdateError(new Error('Failed to fetch'), 'check', true)).toMatch(
+      /appear to be offline/i,
+    );
+    expect(describeUpdateError(new Error('ETIMEDOUT'), 'install', true)).toMatch(
+      /appear to be offline/i,
+    );
+  });
+
+  it('reports signature failures for installs without losing the current version message', () => {
+    const msg = describeUpdateError(new Error('signature mismatch'), 'install');
+    expect(msg).toMatch(/could not be verified/i);
+    expect(msg).toContain('current version is unchanged');
+    expect(msg).toContain('signature mismatch');
+    const other = describeUpdateError(new Error('disk full'), 'install');
+    expect(other).toMatch(/could not be installed/i);
+    expect(other).toContain('current version is unchanged');
+  });
+
+  it('keeps the check error detail for non-network failures', () => {
+    expect(describeUpdateError(new Error('HTTP 403: rate limit'), 'check')).toBe(
+      'Could not check for updates. HTTP 403: rate limit',
+    );
   });
 });

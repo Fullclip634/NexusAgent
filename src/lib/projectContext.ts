@@ -18,6 +18,30 @@ const rulesCache = new Map<string, CacheEntry<string>>();
 const skillsCache = new Map<string, CacheEntry<SkillInfo[]>>();
 const CACHE_TTL_MS = 20_000;
 
+/** True when the user switched this skill off in Settings (keyed by the SKILL.md path). */
+export function isSkillDisabled(
+  skill: SkillInfo,
+  disabledPaths: string[] | undefined,
+): boolean {
+  return Array.isArray(disabledPaths) && disabledPaths.includes(skill.path);
+}
+
+/** Keeps only the skills that are not disabled, preserving discovery order. */
+export function filterEnabledSkills(
+  skills: SkillInfo[],
+  disabledPaths: string[] | undefined,
+): SkillInfo[] {
+  if (!Array.isArray(disabledPaths) || disabledPaths.length === 0) return skills;
+  const disabled = new Set(disabledPaths);
+  return skills.filter((skill) => !disabled.has(skill.path));
+}
+
+/** Human label for the folder a skill came from (e.g. `.claude/skills`, `~/.agents/skills`). */
+export function skillSourceLabel(skill: SkillInfo): string {
+  const base = `.${skill.source || 'agents'}/skills`;
+  return skill.relativePath ? base : `~/${base}`;
+}
+
 export function buildProjectRulesBlock(rulesText: string): string {
   if (!rulesText.trim()) return '';
   return `Workspace rules and conventions (from AGENTS.md / CLAUDE.md — follow these):\n\n${rulesText}`;

@@ -5,6 +5,33 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.18.0] - 2026-12-30
+
+### Added
+
+- **Subagents — full standard (T6 phase 2).**
+  - **Background subagents:** the Agent tool accepts `run_in_background: true`. The parent gets an immediate result and finishes its answer; the subagent stays in the **Active agents** strip (now visible even after the parent turn — name, model, live elapsed, Stop) and when it finishes its result is posted to the thread as a **Background subagent · name** message (and on the activity row with summary, steps, tokens, state). Failures/Stop post a clear outcome and clear the strip.
+  - **Nested subagents:** subagents can delegate one level deeper (max depth 2). Nested calls are recorded in the parent subagent's step list (`↳ Subagent · name`); depth-2 subagents don't get the Agent tool and the depth limit is enforced server-side.
+  - **Worktree isolation:** custom agents with `isolation: worktree` run in a fresh Git worktree (branch `nexus-agent/<agent>-…`) with the workspace/context switched to it. When finished, a clean worktree is removed; one with changes is kept and the result reports the branch/path — edits there never touch the main working tree and do not become parent diffs.
+  - **Richer custom agents:** `mcpServers` allow-lists the parent's enabled MCP servers; `skills` preloads skill contents into the subagent's system prompt. The Settings agent list shows isolation/mcp/skills.
+  - **Visible step transcript:** subagent activity rows now expand to a compact step list (label + detail + status) plus the worktree line, alongside Task, Result, model and tokens.
+- **Skills browser + management — full standard (T8).**
+  - Settings → Agent & Behavior → **Skills** lists every discovered `SKILL.md`: name, description, **Project/User** badge, source folder (`.claude/skills`, `~/.agents/skills`, …) and path, with **Reveal folder** (project skills), **Copy path**, a per-skill **on/off switch** and a **Reload** button. Empty state explains exactly where to put a skill; works with no workspace open (user-level skills still listed).
+  - Disabling a skill persists its `SKILL.md` path in settings and hides it from the **model catalog**, the composer **`/` menu** and `/skill-name` invocation (which now reports "Skill X is turned off"). Re-enabling restores it.
+  - The composer `/` menu now lists enabled skills (with "Skill · description"); `/skill-name` runs show a **Skill · name** pill above the user message.
+  - New store state/actions (`skills`, `refreshSkills`, `toggleSkillDisabled`) + helpers (`filterEnabledSkills`, `isSkillDisabled`, `skillSourceLabel`).
+  - Files only; no in-app installer/marketplace (documented in README Limits).
+- **Update-failure UX (T20 audit + fixes).**
+  - Update check/install failures now stay on the Settings → Agent & Behavior update card as an inline alert (not just a transient toast) with a **Try again** button.
+  - Offline/network failures are detected (online flag + connectivity error classifier) and say "You appear to be offline. Check your internet connection, then try again."; a failed signature reports "The update could not be verified… Your current version is unchanged."; other install failures keep the detail and state the current version is unchanged.
+  - New `describeUpdateError(err, phase, online)` helper with unit tests.
+
+### Tests
+
+- New unit tests (subagent frontmatter extensions, run_in_background schema, preloaded skills prompt, skill helpers, update error messages).
+- 5 new Playwright tests: background subagent end-to-end (parent answers first, result posted later, strip clears, steps/summary in row), isolated worktree flow (worktree workspace in prompt, preloaded skill, branch kept in result), nested subagents (depth 1 advertises Agent, depth 2 does not, nested steps shown), skills browser (chip, slash menu, Project/User/source/path, toggle, reload, disabled hides from `/` and refuses invocation), update check failure/Retry/offline inline errors.
+- All existing dark/light target + overflow sweeps updated for the new Skills card and agent rows.
+
 ## [0.17.0] - 2026-12-30
 
 ### Changed

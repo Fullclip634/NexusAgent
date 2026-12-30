@@ -16,6 +16,12 @@ export interface SubagentDefinition {
   /** Optional permission mode override; defaults to the parent turn's mode. */
   permissionMode?: PermissionMode;
   maxTurns?: number;
+  /** Run in a fresh Git worktree so edits never touch the parent's working tree. */
+  isolation?: 'worktree';
+  /** Optional MCP server allow-list (server names/ids); omitted = inherit all parent MCP tools. */
+  mcpServers?: string[];
+  /** Optional skill names preloaded into the subagent's system prompt. */
+  skills?: string[];
   source: SubagentSource;
   /** Absolute path of the definition file (file agents only). */
   path?: string;
@@ -24,6 +30,8 @@ export interface SubagentDefinition {
 
 export const MAX_SUBAGENT_TURNS = 12;
 export const DEFAULT_SUBAGENT_TURNS = 8;
+/** Maximum subagent nesting depth (1 = top-level subagent; 2 = subagent can spawn one more level). */
+export const MAX_SUBAGENT_DEPTH = 2;
 
 const READ_ONLY_TOOL_NAMES = ['read_file', 'list_files', 'search_files', 'web_search', 'web_fetch'];
 
@@ -161,11 +169,13 @@ export function parseAgentMarkdown(
   if (!body) {
     return { error: 'the agent has no instructions (the Markdown body is empty)' };
   }
-  const tools =
-    listFields.tools ??
-    (fields.tools !== undefined
-      ? parseInlineList(fields.tools)
-      : undefined);
+  const listOrInline = (key: string): string[] | undefined =>
+    listFields[key] ??
+    (fields[key] !== undefined ? parseInlineList(fields[key]) : undefined);
+  const tools = listOrInline('tools');
+  const mcpServers = listOrInline('mcpservers');
+  const skills = listOrInline('skills');
+  const isolationRaw = (fields.isolation ?? '').trim().toLowerCase();
   const permissionModeRaw = (fields.permissionmode ?? '').trim().toLowerCase();
   const permissionMode = VALID_PERMISSION_MODES.includes(permissionModeRaw as PermissionMode)
     ? (permissionModeRaw as PermissionMode)
@@ -185,6 +195,9 @@ export function parseAgentMarkdown(
       ...(fields.model ? { model: fields.model.slice(0, 120) } : {}),
       ...(permissionMode ? { permissionMode } : {}),
       ...(maxTurns ? { maxTurns } : {}),
+      ...(isolationRaw === 'worktree' ? { isolation: 'worktree' as const } : {}),
+      ...(mcpServers && mcpServers.length > 0 ? { mcpServers } : {}),
+      ...(skills && skills.length > 0 ? { skills } : {}),
       source,
       path,
       relativePath,
@@ -223,7 +236,7 @@ export function buildAgentToolDefinition(
   return {
     name: 'Agent',
     description:
-      'Delegate a self-contained subtask to a subagent that works in its own fresh context and returns only a final summary. Use it when the user asks to spawn/delegate subagents or parallel agents, or mentions a specific @agent. Do not use it for trivial work the main thread can do directly. Available subagent_type values:\n' +
+      'Delegate a self-contained subtask to a subagent that works in its own fresh context and returns only a final summary. Use it when the user asks to spawn/delegate subagents or parallel agents, or mentions a specific @agent. Do not use it for trivial work the main thread can do directly. Set run_in_background: true for long or independent work the user does not need to wait for; the result is posted to the thread when it finishes. Available subagent_type values:\n' +
       catalog,
     parameters: {
       type: 'object',
@@ -241,6 +254,11 @@ export function buildAgentToolDefinition(
           type: 'string',
           description:
             'Complete, self-contained task brief for the subagent: include the goal, relevant files/paths, constraints and the exact output you expect back.',
+        },
+        run_in_background: {
+          type: 'boolean',
+          description:
+            'Run the subagent in the background and return immediately. Use for long or independent work the user does not need to wait for; its result is posted to the thread when it finishes.',
         },
       },
       required: ['description', 'prompt'],
@@ -297,6 +315,7 @@ export function buildSubagentSystemPrompt(
     permissionMode: PermissionMode;
     toolNames: string[];
     rulesBlock?: string;
+    skillsBlock?: string;
     model: string;
   },
 ): string {
@@ -316,6 +335,9 @@ export function buildSubagentSystemPrompt(
   ];
   if (options.rulesBlock) {
     parts.push('', options.rulesBlock);
+  }
+  if (options.skillsBlock) {
+    parts.push('', 'Preloaded skills:', options.skillsBlock);
   }
   return parts.join('\n');
 }

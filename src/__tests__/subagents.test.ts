@@ -64,6 +64,25 @@ describe('parseAgentMarkdown', () => {
     });
   });
 
+  it('parses isolation, mcpServers and skills extensions', () => {
+    const parsed = parseAgentMarkdown(
+      '---\nname: isolated-fixer\ndescription: Fix in isolation\nisolation: worktree\nmcpServers:[github, slack]\nskills:\n  - deploy-staging\n  - pdf-tools\n---\nBody',
+      'project',
+      '/ws/.agents/agents/isolated-fixer.md',
+    );
+    expect(parsed.agent).toMatchObject({
+      isolation: 'worktree',
+      mcpServers: ['github', 'slack'],
+      skills: ['deploy-staging', 'pdf-tools'],
+    });
+    const ignored = parseAgentMarkdown(
+      '---\nname: weird\ndescription: d\nisolation: docker\n---\nBody',
+      'project',
+      '/x.md',
+    );
+    expect(ignored.agent?.isolation).toBeUndefined();
+  });
+
   it('skips agents that opt out of subagent spawning', () => {
     const parsed = parseAgentMarkdown(
       '---\nname: solo\ndescription: Main only\nsubagent: false\n---\nBody',
@@ -133,6 +152,13 @@ describe('Agent tool definition', () => {
     expect(def?.description).toContain('explore');
   });
 
+  it('advertises run_in_background in the tool schema', () => {
+    const def = buildAgentToolDefinition(getRegisteredSubagents([]));
+    const params = def?.parameters as { properties: Record<string, unknown> };
+    expect(params.properties.run_in_background).toBeDefined();
+    expect(def?.description).toContain('run_in_background');
+  });
+
   it('returns null when no agents are available', () => {
     expect(buildAgentToolDefinition([])).toBeNull();
   });
@@ -193,6 +219,18 @@ describe('subagent prompts', () => {
     expect(prompt).toContain('Permission mode: plan');
     expect(prompt).toContain('Tools available to you: read_file, search_files');
     expect(prompt).toContain('Workspace rules...');
+  });
+
+  it('includes preloaded skills when provided', () => {
+    const prompt = buildSubagentSystemPrompt(BUILTIN_SUBAGENTS[2], {
+      workspacePath: '/ws',
+      permissionMode: 'ask',
+      toolNames: ['read_file'],
+      skillsBlock: '--- Skill: deploy-staging ---\nRun the checklist.',
+      model: 'demo-model',
+    });
+    expect(prompt).toContain('Preloaded skills:');
+    expect(prompt).toContain('--- Skill: deploy-staging ---');
   });
 
   it('explains how to enable subagents when they are gated off', () => {

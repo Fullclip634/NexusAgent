@@ -28,6 +28,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { getRegisteredSubagents } from '../lib/subagents';
+import { isSkillDisabled, skillSourceLabel } from '../lib/projectContext';
 import {
   apiFetch,
   getRuntimeInfo,
@@ -57,7 +58,7 @@ import {
   persistMcpServerHeaderSecrets,
 } from '../lib/keychain';
 import { checkForAppUpdate, type AppUpdateHandle, type UpdateInstallEvent } from '../lib/appUpdater';
-import { checkLatestRelease } from '../lib/updateCheck';
+import { checkLatestRelease, describeUpdateError } from '../lib/updateCheck';
 import {
   getPermissionModeDescription,
   getPermissionModeLabel,
@@ -192,7 +193,8 @@ type UpdateUiState =
   | { kind: 'available'; version: string; notes?: string; url?: string }
   | { kind: 'downloading'; version: string; percent: number | null }
   | { kind: 'installing'; version: string }
-  | { kind: 'restarting'; version: string };
+  | { kind: 'restarting'; version: string }
+  | { kind: 'error'; phase: 'check' | 'install'; message: string };
 
 function getUpdateSummary(state: UpdateUiState, tauri: boolean): string {
   switch (state.kind) {
@@ -210,6 +212,8 @@ function getUpdateSummary(state: UpdateUiState, tauri: boolean): string {
       return 'Installing update… NexusAgent will restart when it finishes.';
     case 'restarting':
       return 'Update installed. Restarting…';
+    case 'error':
+      return state.message;
     default:
       return tauri
         ? 'Check for a new version; updates download, install, and restart in-app.'
@@ -227,6 +231,8 @@ function getUpdateButtonLabel(state: UpdateUiState): string {
       return 'Installing…';
     case 'restarting':
       return 'Restarting…';
+    case 'error':
+      return 'Try again';
     default:
       return 'Check for updates';
   }
@@ -257,6 +263,11 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
   const customAgents = useAppStore((s) => s.customAgents);
   const customAgentErrors = useAppStore((s) => s.customAgentErrors);
   const registeredSubagents = getRegisteredSubagents(customAgents);
+  const skills = useAppStore((s) => s.skills);
+  const refreshSkills = useAppStore((s) => s.refreshSkills);
+  const toggleSkillDisabled = useAppStore((s) => s.toggleSkillDisabled);
+  const revealWorkspaceEntry = useAppStore((s) => s.revealWorkspaceEntry);
+  const [skillsReloading, setSkillsReloading] = useState(false);
   const keychainBackend = useAppStore((s) => s.keychainBackend);
   const keychainAvailable = useAppStore((s) => s.keychainAvailable);
   const apiKeyErrors = useAppStore((s) => s.apiKeyErrors);
@@ -715,6 +726,15 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
     ) {
       return;
     }
+    const online = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+    if (!online) {
+      setUpdateState({
+        kind: 'error',
+        phase: 'check',
+        message: describeUpdateError(new Error('offline'), 'check', false),
+      });
+      return;
+    }
     setUpdateState({ kind: 'checking' });
     try {
       if (isTauriRuntime()) {
@@ -745,11 +765,9 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
         pushToast('success', `You are up to date (v${__APP_VERSION__}).`);
       }
     } catch (err) {
-      setUpdateState({ kind: 'idle' });
-      pushToast(
-        'error',
-        toErrorMessage(err, 'Could not reach GitHub Releases to check for updates.'),
-      );
+      const message = describeUpdateError(err, 'check', online);
+      setUpdateState({ kind: 'error', phase: 'check', message });
+      pushToast('error', message);
     }
   };
 
@@ -769,9 +787,14 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
         }
       });
     } catch (err) {
+      if (appUpdateRef.current) {
+        void appUpdateRef.current.close().catch(() => undefined);
+      }
       appUpdateRef.current = null;
-      setUpdateState({ kind: 'idle' });
-      pushToast('error', toErrorMessage(err, 'Could not install the update.'));
+      const online = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+      const message = describeUpdateError(err, 'install', online);
+      setUpdateState({ kind: 'error', phase: 'install', message });
+      pushToast('error', message);
     }
   };
 
@@ -2184,6 +2207,19 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                                 ? `tools: ${agent.tools.join(', ')}`
                                 : 'tools: all workspace tools allowed by the permission mode'}
                             </span>
+                            {agent.isolation === 'worktree' && (
+                              <span className="break-all">isolation: worktree</span>
+                            )}
+                            {agent.mcpServers && agent.mcpServers.length > 0 && (
+                              <span className="break-all">
+                                mcp: {agent.mcpServers.join(', ')}
+                              </span>
+                            )}
+                            {agent.skills && agent.skills.length > 0 && (
+                              <span className="break-all">
+                                skills: {agent.skills.join(', ')}
+                              </span>
+                            )}
                             {agent.path && (
                               <span className="break-all">
                                 {agent.relativePath ?? agent.path}
@@ -2202,6 +2238,157 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                           </div>
                         ))}
                       </div>
+                    )}
+                  </div>
+                </div>
+
+                <div
+                  id="settings-skills-card"
+                  className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-3"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-[13px] font-semibold text-[var(--text-primary)]">
+                        Skills{skills.length > 0 ? ` (${skills.length})` : ''}
+                      </div>
+                      <div className="mt-0.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                        <code className="font-mono">SKILL.md</code> workflows loaded from{' '}
+                        <code className="font-mono">.agents/skills</code>,{' '}
+                        <code className="font-mono">.codex/skills</code>,{' '}
+                        <code className="font-mono">.claude/skills</code>,{' '}
+                        <code className="font-mono">.nexus/skills</code> and{' '}
+                        <code className="font-mono">.gemini/skills</code> in the workspace and
+                        your home folder. Type <code className="font-mono">/skill-name</code> in
+                        the composer to run one. A skill that is turned off is hidden from the
+                        model and from the <code className="font-mono">/</code> menu.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      id="settings-skills-reload"
+                      disabled={skillsReloading}
+                      onClick={() => {
+                        setSkillsReloading(true);
+                        void refreshSkills().finally(() => setSkillsReloading(false));
+                      }}
+                      className="inline-flex min-h-7 shrink-0 items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={`h-3 w-3 ${skillsReloading ? 'animate-spin' : ''}`}
+                        aria-hidden="true"
+                      />
+                      Reload
+                    </button>
+                  </div>
+                  <div className="mt-3 border-t border-[var(--border-subtle)] pt-3">
+                    {skills.length === 0 ? (
+                      <div className="rounded-lg border border-dashed border-[var(--border-subtle)] px-3 py-4 text-[11px] leading-relaxed text-[var(--text-muted)]">
+                        No skills found yet. Add a folder with a{' '}
+                        <code className="font-mono">SKILL.md</code> file (YAML frontmatter with{' '}
+                        <code className="font-mono">name</code> and{' '}
+                        <code className="font-mono">description</code>, then Markdown
+                        instructions) under{' '}
+                        <code className="font-mono">.agents/skills/&lt;name&gt;/SKILL.md</code> in
+                        your workspace or{' '}
+                        <code className="font-mono">~/.agents/skills/&lt;name&gt;/SKILL.md</code>{' '}
+                        for every project — the other supported folders are{' '}
+                        <code className="font-mono">.codex/skills</code>,{' '}
+                        <code className="font-mono">.claude/skills</code>,{' '}
+                        <code className="font-mono">.nexus/skills</code> and{' '}
+                        <code className="font-mono">.gemini/skills</code>. Press Reload after
+                        adding one.
+                      </div>
+                    ) : (
+                      <ul className="space-y-1.5">
+                        {skills.map((skill) => {
+                          const disabled = isSkillDisabled(skill, settings.disabledSkills);
+                          const relativePath = skill.relativePath;
+                          return (
+                            <li
+                              key={skill.path}
+                              className={`rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 px-2.5 py-2 transition-opacity ${
+                                disabled ? 'opacity-60' : ''
+                              }`}
+                            >
+                              <div className="flex items-start justify-between gap-3">
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="truncate font-mono text-[12px] font-medium text-[var(--text-primary)]">
+                                      /{skill.name}
+                                    </span>
+                                    <span className="rounded-md bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                                      {relativePath ? 'Project' : 'User'}
+                                    </span>
+                                    <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                                      {skillSourceLabel(skill)}
+                                    </span>
+                                  </div>
+                                  <div className="mt-1 text-[11px] leading-snug text-[var(--text-secondary)]">
+                                    {skill.description || 'No description in SKILL.md'}
+                                  </div>
+                                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+                                    <span className="min-w-0 break-all font-mono text-[10px] text-[var(--text-muted)]">
+                                      {relativePath ?? skill.path}
+                                    </span>
+                                    {relativePath && (
+                                      <button
+                                        type="button"
+                                        onClick={() => void revealWorkspaceEntry(relativePath)}
+                                        className="inline-flex min-h-7 items-center rounded-md px-1.5 text-[10px] font-medium text-[var(--text-secondary)] underline decoration-[var(--border-strong)] underline-offset-2 transition-colors hover:text-[var(--text-primary)]"
+                                      >
+                                        Reveal folder
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        void navigator.clipboard
+                                          ?.writeText(skill.path)
+                                          .then(() =>
+                                            useAppStore
+                                              .getState()
+                                              .pushToast('success', 'Copied skill path.'),
+                                          )
+                                          .catch(() =>
+                                            useAppStore.getState().pushToast('info', skill.path),
+                                          );
+                                      }}
+                                      className="inline-flex min-h-7 items-center rounded-md px-1.5 text-[10px] font-medium text-[var(--text-secondary)] underline decoration-[var(--border-strong)] underline-offset-2 transition-colors hover:text-[var(--text-primary)]"
+                                    >
+                                      Copy path
+                                    </button>
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  role="switch"
+                                  aria-checked={!disabled}
+                                  aria-label={`Skill ${skill.name}`}
+                                  title={
+                                    disabled
+                                      ? 'Turned off — hidden from the model and the / menu'
+                                      : 'Enabled'
+                                  }
+                                  onClick={() => toggleSkillDisabled(skill.path, !disabled)}
+                                  className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${
+                                    !disabled
+                                      ? 'bg-[var(--primary-bg)] shadow-[inset_0_0_0_1px_var(--primary-bg)]'
+                                      : 'bg-[var(--bg-elevated-hover)] shadow-[inset_0_0_0_1px_var(--border-strong)]'
+                                  }`}
+                                >
+                                  <span
+                                    className={`absolute left-0.5 top-1/2 h-4.5 w-4.5 -translate-y-1/2 rounded-full transition-transform ${
+                                      !disabled
+                                        ? 'translate-x-[calc(100%+0.25rem)] bg-[var(--primary-fg)]'
+                                        : 'translate-x-0 bg-[var(--text-muted)]'
+                                    }`}
+                                  />
+                                </button>
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
                     )}
                   </div>
                 </div>
@@ -2273,7 +2460,10 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                   </div>
                 </div>
 
-                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-3">
+                <div
+                  id="settings-update-card"
+                  className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-3"
+                >
                   <div className="flex items-center justify-between gap-3">
                     <div className="min-w-0">
                       <div className="text-[13px] font-semibold text-[var(--text-primary)]">
@@ -2307,10 +2497,16 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                       <button
                         type="button"
                         disabled={
-                          updateState.kind !== 'idle' && updateState.kind !== 'up-to-date'
+                          updateState.kind !== 'idle' &&
+                          updateState.kind !== 'up-to-date' &&
+                          updateState.kind !== 'error'
                         }
                         onClick={() => void handleCheckUpdates()}
-                        className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3 py-1.5 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--accent)] disabled:opacity-50"
+                        className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[12px] font-medium disabled:opacity-50 ${
+                          updateState.kind === 'error'
+                            ? 'border-[var(--primary-bg)] bg-[var(--primary-bg)] text-[var(--primary-fg)] hover:bg-[var(--primary-hover)]'
+                            : 'border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:border-[var(--accent)]'
+                        }`}
                       >
                         <RefreshCw
                           className={`h-3 w-3 ${updateState.kind === 'checking' ? 'animate-spin' : ''}`}
@@ -2319,6 +2515,15 @@ export function SettingsModal({ initialTab = 'clis' }: { initialTab?: string } =
                       </button>
                     )}
                   </div>
+                  {updateState.kind === 'error' && (
+                    <div
+                      role="alert"
+                      className="mt-2 flex items-start gap-2 rounded-lg border border-[var(--danger)]/30 bg-[var(--danger-soft)] px-2.5 py-2 text-[11px] leading-snug text-[var(--danger)]"
+                    >
+                      <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span className="min-w-0 break-words">{updateState.message}</span>
+                    </div>
+                  )}
                   {updateState.kind === 'downloading' && (
                     <div
                       className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-elevated)]"

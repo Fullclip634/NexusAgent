@@ -1134,7 +1134,7 @@ test.describe('subagents (0.16.0)', () => {
     await expect(agentList.getByText('@plan', { exact: true })).toBeVisible();
     await expect(agentList.getByText('@general', { exact: true })).toBeVisible();
     await expect(agentList.getByText('@code-auditor', { exact: true })).toBeVisible();
-    await expect(agentList.getByText('Project', { exact: true })).toBeVisible();
+    await expect(agentList.getByText('Project', { exact: true }).first()).toBeVisible();
     await expect(card.getByText('.agents/agents/code-auditor.md')).toBeVisible();
     const autoSwitch = page.locator('#settings-subagents-auto');
     await expect(autoSwitch).toHaveAttribute('aria-checked', 'false');
@@ -1415,4 +1415,172 @@ test.describe('clarity follow-ups (0.16.2)', () => {
     await page.keyboard.press('Escape');
   });
 
+});
+
+test.describe('skills & update-failure UX (0.18.0)', () => {
+  test('skills browser: list, source, enable/disable, reload, slash menu and invocation chip', async ({
+    page,
+  }, testInfo) => {
+    await installMockDesktop(page);
+    await page.addInitScript(() => {
+      const now = Date.now();
+      localStorage.setItem(
+        'nexus-agent:settings_v1',
+        JSON.stringify({
+          theme: 'dark',
+          providers: {
+            'openai-compatible:demo': {
+              apiKey: 'sk-demo',
+              baseUrl: 'https://example.test/v1',
+              customModel: 'demo-model',
+              openAiApiStyle: 'chat_completions',
+              name: 'Demo AI',
+              preset: 'custom',
+              models: ['demo-model'],
+              modelsFetchedAt: now,
+            },
+          },
+        }),
+      );
+      localStorage.setItem(
+        'nexus-agent:threads_v1',
+        JSON.stringify({
+          activeThreadId: 't-skills',
+          threads: [
+            {
+              id: 't-skills',
+              title: 'Skills test',
+              providerId: 'openai-compatible:demo',
+              model: 'demo-model',
+              workspacePath: '/home/user/projects/my-app',
+              createdAt: now - 5000,
+              updatedAt: now - 1000,
+              messages: [
+                {
+                  id: 'm-skill',
+                  role: 'user',
+                  content: '/pdf-tools extract the tables from the report',
+                  skillName: 'pdf-tools',
+                  createdAt: now - 900,
+                },
+              ],
+            },
+          ],
+        }),
+      );
+      localStorage.setItem(
+        'nexus-agent:workspace_v1',
+        JSON.stringify('/home/user/projects/my-app'),
+      );
+    });
+    await page.goto('/');
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+
+    // Invoked skill is visible as a chip above the user message.
+    await expect(page.getByText('Skill · pdf-tools')).toBeVisible();
+
+    // Slash menu lists enabled skills with their description.
+    await page.locator('#composer-input').fill('/');
+    const slashList = page.getByRole('listbox', { name: 'Slash commands' });
+    await expect(slashList).toBeVisible();
+    const deployOption = slashList.getByRole('option', { name: /\/deploy-staging/ });
+    await expect(deployOption).toBeVisible();
+    await expect(deployOption).toContainText('Skill · Deploy the current branch');
+    await expect(slashList.getByRole('option', { name: /\/pdf-tools/ })).toBeVisible();
+    await page.locator('#composer-input').fill('');
+
+    // Settings → Agent & Behavior → Skills card.
+    await page.getByRole('button', { name: 'Settings' }).first().click();
+    await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible();
+    await page.locator('#settings-tab-general').click();
+    const card = page.locator('#settings-skills-card');
+    await card.scrollIntoViewIfNeeded();
+    await expect(card).toBeVisible();
+    await expect(card).toContainText('/deploy-staging');
+    await expect(card).toContainText('Project');
+    await expect(card).toContainText('.claude/skills');
+    await expect(card).toContainText('.claude/skills/deploy-staging/SKILL.md');
+    await expect(card).toContainText('/pdf-tools');
+    await expect(card).toContainText('User');
+    await expect(card).toContainText('~/.agents/skills');
+    await expect(card).toContainText('/home/user/.agents/skills/pdf-tools/SKILL.md');
+    const deployToggle = card.getByRole('switch', { name: 'Skill deploy-staging' });
+    await expect(deployToggle).toHaveAttribute('aria-checked', 'true');
+    await deployToggle.click();
+    await expect(deployToggle).toHaveAttribute('aria-checked', 'false');
+    // Reload keeps the list available.
+    await card.locator('#settings-skills-reload').click();
+    await expect(card).toContainText('/deploy-staging');
+    await capture(page, testInfo, 'skills-settings');
+
+    await page.locator('[aria-label="Close settings"]').click();
+
+    // A disabled skill disappears from the slash menu ...
+    await page.locator('#composer-input').fill('/');
+    await expect(slashList.getByRole('option', { name: /\/pdf-tools/ })).toBeVisible();
+    await expect(slashList.getByRole('option', { name: /\/deploy-staging/ })).toHaveCount(0);
+
+    // ... and invoking it is refused with a clear message (no run starts).
+    await page.locator('#composer-input').fill('/deploy-staging ship it');
+    await page.locator('#send-message-btn').click();
+    await expect(
+      page.getByText('Skill "deploy-staging" is turned off. Turn it on in Settings → Agent & Behavior → Skills.'),
+    ).toBeVisible();
+    await expect(page.locator('#stop-stream-btn')).toHaveCount(0);
+  });
+
+  test('update check failure shows an inline error with Retry; offline gets its own message', async ({
+    page,
+    context,
+  }) => {
+    let mode: 'fail' | 'ok' = 'fail';
+    await page.route('https://api.github.com/repos/Fullclip634/NexusAgent/releases/latest', async (route) => {
+      if (mode === 'fail') return route.abort();
+      return route.fulfill({
+        status: 200,
+        headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' },
+        body: JSON.stringify({
+          tag_name: 'v9.9.9',
+          html_url: 'https://github.com/Fullclip634/NexusAgent/releases/tag/v9.9.9',
+          body: 'Release notes',
+          assets: [],
+        }),
+      });
+    });
+    await page.goto('/');
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+    await page.getByRole('button', { name: 'Settings' }).first().click();
+    await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible();
+    await page.locator('#settings-tab-general').click();
+    const card = page.locator('#settings-update-card');
+    await card.scrollIntoViewIfNeeded();
+
+    // Failed check: persistent inline error + Try again (not just a toast).
+    await card.getByRole('button', { name: 'Check for updates' }).click();
+    const alert = card.getByRole('alert');
+    await expect(alert).toBeVisible({ timeout: 8000 });
+    await expect(alert).toContainText(/Could not check for updates|appear to be offline/i);
+    const retry = card.getByRole('button', { name: 'Try again' });
+    await expect(retry).toBeVisible();
+
+    // Retry succeeds once the network is back.
+    mode = 'ok';
+    await retry.click();
+    await expect(card.getByText('Update available: v9.9.9')).toBeVisible({ timeout: 8000 });
+    await expect(card.getByRole('button', { name: 'Download v9.9.9' })).toBeVisible();
+
+    // Offline check: explicit offline message.
+    await page.locator('[aria-label="Close settings"]').click();
+    await page.reload();
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+    await page.getByRole('button', { name: 'Settings' }).first().click();
+    await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible();
+    await page.locator('#settings-tab-general').click();
+    await card.scrollIntoViewIfNeeded();
+    await context.setOffline(true);
+    await card.getByRole('button', { name: 'Check for updates' }).click();
+    await expect(card.getByRole('alert')).toContainText('You appear to be offline');
+    await expect(card.getByRole('button', { name: 'Try again' })).toBeVisible();
+    await context.setOffline(false);
+  });
 });

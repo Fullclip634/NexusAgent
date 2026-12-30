@@ -61,6 +61,7 @@ import {
 } from '../lib/officeText';
 import type { LocalFileInput, PermissionMode } from '../types';
 import { getRegisteredSubagents, type SubagentDefinition } from '../lib/subagents';
+import { filterEnabledSkills } from '../lib/projectContext';
 import {
   API_PROVIDER_ORDER,
   CLI_PROVIDER_ORDER,
@@ -264,6 +265,9 @@ export function ComposerBar() {
   const workspacePath = useAppStore((s) => s.workspacePath);
   const workspaceFolderName = workspacePath?.split(/[\\/]/).filter(Boolean).pop();
   const customAgents = useAppStore((s) => s.customAgents);
+  const skills = useAppStore((s) => s.skills);
+  const refreshSkills = useAppStore((s) => s.refreshSkills);
+  const disabledSkills = settings.disabledSkills;
   const setThreadSubagentsEnabled = useAppStore((s) => s.setThreadSubagentsEnabled);
   const stopSubagent = useAppStore((s) => s.stopSubagent);
   const attachedFiles = useAppStore((s) => s.attachedFiles);
@@ -315,6 +319,13 @@ export function ComposerBar() {
 
   const allFiles = useMemo(() => flattenFiles(fileTree), [fileTree]);
   const registeredAgents = useMemo(() => getRegisteredSubagents(customAgents), [customAgents]);
+  const enabledSkills = useMemo(
+    () => filterEnabledSkills(skills, disabledSkills),
+    [skills, disabledSkills],
+  );
+  useEffect(() => {
+    void refreshSkills();
+  }, [refreshSkills, workspacePath]);
   const runningSubagents = useMemo(() => {
     if (!activeThread) return [];
     const out: Array<{
@@ -325,7 +336,6 @@ export function ComposerBar() {
       startedAt: number;
     }> = [];
     for (const msg of activeThread.messages) {
-      if (!msg.isStreaming) continue;
       for (const act of msg.activities ?? []) {
         if (act.kind === 'subagent' && act.status === 'running') {
           out.push({
@@ -957,8 +967,25 @@ export function ComposerBar() {
       { name: 'subagent', hint: 'Delegate one task: /subagent <agent> <task>' },
       { name: 'help', hint: 'List all commands and tips' },
     ];
-    return all.filter((c) => c.name.startsWith(query)).slice(0, 6);
-  }, [draft]);
+    const builtinNames = new Set(all.map((c) => c.name.toLowerCase()));
+    const builtins = all
+      .filter((c) => c.name.startsWith(query))
+      .slice(0, 6)
+      .map((c) => ({ ...c, kind: 'builtin' as const }));
+    const skillItems = enabledSkills
+      .filter(
+        (skill) =>
+          !builtinNames.has(skill.name.toLowerCase()) &&
+          (!query || skill.name.toLowerCase().includes(query)),
+      )
+      .slice(0, 6)
+      .map((skill) => ({
+        name: skill.name,
+        hint: skill.description || 'Skill',
+        kind: 'skill' as const,
+      }));
+    return [...builtins, ...skillItems].slice(0, 10);
+  }, [draft, enabledSkills]);
 
   const mentionMatch = useMemo(() => {
     // An @mention being typed at the end of the draft (quoted or plain).
@@ -1242,10 +1269,12 @@ export function ComposerBar() {
                     index === slashIndex ? 'bg-[var(--bg-canvas)]' : ''
                   }`}
                 >
-                  <span className="font-mono font-medium text-[var(--accent-text)]">
+                  <span className="shrink-0 font-mono font-medium text-[var(--accent-text)]">
                     /{cmd.name}
                   </span>
-                  <span className="text-[11px] text-[var(--text-muted)]">{cmd.hint}</span>
+                  <span className="min-w-0 truncate pl-3 text-[11px] text-[var(--text-muted)]">
+                    {cmd.kind === 'skill' ? `Skill · ${cmd.hint}` : cmd.hint}
+                  </span>
                 </button>
               ))}
             </div>

@@ -15,6 +15,7 @@ import {
   RefreshCw,
   RotateCcw,
   Settings,
+  Sparkles,
   Square,
 } from 'lucide-react';
 import { stripControlTags } from '../lib/controlTags';
@@ -234,6 +235,12 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
   if (message.role === 'user') {
     return (
       <div className="group/msg flex flex-col items-end gap-1 animate-fade-in">
+        {message.skillName && (
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)]">
+            <Sparkles className="h-3 w-3" aria-hidden="true" />
+            Skill · {message.skillName}
+          </span>
+        )}
         <div className="max-w-[82%] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-user-bubble)] px-4 py-2.5 text-[14px] leading-relaxed text-[var(--text-primary)]">
           <MarkdownView content={message.content} />
           {message.attachedImages && message.attachedImages.length > 0 && (
