@@ -5,6 +5,17 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.21.15] - 2026-12-30
+
+### Added
+
+- **Automatic pre-migration backup of saved data.** Before the persisted state (chats, settings, workspace, CLI usage caches) is upgraded from an older schema version, the untouched old data is snapshotted to `backup_pre_migration` in the app data store (`schemaVersion`, `createdAt`, `appVersion`, the raw settings/threads/workspace/usage/context payloads). Provider API keys are blanked from the snapshot — they live in the OS keychain, never in this store. Fresh installs with nothing saved write no backup, already-current data is not re-backed up, and the backup is taken before the `schema_version` stamp so a future format-changing migration can never lose chats.
+
+### Tests
+
+- **561 unit tests** across 83 files (new `persistenceMigrations` tests: backup eligibility — legacy only, not for current/newer/empty data — and snapshot shape).
+- **56 Playwright tests** (new: legacy unversioned state is copied into `backup_pre_migration` before `schema_version` becomes 1, the backup carries the old chat with `schemaVersion: 0`, contains no API keys, and the chat still loads after the upgrade).
+
 ## [0.21.14] - 2026-12-30
 
 ### Changed
