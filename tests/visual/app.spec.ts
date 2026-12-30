@@ -57,6 +57,47 @@ test.describe('NexusAgent visual states (mocked desktop bridge)', () => {
     await capture(page, testInfo, '04-model-picker-deepseek');
   });
 
+  test('model picker stays above the right panel instead of being clipped by it', async ({
+    page,
+  }) => {
+    // Open the right drawer so the center panel (react-resizable-panels clips
+    // overflow) ends well inside the window, then open the model picker.
+    await page.locator('#toggle-drawer-btn').click();
+    await expect(page.locator('#drawer-tab-tasks')).toBeVisible();
+    await page.locator('#model-switcher-btn').click();
+    const menu = page.locator('#model-switcher-menu');
+    await expect(menu).toBeVisible();
+    await expect(menu.getByPlaceholder('Search models…')).toBeFocused();
+    await page.waitForTimeout(200);
+
+    const box = await menu.boundingBox();
+    expect(box).not.toBeNull();
+    const drawerLeft = await page.locator('#drawer-tab-tasks').evaluate((el) => {
+      const panel = el.closest('[data-panel]');
+      return panel ? panel.getBoundingClientRect().left : -1;
+    });
+    // The picker reaches past the center panel edge over the drawer ...
+    expect(box!.x + box!.width).toBeGreaterThan(drawerLeft + 8);
+    // ... and it is painted on top of the drawer, not clipped behind it.
+    const topmostAtRightEdge = await page.evaluate(
+      ({ x, y }) => {
+        const el = document.elementFromPoint(x, y);
+        return Boolean(el?.closest('#model-switcher-menu'));
+      },
+      { x: box!.x + box!.width - 12, y: box!.y + 40 },
+    );
+    expect(topmostAtRightEdge).toBe(true);
+
+    // Clicks inside the portaled menu are not treated as outside clicks.
+    await menu.getByRole('button', { name: /DeepSeek/ }).first().click();
+    await expect(menu.getByText('DeepSeek-V4.1-Flash', { exact: true })).toBeVisible();
+
+    // Escape closes the portaled menu and returns focus to the trigger.
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+    await expect(page.locator('#model-switcher-btn')).toBeFocused();
+  });
+
   test('settings shows sign out / switch account for connected CLIs and sign in when signed out', async ({
     page,
   }, testInfo) => {
