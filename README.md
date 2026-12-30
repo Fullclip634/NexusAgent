@@ -2,7 +2,7 @@
 
 A desktop app for working with AI coding assistants. It runs on Windows, macOS, and Linux (Tauri v2) and connects either to the local AI apps you already have — Claude Code, Codex, GitHub Copilot, OpenCode, Kilo Code, CodeBuddy, Cline, Gemini, Pi, Hermes Agent, and Google Antigravity — or to direct API providers and local OpenAI-compatible servers.
 
-Version: 0.16.1 · License: MIT ([LICENSE](LICENSE)) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
+Version: 0.16.2 · License: MIT ([LICENSE](LICENSE)) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
 
 ## Screenshots
 
@@ -100,7 +100,7 @@ npm run tauri build    # build an installer/bundle
 - The Linux keyring needs `secret-tool` and an unlocked Secret Service keyring. Without it, saving keys fails with an error instead of writing plaintext.
 - Paid APIs and real CLI binaries are not exercised in CI; tests use fixtures and loopback servers.
 - Subagents in direct API chats need an open workspace folder, run at most 4 at a time (sequentially per subagent), cannot spawn further subagents, and inherit the thread's permission mode and workspace (a custom agent can only request the stricter Plan mode). Automatic delegation is off by default; custom agents load only from `.agents/agents/` and `~/.nexus/agents/`. Local AI apps manage their own subagents and NexusAgent only displays their activity rows.
-- The npm `xlsx` package (used only to read text from attached `.xlsx` files) has two unfixed high-severity advisories (GHSA-4r6h-8v6p-xvw6, GHSA-5pgg-2g8v-p4x9). They are documented in SECURITY.md and allowlisted in the weekly dependency audit; treat untrusted spreadsheets with care until the library is replaced.
+- Spreadsheet attachments (`.xlsx`) are parsed with SheetJS CE 0.20.3 installed from SheetJS's official CDN tarball (`https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz`), not the outdated npm registry build; this fixes GHSA-4r6h-8v6p-xvw6 and GHSA-5pgg-2g8v-p4x9 and `npm audit --omit=dev` reports 0 vulnerabilities.
 - Linux packages are built on Ubuntu 22.04 (glibc 2.35) so the AppImage and `.deb` run on distributions at least that recent. macOS builds are universal but unsigned and not notarized.
 
 ## Brand icons

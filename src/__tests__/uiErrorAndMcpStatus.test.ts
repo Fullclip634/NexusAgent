@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { friendlyErrorMessage } from '../lib/errors';
+import { friendlyErrorMessage, isModelSelectionError } from '../lib/errors';
 import { mcpServerHealth } from '../lib/mcpStatus';
 
 describe('friendlyErrorMessage', () => {
@@ -23,6 +23,51 @@ describe('friendlyErrorMessage', () => {
   it('keeps already-friendly messages intact', () => {
     const friendly = 'Opening a sign-in terminal requires the NexusAgent desktop app.';
     expect(friendlyErrorMessage(friendly)).toBe(friendly);
+  });
+
+  it('explains wrong-model errors with the provider reason instead of "shorter prompt"', () => {
+    const raw =
+      'HTTP 400: {"error":{"message":"The model `gpt-9` does not exist or you do not have access to it.","type":"invalid_request_error","code":"model_not_found"}}';
+    const msg = friendlyErrorMessage(raw);
+    expect(msg).toMatch(/selected model isn't available/i);
+    expect(msg).toContain('gpt-9');
+    expect(msg).toContain('does not exist');
+    expect(msg).not.toMatch(/shorter prompt/i);
+    expect(isModelSelectionError(raw)).toBe(true);
+
+    for (const variant of [
+      'HTTP 400: no endpoints found for acme/unknown-model',
+      'HTTP 400: {"error":{"message":"The model `x` is not a valid model ID","type":"invalid_request_error"}}',
+      'HTTP 404: {"type":"error","error":{"type":"not_found_error","message":"model: claude-foo"}}',
+      'Unknown model: deepseek-9000',
+    ]) {
+      expect(isModelSelectionError(variant)).toBe(true);
+      expect(friendlyErrorMessage(variant)).toMatch(/selected model isn't available/i);
+    }
+    expect(isModelSelectionError('HTTP 400: {"error":{"message":"messages: field required"}}')).toBe(
+      false,
+    );
+  });
+
+  it('only suggests a shorter prompt for context-length errors and shows real reasons for other 400s', () => {
+    const context = friendlyErrorMessage(
+      'HTTP 400: {"error":{"message":"This model\'s maximum context length is 128000 tokens.","code":"context_length_exceeded"}}',
+    );
+    expect(context).toMatch(/too long for this model's context window/i);
+    expect(context).toContain('maximum context length is 128000');
+
+    const parameter = friendlyErrorMessage(
+      'HTTP 400: {"error":{"message":"Unsupported parameter: reasoning_effort"}}',
+    );
+    expect(parameter).toMatch(/rejected a request setting/i);
+    expect(parameter).toContain('Unsupported parameter: reasoning_effort');
+
+    const generic = friendlyErrorMessage(
+      'HTTP 400: {"error":{"message":"messages: field required"}}',
+    );
+    expect(generic).toMatch(/provider rejected this request/i);
+    expect(generic).toContain('messages: field required');
+    expect(generic).not.toMatch(/shorter prompt/i);
   });
 });
 

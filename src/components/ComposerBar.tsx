@@ -1025,6 +1025,38 @@ export function ComposerBar() {
       } bg-[var(--bg-canvas)] px-4 pb-4 pt-3`}
     >
       <div className="@container mx-auto w-full max-w-3xl">
+        {settings.promptMode === 'chat' && !currentIsCli && (
+          <div
+            id="chat-mode-notice"
+            role="status"
+            className="mb-1.5 flex flex-wrap items-center gap-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-2 text-[11px] leading-snug text-[var(--text-secondary)]"
+          >
+            <MessageSquare
+              className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+              aria-hidden="true"
+            />
+            <span className="min-w-0 flex-1">
+              Chat mode: file, web, command and subagent tools are off — NexusAgent
+              answers from the conversation only.
+            </span>
+            <button
+              type="button"
+              id="chat-mode-switch-btn"
+              onClick={() => {
+                updateSettings({ promptMode: 'agentic' });
+                useAppStore
+                  .getState()
+                  .pushToast(
+                    'info',
+                    'Agent mode: can read files, edit the workspace, and run commands (subject to Permissions).',
+                  );
+              }}
+              className="inline-flex min-h-7 shrink-0 items-center rounded-md border border-[var(--accent)] bg-[var(--accent-soft)] px-2.5 text-[11px] font-semibold text-[var(--accent-text)] transition-colors hover:border-[var(--accent)]"
+            >
+              Switch to Agent mode
+            </button>
+          </div>
+        )}
         {runningSubagents.length > 0 && (
           <div
             id="active-subagents-strip"

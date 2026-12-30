@@ -61,6 +61,32 @@ export function isRateLimitError(raw: string): boolean {
   );
 }
 
+const MODEL_ERROR_PATTERNS: RegExp[] = [
+  /model_not_found/,
+  /unknown model/,
+  /invalid model/,
+  /no such model/,
+  /unsupported model/,
+  /no endpoints found/,
+  /not a valid model\b/,
+  /\bmodel\b[^\n]{0,120}\b(?:does not exist|doesn't exist|not found|not exist|is not supported|not supported|is not available|not available|is not a valid|not valid|not allowed|not permitted|has been deprecated|is deprecated)\b/,
+  /\b(?:does not have|don't have|do not have|not allowed to|can't|cannot)\s+(?:access to\s+)?(?:use\s+|access\s+)?(?:that|this|the)\s+model\b/,
+];
+
+/** True when a provider error means the selected model id is unknown, unsupported or not accessible. */
+export function isModelSelectionError(raw: string): boolean {
+  const text = raw.toLowerCase();
+  if (MODEL_ERROR_PATTERNS.some((re) => re.test(text))) return true;
+  return /\b404\b|not_found_error/.test(text) && /\bmodel\b/.test(text);
+}
+
+/** First meaningful provider message, with any leading HTTP status stripped and length clamped. */
+function providerDetail(readable: string): string {
+  const line = firstMeaningfulLine(readable.replace(/^HTTP\s+\d{3}\s*:?\s*/i, ''));
+  const collapsed = line.replace(/\s+/g, ' ').trim();
+  return collapsed.length > 280 ? `${collapsed.slice(0, 277)}…` : collapsed;
+}
+
 function mapGitError(text: string): string | null {
   if (/author identity unknown|unable to auto-detect email address|please tell me who you are/.test(text)) {
     return 'Set your Git name and email first: run "git config --global user.name \'Your Name\'" and "git config --global user.email \'you@example.com\'", then commit again.';
@@ -92,9 +118,10 @@ export function friendlyErrorMessage(raw: string): string {
   if (!original) return 'Something went wrong. Please try again.';
 
   let readable = original;
-  if (original.startsWith('{')) {
+  const jsonBody = original.replace(/^HTTP\s+\d{3}\s*:?\s*/i, '').trim();
+  if (jsonBody.startsWith('{')) {
     try {
-      const parsed = JSON.parse(original) as Record<string, unknown>;
+      const parsed = JSON.parse(jsonBody) as Record<string, unknown>;
       const nested =
         parsed.error && typeof parsed.error === 'object'
           ? (parsed.error as { message?: unknown }).message
@@ -109,6 +136,7 @@ export function friendlyErrorMessage(raw: string): string {
     }
   }
   const text = readable.toLowerCase();
+  const rawText = original.toLowerCase();
 
   const gitMapped = mapGitError(text);
   if (gitMapped) return gitMapped;
@@ -154,8 +182,14 @@ export function friendlyErrorMessage(raw: string): string {
       usefulDetail ? ` ${usefulDetail}` : ''
     } Wait a moment, then retry — or try another free model.`;
   }
-  if (/\b404\b|unknown model|model .*not found|endpoint .*not found/.test(text)) {
-    return 'The selected model or endpoint was not found. Check the model name and base URL in Settings.';
+  if (isModelSelectionError(original) || isModelSelectionError(readable)) {
+    const detail = providerDetail(readable);
+    return `The selected model isn't available on this connection — pick another model from the model switcher or update it in Settings.${
+      detail ? ` Provider said: “${detail}”.` : ''
+    }`;
+  }
+  if (/\b404\b|endpoint .*not found|not_found_error/.test(text) || /\b404\b/.test(rawText)) {
+    return 'The endpoint was not found. Check the base URL in Settings.';
   }
   if (
     /\b5\d\d\b|bad gateway|service unavailable|internal server error|provider is overloaded|upstream.*error/.test(
@@ -165,11 +199,36 @@ export function friendlyErrorMessage(raw: string): string {
     return 'This provider is temporarily unavailable. Try again in a moment.';
   }
   if (
-    /\b400\b|invalid_request|context length|maximum context|too many tokens|unsupported.*parameter/.test(
+    /context[_\s-]?length|maximum context|context window|too many tokens|token limit|prompt is too long|input is too long|request too large|reduce the length of the messages/.test(
       text,
+    ) ||
+    /context[_\s-]?length|maximum context|context window|too many tokens|token limit|prompt is too long|input is too long|request too large/.test(
+      rawText,
     )
   ) {
-    return 'The provider rejected this request. Try a shorter prompt, or check your model and reasoning settings.';
+    const detail = providerDetail(readable);
+    return `The prompt is too long for this model's context window. Use /compact, remove large attachments, or pick a model with a larger context window.${
+      detail ? ` Provider said: “${detail}”.` : ''
+    }`;
+  }
+  if (
+    /unsupported.*parameter|unknown.*parameter|unrecognized.*parameter|extra inputs are not permitted|invalid.*(?:temperature|max_tokens|max_output_tokens|top_p|reasoning|effort|parameter)/.test(
+      text,
+    ) ||
+    /unsupported.*parameter|unknown.*parameter|unrecognized.*parameter|extra inputs are not permitted|invalid.*(?:temperature|max_tokens|max_output_tokens|top_p|reasoning|effort|parameter)/.test(
+      rawText,
+    )
+  ) {
+    const detail = providerDetail(readable);
+    return `The provider rejected a request setting (for example reasoning effort, temperature or max tokens) — check Advanced settings or pick another model.${
+      detail ? ` Provider said: “${detail}”.` : ''
+    }`;
+  }
+  if (/\b400\b|invalid_request/.test(text) || /\b400\b|invalid_request/.test(rawText)) {
+    const detail = providerDetail(readable);
+    return detail && detail.length <= 280
+      ? `The provider rejected this request: “${detail}”. Check the model and reasoning settings, then try again.`
+      : 'The provider rejected this request. Check the model and reasoning settings, then try again.';
   }
   if (/os keychain|secret-tool|libsecret|keyring/.test(text)) {
     return 'Could not access the OS keychain. Install libsecret-tools (Linux) or check keychain permissions, then try again.';

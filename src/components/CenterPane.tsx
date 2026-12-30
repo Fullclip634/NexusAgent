@@ -4,6 +4,7 @@ import { ArrowDown, Code2, FileDiff, FolderOpen, Play } from 'lucide-react';
 import { createBadgeState, updateBadgeState } from '../lib/newMessageBadge';
 import { getOnboardingStatus, isOnboardingDismissed } from '../lib/onboarding';
 import { useAppStore } from '../store/useAppStore';
+import { isCliProvider } from '../providers';
 import { ComposerBar } from './ComposerBar';
 import { MessageItem } from './MessageItem';
 import { OnboardingChecklist } from './OnboardingChecklist';
@@ -44,6 +45,7 @@ export function CenterPane() {
   const workspacePath = useAppStore((s) => s.workspacePath);
   const cliStatuses = useAppStore((s) => s.cliStatuses);
   const providers = useAppStore((s) => s.settings.providers);
+  const promptMode = useAppStore((s) => s.settings.promptMode);
   const activeProviderUnset = useAppStore((s) => {
     const thread = s.threads.find((t) => t.id === s.activeThreadId);
     return thread ? Boolean(thread.providerUnset) : true;
@@ -54,8 +56,11 @@ export function CenterPane() {
   const workspaceLabel = workspaceFolderName ?? 'your project folder';
   // Name the active folder right in the empty state so the user always knows
   // where the thread works (or that no folder is open and file tools are off).
-  const emptySubtitle =
-    onboarding.workspaceReady && modelReady
+  const chatModeToolsOff =
+    promptMode === 'chat' && !(activeThread && isCliProvider(activeThread.providerId));
+  const emptySubtitle = chatModeToolsOff
+    ? 'Chat mode is on — file, web and command tools are off; replies use the conversation only. Switch to Agent mode to work with your workspace.'
+    : onboarding.workspaceReady && modelReady
       ? `Working in ${workspaceLabel} — describe what you need.`
       : onboarding.workspaceReady
         ? `Working in ${workspaceLabel}. Pick a model, then describe what you need.`
@@ -229,7 +234,7 @@ export function CenterPane() {
         className="min-h-0 flex-1 overflow-y-auto px-5 py-6 focus-visible:outline-none"
       >
         {messages.length === 0 ? (
-          <div className="mx-auto flex h-full max-w-3xl @container flex-col items-center justify-center py-8 text-center">
+          <div className="mx-auto flex min-h-full max-w-3xl @container flex-col items-center justify-center py-8 text-center">
             <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-[var(--bg-elevated)] ring-1 ring-[var(--border-strong)]">
               <img src="/nexus-icon.svg" alt="" className="h-8 w-8 rounded-md" />
             </div>

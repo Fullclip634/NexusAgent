@@ -1,11 +1,12 @@
 #!/usr/bin/env node
-// Dependency audit gate: fails on high/critical production npm advisories,
-// except the documented xlsx exceptions (no fixed release exists on npm).
+// Dependency audit gate: fails on any high/critical production npm advisory.
 import { spawnSync } from 'node:child_process';
 
-const ALLOWED = new Map([
-  ['xlsx', new Set(['GHSA-4r6h-8v6p-xvw6', 'GHSA-5pgg-2g8v-p4x9'])],
-]);
+// No exceptions: xlsx is pinned to SheetJS CE 0.20.3 from the official CDN
+// tarball, which fixes GHSA-4r6h-8v6p-xvw6 and GHSA-5pgg-2g8v-p4x9 (the npm
+// registry build stops at 0.18.5). Keep this list empty unless an advisory is
+// documented in SECURITY.md.
+const ALLOWED = new Map();
 
 const result = spawnSync('npm', ['audit', '--json', '--omit=dev'], {
   encoding: 'utf8',

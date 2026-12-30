@@ -19,7 +19,11 @@ import {
 } from 'lucide-react';
 import { stripControlTags } from '../lib/controlTags';
 import { formatUsd } from '../lib/cost';
-import { friendlyErrorMessage, isRateLimitError } from '../lib/errors';
+import {
+  friendlyErrorMessage,
+  isModelSelectionError,
+  isRateLimitError,
+} from '../lib/errors';
 import { parseAssistantContent } from '../lib/parser';
 import { EMPTY_REPLY_MESSAGE, isBlankAssistantReply } from '../lib/replyStatus';
 import { openExternalUrlSafe } from '../lib/tauriBridge';
@@ -629,9 +633,22 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
                         );
                       }
                     }}
-                    className="inline-flex items-center gap-1 rounded-md border border-[var(--danger)]/40 px-2 py-0.5 font-medium transition-colors hover:bg-[var(--danger)]/10"
+                    className="inline-flex min-h-7 items-center gap-1 rounded-md border border-[var(--danger)]/40 px-2 py-0.5 font-medium transition-colors hover:bg-[var(--danger)]/10"
                   >
                     Try another free model
+                  </button>
+                )}
+                {isModelSelectionError(message.error) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (typeof window !== 'undefined') {
+                        window.dispatchEvent(new CustomEvent('nexus:open-model-picker'));
+                      }
+                    }}
+                    className="inline-flex min-h-7 items-center gap-1 rounded-md border border-[var(--danger)]/40 px-2 py-0.5 font-medium transition-colors hover:bg-[var(--danger)]/10"
+                  >
+                    Choose another model
                   </button>
                 )}
                 {message.error !== EMPTY_REPLY_MESSAGE && (
