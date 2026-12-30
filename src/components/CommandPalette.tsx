@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ModalBackdrop } from './ModalBackdrop';
 import {
-  ArrowRight,
   Command,
   FileText,
   GitBranch,
@@ -42,6 +41,8 @@ interface PaletteItem {
   id: string;
   label: string;
   hint?: string;
+  /** Keyboard shortcut shown as a keycap on the row, when one exists. */
+  shortcut?: string;
   icon: ReactNode;
   run: () => void;
 }
@@ -64,6 +65,7 @@ export function CommandPalette() {
   const setDrawerTab = useAppStore((s) => s.setDrawerTab);
   const toggleTheme = useAppStore((s) => s.toggleTheme);
 
+  const modKey = modKeyLabel();
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(0);
   const [searchGroups, setSearchGroups] = useState<SearchGroup[]>([]);
@@ -169,6 +171,7 @@ export function CommandPalette() {
           id: 'cmd-search-workspace',
           label: 'Search in workspace…',
           hint: 'Find text across files',
+          shortcut: `${modKey}+Shift+F`,
           icon: <Search className="h-3.5 w-3.5" />,
           run: () => setPaletteMode('search'),
         },
@@ -183,6 +186,7 @@ export function CommandPalette() {
           id: 'cmd-quick-open',
           label: 'Quick open file…',
           hint: 'Browse workspace files',
+          shortcut: `${modKey}+P`,
           icon: <FileText className="h-3.5 w-3.5" />,
           run: () => setPaletteMode('files'),
         },
@@ -190,6 +194,7 @@ export function CommandPalette() {
           id: 'cmd-git',
           label: 'Open Git panel',
           hint: 'Changes, staging and commits',
+          shortcut: `${modKey}+Shift+G`,
           icon: <GitBranch className="h-3.5 w-3.5" />,
           run: () => setDrawerTab('git'),
         },
@@ -197,6 +202,7 @@ export function CommandPalette() {
           id: 'cmd-checkpoints',
           label: 'Checkpoints & rewind…',
           hint: 'Restore any reply that changed files',
+          shortcut: `${modKey}+Shift+H`,
           icon: <History className="h-3.5 w-3.5" />,
           run: () => useAppStore.getState().setCheckpointsOpen(true),
         },
@@ -211,6 +217,7 @@ export function CommandPalette() {
           id: 'cmd-settings',
           label: 'Open settings',
           hint: 'Providers, local apps and behavior',
+          shortcut: `${modKey}+,`,
           icon: <Settings className="h-3.5 w-3.5" />,
           run: () => setSettingsOpen(true),
         },
@@ -218,6 +225,7 @@ export function CommandPalette() {
           id: 'cmd-terminal',
           label: 'Toggle terminal',
           hint: 'Built-in shell',
+          shortcut: `${modKey}+\``,
           icon: <SquareTerminal className="h-3.5 w-3.5" />,
           run: () => {
             const state = useAppStore.getState();
@@ -233,6 +241,7 @@ export function CommandPalette() {
         {
           id: 'cmd-sidebar',
           label: 'Toggle sidebar',
+          shortcut: `${modKey}+Shift+L`,
           icon: <PanelLeft className="h-3.5 w-3.5" />,
           run: () => {
             const state = useAppStore.getState();
@@ -242,6 +251,7 @@ export function CommandPalette() {
         {
           id: 'cmd-drawer',
           label: 'Toggle right panel',
+          shortcut: `${modKey}+Shift+B`,
           icon: <PanelRight className="h-3.5 w-3.5" />,
           run: () => {
             const state = useAppStore.getState();
@@ -251,6 +261,7 @@ export function CommandPalette() {
         {
           id: 'cmd-focus-composer',
           label: 'Focus message box',
+          shortcut: `${modKey}+Shift+K`,
           icon: <Command className="h-3.5 w-3.5" />,
           run: () => {
             const input = document.getElementById('composer-input');
@@ -290,6 +301,7 @@ export function CommandPalette() {
   }, [
     mode,
     query,
+    modKey,
     threads,
     activeThreadId,
     files,
@@ -366,7 +378,6 @@ export function CommandPalette() {
       : mode === 'search'
         ? `palette-option-${clampedIndex}`
         : `palette-option-${items[clampedIndex]?.id}`;
-  const modKey = modKeyLabel();
 
   return (
     <ModalBackdrop
@@ -389,7 +400,7 @@ export function CommandPalette() {
         }}
         className="flex max-h-[70vh] w-[620px] max-w-full flex-col overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in"
       >
-        <div className="flex shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] px-3.5 py-2.5 ring-inset focus-within:ring-2 focus-within:ring-[var(--accent)]">
+        <div className="flex shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] px-3.5 py-2.5 focus-within:ring-1 focus-within:ring-inset focus-within:ring-[var(--border-strong)]">
           <Search className="h-4 w-4 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
           <input
             ref={inputRef}
@@ -505,6 +516,7 @@ export function CommandPalette() {
                               key={`${match.relativePath}:${match.lineNumber}`}
                               id={`palette-option-${flatIndex}`}
                               type="button"
+                              data-no-focus-ring
                               role="option"
                               aria-selected={flatIndex === clampedIndex}
                               onMouseEnter={() => setIndex(flatIndex)}
@@ -551,6 +563,7 @@ export function CommandPalette() {
                   key={item.id}
                   id={`palette-option-${item.id}`}
                   type="button"
+                  data-no-focus-ring
                   role="option"
                   aria-selected={itemIndex === clampedIndex}
                   onMouseEnter={() => setIndex(itemIndex)}
@@ -575,11 +588,19 @@ export function CommandPalette() {
                   </span>
                   <span className="min-w-0 flex-1 truncate font-medium">{item.label}</span>
                   {item.hint && (
-                    <span className="hidden max-w-[45%] shrink-0 truncate text-[11px] text-[var(--text-muted)] sm:inline">
+                    <span
+                      className={`hidden shrink-0 truncate text-[11px] text-[var(--text-muted)] sm:inline ${
+                        item.shortcut ? 'max-w-[34%]' : 'max-w-[45%]'
+                      }`}
+                    >
                       {item.hint}
                     </span>
                   )}
-                  <ArrowRight className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+                  {item.shortcut && (
+                    <kbd className="shrink-0 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--text-muted)]">
+                      {item.shortcut}
+                    </kbd>
+                  )}
                 </button>
               ))}
             </div>
@@ -589,7 +610,7 @@ export function CommandPalette() {
         <div className="flex shrink-0 items-center justify-between gap-2 border-t border-[var(--border-subtle)] px-3.5 py-2 text-[11px] text-[var(--text-muted)]">
           <span>↑↓ navigate · Enter open · Esc close</span>
           <span className="font-mono">
-            {modKey}+P files · {modKey}+Shift+P commands · {modKey}+Shift+F search
+            {modKey}+K commands · {modKey}+P files · {modKey}+Shift+F search
           </span>
         </div>
       </div>

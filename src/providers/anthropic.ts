@@ -46,6 +46,8 @@ function buildThinkingParam(
   if (supportsAdaptive) {
     return { type: 'adaptive', display: 'summarized' };
   }
+  // Legacy 4.x budget-based thinking stays for Bedrock and self-hosted
+  // endpoints that still serve older Claude IDs after Anthropic's API retires them.
   const supportsLegacy = /claude-(?:sonnet|opus)-4(?:-5|\.5|1)?|claude-haiku-4-5/.test(m) || m.includes('sonnet-4') || m.includes('opus-4');
   if (supportsLegacy && maxTokens >= 4096) {
     const budget = Math.min(16_000, Math.max(1_024, Math.floor(maxTokens / 2)));

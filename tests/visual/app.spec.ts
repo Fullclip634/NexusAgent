@@ -174,7 +174,7 @@ test.describe('audit fixes — browser preview (no Tauri stub)', () => {
     await expect(dialog.getByText(/^Verified/)).toHaveCount(0);
   });
 
-  test('built-in web tools are offered even without an open workspace folder', async ({ page }) => {
+  test('browser preview does not advertise desktop-only web tools', async ({ page }) => {
     await page.addInitScript(() => {
       const settings = {
         theme: 'dark',
@@ -224,7 +224,9 @@ test.describe('audit fixes — browser preview (no Tauri stub)', () => {
     await page.locator('#send-message-btn').click();
     await expect.poll(() => body).not.toBeNull();
     const names = (body?.tools ?? []).map((tool) => tool.function?.name);
-    expect(names).toEqual(expect.arrayContaining(['web_search', 'web_fetch', 'update_tasks']));
+    expect(names).toEqual(expect.arrayContaining(['update_tasks', 'get_app_help']));
+    expect(names).not.toContain('web_search');
+    expect(names).not.toContain('web_fetch');
     expect(names).not.toContain('read_file');
     expect(names).not.toContain('run_command');
   });
@@ -948,7 +950,12 @@ test.describe('subagents (0.16.0)', () => {
     // Plain message: no Agent tool, and the model is told how to enable subagents.
     const plain = await sendAndSettle('hello');
     expect(toolNames(plain)).not.toContain('Agent');
-    expect(toolNames(plain)).toEqual(expect.arrayContaining(['read_file', 'web_search']));
+    expect(toolNames(plain)).toEqual(
+      expect.arrayContaining(['read_file', 'update_tasks', 'get_app_help']),
+    );
+    // Browser preview cannot run the Tauri-only web tools, so they are not advertised.
+    expect(toolNames(plain)).not.toContain('web_search');
+    expect(toolNames(plain)).not.toContain('web_fetch');
     expect(systemText(plain)).toContain('Subagents are disabled for this message');
 
     // @explore mention: Agent tool offered with the three built-ins; mention noted.
@@ -1283,7 +1290,7 @@ test.describe('clarity follow-ups (0.16.2)', () => {
     await expect(page.getByRole('dialog', { name: 'Select model' })).toBeVisible();
   });
 
-  test('welcome screen with no folder open is not clipped at short window sizes', async ({
+  test('welcome screen is not clipped at short window sizes; starters wait for model + folder', async ({
     page,
   }) => {
     for (const [w, h] of [
@@ -1294,6 +1301,61 @@ test.describe('clarity follow-ups (0.16.2)', () => {
       await page.setViewportSize({ width: w, height: h });
       await page.goto('/');
       await page.evaluate(() => localStorage.clear());
+      await page.reload();
+      await expect(page.locator('#model-switcher-btn')).toBeVisible();
+      await page.waitForTimeout(200);
+      // Fresh install: no starter prompts until a model and folder are ready.
+      const freshPrompts = await page.evaluate(() =>
+        [...document.querySelectorAll('[aria-label="Conversation"] button')].filter((b) =>
+          /Explain this project|Review for bugs|Run tests and fix/.test(b.textContent || ''),
+        ).length,
+      );
+      expect(freshPrompts, `${w}x${h} fresh starter prompts hidden`).toBe(0);
+
+      // Ready state (model configured + folder open): starters show and fit.
+      await page.evaluate(() => {
+        const now = Date.now();
+        localStorage.setItem(
+          'nexus-agent:settings_v1',
+          JSON.stringify({
+            theme: 'dark',
+            providers: {
+              'openai-compatible:seed': {
+                apiKey: 'sk-test',
+                baseUrl: 'https://example.test/v1',
+                customModel: 'test-model',
+                openAiApiStyle: 'chat_completions',
+                name: 'Seed',
+                preset: 'custom',
+                models: ['test-model'],
+                modelsFetchedAt: now,
+              },
+            },
+          }),
+        );
+        localStorage.setItem(
+          'nexus-agent:threads_v1',
+          JSON.stringify({
+            activeThreadId: 't-seed',
+            threads: [
+              {
+                id: 't-seed',
+                title: 'Seed',
+                providerId: 'openai-compatible:seed',
+                model: 'test-model',
+                messages: [],
+                workspacePath: '/home/user/projects/my-app',
+                createdAt: now - 1000,
+                updatedAt: now - 1000,
+              },
+            ],
+          }),
+        );
+        localStorage.setItem(
+          'nexus-agent:workspace_v1',
+          JSON.stringify('/home/user/projects/my-app'),
+        );
+      });
       await page.reload();
       await expect(page.locator('#model-switcher-btn')).toBeVisible();
       await page.waitForTimeout(250);
@@ -1586,7 +1648,7 @@ test.describe('skills & update-failure UX (0.18.0)', () => {
 });
 
 test.describe('QA audit fixes (0.19.0)', () => {
-  test('Ctrl+Shift+C is not hijacked; Ctrl+Shift+B toggles the right panel', async ({ page }) => {
+  test('Ctrl+Shift+C is not hijacked; Ctrl+Shift+B opens Artifacts', async ({ page }) => {
     await page.goto('/');
     await expect(page.locator('#model-switcher-btn')).toBeVisible();
     const drawer = page.locator('#toggle-drawer-btn');
@@ -1595,6 +1657,9 @@ test.describe('QA audit fixes (0.19.0)', () => {
     await expect(drawer).toHaveAttribute('aria-pressed', String(before));
     await page.keyboard.press('Control+Shift+B');
     await expect(drawer).toHaveAttribute('aria-pressed', String(!before));
+    if (!before) {
+      await expect(page.locator('#drawer-tab-preview')).toHaveAttribute('aria-selected', 'true');
+    }
   });
 
   test('OpenRouter quick-add, labelled provider form and keyless local-server copy', async ({ page }) => {
@@ -1770,7 +1835,11 @@ test.describe('QA audit fixes (0.19.0)', () => {
       const routed = 'nvidia/nemotron-3-ultra-550b-a55b:free';
       const body = [
         `data: ${JSON.stringify({ model: routed, choices: [{ delta: { content: 'Routed reply' } }] })}`,
-        `data: ${JSON.stringify({ model: routed, choices: [{ delta: {}, finish_reason: 'stop' }] })}`,
+        `data: ${JSON.stringify({
+          model: routed,
+          choices: [{ delta: {}, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 12, completion_tokens: 4, total_tokens: 16 },
+        })}`,
         'data: [DONE]',
         '',
       ].join('\n\n');
@@ -1794,6 +1863,11 @@ test.describe('QA audit fixes (0.19.0)', () => {
       true,
     );
     await expect(page.getByText('nvidia/nemotron-3-ultra-550b-a55b:free').first()).toBeVisible();
+    // Token footer segments are separated (in · out · turn total · cost).
+    const total = page.getByText(/16 turn total/);
+    await expect(total).toBeVisible();
+    const footerText = (await total.locator('xpath=..').textContent()) ?? '';
+    expect(footerText).toMatch(/12 in\s*·\s*4 out\s*·\s*16 turn total/);
   });
 
   test('browser preview marks local AI apps as desktop-only instead of 0 connected', async ({
@@ -1804,12 +1878,226 @@ test.describe('QA audit fixes (0.19.0)', () => {
     const panel = page.locator('#cli-status-panel');
     await expect(panel.getByText('Desktop app only')).toBeVisible();
     await expect(panel.getByRole('button', { name: /Re-detect local AI apps/ })).toBeDisabled();
+    await panel.locator('button[aria-controls="cli-status-list"]').click();
+    await expect(panel.locator('#cli-status-list')).toBeVisible();
+    await expect(panel.getByText('Not installed')).toHaveCount(0);
+    await expect(panel.locator('#cli-status-list').getByText('Desktop app only').first()).toBeVisible();
+
+    // Model switcher does not advertise "Show not installed (11)" in browser preview.
+    await page.locator('#model-switcher-btn').click();
+    const menu = page.locator('#model-switcher-menu');
+    await expect(menu).toBeVisible();
+    await expect(
+      menu.getByText('Local AI apps are detected in the NexusAgent desktop app only.'),
+    ).toBeVisible();
+    await expect(menu.getByText(/Show not installed/)).toHaveCount(0);
+    await page.locator('#model-switcher-btn').click();
+
+    // Settings opens on an AI provider form (not the desktop-only apps tab) in browser preview.
     await page.getByRole('button', { name: 'Settings' }).first().click();
     const dialog = page.getByRole('dialog', { name: 'Settings' });
+    await expect(dialog.getByRole('button', { name: 'DeepSeek', exact: true })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
     await dialog.getByRole('button', { name: /Local AI apps/ }).click();
     await expect(dialog.getByRole('note')).toContainText(
       'Local AI apps are detected in the NexusAgent desktop app only.',
     );
+    await expect(dialog.getByText('Desktop app only').first()).toBeVisible();
+    await expect(dialog.getByText('Not installed')).toHaveCount(0);
     await expect(dialog.getByRole('button', { name: 'Re-detect' })).toBeDisabled();
+  });
+});
+
+test.describe('QA audit fixes (0.20.0)', () => {
+  test('toasts render above an open Settings modal', async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem(
+        'nexus-agent:settings_v1',
+        JSON.stringify({
+          theme: 'dark',
+          providers: {
+            'openai-compatible:toast': {
+              apiKey: 'sk-test',
+              baseUrl: 'https://toast.test/v1',
+              customModel: 'test-model',
+              openAiApiStyle: 'chat_completions',
+              name: 'Toast Provider',
+              preset: 'custom',
+              models: [],
+            },
+          },
+        }),
+      );
+    });
+    const cors = {
+      'access-control-allow-origin': '*',
+      'access-control-allow-headers': '*',
+      'access-control-allow-methods': 'GET, POST, OPTIONS',
+    };
+    await page.route('https://toast.test/v1/models', (route) =>
+      route.request().method() === 'OPTIONS'
+        ? route.fulfill({ status: 204, headers: cors })
+        : route.fulfill({
+            status: 200,
+            headers: { ...cors, 'content-type': 'application/json' },
+            body: JSON.stringify({ data: [{ id: 'test-model' }] }),
+          }),
+    );
+    await page.goto('/');
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+    await page.getByRole('button', { name: 'Settings' }).first().click();
+    const dialog = page.getByRole('dialog', { name: 'Settings' });
+    await dialog.getByRole('button', { name: 'Toast Provider', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Fetch Models', exact: true }).click();
+    const notifications = page.getByRole('region', { name: 'Notifications' });
+    await expect(notifications.getByText(/Found 1 model/)).toBeVisible();
+    const z = await notifications.evaluate((el) => Number(getComputedStyle(el).zIndex));
+    const modalZ = await page
+      .locator('#settings-modal-backdrop')
+      .evaluate((el) => Number(getComputedStyle(el).zIndex));
+    expect(z).toBeGreaterThan(modalZ);
+    // Dismiss works while the modal is open.
+    await notifications.getByRole('button', { name: 'Dismiss notification' }).click();
+    await expect(notifications).toHaveCount(0);
+  });
+
+  test('subagent @mention names stay readable next to their descriptions', async ({ page }) => {
+    await installMockDesktop(page);
+    await page.goto('/');
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+    const composer = page.locator('#composer-input');
+    await composer.fill('@');
+    const listbox = page.getByRole('listbox', { name: 'Workspace files and subagents' });
+    await expect(listbox).toBeVisible();
+    const agents = await listbox.locator('button', { hasText: 'Subagent' }).evaluateAll((buttons) =>
+      buttons.map((button) => {
+        const spans = [...button.querySelectorAll('span')];
+        const name = spans.find(
+          (span) => span.children.length === 0 && span.textContent?.trim().startsWith('@'),
+        );
+        return {
+          name: name?.textContent?.trim() ?? '',
+          truncated: name ? name.scrollWidth > name.clientWidth + 1 : true,
+          flexShrink: name ? getComputedStyle(name).flexShrink : '',
+        };
+      }),
+    );
+    const names = agents.map((a) => a.name);
+    expect(names).toEqual(expect.arrayContaining(['@explore', '@plan', '@general']));
+    for (const agent of agents) {
+      expect(agent.truncated, `${agent.name} should not be truncated`).toBe(false);
+      expect(agent.flexShrink).toBe('0');
+    }
+  });
+
+  test('Ctrl+K opens the command palette with shortcut keycaps; Ctrl+Shift+K focuses composer', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+    await page.keyboard.press('Control+K');
+    const palette = page.getByRole('dialog', { name: 'Commands' });
+    await expect(palette).toBeVisible();
+    await expect(page.locator('#palette-option-cmd-settings kbd')).toHaveText(/(Ctrl|⌘)\+?,/);
+    await expect(page.locator('#palette-option-cmd-drawer kbd')).toContainText('Shift+B');
+    const focused = await page.evaluate(() => {
+      const el = document.activeElement;
+      return { tag: el?.tagName, label: el?.getAttribute('aria-label') };
+    });
+    expect(focused.tag).toBe('INPUT');
+    expect(focused.label).toBe('Type a command…');
+    await page.keyboard.press('Escape');
+    await expect(palette).toHaveCount(0);
+    await page.keyboard.press('Control+Shift+K');
+    await expect(page.locator('#composer-input')).toBeFocused();
+  });
+
+  test('first run hides premature meters, starter prompts and the Subagents chip', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+    await expect(page.locator('#context-meter-btn')).toHaveCount(0);
+    await expect(page.locator('#composer-subagents-chip')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Explain this project' })).toHaveCount(0);
+    await expect(page.locator('#model-switcher-btn')).toContainText('Choose a model');
+    await expect(page.getByText('No model selected')).toBeVisible();
+    const titleChoice = page.locator('#nexus-titlebar button', { hasText: 'Choose a model' });
+    await expect(titleChoice).toBeVisible();
+    const box = await titleChoice.boundingBox();
+    expect(box?.height ?? 0).toBeGreaterThanOrEqual(31);
+    await expect(page.locator('#mode-indicator-btn')).toHaveAttribute(
+      'title',
+      /Permissions in the composer/,
+    );
+  });
+
+  test('Settings opens wider on AI providers; OpenRouter quick-add highlights itself and footer is accurate', async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      const models = Array.from({ length: 30 }, (_, i) => `acme/model-${i}`);
+      const modelCatalog = Object.fromEntries(
+        models.map((id) => [id, { displayName: `Acme Model ${id.split('-').pop()}`, contextLength: 128000 }]),
+      );
+      localStorage.setItem(
+        'nexus-agent:settings_v1',
+        JSON.stringify({
+          theme: 'dark',
+          providers: {
+            'openai-compatible:openrouter': {
+              apiKey: 'sk-or-test',
+              baseUrl: 'https://openrouter.ai/api/v1',
+              customModel: 'openrouter/free',
+              openAiApiStyle: 'chat_completions',
+              name: 'OpenRouter',
+              preset: 'openrouter',
+              models: ['openrouter/free', ...models],
+              modelCatalog,
+            },
+          },
+        }),
+      );
+    });
+    await page.goto('/');
+    await expect(page.locator('#model-switcher-btn')).toBeVisible();
+    await page.getByRole('button', { name: 'Settings' }).first().click();
+    const dialog = page.getByRole('dialog', { name: 'Settings' });
+    // Browser preview opens on an AI provider, not the desktop-only apps tab.
+    await expect(dialog.getByRole('button', { name: 'DeepSeek', exact: true })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    const modalBox = await page.locator('#settings-modal').boundingBox();
+    expect(modalBox?.width ?? 0).toBeGreaterThanOrEqual(960);
+
+    await dialog.getByRole('button', { name: 'OpenRouter', exact: true }).click();
+    await expect(dialog.getByLabel('Filter available models')).toBeVisible();
+    const listBox = dialog.locator('div.max-h-64.overflow-y-auto');
+    await expect(listBox).toBeVisible();
+    expect((await listBox.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(200);
+
+    const addOpenRouter = dialog.locator('#settings-add-openrouter');
+    const addCompatible = dialog.getByRole('button', {
+      name: 'Add OpenAI-compatible…',
+      exact: true,
+    });
+    await addOpenRouter.click();
+    await expect(addOpenRouter).toHaveAttribute('aria-current', 'page');
+    await expect(addCompatible).not.toHaveAttribute('aria-current', 'page');
+    await expect(dialog.locator('#new-connection-preset')).toHaveValue('openrouter');
+    await expect(dialog.getByText('New connections are added after you click Add Connection.')).toBeVisible();
+    await expect(dialog.getByText('Changes are saved automatically to this device.')).toHaveCount(0);
+    expect(await addOpenRouter.locator('span').last().evaluate((el) => getComputedStyle(el).whiteSpace)).toBe(
+      'nowrap',
+    );
+    const protocol = dialog.locator('select[aria-label="API protocol"]');
+    expect(await protocol.locator('option').allTextContents()).toEqual([
+      'Chat Completions API',
+      'Responses API',
+    ]);
   });
 });

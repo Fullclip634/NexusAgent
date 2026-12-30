@@ -233,8 +233,18 @@ export function describeGrantScope(
     return 'file create/edit writes (not deletions) in this workspace (this session)';
   }
   if (risk === 'write') return 'file edits (not deletions) in this workspace (this session)';
-  return `${toolName} (this session)`;
+  const friendly = TOOL_GRANT_LABELS[toolName];
+  return `${friendly ?? toolName} (this session)`;
 }
+
+const TOOL_GRANT_LABELS: Record<string, string> = {
+  web_search: 'web searches',
+  web_fetch: 'web page reads',
+  get_app_help: 'NexusAgent guide lookups',
+  update_tasks: 'task checklist updates',
+  task_output: 'background task reads',
+  task_stop: 'background task stops',
+};
 
 /** Short version of the grant scope for the approval button; the full text stays in its tooltip. */
 export function describeGrantScopeShort(
@@ -254,7 +264,8 @@ export function describeGrantScopeShort(
   if (toolName === 'write_file' || toolName === 'apply_patch' || risk === 'write') {
     return 'file edits for this session';
   }
-  return `${toolName} for this session`;
+  const friendly = TOOL_GRANT_LABELS[toolName];
+  return `${friendly ?? toolName} for this session`;
 }
 
 const CLI_PERMISSION_LABELS: Record<CliToolKey, Record<PermissionMode, string>> = {

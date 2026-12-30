@@ -172,7 +172,7 @@ export const API_CONNECTION_PRESETS: ApiConnectionPreset[] = [
     label: 'Groq',
     name: 'Groq',
     baseUrl: 'https://api.groq.com/openai/v1',
-    model: 'llama-3.3-70b-versatile',
+    model: 'openai/gpt-oss-120b',
     apiStyle: 'chat_completions',
     requiresKey: true,
     keyPlaceholder: 'gsk_...',

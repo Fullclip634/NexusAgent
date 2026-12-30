@@ -75,7 +75,11 @@ const MarkdownView = memo(function MarkdownView({ content }: { content: string }
                 onClick={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
-                  void openExternalUrlSafe(targetUrl).catch(() => undefined);
+                  void openExternalUrlSafe(targetUrl).catch(() => {
+                    useAppStore
+                      .getState()
+                      .pushToast('error', 'Could not open that link in your browser.');
+                  });
                 }}
                 className="text-[var(--accent-text)] underline underline-offset-2"
               >
@@ -696,22 +700,31 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
               {formatTokenCount(message.tokenUsage.outputTokens)} out
             </span>
             {message.tokenUsage.cachedTokens ? (
-              <span className="font-mono">
-                {formatTokenCount(message.tokenUsage.cachedTokens)} cached
-              </span>
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono">
+                  {formatTokenCount(message.tokenUsage.cachedTokens)} cached
+                </span>
+              </>
             ) : null}
             {message.tokenUsage.totalTokens ? (
-              <span className="font-mono">
-                {formatTokenCount(message.tokenUsage.totalTokens)} turn total
-              </span>
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono">
+                  {formatTokenCount(message.tokenUsage.totalTokens)} turn total
+                </span>
+              </>
             ) : null}
             {typeof message.costUsd === 'number' ? (
-              <span
-                className="font-mono"
-                title="Estimated cost from the provider's catalog price × reported tokens"
-              >
-                {formatUsd(message.costUsd)}
-              </span>
+              <>
+                <span aria-hidden="true">·</span>
+                <span
+                  className="font-mono"
+                  title="Estimated cost from the provider's catalog price × reported tokens"
+                >
+                  {formatUsd(message.costUsd)}
+                </span>
+              </>
             ) : null}
           </div>
         )}

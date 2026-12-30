@@ -1,8 +1,12 @@
 use serde::Serialize;
 #[cfg(all(unix, not(target_os = "macos")))]
+use std::io::Read;
+#[cfg(all(unix, not(target_os = "macos")))]
 use std::path::PathBuf;
 #[cfg(all(unix, not(target_os = "macos")))]
 use std::process::{Command, Stdio};
+#[cfg(all(unix, not(target_os = "macos")))]
+use std::time::{Duration, Instant};
 
 const SERVICE_NAME: &str = "com.nexusagent.desktop";
 
@@ -49,6 +53,60 @@ fn find_binary_in_path(name: &str) -> Option<PathBuf> {
     None
 }
 
+/// `secret-tool lookup` exits 1 with empty stderr when the Secret Service is
+/// reachable but the entry does not exist; D-Bus / locked-keyring failures
+/// write an error to stderr (or fail to start). Treat only a silent lookup
+/// (or a successful one) as an available keyring.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn secret_probe_available(success: bool, stderr: &str) -> bool {
+    success || stderr.trim().is_empty()
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn probe_secret_service() -> bool {
+    let mut child = match Command::new("secret-tool")
+        .args([
+            "lookup",
+            "service",
+            SERVICE_NAME,
+            "account",
+            "__nexus_keyring_probe__",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(_) => return false,
+    };
+    let deadline = Instant::now() + Duration::from_millis(1500);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let mut stderr = String::new();
+                if let Some(mut pipe) = child.stderr.take() {
+                    let _ = pipe.read_to_string(&mut stderr);
+                }
+                return secret_probe_available(status.success(), &stderr);
+            }
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+        }
+    }
+}
+
 #[tauri::command]
 pub fn get_keychain_status() -> KeychainStatus {
     #[cfg(windows)]
@@ -67,11 +125,14 @@ pub fn get_keychain_status() -> KeychainStatus {
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        let available = find_binary_in_path("secret-tool").is_some();
+        let binary = find_binary_in_path("secret-tool").is_some();
+        let available = binary && probe_secret_service();
         KeychainStatus {
             available,
             backend: if available {
                 "libsecret (secret-tool)".to_string()
+            } else if binary {
+                "Unavailable (Secret Service locked or not running)".to_string()
             } else {
                 "Unavailable (install libsecret-tools)".to_string()
             },
@@ -707,6 +768,20 @@ fn platform_delete(_account: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn secret_probe_treats_only_silent_or_successful_lookup_as_available() {
+        assert!(secret_probe_available(true, ""));
+        // Missing entry: secret-tool exits 1 with empty stderr when the service works.
+        assert!(secret_probe_available(false, ""));
+        assert!(!secret_probe_available(
+            false,
+            "Cannot autolaunch D-Bus without X11 $DISPLAY"
+        ));
+        // Error output is not an available keyring even if exit code was 0.
+        assert!(secret_probe_available(true, "warning"));
+    }
 
     #[test]
     fn validates_keychain_accounts() {

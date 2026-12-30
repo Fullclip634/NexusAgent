@@ -3,6 +3,7 @@ import { parseGeminiModelCatalog } from '../providers/gemini';
 import { parseCompatibleModelCatalog } from '../providers/openai';
 import {
   formatContextWindowSize,
+  getApiConnectionPreset,
   getApiModelOptions,
   getEffortOptions,
   normalizeDeepSeekModelId,
@@ -164,6 +165,30 @@ describe('model catalog parsing', () => {
       reasoningDefaultEnabled: false,
     });
     expect(catalog.entries['acme/epoch']).toEqual({ expiresAt: 1790000000 * 1000 });
+  });
+
+  it('skips non-text output models (audio/image/video) from chat catalogs', () => {
+    const catalog = parseCompatibleModelCatalog({
+      data: [
+        {
+          id: 'google/lyria-4',
+          architecture: { input_modalities: ['text'], output_modalities: ['audio'] },
+        },
+        {
+          id: 'google/gemini-omni',
+          architecture: { input_modalities: ['text', 'audio'], output_modalities: ['text', 'audio'] },
+        },
+        { id: 'legacy-no-architecture' },
+      ],
+    });
+    // text+audio (music/audio generation) is not a chat model either.
+    expect(catalog.ids).toEqual(['legacy-no-architecture']);
+    expect(catalog.entries['google/lyria-4']).toBeUndefined();
+    expect(catalog.entries['google/gemini-omni']).toBeUndefined();
+  });
+
+  it('defaults the Groq preset to the current GPT-OSS 120B model', () => {
+    expect(getApiConnectionPreset('groq')?.model).toBe('openai/gpt-oss-120b');
   });
 
   it('reads inputTokenLimit from Gemini model lists', () => {

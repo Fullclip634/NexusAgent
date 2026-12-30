@@ -20,7 +20,8 @@ import { formatRelativeTime } from '../lib/diffUtils';
 import { isTauriRuntime } from '../lib/tauriBridge';
 import { getPresetLabel, getProvider, isCliProvider } from '../providers';
 import { useAppStore } from '../store/useAppStore';
-import type { ProviderId } from '../types';
+import { getConnectionPreset } from '../providers';
+import type { ApiProviderId, ProviderId } from '../types';
 import { CliStatusPanel } from './CliStatusPanel';
 import { FileTree } from './FileTree';
 import { ProviderIcon } from './ProviderIcon';
@@ -47,6 +48,7 @@ export function LeftSidebar() {
   const runStates = useAppStore((s) => s.runStates);
   const threadQueues = useAppStore((s) => s.threadQueues);
   const isCompacting = useAppStore((s) => s.isCompacting);
+  const providers = useAppStore((s) => s.settings.providers);
 
   const createThread = useAppStore((s) => s.createThread);
   const createThreadInWorktree = useAppStore((s) => s.createThreadInWorktree);
@@ -264,12 +266,20 @@ export function LeftSidebar() {
                                 className="h-3 w-3 shrink-0 text-[var(--text-muted)]"
                                 aria-hidden="true"
                               />
-                              <span className="min-w-0 truncate">Choose a model</span>
+                              <span className="min-w-0 truncate">No model selected</span>
                             </>
                           ) : (
                             <>
                               <ProviderIcon
                                 providerId={thread.providerId}
+                                preset={
+                                  isCliProvider(thread.providerId)
+                                    ? undefined
+                                    : getConnectionPreset(
+                                        thread.providerId as ApiProviderId,
+                                        providers[thread.providerId as ApiProviderId],
+                                      )?.key
+                                }
                                 model={thread.model}
                                 size={12}
                               />

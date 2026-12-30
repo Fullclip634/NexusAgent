@@ -61,8 +61,19 @@ pub enum ApiFetchEvent {
 
 fn is_forbidden_special_ip(ip: &IpAddr) -> bool {
     match ip {
-        IpAddr::V4(v4) => v4.is_link_local() || v4.is_unspecified(),
-        IpAddr::V6(v6) => v6.is_unicast_link_local() || v6.is_unspecified(),
+        IpAddr::V4(v4) => {
+            let octets = v4.octets();
+            v4.is_link_local()
+                || v4.is_unspecified()
+                // Carrier-grade NAT 100.64.0.0/10 (shared address space).
+                || (octets[0] == 100 && (64..128).contains(&octets[1]))
+        }
+        IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_forbidden_special_ip(&IpAddr::V4(mapped));
+            }
+            v6.is_unicast_link_local() || v6.is_unspecified()
+        }
     }
 }
 
@@ -487,6 +498,10 @@ mod tests {
             "http://10.0.0.5/v1",
             "http://172.16.0.2:11434/v1",
             "http://169.254.169.254/latest/meta-data/iam",
+            "http://100.64.0.1/v1",
+            "http://100.127.255.254/v1",
+            "https://[::ffff:169.254.169.254]/latest/meta-data/iam",
+            "https://[::ffff:100.64.0.1]/v1",
             "https://[fe80::1]/",
             "ftp://api.openai.com/x",
             "file:///etc/passwd",

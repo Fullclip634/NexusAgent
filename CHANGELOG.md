@@ -5,6 +5,32 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.20.0] - 2026-12-30
+
+### Fixed
+
+- **Provider presets:** Groq now defaults to `openai/gpt-oss-120b` (Groq shut down `llama-3.3-70b-versatile` for free/developer tiers on 2026-08-16).
+- **Toasts above modals:** `--z-toast` moved above modal/confirm/palette/floating layers (90), so connection/model-fetch toasts triggered from Settings are visible and clickable instead of dimmed behind the dialog.
+- **@ mention menu:** subagent names (`@explore`, `@plan`, `@general`, custom agents) no longer shrink/truncate next to their descriptions; the name is fixed-width and the description truncates with a tooltip.
+- **Browser preview local-AI-app states:** Local AI apps rows in the sidebar and Settings show **Desktop app only** instead of "Not installed", and the model switcher hides the 11 CLI rows / "Show not installed (11)" in favor of a desktop-only note.
+- **Desktop-only web tools:** `web_search` / `web_fetch` are no longer advertised to Direct API models in browser preview (new `filterBuiltinToolsForRuntime`), so models do not waste tokens calling tools that can only fail without Tauri.
+- **Rust HTTP proxy SSRF check:** blocks IPv4-mapped IPv6 (e.g. `::ffff:169.254.169.254`) and carrier-grade NAT `100.64.0.0/10`, matching `web_tools.rs`; added Rust unit cases.
+- **Settings modal & OpenRouter add flow:** wider/taller modal (`max-w-[1120px]`, up to 840px), nav labels stay on one line (`w-60`, no-wrap), API Protocol options shortened with a helper line, taller model list, footer explains that a new connection needs **Add Connection**, browser preview opens on an AI provider form instead of the desktop-only Local AI apps tab, and **Add OpenRouter…** now highlights itself rather than **Add OpenAI-compatible…**.
+- **Model switcher:** filters out non-text-output models using `architecture.output_modalities` (e.g. audio/music models such as Lyria), renders long names on their own wrapping line with metadata (Free/Expired/context/efforts) on a second line separated by `·`, shortens the custom-model placeholder so it no longer clips, and shows the OpenRouter mark in the thread list via the connection preset.
+- **Token footer:** `in · out · turn total · cost` segments are consistently separated.
+- **First-run clarity:** hides the context meter (`≈0 / 200.0k tokens`) and starter prompts until a model and folder are ready, hides the **Subagents** chip when no workspace is open, gives the title-bar **Choose a model** button the same 32px control height as its neighbors, uses "No model selected" in the thread row, and explains in tooltips/Help how title-bar Mode (Agent/Chat) interacts with composer Permissions.
+- **Right panel, palette & Help polish:** `Ctrl/Cmd+Shift+B` opens the right panel on **Artifacts** by default (initial drawer tab is Preview); MCP settings copy no longer renders literal backticks and lists every CLI that keeps its own MCP configuration (Antigravity, Cline, Gemini, Kilo, Pi, Hermes); the command palette opens with **`Ctrl/Cmd+K`** (focus composer moved to `Ctrl/Cmd+Shift+K`), shows real shortcut keycaps instead of `→`, and uses a softer focus ring; Help has a bottom scroll fade; the MCP `0/0` counter is hidden when empty.
+- **Mobile approval buttons:** on <640px the order is Deny → Allow once → full-width session grant (previously the session grant sat above both).
+- **Error & permission copy:** 429 rate-limit text says "switch to another model or provider" (no longer assumes free models), `insufficient_quota` is classified as a quota/rate limit before the generic 403 denial branch, `web_search` / `web_fetch` grant scopes use friendly labels instead of raw tool IDs, and Help troubleshooting no longer tells end users to open the NexusAgent repository as their workspace.
+- **Silent failures:** failed external-link opens show an error toast, Linux keychain availability now probes the Secret Service (`secret-tool lookup` with a timeout; locked/missing daemon reports unavailable) instead of only checking `PATH`, and persistence write failures dispatch a toast instead of silently falling back to a different storage backend.
+- **Title bar tooltips:** Settings (`Ctrl/Cmd+,`), sidebar (`Ctrl/Cmd+Shift+L`) and right panel (`Ctrl/Cmd+Shift+B`) show their shortcuts.
+- **Docs & bundle:** README no longer claims `npm run build` itself runs the bundle smoke check (documents the command and CI, plus macOS CI); legacy Claude 4.x budget-based thinking is retained with a comment for Bedrock/self-hosted compatibility; the center resizable panel declares `defaultSize` (removes the react-resizable-panels warning); the chunk warning threshold is raised above the intentionally lazy-loaded Monaco core and PDF.js chunks.
+
+### Tests
+
+- **524 unit tests** across 75 files (new: Groq preset, non-text modality filtering, runtime web-tool filter, friendly grant scopes, mobile approval ordering, storage persistence-error events; plus existing tests updated for new copy/settings defaults).
+- **44 Playwright visual tests** (new: toasts above modals, readable @mention names, Ctrl+K palette/keycaps/Ctrl+Shift+K, first-run hides premature controls, wide Settings/OpenRouter quick-add/footer/model list; browser-preview tests updated for desktop-only CLI rows and web-tool filtering).
+
 ## [0.19.0] - 2026-12-30
 
 ### Fixed

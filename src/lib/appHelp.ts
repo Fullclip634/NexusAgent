@@ -63,7 +63,7 @@ export const APP_HELP_SECTIONS: HelpSection[] = [
       'Auto-edit — edits apply automatically; shell commands still ask.',
       'Full auto — only sensitive actions ask, such as commands touching secrets or paths outside the workspace.',
       'Approval dialog: Allow once, Always allow for this session, or Deny. Claude Code, CodeBuddy, and Codex CLI permission prompts can route to the same dialog through the approval bridge.',
-      'Switch modes from the permission selector in the composer, or in Settings → Agent & Behavior.',
+      'Two separate controls: Mode (Agent / Chat, in the title bar) decides whether file, web and command tools run at all; Permissions (Plan / Ask / Auto-edit / Full auto, in the composer) decides which tool calls ask for approval. Switch permission modes from the composer selector or Settings → Agent & Behavior.',
     ],
   },
   {
@@ -111,7 +111,7 @@ export const APP_HELP_SECTIONS: HelpSection[] = [
     title: 'Keyboard shortcuts',
     summary: 'On macOS use Cmd; on Windows and Linux use Ctrl.',
     points: [
-      'Ctrl/Cmd + K — focus the composer',
+      'Ctrl/Cmd + K — open the command palette; Ctrl/Cmd + Shift + K — focus the composer',
       'Ctrl/Cmd + P — quick open files; Ctrl/Cmd + Shift + P — command palette; Ctrl/Cmd + Shift + F — search in files',
       'Ctrl/Cmd + Shift + B — toggle the right panel; Ctrl/Cmd + Shift + G — open the Git tab',
       'Ctrl/Cmd + Shift + L — toggle the sidebar; Ctrl/Cmd + ` — toggle the terminal',
@@ -159,7 +159,7 @@ export const APP_HELP_SECTIONS: HelpSection[] = [
       'A CLI shows "Sign in needed" — open Settings → Local AI apps, use Sign in, then re-detect.',
       'Rate limited (429) or a failed turn — the failed prompt is not sent again; retry or switch models, then continue.',
       'Keychain error on save — the key was not stored. Use Retry save; on Linux make sure a Secret Service (gnome-keyring or KWallet) is unlocked.',
-      'An answer about NexusAgent looks wrong — open the NexusAgent repository as the workspace, or attach README.md; the assistant can look up this guide with its get_app_help tool.',
+      'An answer about NexusAgent looks wrong — check Help (?) or the README link in Help; the assistant can look up the built-in guide with its get_app_help tool.',
       'Updates — Settings → Agent & Behavior → Check for updates (desktop app).',
     ],
   },

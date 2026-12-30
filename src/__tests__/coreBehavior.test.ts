@@ -266,6 +266,15 @@ describe('permissions and native tool enforcement', () => {
     expect(describeGrantScope('write_file', 'write')).toContain('not deletions');
   });
 
+  it('uses friendly action labels in session-grant scopes instead of raw tool ids', () => {
+    expect(describeGrantScope('web_search', 'command')).toBe('web searches (this session)');
+    expect(describeGrantScope('web_fetch', 'command')).toBe('web page reads (this session)');
+    expect(describeGrantScope('get_app_help', 'read')).toBe(
+      'NexusAgent guide lookups (this session)',
+    );
+    expect(describeGrantScope('web_search', 'command')).not.toContain('web_search');
+  });
+
   it('advertises only read tools in Plan mode', () => {
     const planNames = getBuiltinToolDefinitions('plan').map((t) => t.name);
     expect(planNames).toEqual([

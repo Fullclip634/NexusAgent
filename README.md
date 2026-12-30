@@ -2,7 +2,7 @@
 
 A desktop app for working with AI coding assistants. It runs on Windows, macOS, and Linux (Tauri v2) and connects either to the local AI apps you already have — Claude Code, Codex, GitHub Copilot, OpenCode, Kilo Code, CodeBuddy, Cline, Gemini, Pi, Hermes Agent, and Google Antigravity — or to direct API providers and local OpenAI-compatible servers.
 
-Version: 0.19.0 · License: MIT ([LICENSE](LICENSE)) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
+Version: 0.20.0 · License: MIT ([LICENSE](LICENSE)) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
 
 ## Screenshots
 
@@ -34,6 +34,7 @@ Screenshots show a sample workspace and conversation.
 - Choose how much the assistant may do without asking: Plan (read-only), Ask, Auto-edit, or Full auto (asks only for sensitive actions). Direct API chats, Claude Code, CodeBuddy, and Codex ask in the approval dialog; other local AI apps run headless and deny unapproved actions. Settings → Agent & Behavior shows a plain summary for each mode, with per-CLI flags under Details.
 - Open the right panel for **Artifacts** (live HTML/SVG/Markdown previews), **Code** (file editor and diff viewer for workspace files and proposed edits), **Git** (status, branches, worktrees) and **Tasks** (background shell commands). Toggle it with `Ctrl/Cmd + Shift + B`; `Ctrl/Cmd + Shift + C` is left to terminal/browser copy.
 - Open a built-in terminal at the bottom of the chat with the title-bar button or `Ctrl+Backquote`: a real PTY shell in the project folder (PowerShell on Windows, `$SHELL` on macOS/Linux) with tabs, restart, clickable links, and copy.
+- Press `Ctrl/Cmd + K` for the command palette (search commands, threads, files and workspace text; shortcut keycaps shown inline); `Ctrl/Cmd + Shift + K` focuses the message box.
 - Add MCP servers — local stdio processes or remote Streamable HTTP / legacy SSE endpoints — to give Direct API chats and the Claude Code, CodeBuddy, GitHub Copilot, Codex, and OpenCode CLIs extra tools; Gemini, Kilo, Pi, Hermes, Antigravity, and Cline keep their own MCP configuration. Servers you name after a known service (GitHub, Slack, Notion, PostgreSQL, Playwright, …) show that service's mark in Settings and in the activity timeline, with a generic plug for anything unrecognized.
 - Add a browser in one click: Settings → MCP Servers → **Browser automation** adds **Playwright Browser** or **Chrome DevTools** (both open source, run locally through `npx`) so the assistant can open pages, click, take screenshots, and read console logs under the normal approval prompt. The MCP client starts them in the active thread's workspace, including worktree threads.
 - Store API keys in the OS keychain (Windows Credential Manager, macOS Keychain, Linux libsecret) rather than the app's JSON state or localStorage (the browser preview used for UI development stores keys in localStorage only).
@@ -123,7 +124,7 @@ npm run build
 cd src-tauri && cargo fmt --all -- --check && cargo clippy --all-targets --locked -- -D warnings && cargo test --locked
 ```
 
-CI runs lint, tests (including the accessibility smoke test), the production build, and a bundle smoke check on Linux, plus formatting, Clippy, and tests on Linux and Windows. The build also runs `node .github/scripts/verify-frontend-build.mjs` locally to check that `dist/index.html` still points at a real bundle.
+CI runs lint, tests (including the accessibility smoke test), the production build, and a bundle smoke check on Linux, plus formatting, Clippy, and tests on Linux, macOS, and Windows. To run the same bundle smoke check locally after `npm run build`, run `node .github/scripts/verify-frontend-build.mjs` to confirm `dist/index.html` still points at a real bundle.
 
 ## Releasing
 

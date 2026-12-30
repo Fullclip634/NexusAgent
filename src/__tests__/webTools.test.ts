@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   executeAgentTool,
+  filterBuiltinToolsForRuntime,
   filterBuiltinToolsForWorkspace,
   getBuiltinToolDefinitions,
 } from '../lib/agentTools';
@@ -18,6 +19,17 @@ describe('built-in web tools for API providers', () => {
     const plan = getBuiltinToolDefinitions('plan').map((tool) => tool.name);
     expect(plan).not.toContain('web_search');
     expect(plan).not.toContain('web_fetch');
+  });
+
+  it('does not advertise desktop-only web tools when running in browser preview', () => {
+    const definitions = getBuiltinToolDefinitions('ask');
+    const browser = filterBuiltinToolsForRuntime(definitions, false).map((tool) => tool.name);
+    expect(browser).not.toContain('web_search');
+    expect(browser).not.toContain('web_fetch');
+    expect(browser).toContain('read_file');
+    expect(browser).toContain('update_tasks');
+    const desktop = filterBuiltinToolsForRuntime(definitions, true).map((tool) => tool.name);
+    expect(desktop).toEqual(expect.arrayContaining(['web_search', 'web_fetch']));
   });
 
   it('declares query/url parameters for the model', () => {

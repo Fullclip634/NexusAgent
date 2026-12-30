@@ -165,9 +165,6 @@ export function friendlyErrorMessage(raw: string): string {
   ) {
     return 'Your API key was rejected. Check the key for this provider in Settings and try again.';
   }
-  if (/\b403\b|forbidden|permission denied|insufficient[_-]?quota/.test(text)) {
-    return 'This provider denied access. Check your API key permissions or account plan, then try again.';
-  }
   if (isRateLimitError(text)) {
     const detail = firstMeaningfulLine(
       readable.replace(/^HTTP\s+429\s*:?\s*/i, ''),
@@ -180,7 +177,10 @@ export function friendlyErrorMessage(raw: string): string {
         : '';
     return `The provider is rate-limiting requests or your quota is used up.${
       usefulDetail ? ` ${usefulDetail}` : ''
-    } Wait a moment, then retry — or try another free model.`;
+    } Wait a moment, then retry — or switch to another model or provider.`;
+  }
+  if (/\b403\b|forbidden|permission denied/.test(text)) {
+    return 'This provider denied access. Check your API key permissions or account plan, then try again.';
   }
   if (isModelSelectionError(original) || isModelSelectionError(readable)) {
     const detail = providerDetail(readable);
