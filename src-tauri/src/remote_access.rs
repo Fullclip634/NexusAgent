@@ -391,12 +391,69 @@ fn validated_remote_action(body: &[u8]) -> Option<String> {
             "threadId": text_field("threadId", 200)?,
             "title": text_field("title", 200)?,
         }),
+        "set_permission" => {
+            let mode = text_field("mode", 40)?;
+            if !matches!(mode.as_str(), "plan" | "ask" | "auto_edit" | "full_auto") {
+                return None;
+            }
+            serde_json::json!({
+                "type": "set_permission",
+                "threadId": text_field("threadId", 200)?,
+                "mode": mode,
+            })
+        }
+        "set_model" => {
+            let provider_id = text_field("providerId", 120)?;
+            let model = value.get("model").and_then(|v| v.as_str())?.trim();
+            if model.chars().count() > 200 {
+                return None;
+            }
+            let mut action = serde_json::json!({
+                "type": "set_model",
+                "threadId": text_field("threadId", 200)?,
+                "providerId": provider_id,
+                "model": model,
+            });
+            if let Some(style) = value.get("apiStyle").and_then(|v| v.as_str()) {
+                if !matches!(style, "chat_completions" | "responses") {
+                    return None;
+                }
+                action["apiStyle"] = serde_json::Value::String(style.to_string());
+            }
+            action
+        }
+        "set_effort" => {
+            let effort = value
+                .get("effort")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            if effort.chars().count() > 64 {
+                return None;
+            }
+            serde_json::json!({
+                "type": "set_effort",
+                "threadId": text_field("threadId", 200)?,
+                "effort": effort,
+            })
+        }
+        "set_prompt_mode" => {
+            let mode = value.get("mode").and_then(|v| v.as_str())?;
+            if !matches!(mode, "agentic" | "chat") {
+                return None;
+            }
+            serde_json::json!({ "type": "set_prompt_mode", "mode": mode })
+        }
         "approval" => {
             let choice = value.get("choice").and_then(|v| v.as_str())?;
             if !matches!(choice, "allow" | "always" | "deny") {
                 return None;
             }
-            serde_json::json!({ "type": "approval", "choice": choice })
+            serde_json::json!({
+                "type": "approval",
+                "approvalId": text_field("approvalId", 200)?,
+                "choice": choice,
+            })
         }
         _ => return None,
     };
@@ -1612,10 +1669,50 @@ mod tests {
             Some(r#"{"threadId":"t1","title":"New name","type":"rename_thread"}"#)
         );
         assert_eq!(
-            action(r#"{"type":"approval","choice":"always"}"#).as_deref(),
-            Some(r#"{"choice":"always","type":"approval"}"#)
+            action(r#"{"type":"approval","approvalId":" apr-1 ","choice":"always"}"#).as_deref(),
+            Some(r#"{"approvalId":"apr-1","choice":"always","type":"approval"}"#)
         );
-        assert!(action(r#"{"type":"approval","choice":"maybe"}"#).is_none());
+        // Approvals must be bound to a specific request id; stale/unknown ids are rejected.
+        assert!(action(r#"{"type":"approval","choice":"always"}"#).is_none());
+        assert!(action(r#"{"type":"approval","approvalId":"","choice":"allow"}"#).is_none());
+        assert!(action(r#"{"type":"approval","approvalId":"apr-1","choice":"maybe"}"#).is_none());
+        assert_eq!(
+            action(r#"{"type":"set_permission","threadId":"t1","mode":"plan"}"#).as_deref(),
+            Some(r#"{"mode":"plan","threadId":"t1","type":"set_permission"}"#)
+        );
+        assert!(action(r#"{"type":"set_permission","threadId":"t1","mode":"yolo"}"#).is_none());
+        assert!(action(r#"{"type":"set_permission","mode":"plan"}"#).is_none());
+        assert_eq!(
+            action(r#"{"type":"set_model","threadId":"t1","providerId":"openai-compatible:deepseek","model":"deepseek-v4-pro","apiStyle":"chat_completions"}"#).as_deref(),
+            Some(r#"{"apiStyle":"chat_completions","model":"deepseek-v4-pro","providerId":"openai-compatible:deepseek","threadId":"t1","type":"set_model"}"#)
+        );
+        assert_eq!(
+            action(r#"{"type":"set_model","threadId":"t1","providerId":"anthropic","model":""}"#)
+                .as_deref(),
+            Some(r#"{"model":"","providerId":"anthropic","threadId":"t1","type":"set_model"}"#)
+        );
+        assert!(action(r#"{"type":"set_model","threadId":"t1","providerId":"x","model":"m","apiStyle":"websocket"}"#).is_none());
+        assert!(action(r#"{"type":"set_model","threadId":"t1","model":"m"}"#).is_none());
+        assert_eq!(
+            action(r#"{"type":"set_effort","threadId":"t1","effort":"high"}"#).as_deref(),
+            Some(r#"{"effort":"high","threadId":"t1","type":"set_effort"}"#)
+        );
+        assert_eq!(
+            action(r#"{"type":"set_effort","threadId":"t1","effort":""}"#).as_deref(),
+            Some(r#"{"effort":"","threadId":"t1","type":"set_effort"}"#)
+        );
+        assert!(action(r#"{"type":"set_effort","threadId":"t1","effort":"huge"}"#).is_some());
+        assert!(action(&format!(
+            r#"{{"type":"set_effort","threadId":"t1","effort":"{}"}}"#,
+            "a".repeat(65)
+        ))
+        .is_none());
+        assert!(action(r#"{"type":"set_effort","effort":"high"}"#).is_none());
+        assert_eq!(
+            action(r#"{"type":"set_prompt_mode","mode":"chat"}"#).as_deref(),
+            Some(r#"{"mode":"chat","type":"set_prompt_mode"}"#)
+        );
+        assert!(action(r#"{"type":"set_prompt_mode","mode":"turbo"}"#).is_none());
         assert!(action(r#"{"type":"delete_thread"}"#).is_none());
         assert!(action(r#"{"type":"eval"}"#).is_none());
         assert!(action("not json").is_none());

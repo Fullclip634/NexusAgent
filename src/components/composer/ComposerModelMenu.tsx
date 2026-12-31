@@ -35,6 +35,7 @@ import {
 } from '../../lib/cliStatus';
 import { formatPricePerMillion, } from '../../lib/cost';
 import { isTauriRuntime, } from '../../lib/tauriBridge';
+import { isRemoteClient } from '../../lib/remoteClient';
 import { useAppStore } from '../../store/useAppStore';
 import { ProviderBadge, ProviderIcon } from '../ProviderIcon';
 import type { ComposerController } from './useComposerController';
@@ -576,6 +577,11 @@ export function ComposerModelMenu({ ctx }: { ctx: ComposerController }) {
                         </div>
                       </div>
 
+                      {isRemoteClient() ? (
+                        <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 px-2.5 py-2 text-[11px] text-[var(--text-muted)]">
+                          Custom models and API keys are managed on the desktop app.
+                        </div>
+                      ) : (
                       <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 p-2">
                         <div className="mb-1 px-0.5 text-[11px] text-[var(--text-muted)]">
                           Add to{' '}
@@ -614,6 +620,7 @@ export function ComposerModelMenu({ ctx }: { ctx: ComposerController }) {
                           </button>
                         </div>
                       </div>
+                      )}
                     </div>,
                     document.body,
                   )

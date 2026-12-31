@@ -417,7 +417,8 @@ export function AutomationSection() {
             <p className="text-[11px] text-[var(--warning)]">
               Encrypted (HTTPS) with a temporary self-signed certificate. Your phone browser will
               show a one-time warning — verify the fingerprint below before continuing. Anyone with
-              this link can send prompts to NexusAgent while remote control is running.
+              this link can send prompts, change the model or permissions, and approve tool actions
+              (Allow/Deny) while remote control is running.
             </p>
             {qrDataUrl && (
               <div className="inline-block rounded-lg bg-white p-2">

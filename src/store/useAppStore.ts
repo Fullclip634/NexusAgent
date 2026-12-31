@@ -16,6 +16,7 @@ import { createWorkspaceActions } from './slices/workspaceActions';
 import { createThreadsActions } from './slices/threadsActions';
 import { createTasksActions } from './slices/tasksActions';
 import { createScheduleActions } from './slices/scheduleActions';
+import { createGoalActions } from './slices/goalActions';
 import { createCheckpointsActions } from './slices/checkpointsActions';
 
 export const useAppStore = create<AppState>((set, get) => {
@@ -126,6 +127,7 @@ export const useAppStore = create<AppState>((set, get) => {
     ...createThreadsActions(set, get, rt),
     ...createTasksActions(set, get),
     ...createScheduleActions(set, get),
+  ...createGoalActions(set, get),
     ...createCheckpointsActions(set, get),
   };
 });

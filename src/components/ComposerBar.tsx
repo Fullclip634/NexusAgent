@@ -10,6 +10,7 @@ import {
   Shield,
   Upload,
   X,
+  Target,
 } from 'lucide-react';
 import type { } from '../types';
 import { useComposerController } from './composer/useComposerController';
@@ -17,6 +18,7 @@ import { ComposerSlashMenu } from './composer/ComposerSlashMenu';
 import { ComposerMentionMenu } from './composer/ComposerMentionMenu';
 import { ComposerControls } from './composer/ComposerControls';
 import { ComposerFooter } from './composer/ComposerFooter';
+import { MAX_GOAL_STEPS } from '../lib/goals';
 export function ComposerBar() {
   const ctx = useComposerController();
   const {
@@ -417,6 +419,26 @@ export function ComposerBar() {
               </span>
               <span className="hidden shrink-0 text-[11px] text-[var(--text-muted)] sm:inline">
                 Keep typing — follow-ups are queued.
+              </span>
+            </div>
+          )}
+
+          {activeThread?.goal && (
+            <div
+              data-testid="goal-strip"
+              className="mb-1.5 flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-[11px] text-[var(--text-secondary)]"
+            >
+              <Target className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />
+              <span className="min-w-0 flex-1 truncate" title={activeThread.goal.objective}>
+                <span className="font-semibold text-[var(--text-primary)]">
+                  Goal · {activeThread.goal.status}
+                  {activeThread.goal.status === 'active'
+                    ? ` · checkpoint ${activeThread.goal.steps}/${MAX_GOAL_STEPS}`
+                    : ''}
+                </span>
+                {' — '}
+                {activeThread.goal.objective}
+                {activeThread.goal.note ? ` · ${activeThread.goal.note}` : ''}
               </span>
             </div>
           )}
