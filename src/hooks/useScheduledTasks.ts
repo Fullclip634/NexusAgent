@@ -1,5 +1,7 @@
 import { useEffect } from 'react';
 import { runDueScheduledTasks } from '../lib/scheduledRunner';
+import { isRemoteClient } from '../lib/remoteClient';
+import { isTauriRuntime } from '../lib/tauriBridge';
 
 const TICK_MS = 20_000;
 const FIRST_TICK_MS = 8_000;
@@ -10,6 +12,7 @@ const FIRST_TICK_MS = 8_000;
  */
 export function useScheduledTasks() {
   useEffect(() => {
+    if (!isTauriRuntime() || isRemoteClient()) return;
     let first: ReturnType<typeof setTimeout> | null = null;
     const tick = () => {
       void runDueScheduledTasks().catch(() => undefined);

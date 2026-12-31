@@ -1,17 +1,20 @@
-//! Token-protected HTTPS LAN remote console for NexusAgent.
+//! Token-protected HTTPS LAN remote control that serves the real NexusAgent UI.
 //!
-//! Lets a phone or another computer on the same network (via the QR/link shown
-//! in Settings → Automation) view the active conversation and send prompts or
-//! stop the current run while the desktop app is open.
+//! `remote_access_start` binds a local HTTPS server (rustls + ephemeral ECDSA
+//! P-256 self-signed certificate generated in memory via `ring`; plain HTTP is
+//! rejected) and hands out a QR link (`https://<lan-ip>:<port>/?token=<token>`).
+//! The phone opens the same embedded frontend shell the desktop uses; a marker
+//! meta tag makes that page boot as a mirror client that polls
+//! `/api/remote/state` and forwards prompts, Stop and thread actions to
+//! `/api/remote/action`, which the desktop executes on its live store.
 //!
 //! Security model:
-//! - Encrypted end-to-end with TLS (rustls + ephemeral ECDSA P-256 self-signed
-//!   certificate generated in memory via `ring`). Plain HTTP is rejected.
 //! - The SHA-256 certificate fingerprint is surfaced in Settings → Automation
 //!   so users on untrusted Wi-Fi can verify it before accepting the warning.
-//! - Every route requires the 128-bit session token checked in constant time.
-//!   The web page immediately strips `?token=` from the URL bar and sends the
-//!   token in the `X-Remote-Token` header on API calls.
+//! - Every route requires the 128-bit session token, checked in constant time:
+//!   the one-time `?token=` link is exchanged for an HttpOnly, Secure,
+//!   SameSite=Strict cookie when the app shell is served; API callers may also
+//!   send `X-Remote-Token`. Cross-origin POSTs are rejected.
 //! - Each connection runs on a bounded worker thread with per-IP limits and
 //!   strict total deadlines, so unauthenticated or slow clients cannot stall
 //!   real requests.
@@ -30,7 +33,6 @@ use tauri::{AppHandle, Emitter};
 
 const MAX_HEAD_BYTES: usize = 16 * 1024;
 const MAX_BODY_BYTES: usize = 64 * 1024;
-const MAX_SNAPSHOT_BYTES: usize = 200_000;
 const MAX_CONCURRENT_CONNS: usize = 64;
 const MAX_CONNS_PER_IP: usize = 16;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(3);
@@ -38,39 +40,10 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(3);
 const READ_STEP_CAP: Duration = Duration::from_secs(1);
 
-const PAGE_CSP: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
-
-const PAGE_HTML: &str = r#"<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>NexusAgent Remote</title>
-<style>
-body{font-family:system-ui,sans-serif;background:#0b0c0e;color:#e7e9ee;margin:0;display:flex;flex-direction:column;height:100vh}
-header{padding:10px 14px;border-bottom:1px solid #23262d;font-weight:600;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-#s{opacity:.65;font-size:12px;font-weight:400}
-pre{flex:1;overflow:auto;padding:12px 14px;white-space:pre-wrap;word-break:break-word;margin:0;font:13px/1.55 ui-monospace,monospace}
-form{display:flex;gap:8px;padding:10px;border-top:1px solid #23262d}
-input{flex:1;min-width:0;background:#16181d;border:1px solid #2c3038;color:#e7e9ee;border-radius:8px;padding:10px;font-size:15px}
-button{background:#f4f4f5;border:0;color:#0a0a0b;border-radius:8px;padding:10px 14px;font-size:14px;font-weight:600}
-button.ghost{background:#2a2e36;color:#f4f4f5;font-weight:500}
-</style></head>
-<body>
-<header>NexusAgent Remote <span id="s">connecting…</span></header>
-<pre id="log">Loading…</pre>
-<form id="f"><input id="m" placeholder="Message NexusAgent…" autocomplete="off"><button type="submit">Send</button><button type="button" class="ghost" id="stop">Stop</button></form>
-<script>
-var params=new URLSearchParams(location.search);
-var hashParams=new URLSearchParams(location.hash.replace(/^#/,''));
-var token=params.get('token')||hashParams.get('token')||'';
-if(token&&history.replaceState){history.replaceState(null,'','/');}
-var log=document.getElementById('log'),st=document.getElementById('s');
-function api(p,opts){var o=Object.assign({cache:'no-store'},opts||{});o.headers=Object.assign({},o.headers||{},{'X-Remote-Token':token});return fetch(p,o);}
-function poll(){api('/api/state').then(function(r){if(!r.ok)throw new Error(r.status);return r.json();}).then(function(d){log.textContent=d.text||'(no conversation yet)';st.textContent=d.title?('· '+d.title):'· connected';log.scrollTop=log.scrollHeight;}).catch(function(){st.textContent='· disconnected';});}
-setInterval(poll,1500);poll();
-document.getElementById('f').addEventListener('submit',function(e){e.preventDefault();var m=document.getElementById('m');var text=m.value.trim();if(!text)return;m.value='';st.textContent='sending…';api('/api/send',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({text:text})}).then(function(r){if(!r.ok)throw new Error(r.status);st.textContent='sent';setTimeout(poll,600);}).catch(function(err){st.textContent='failed: '+err.message;});});
-document.getElementById('stop').addEventListener('click',function(){api('/api/stop',{method:'POST'}).then(function(r){if(!r.ok)throw new Error(r.status);st.textContent='stopping…';poll();}).catch(function(err){st.textContent='failed: '+err.message;});});
-</script>
-</body></html>
-"#;
+const MAX_SNAPSHOT_BYTES: usize = 2_000_000;
+const COOKIE_NAME: &str = "nexus_remote";
+const APP_CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self'; frame-src 'self' blob: data:; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'";
+const REMOTE_MARKER: &str = "<meta name=\"nexus-remote\" content=\"1\">";
 
 type EventEmitterFn = Arc<dyn Fn(&str, String) + Send + Sync>;
 
@@ -126,6 +99,8 @@ impl Drop for ConnGuard {
     }
 }
 
+type AssetLookupFn = Arc<dyn Fn(&str) -> Option<(Vec<u8>, String)> + Send + Sync>;
+
 struct SessionState {
     stop: AtomicBool,
     port: u16,
@@ -134,6 +109,7 @@ struct SessionState {
     cert_fingerprint: String,
     tls_config: Arc<ServerConfig>,
     limits: Arc<ConnLimits>,
+    assets: AssetLookupFn,
 }
 
 struct ServerCtl {
@@ -315,16 +291,116 @@ fn header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
         .map(|(_, v)| v.as_str())
 }
 
+fn cookie_value<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    let raw = header(headers, "cookie")?;
+    for pair in raw.split(';') {
+        if let Some((key, value)) = pair.trim().split_once('=') {
+            if key == name {
+                return Some(value);
+            }
+        }
+    }
+    None
+}
+
 fn authorized_head(head: &RequestHead, token: &str) -> bool {
     if token.is_empty() {
         return false;
     }
     let candidate = header(&head.headers, "x-remote-token")
         .map(str::to_string)
-        .or_else(|| query_value(&head.query, "token"));
+        .or_else(|| query_value(&head.query, "token"))
+        .or_else(|| cookie_value(&head.headers, COOKIE_NAME).map(str::to_string));
     candidate
         .map(|c| constant_time_eq(&c, token))
         .unwrap_or(false)
+}
+
+/// Inserts the remote-client marker into the SPA shell so the real frontend
+/// boots in LAN-mirror mode. The shell's CSP allows only same-origin scripts,
+/// so this is a plain meta tag rather than an inline script.
+fn inject_remote_marker(html: &str) -> String {
+    if html.contains(REMOTE_MARKER) {
+        return html.to_string();
+    }
+    if let Some(pos) = html.find("<head>") {
+        let insert_at = pos + "<head>".len();
+        return format!(
+            "{}  {REMOTE_MARKER}\n{}",
+            &html[..insert_at],
+            &html[insert_at..]
+        );
+    }
+    if let Some(pos) = html.find("<head ") {
+        if let Some(rel) = html[pos..].find('>') {
+            let insert_at = pos + rel + 1;
+            return format!(
+                "{}{REMOTE_MARKER}{}",
+                &html[..insert_at],
+                &html[insert_at..]
+            );
+        }
+    }
+    html.to_string()
+}
+
+/// Maps a URL path to a bundled frontend asset path, rejecting traversal.
+fn asset_path_for(path: &str) -> Option<String> {
+    let trimmed = path.strip_prefix('/')?;
+    if trimmed.is_empty() || trimmed.len() > 256 || trimmed.contains("..") {
+        return None;
+    }
+    if !trimmed
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'/'))
+    {
+        return None;
+    }
+    if trimmed.split('/').any(str::is_empty) {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+/// Validates a mirror action from the phone and returns the canonical JSON the
+/// desktop bridge will execute, or None when the action is malformed.
+fn validated_remote_action(body: &[u8]) -> Option<String> {
+    let value = serde_json::from_slice::<serde_json::Value>(body).ok()?;
+    let kind = value.get("type").and_then(|v| v.as_str())?;
+    let text_field = |name: &str, max: usize| -> Option<String> {
+        let raw = value.get(name).and_then(|v| v.as_str())?.trim();
+        if raw.is_empty() || raw.chars().count() > max {
+            return None;
+        }
+        Some(raw.to_string())
+    };
+    let canonical = match kind {
+        "send_message" => {
+            serde_json::json!({ "type": "send_message", "text": text_field("text", 8000)? })
+        }
+        "stop" => serde_json::json!({ "type": "stop" }),
+        "new_thread" => serde_json::json!({ "type": "new_thread" }),
+        "select_thread" => {
+            serde_json::json!({ "type": "select_thread", "threadId": text_field("threadId", 200)? })
+        }
+        "delete_thread" => {
+            serde_json::json!({ "type": "delete_thread", "threadId": text_field("threadId", 200)? })
+        }
+        "rename_thread" => serde_json::json!({
+            "type": "rename_thread",
+            "threadId": text_field("threadId", 200)?,
+            "title": text_field("title", 200)?,
+        }),
+        "approval" => {
+            let choice = value.get("choice").and_then(|v| v.as_str())?;
+            if !matches!(choice, "allow" | "always" | "deny") {
+                return None;
+            }
+            serde_json::json!({ "type": "approval", "choice": choice })
+        }
+        _ => return None,
+    };
+    serde_json::to_string(&canonical).ok()
 }
 
 fn origin_allowed(headers: &[(String, String)]) -> bool {
@@ -574,6 +650,17 @@ fn handle_client(
     // Auth is checked before reading request bodies so strangers cannot stall
     // the handler or trigger body allocations.
     if head.path == "/" || head.path == "/index.html" {
+        if head.method != "GET" {
+            send_response(
+                &mut conn,
+                &mut stream,
+                "405 Method Not Allowed",
+                "text/plain; charset=utf-8",
+                b"Use GET.",
+                "",
+            );
+            return;
+        }
         if !authorized_head(&head, &session.token) {
             send_response(
                 &mut conn,
@@ -585,18 +672,35 @@ fn handle_client(
             );
             return;
         }
-        let csp_header = format!("Content-Security-Policy: {PAGE_CSP}\r\n");
+        let Some((bytes, _mime)) = (session.assets)("index.html") else {
+            send_response(
+                &mut conn,
+                &mut stream,
+                "500 Internal Server Error",
+                "text/plain; charset=utf-8",
+                b"App shell is unavailable.",
+                "",
+            );
+            return;
+        };
+        // Serve the real frontend shell with the remote marker; the HttpOnly
+        // cookie authenticates the asset and API requests that follow.
+        let html = inject_remote_marker(&String::from_utf8_lossy(&bytes));
+        let headers = format!(
+            "Content-Security-Policy: {APP_CSP}\r\nSet-Cookie: {COOKIE_NAME}={}; Path=/; Max-Age=86400; Secure; HttpOnly; SameSite=Strict\r\n",
+            session.token
+        );
         send_response(
             &mut conn,
             &mut stream,
             "200 OK",
             "text/html; charset=utf-8",
-            PAGE_HTML.as_bytes(),
-            &csp_header,
+            html.as_bytes(),
+            &headers,
         );
         return;
     }
-    if head.path == "/api/state" {
+    if head.path == "/api/state" || head.path == "/api/remote/state" {
         if head.method != "GET" {
             send_response(
                 &mut conn,
@@ -631,6 +735,86 @@ fn handle_client(
             "200 OK",
             "application/json; charset=utf-8",
             body.as_bytes(),
+            "",
+        );
+        return;
+    }
+    if head.path == "/api/remote/action" {
+        if head.method != "POST" {
+            send_response(
+                &mut conn,
+                &mut stream,
+                "405 Method Not Allowed",
+                "application/json; charset=utf-8",
+                b"{\"error\":\"use POST\"}",
+                "",
+            );
+            return;
+        }
+        if !origin_allowed(&head.headers) {
+            send_response(
+                &mut conn,
+                &mut stream,
+                "403 Forbidden",
+                "application/json; charset=utf-8",
+                b"{\"error\":\"forbidden origin\"}",
+                "",
+            );
+            return;
+        }
+        if !authorized_head(&head, &session.token) {
+            send_response(
+                &mut conn,
+                &mut stream,
+                "401 Unauthorized",
+                "application/json; charset=utf-8",
+                b"{\"error\":\"unauthorized\"}",
+                "",
+            );
+            return;
+        }
+        let body = match read_request_body(
+            &mut conn,
+            &mut stream,
+            &head,
+            leftover,
+            &session.stop,
+            req_deadline,
+        ) {
+            Ok(b) => b,
+            Err((status, msg)) => {
+                send_response(
+                    &mut conn,
+                    &mut stream,
+                    status,
+                    "application/json; charset=utf-8",
+                    msg,
+                    "",
+                );
+                return;
+            }
+        };
+        let Some(action) = validated_remote_action(&body) else {
+            send_response(
+                &mut conn,
+                &mut stream,
+                "400 Bad Request",
+                "application/json; charset=utf-8",
+                b"{\"error\":\"unsupported remote action\"}",
+                "",
+            );
+            return;
+        };
+        if session.stop.load(Ordering::Acquire) {
+            return;
+        }
+        emit("remote-access-action", action);
+        send_response(
+            &mut conn,
+            &mut stream,
+            "200 OK",
+            "application/json; charset=utf-8",
+            b"{\"ok\":true}",
             "",
         );
         return;
@@ -768,6 +952,55 @@ fn handle_client(
         );
         return;
     }
+    if !head.path.starts_with("/api/") {
+        if head.method != "GET" {
+            send_response(
+                &mut conn,
+                &mut stream,
+                "405 Method Not Allowed",
+                "text/plain; charset=utf-8",
+                b"Use GET.",
+                "",
+            );
+            return;
+        }
+        if !authorized_head(&head, &session.token) {
+            send_response(
+                &mut conn,
+                &mut stream,
+                "401 Unauthorized",
+                "text/plain; charset=utf-8",
+                b"Scan the QR code in Settings -> Automation again.",
+                "",
+            );
+            return;
+        }
+        let Some(asset_path) = asset_path_for(&head.path) else {
+            send_response(
+                &mut conn,
+                &mut stream,
+                "404 Not Found",
+                "text/plain; charset=utf-8",
+                b"Not found.",
+                "",
+            );
+            return;
+        };
+        match (session.assets)(&asset_path) {
+            Some((bytes, mime)) => {
+                send_response(&mut conn, &mut stream, "200 OK", &mime, &bytes, "")
+            }
+            None => send_response(
+                &mut conn,
+                &mut stream,
+                "404 Not Found",
+                "text/plain; charset=utf-8",
+                b"Not found.",
+                "",
+            ),
+        }
+        return;
+    }
     send_response(
         &mut conn,
         &mut stream,
@@ -872,6 +1105,13 @@ pub fn remote_access_start(
         .map_err(|e| format!("Could not configure listener: {e}"))?;
 
     let urls = build_urls(port, &token, lan_ip);
+    let asset_app = app.clone();
+    let assets: AssetLookupFn = Arc::new(move |path: &str| {
+        asset_app
+            .asset_resolver()
+            .get(path.to_string())
+            .map(|asset| (asset.bytes, asset.mime_type))
+    });
     let session = Arc::new(SessionState {
         stop: AtomicBool::new(false),
         port,
@@ -880,6 +1120,7 @@ pub fn remote_access_start(
         cert_fingerprint: cert_fingerprint.clone(),
         tls_config,
         limits: Arc::new(ConnLimits::new()),
+        assets,
     });
 
     let c = ctl();
@@ -932,12 +1173,29 @@ mod tests {
     use rustls::pki_types::{CertificateDer, ServerName};
     use rustls::{ClientConfig, ClientConnection, RootCertStore};
 
-    fn start_test_server(token: &str) -> (u16, Vec<u8>, Arc<SessionState>, JoinHandle<()>) {
+    type TestEvents = Arc<Mutex<Vec<(String, String)>>>;
+
+    fn start_test_server(
+        token: &str,
+    ) -> (u16, Vec<u8>, Arc<SessionState>, JoinHandle<()>, TestEvents) {
         let ips = vec![IpAddr::V4(Ipv4Addr::LOCALHOST)];
         let tls = generate_self_signed_tls(&ips).expect("TLS cert generates");
         let listener = TcpListener::bind(("127.0.0.1", 0)).expect("binds ephemeral port");
         let port = listener.local_addr().expect("has local addr").port();
         listener.set_nonblocking(true).expect("sets nonblocking");
+        let assets: AssetLookupFn = Arc::new(|path: &str| {
+            match path {
+            "index.html" => Some((
+                b"<!doctype html><html><head><title>NexusAgent</title></head><body><div id=\"root\"></div></body></html>".to_vec(),
+                "text/html".to_string(),
+            )),
+            "assets/app.js" => Some((
+                b"console.log('nexus');".to_vec(),
+                "text/javascript".to_string(),
+            )),
+            _ => None,
+        }
+        });
         let session = Arc::new(SessionState {
             stop: AtomicBool::new(false),
             port,
@@ -946,14 +1204,21 @@ mod tests {
             cert_fingerprint: tls.fingerprint_sha256,
             tls_config: tls.config,
             limits: Arc::new(ConnLimits::new()),
+            assets,
         });
         let snapshot: &'static Mutex<String> = Box::leak(Box::new(Mutex::new(
-            "{\"title\":\"Test\",\"text\":\"hello\"}".to_string(),
+            "{\"threads\":[],\"activeThreadId\":\"t1\"}".to_string(),
         )));
-        let emit: EventEmitterFn = Arc::new(|_, _| {});
+        let events: TestEvents = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&events);
+        let emit: EventEmitterFn = Arc::new(move |event, payload| {
+            if let Ok(mut list) = sink.lock() {
+                list.push((event.to_string(), payload));
+            }
+        });
         let worker_session = Arc::clone(&session);
         let handle = spawn_accept_loop(listener, worker_session, emit, snapshot);
-        (port, tls.cert_der, session, handle)
+        (port, tls.cert_der, session, handle, events)
     }
 
     fn tls_http_request(port: u16, cert_der: &[u8], raw_request: &str) -> String {
@@ -1075,7 +1340,7 @@ mod tests {
     #[test]
     fn https_server_enforces_tls_and_token_and_resists_idle_socket_stalls() {
         let token = "0123456789abcdef0123456789abcdef";
-        let (port, cert_der, session, handle) = start_test_server(token);
+        let (port, cert_der, session, handle, events) = start_test_server(token);
 
         // Plain HTTP must be rejected without serving data.
         let mut plain = TcpStream::connect(("127.0.0.1", port)).expect("connects plain TCP");
@@ -1115,7 +1380,7 @@ mod tests {
             ok_resp.starts_with("HTTP/1.1 200 OK"),
             "expected 200 OK, got: {ok_resp}"
         );
-        assert!(ok_resp.contains("\"title\":\"Test\""));
+        assert!(ok_resp.contains("\"activeThreadId\":\"t1\""));
         assert!(
             elapsed < Duration::from_secs(1),
             "authenticated request stalled for {elapsed:?}"
@@ -1129,7 +1394,8 @@ mod tests {
         );
         assert!(unauth.starts_with("HTTP/1.1 401 Unauthorized"));
 
-        // Valid token on / serves HTML with CSP and token-stripping script.
+        // Valid token on / serves the real SPA shell with the remote marker, CSP
+        // and the HttpOnly session cookie that authenticates the assets/API.
         let page = tls_http_request(
             port,
             &cert_der,
@@ -1137,7 +1403,120 @@ mod tests {
         );
         assert!(page.starts_with("HTTP/1.1 200 OK"));
         assert!(page.contains("Content-Security-Policy:"));
-        assert!(page.contains("history.replaceState"));
+        assert!(page.contains("<meta name=\"nexus-remote\" content=\"1\">"));
+        assert!(page.contains("<div id=\"root\"></div>"));
+        assert!(page.contains(&format!(
+            "Set-Cookie: nexus_remote={token}; Path=/; Max-Age=86400; Secure; HttpOnly; SameSite=Strict"
+        )));
+        assert!(page.contains("Content-Type: text/html"));
+
+        // Static assets need the cookie; the phone sends it automatically after the page load.
+        let cookie = format!("nexus_remote={token}");
+        let asset_unauth = tls_http_request(
+            port,
+            &cert_der,
+            &format!("GET /assets/app.js HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n"),
+        );
+        assert!(asset_unauth.starts_with("HTTP/1.1 401 Unauthorized"));
+        let asset = tls_http_request(
+            port,
+            &cert_der,
+            &format!(
+                "GET /assets/app.js HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nCookie: theme=dark; {cookie}\r\n\r\n"
+            ),
+        );
+        assert!(asset.starts_with("HTTP/1.1 200 OK"), "asset: {asset}");
+        assert!(asset.contains("Content-Type: text/javascript"));
+        assert!(asset.contains("console.log('nexus');"));
+        let cookie_index = tls_http_request(
+            port,
+            &cert_der,
+            &format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nCookie: {cookie}\r\n\r\n"),
+        );
+        assert!(cookie_index.starts_with("HTTP/1.1 200 OK"));
+        assert!(cookie_index.contains("nexus-remote"));
+        let traversal = tls_http_request(
+            port,
+            &cert_der,
+            &format!(
+                "GET /assets/../../secret HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nCookie: {cookie}\r\n\r\n"
+            ),
+        );
+        assert!(
+            traversal.starts_with("HTTP/1.1 404 Not Found"),
+            "traversal: {traversal}"
+        );
+        let missing_asset = tls_http_request(
+            port,
+            &cert_der,
+            &format!(
+                "GET /assets/missing.js HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nCookie: {cookie}\r\n\r\n"
+            ),
+        );
+        assert!(missing_asset.starts_with("HTTP/1.1 404 Not Found"));
+
+        // Mirror state is readable with the cookie and mirror actions reach the desktop.
+        let mirror_state = tls_http_request(
+            port,
+            &cert_der,
+            &format!(
+                "GET /api/remote/state HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nCookie: {cookie}\r\n\r\n"
+            ),
+        );
+        assert!(mirror_state.starts_with("HTTP/1.1 200 OK"));
+        assert!(mirror_state.contains("\"activeThreadId\":\"t1\""));
+        let send_body = "{\"type\":\"send_message\",\"text\":\"  hello from phone  \"}";
+        let send = tls_http_request(
+            port,
+            &cert_der,
+            &format!(
+                "POST /api/remote/action HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: https://127.0.0.1:{port}\r\nCookie: {cookie}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{send_body}",
+                send_body.len()
+            ),
+        );
+        assert!(send.starts_with("HTTP/1.1 200 OK"), "send: {send}");
+        {
+            let log = events.lock().expect("events lock");
+            assert_eq!(log.len(), 1, "one action event expected: {log:?}");
+            assert_eq!(log[0].0, "remote-access-action");
+            assert_eq!(
+                log[0].1,
+                "{\"text\":\"hello from phone\",\"type\":\"send_message\"}"
+            );
+        }
+        let bad_action = tls_http_request(
+            port,
+            &cert_der,
+            &format!(
+                "POST /api/remote/action HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nCookie: {cookie}\r\nContent-Length: {}\r\n\r\n{}",
+                "{\"type\":\"rm -rf\"}".len(),
+                "{\"type\":\"rm -rf\"}"
+            ),
+        );
+        assert!(
+            bad_action.starts_with("HTTP/1.1 400 Bad Request"),
+            "bad action: {bad_action}"
+        );
+        let cross_origin_action = tls_http_request(
+            port,
+            &cert_der,
+            &format!(
+                "POST /api/remote/action HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: https://evil.example\r\nCookie: {cookie}\r\nContent-Length: {}\r\n\r\n{}",
+                "{\"type\":\"stop\"}".len(),
+                "{\"type\":\"stop\"}"
+            ),
+        );
+        assert!(cross_origin_action.starts_with("HTTP/1.1 403 Forbidden"));
+        let no_cookie_action = tls_http_request(
+            port,
+            &cert_der,
+            &format!(
+                "POST /api/remote/action HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: {}\r\n\r\n{}",
+                "{\"type\":\"stop\"}".len(),
+                "{\"type\":\"stop\"}"
+            ),
+        );
+        assert!(no_cookie_action.starts_with("HTTP/1.1 401 Unauthorized"));
 
         // Cross-origin POST must be rejected even with token.
         let bad_origin = tls_http_request(
@@ -1152,5 +1531,94 @@ mod tests {
         drop(stalls);
         session.stop.store(true, Ordering::Release);
         let _ = handle.join();
+    }
+
+    #[test]
+    fn injects_remote_marker_and_normalizes_asset_paths() {
+        let html = "<!doctype html><html><head><title>x</title></head><body></body></html>";
+        let marked = inject_remote_marker(html);
+        assert!(marked.contains("<head>  <meta name=\"nexus-remote\" content=\"1\">"));
+        assert_eq!(inject_remote_marker(&marked), marked);
+        assert!(
+            inject_remote_marker("<head lang=\"en\"><title>x</title></head>")
+                .starts_with("<head lang=\"en\"><meta name=\"nexus-remote\" content=\"1\">")
+        );
+        assert_eq!(
+            inject_remote_marker("<html><body>no head</body></html>"),
+            "<html><body>no head</body></html>"
+        );
+        assert_eq!(
+            asset_path_for("/assets/app.js"),
+            Some("assets/app.js".to_string())
+        );
+        assert_eq!(
+            asset_path_for("/nexus-icon.svg"),
+            Some("nexus-icon.svg".to_string())
+        );
+        assert_eq!(asset_path_for("/"), None);
+        assert_eq!(asset_path_for("/assets/../secret"), None);
+        assert_eq!(asset_path_for("/assets//app.js"), None);
+        assert_eq!(asset_path_for("/assets/app.js?x=1"), None);
+        assert_eq!(asset_path_for("assets/app.js"), None);
+        assert_eq!(asset_path_for("/assets/%2e%2e/x"), None);
+    }
+
+    #[test]
+    fn extracts_session_cookie_from_request_headers() {
+        let headers = vec![(
+            "cookie".to_string(),
+            "theme=dark; nexus_remote=abc123; other=1".to_string(),
+        )];
+        assert_eq!(cookie_value(&headers, COOKIE_NAME), Some("abc123"));
+        assert_eq!(cookie_value(&headers, "missing"), None);
+        assert_eq!(cookie_value(&[], COOKIE_NAME), None);
+        let head = RequestHead {
+            method: "GET".to_string(),
+            path: "/".to_string(),
+            query: String::new(),
+            headers,
+        };
+        assert!(authorized_head(&head, "abc123"));
+        assert!(!authorized_head(&head, "abc124"));
+    }
+
+    #[test]
+    fn validates_remote_actions_and_builds_canonical_json() {
+        let action = |body: &str| validated_remote_action(body.as_bytes());
+        assert_eq!(
+            action(r#"{"type":"send_message","text":"  hi  ","extra":1}"#).as_deref(),
+            Some(r#"{"text":"hi","type":"send_message"}"#)
+        );
+        assert!(action(r#"{"type":"send_message","text":"   "}"#).is_none());
+        assert!(action(&format!(
+            r#"{{"type":"send_message","text":"{}"}}"#,
+            "a".repeat(8001)
+        ))
+        .is_none());
+        assert_eq!(
+            action(r#"{"type":"stop"}"#).as_deref(),
+            Some(r#"{"type":"stop"}"#)
+        );
+        assert_eq!(
+            action(r#"{"type":"new_thread"}"#).as_deref(),
+            Some(r#"{"type":"new_thread"}"#)
+        );
+        assert_eq!(
+            action(r#"{"type":"select_thread","threadId":" t1 "}"#).as_deref(),
+            Some(r#"{"threadId":"t1","type":"select_thread"}"#)
+        );
+        assert_eq!(
+            action(r#"{"type":"rename_thread","threadId":"t1","title":"New name"}"#).as_deref(),
+            Some(r#"{"threadId":"t1","title":"New name","type":"rename_thread"}"#)
+        );
+        assert_eq!(
+            action(r#"{"type":"approval","choice":"always"}"#).as_deref(),
+            Some(r#"{"choice":"always","type":"approval"}"#)
+        );
+        assert!(action(r#"{"type":"approval","choice":"maybe"}"#).is_none());
+        assert!(action(r#"{"type":"delete_thread"}"#).is_none());
+        assert!(action(r#"{"type":"eval"}"#).is_none());
+        assert!(action("not json").is_none());
+        assert!(action("[]").is_none());
     }
 }

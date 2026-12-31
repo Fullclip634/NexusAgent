@@ -5,6 +5,18 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.21.19] - 2026-12-31
+
+### Changed
+
+- **Remote control now shows the real NexusAgent UI on the phone, mirrored from the desktop.** Opening the QR/link no longer lands on a stripped-down text console: the LAN HTTPS server now serves the same embedded frontend shell the desktop runs (via Tauri's asset resolver), injecting a `<meta name="nexus-remote">` marker into `index.html` and exchanging the one-time `?token=` link for an HttpOnly, Secure, SameSite=Strict session cookie so the shell's scripts, fonts and API calls authenticate automatically. The old `PAGE_HTML` console is gone; the strict CSP was adapted for the real app (same-origin scripts, inline styles, blob workers, data images) and a helper test covers the marker injection. Legacy `/api/state`, `/api/send` and `/api/stop` remain for compatibility.
+- **Live mirror snapshot.** `src/lib/remoteMirror.ts` packs desktop state into a secret-free, size-bounded JSON snapshot (`buildMirrorSnapshot`): active thread with its recent messages (80 max, 12k chars each, images/attachments/tool transcripts/diff originals stripped), other threads as previews, sanitized settings with API keys removed (connected providers get a non-secret placeholder so the phone UI shows them as ready, MCP env secrets removed), CLI statuses, running thread ids/run states and any pending approval. The snapshot is capped at 400k characters so it always fits Rust's 2 MB UTF-8 limit (older active messages are dropped first). `useRemoteAccessBridge` now throttles pushes to ~4 Hz during streaming instead of debouncing until the stream pauses.
+- **The phone runs the actual app.** With the marker present, `useRemoteClient` skips local storage hydration, boots the real React UI in remote-client mode, polls `/api/remote/state` every 700 ms (applying only changed snapshots, merging partial settings with defaults), and forwards user actions to `/api/remote/action`: `send_message`, `stop`, `new_thread`, `select_thread`, `rename_thread`, `delete_thread` and `approval`. The Rust server validates every action into canonical JSON (allowed types, trimmed/capped fields, same-origin POST required) and emits `remote-access-action`; `dispatchRemoteAction` on the desktop runs it against the live store (with a toast for remote prompts). Disconnect/reconnect surfaces as a toast. Desktop-only surfaces (terminal, inspector, settings) remain desktop-only as before, and the Automation settings copy now explains the mirrored UI.
+
+### Tests
+
+- **581 unit tests** across 87 files (new `remoteMirror` suite covering snapshot packing, key/secret stripping, attachment/diff trimming, budget trimming and malformed snapshots; new `remoteActionDispatch` suite covering every forwarded action and rejection of malformed/unsupported payloads); **58 Playwright tests** (new `remote-mirror` flow: real UI renders desktop threads/messages on the mirrored page, composer sends `send_message`, the reply arrives via the next snapshot poll, Stop forwards `stop`, New Thread forwards `new_thread`); Rust tests extended for marker injection, asset-path traversal rejection, cookie auth, static asset serving, `/api/remote/state` and `/api/remote/action` validation/cross-origin rejection; `rustfmt --check` clean.
+
 ## [0.21.18] - 2026-12-31
 
 ### Security

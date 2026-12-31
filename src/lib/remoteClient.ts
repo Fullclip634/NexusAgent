@@ -1,0 +1,47 @@
+/**
+ * Phone-side remote client: detected via the `<meta name="nexus-remote">` tag
+ * the desktop injects when serving the real frontend over LAN HTTPS. Auth uses
+ * the HttpOnly session cookie set on the initial QR-link page load.
+ */
+import { isMirrorSnapshot, type RemoteMirrorSnapshot } from './remoteMirror';
+
+export const REMOTE_MARKER_NAME = 'nexus-remote';
+export const REMOTE_ACTIONS_PATH = '/api/remote/action';
+export const REMOTE_STATE_PATH = '/api/remote/state';
+
+export type RemoteAction =
+  | { type: 'send_message'; text: string }
+  | { type: 'stop' }
+  | { type: 'new_thread' }
+  | { type: 'select_thread'; threadId: string }
+  | { type: 'rename_thread'; threadId: string; title: string }
+  | { type: 'delete_thread'; threadId: string }
+  | { type: 'approval'; choice: 'allow' | 'always' | 'deny' };
+
+/** True when this page is the mirrored UI served by the desktop remote server. */
+export function isRemoteClient(): boolean {
+  if (typeof document === 'undefined') return false;
+  return Boolean(document.querySelector(`meta[name="${REMOTE_MARKER_NAME}"]`));
+}
+
+export async function postRemoteAction(action: RemoteAction): Promise<void> {
+  const response = await fetch(REMOTE_ACTIONS_PATH, {
+    method: 'POST',
+    cache: 'no-store',
+    credentials: 'same-origin',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(action),
+  });
+  if (!response.ok) throw new Error(`Remote action failed (${response.status})`);
+}
+
+export async function fetchRemoteSnapshot(): Promise<RemoteMirrorSnapshot> {
+  const response = await fetch(REMOTE_STATE_PATH, {
+    cache: 'no-store',
+    credentials: 'same-origin',
+  });
+  if (!response.ok) throw new Error(`Remote state failed (${response.status})`);
+  const data: unknown = await response.json();
+  if (!isMirrorSnapshot(data)) throw new Error('Remote state has an unexpected shape');
+  return data;
+}

@@ -351,8 +351,9 @@ export function AutomationSection() {
               Remote control (LAN, HTTPS)
             </h4>
             <p className="mt-0.5 text-[12px] text-[var(--text-muted)]">
-              Scan the QR code or open the encrypted link on a phone on the same Wi-Fi to watch the
-              active thread, send prompts and press Stop. Free and local — no account, no cloud
+              Scan the QR code or open the encrypted link on a phone on the same Wi-Fi to open the
+              real NexusAgent UI mirrored from this desktop: live threads, messages and a composer
+              that sends, stops and switches threads here. Free and local — no account, no cloud
               relay.
             </p>
           </div>

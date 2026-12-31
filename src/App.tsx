@@ -15,6 +15,7 @@ import { ToastStack } from './components/ToastStack';
 import { listenCliApprovalRequests } from './lib/cliApprovals';
 import { takeNotificationTarget } from './lib/notifications';
 import { useRemoteAccessBridge } from './hooks/useRemoteAccessBridge';
+import { useRemoteClient } from './hooks/useRemoteClient';
 import { useScheduledTasks } from './hooks/useScheduledTasks';
 import { isTauriRuntime } from './lib/tauriBridge';
 import { useAppStore } from './store/useAppStore';
@@ -59,14 +60,16 @@ export function App() {
       Boolean(s.pendingConfirm),
   );
   const narrow = useNarrowViewport();
+  const remoteClient = useRemoteClient();
   useScheduledTasks();
   useRemoteAccessBridge();
   const centerPanelDefaultSize =
     100 - (isSidebarOpen ? 20 : 0) - (isDrawerOpen ? 32 : 0);
 
   useEffect(() => {
-    void hydrate();
-  }, [hydrate]);
+    // The mirrored LAN page hydrates from the desktop snapshot instead of this device's storage.
+    if (!remoteClient) void hydrate();
+  }, [hydrate, remoteClient]);
 
   useEffect(() => {
     const onPersistenceError = (event: Event) => {
