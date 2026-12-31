@@ -16,7 +16,15 @@ Version: 0.21.21 · License: MIT ([LICENSE](LICENSE)) · [Changelog](CHANGELOG.m
 | **Automation: scheduled tasks and encrypted LAN remote control** | **`/goal` and the slash command menu** |
 | ![Automation settings showing scheduled tasks and an active remote-control QR code with certificate fingerprint](docs/screenshots/automation-dark.png) | ![Slash command menu listing /goal above the composer with the active goal strip](docs/screenshots/slash-goal-dark.png) |
 
-Screenshots show a sample workspace, conversation and Automation settings (scheduled tasks and remote control are shown with sample data).
+| **`/goal` running: automatic checkpoints, live activity and Stop** | **Approval dialog for a tool call, with a reviewable diff** |
+| --- | --- |
+| ![Chat running a long-running goal with checkpoint notes, live command activity, the goal strip and the Stop button](docs/screenshots/goal-loop-dark.png) | ![Approval dialog asking to allow a write_file call, showing the old and new file contents with Deny, Allow for this session and Allow once buttons](docs/screenshots/approval-dark.png) |
+| **Mirrored phone view (390 px wide)** | **Right panel: Git status, branch and changed files** |
+| ![Phone-sized NexusAgent UI mirrored from the desktop, with the goal strip, chat and composer](docs/screenshots/phone-mirror-dark.png) | ![Right panel Git tab showing the current branch and modified and added files](docs/screenshots/git-panel-dark.png) |
+| **Diagnostics report** | **Agent & Behavior settings** |
+| ![Settings Diagnostics tab with the copyable report of version, connections, local AI apps and recent errors](docs/screenshots/diagnostics-dark.png) | ![Settings Agent & Behavior tab with permission modes, approvals and response settings](docs/screenshots/settings-general-dark.png) |
+
+Screenshots show a sample workspace and conversation; Automation (scheduled tasks and remote control), the running goal, the approval dialog and the mirrored phone view are shown with sample data.
 
 ## What it does
 
