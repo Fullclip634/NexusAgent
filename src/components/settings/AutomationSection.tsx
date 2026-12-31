@@ -14,6 +14,17 @@ interface RemoteInfo {
   port: number;
   token: string;
   urls: string[];
+  certFingerprint?: string;
+  tls?: boolean;
+}
+
+interface RemoteStatus {
+  running: boolean;
+  port: number | null;
+  token: string | null;
+  urls: string[];
+  certFingerprint: string | null;
+  tls: boolean;
 }
 
 function formatWhen(ms: number | null): string {
@@ -29,13 +40,13 @@ function formatWhen(ms: number | null): string {
 const inputClass =
   'w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]';
 const primaryButtonClass =
-  'inline-flex items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 py-1.5 text-[12px] font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50';
+  'inline-flex items-center gap-1.5 rounded-md bg-[var(--primary-bg)] px-3 py-1.5 text-[12px] font-medium text-[var(--primary-fg)] transition-colors hover:bg-[var(--primary-hover)] disabled:opacity-50';
 const ghostButtonClass =
   'inline-flex items-center gap-1.5 rounded-md border border-[var(--border-subtle)] px-2.5 py-1.5 text-[12px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)]/50 hover:text-[var(--text-primary)] disabled:opacity-50';
 
 /**
  * Settings → Automation: local scheduled prompt tasks and the LAN remote
- * console (token-protected link + QR code). Both run entirely on this machine.
+ * console (HTTPS + token-protected link + QR code). Both run entirely on this machine.
  */
 export function AutomationSection() {
   const tasks = useAppStore((s) => s.scheduledTasks);
@@ -60,18 +71,26 @@ export function AutomationSection() {
   useEffect(() => {
     if (!desktop) return;
     let cancelled = false;
-    void invoke<{ running: boolean; port: number | null }>('remote_access_status')
+    void invoke<RemoteStatus>('remote_access_status')
       .then((status) => {
         if (cancelled || !status.running || !status.port) return;
-        // Server survived a window reload: show it as running with the current token.
+        // Restore the running server's token, HTTPS URLs, and certificate fingerprint
+        // so reopening Settings keeps the QR code and link visible.
         setPortText(String(status.port));
-        setRemote({ port: status.port, token, urls: [] });
+        if (status.token) setToken(status.token);
+        setRemote({
+          port: status.port,
+          token: status.token ?? '',
+          urls: status.urls ?? [],
+          certFingerprint: status.certFingerprint ?? undefined,
+          tls: status.tls,
+        });
       })
       .catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, [desktop, token]);
+  }, [desktop]);
 
   const link = remote?.urls[0] ?? '';
   const qrDataUrl = useMemo(() => {
@@ -153,6 +172,7 @@ export function AutomationSection() {
       if (desktop) await invoke('remote_access_stop');
       setRemote(null);
       setCopied(false);
+      setToken(generateRemoteToken());
     } catch (err) {
       setRemoteError(String(err));
     } finally {
@@ -250,7 +270,7 @@ export function AutomationSection() {
               onChange={(e) => setPrompt(e.target.value)}
             />
           </label>
-          {formError && <p className="text-[11px] text-[var(--danger,#f87171)]">{formError}</p>}
+          {formError && <p className="text-[11px] text-[var(--danger)]">{formError}</p>}
           <div>
             <button type="button" className={primaryButtonClass} onClick={handleAdd}>
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
@@ -286,14 +306,18 @@ export function AutomationSection() {
                     role="switch"
                     aria-checked={task.enabled}
                     aria-label={`${task.enabled ? 'Pause' : 'Resume'} ${task.name}`}
-                    className={`relative h-5 w-9 rounded-full transition-colors ${
-                      task.enabled ? 'bg-[var(--accent)]' : 'bg-[var(--border-subtle)]'
+                    className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
+                      task.enabled
+                        ? 'bg-[var(--primary-bg)] shadow-[inset_0_0_0_1px_var(--primary-bg)]'
+                        : 'bg-[var(--bg-elevated-hover)] shadow-[inset_0_0_0_1px_var(--border-strong)]'
                     }`}
                     onClick={() => toggleScheduledTask(task.id)}
                   >
                     <span
-                      className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${
-                        task.enabled ? 'left-[18px]' : 'left-0.5'
+                      className={`absolute top-0.5 h-4 w-4 rounded-full transition-all ${
+                        task.enabled
+                          ? 'left-[18px] bg-[var(--primary-fg)]'
+                          : 'left-0.5 bg-[var(--text-muted)]'
                       }`}
                     />
                   </button>
@@ -324,11 +348,12 @@ export function AutomationSection() {
           <QrCode className="mt-0.5 h-4 w-4 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
           <div>
             <h4 className="text-[13px] font-semibold text-[var(--text-primary)]">
-              Remote control (LAN)
+              Remote control (LAN, HTTPS)
             </h4>
             <p className="mt-0.5 text-[12px] text-[var(--text-muted)]">
-              Scan the QR code or open the link on a phone on the same Wi-Fi to watch the active
-              thread, send prompts and press Stop. Free and local — no account, no cloud relay.
+              Scan the QR code or open the encrypted link on a phone on the same Wi-Fi to watch the
+              active thread, send prompts and press Stop. Free and local — no account, no cloud
+              relay.
             </p>
           </div>
         </div>
@@ -379,7 +404,7 @@ export function AutomationSection() {
           )}
         </div>
 
-        {remoteError && <p className="mt-2 text-[11px] text-[var(--danger,#f87171)]">{remoteError}</p>}
+        {remoteError && <p className="mt-2 text-[11px] text-[var(--danger)]">{remoteError}</p>}
         {!desktop && (
           <p className="mt-2 text-[11px] text-[var(--text-muted)]">
             Browser preview: starting the LAN server requires the desktop app.
@@ -388,9 +413,10 @@ export function AutomationSection() {
 
         {remote && (
           <div className="mt-3 space-y-2" data-testid="remote-control-active">
-            <p className="text-[11px] text-[#fbbf24]">
-              LAN only, token-protected: anyone with this link can send prompts to NexusAgent while
-              remote control is running. Stop it when you are done.
+            <p className="text-[11px] text-[var(--warning)]">
+              Encrypted (HTTPS) with a temporary self-signed certificate. Your phone browser will
+              show a one-time warning — verify the fingerprint below before continuing. Anyone with
+              this link can send prompts to NexusAgent while remote control is running.
             </p>
             {qrDataUrl && (
               <div className="inline-block rounded-lg bg-white p-2">
@@ -419,6 +445,19 @@ export function AutomationSection() {
               <p className="text-[11px] text-[var(--text-muted)]">
                 Remote control is already running on port {remote.port}. Stop it to see a fresh link.
               </p>
+            )}
+            {remote.certFingerprint && (
+              <div className="space-y-1">
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Certificate fingerprint (SHA-256)
+                </p>
+                <code
+                  className="block max-w-full break-all rounded bg-[var(--bg-canvas)] px-2 py-1 font-mono text-[11px] text-[var(--text-secondary)]"
+                  data-testid="remote-fingerprint"
+                >
+                  {remote.certFingerprint}
+                </code>
+              </div>
             )}
           </div>
         )}

@@ -11,7 +11,7 @@ describe('remoteAccess', () => {
   });
 
   it('builds an inline SVG QR code for the remote link', () => {
-    const url = 'http://192.168.1.10:8765/?token=0123456789abcdef0123456789abcdef';
+    const url = 'https://192.168.1.10:8765/?token=0123456789abcdef0123456789abcdef';
     const svg = buildRemoteQrSvg(url);
     expect(svg.startsWith('<svg')).toBe(true);
     expect(svg).toContain('</svg>');
@@ -20,7 +20,7 @@ describe('remoteAccess', () => {
   });
 
   it('handles long links without throwing', () => {
-    const url = `http://192.168.1.10:8765/?token=${'a'.repeat(128)}`;
+    const url = `https://192.168.1.10:8765/?token=${'a'.repeat(128)}`;
     expect(buildRemoteQrSvg(url)).toContain('<svg');
   });
 });

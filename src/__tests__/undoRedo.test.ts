@@ -233,4 +233,32 @@ describe('thread titles', () => {
     expect(deriveThreadTitle('  hello   world ')).toBe('hello world');
     expect(deriveThreadTitle('')).toBe('New Thread');
   });
+
+  it('preserves a pre-renamed or scheduled task title on the first message', async () => {
+    const thread: Thread = {
+      id: 'scheduled-1',
+      title: '⏱ Morning summary',
+      providerId: 'openai-compatible:or1',
+      model: 'openrouter/free',
+      workspacePath: '/ws',
+      createdAt: 0,
+      updatedAt: 0,
+      messages: [],
+    };
+    useAppStore.setState({
+      threads: [thread],
+      activeThreadId: thread.id,
+      workspacePath: '/ws',
+      settings,
+      cliStatuses: [],
+      inspector: null,
+    });
+    const sendPromise = useAppStore.getState().sendMessage('Summarize every open PR');
+    // Wait a tick for the optimistic state update; stop immediately so no HTTP call lingers.
+    await Promise.resolve();
+    useAppStore.getState().stopStreaming();
+    await sendPromise.catch(() => undefined);
+    const updated = useAppStore.getState().threads.find((t) => t.id === thread.id);
+    expect(updated?.title).toBe('⏱ Morning summary');
+  });
 });

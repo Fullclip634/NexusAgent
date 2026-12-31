@@ -731,7 +731,10 @@ export function createStoreRuntime(set: StoreSet, get: StoreGet) {
       t.id === threadId
         ? {
             ...t,
-            title: isFirstMessage ? deriveThreadTitle(trimmedInput) : t.title,
+            title:
+              isFirstMessage && t.title === 'New Thread'
+                ? deriveThreadTitle(trimmedInput)
+                : t.title,
             messages: options.skipUserMessage
               ? [...t.messages, assistantMsg]
               : [...t.messages, userMsg, assistantMsg],
@@ -759,7 +762,7 @@ export function createStoreRuntime(set: StoreSet, get: StoreGet) {
           ? {
               ...t,
               title:
-                isFirstMessage && t.messages.length === 0
+                isFirstMessage && t.messages.length === 0 && t.title === 'New Thread'
                   ? deriveThreadTitle(trimmedInput)
                   : t.title,
               messages: options.skipUserMessage

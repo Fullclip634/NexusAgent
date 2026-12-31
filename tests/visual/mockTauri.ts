@@ -361,14 +361,31 @@ export async function installMockDesktop(page: Page): Promise<void> {
                 modifiedExists: true,
               };
             case 'remote_access_status':
-              return { running: false, port: null };
-            case 'remote_access_start':
-              return {
-                port: args.port,
-                token: args.token,
-                urls: [`http://192.168.1.10:${args.port}/?token=${args.token}`],
+              return (
+                (window as any).__mockRemoteAccess ?? {
+                  running: false,
+                  port: null,
+                  token: null,
+                  urls: [],
+                  certFingerprint: null,
+                  tls: true,
+                }
+              );
+            case 'remote_access_start': {
+              const info = {
+                port: args?.port,
+                token: args?.token,
+                urls: [`https://192.168.1.10:${args?.port}/?token=${args?.token}`],
+                certFingerprint:
+                  'AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99',
+                tls: true,
               };
+              (window as any).__mockRemoteAccess = { running: true, ...info };
+              return info;
+            }
             case 'remote_access_stop':
+              (window as any).__mockRemoteAccess = null;
+              return null;
             case 'remote_access_set_state':
               return null;
             case 'get_keychain_status':

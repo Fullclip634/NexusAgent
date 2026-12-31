@@ -353,8 +353,16 @@ test.describe('QA follow-ups (0.21.5)', () => {
     await rowAfter.getByRole('button', { name: 'Delete Morning summary' }).click();
     await expect(dialog.locator('[data-testid="scheduled-task-row"]')).toHaveCount(0);
 
-    // Remote control: start shows QR + tokenized LAN link; Stop hides it.
-    await dialog.getByRole('button', { name: 'Start remote control' }).click();
+    // Primary buttons must remain legible (not white text on near-white surface).
+    const startBtn = dialog.getByRole('button', { name: 'Start remote control' });
+    const btnColors = await startBtn.evaluate((el) => {
+      const style = getComputedStyle(el);
+      return { color: style.color, bg: style.backgroundColor };
+    });
+    expect(btnColors.color).not.toBe(btnColors.bg);
+
+    // Remote control: start shows QR + HTTPS tokenized LAN link + fingerprint.
+    await startBtn.click();
     const active = dialog.locator('[data-testid="remote-control-active"]');
     await expect(active).toBeVisible();
     const qr = active.locator('[data-testid="remote-qr"]');
@@ -363,12 +371,23 @@ test.describe('QA follow-ups (0.21.5)', () => {
     await expect
       .poll(async () => qr.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0))
       .toBe(true);
-    await expect(active.locator('[data-testid="remote-link"]')).toContainText(
-      'http://192.168.1.10:8765/?token=',
-    );
-    await expect(active).toContainText('LAN only, token-protected');
+    const initialLink = await active.locator('[data-testid="remote-link"]').innerText();
+    expect(initialLink).toContain('https://192.168.1.10:8765/?token=');
+    await expect(active.locator('[data-testid="remote-fingerprint"]')).toContainText('AA:BB:CC');
+    await expect(active).toContainText('Encrypted (HTTPS)');
+
+    // Closing and reopening Settings preserves the QR code, link, and fingerprint.
+    await dialog.getByRole('button', { name: 'Close settings' }).click();
+    await expect(dialog).toBeHidden();
+    dialog = await openAutomation();
+    const reopened = dialog.locator('[data-testid="remote-control-active"]');
+    await expect(reopened).toBeVisible();
+    await expect(reopened.locator('[data-testid="remote-qr"]')).toBeVisible();
+    await expect(reopened.locator('[data-testid="remote-link"]')).toHaveText(initialLink);
+    await expect(reopened.locator('[data-testid="remote-fingerprint"]')).toContainText('AA:BB:CC');
+
     await dialog.getByRole('button', { name: 'Stop remote control' }).click();
-    await expect(active).toHaveCount(0);
+    await expect(reopened).toHaveCount(0);
     await expect(dialog.getByRole('button', { name: 'Start remote control' })).toBeVisible();
   });
 });
