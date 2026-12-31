@@ -44,6 +44,8 @@ export interface ApprovalDiffPreview {
 }
 
 export interface ApprovalRequest {
+  /** Unique per prompt; remote approvals must echo it so stale taps cannot answer a newer request. */
+  id?: string;
   toolName: string;
   title: string;
   detail: string;

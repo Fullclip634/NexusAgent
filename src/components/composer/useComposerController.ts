@@ -941,6 +941,7 @@ export function useComposerController() {
       { name: 'compact', hint: 'Summarize older turns to free context' },
       { name: 'clear', hint: 'Clear this thread’s messages' },
       { name: 'plan', hint: 'Switch to Plan (read-only) mode' },
+      { name: 'goal', hint: 'Set a long-running goal: /goal <objective>' },
       { name: 'subagent', hint: 'Delegate one task: /subagent <agent> <task>' },
       { name: 'review', hint: 'Review code for bugs and security issues' },
       { name: 'explain', hint: 'Explain how the code works' },

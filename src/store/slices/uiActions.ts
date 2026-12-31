@@ -14,7 +14,7 @@ export { deriveThreadTitle } from '../storeSupport';
 
 import type { StoreGet, StoreSet, } from '../storeRuntime';
 
-export function createUiActions(set: StoreSet, get: StoreGet): Pick<AppState, 'setSettingsOpen' | 'setCheckpointsOpen' | 'setHelpOpen' | 'setSidebarOpen' | 'setDrawerOpen' | 'setDrawerTab' | 'setTerminalOpen' | 'setPaletteMode' | 'pushToast' | 'dismissToast' | 'requestConfirm' | 'resolveConfirm' | 'resolveApproval' | 'receiveCliApproval'> {
+export function createUiActions(set: StoreSet, get: StoreGet): Pick<AppState, 'setSettingsOpen' | 'setCheckpointsOpen' | 'setHelpOpen' | 'setSidebarOpen' | 'setDrawerOpen' | 'setDrawerTab' | 'setTerminalOpen' | 'setPaletteMode' | 'pushToast' | 'dismissToast' | 'requestConfirm' | 'resolveConfirm' | 'resolveApproval' | 'resolveApprovalById' | 'receiveCliApproval'> {
   return {
   setSettingsOpen: (open, tab) =>
     set({ isSettingsOpen: open, settingsTab: open ? (tab ?? null) : null }),
@@ -73,6 +73,15 @@ export function createUiActions(set: StoreSet, get: StoreGet): Pick<AppState, 's
     const head = approvalQueue[0];
     set({ pendingApproval: head ? head.request : null });
   },
+  resolveApprovalById: (approvalId, choice) => {
+    const head = approvalQueue[0];
+    if (!approvalId || !head || head.request.id !== approvalId) return false;
+    approvalQueue.shift();
+    head.resolve(choice);
+    const next = approvalQueue[0];
+    set({ pendingApproval: next ? next.request : null });
+    return true;
+  },
   receiveCliApproval: (event) => {
     // Drop prompts from a run that already ended or was cancelled; the bridge
     // is gone by then and the request can no longer be answered.
@@ -90,9 +99,11 @@ export function createUiActions(set: StoreSet, get: StoreGet): Pick<AppState, 's
     }
     const threadTitle = get().threads.find((t) => t.id === threadId)?.title;
     const baseRequest = buildCliApprovalRequest(event, get().workspacePath);
-    const request = threadTitle
-      ? { ...baseRequest, threadLabel: threadTitle }
-      : baseRequest;
+    const request = {
+      ...baseRequest,
+      id: createId('approval'),
+      ...(threadTitle ? { threadLabel: threadTitle } : {}),
+    };
     approvalQueue.push({
       request,
       threadId,

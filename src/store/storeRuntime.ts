@@ -17,6 +17,12 @@ import { buildMcpToolRegistry,
 import { expandSlashPrompt,
   extractMentionedPaths,
   parseSlashCommand } from '../lib/slashCommands';
+import {
+  buildGoalContinuationPrompt,
+  buildGoalStartPrompt,
+  evaluateGoalAfterRun,
+  MAX_GOAL_STEPS,
+} from '../lib/goals';
 import { buildAgentToolDefinition,
   buildSubagentSystemPrompt,
   DEFAULT_SUBAGENT_TURNS,
@@ -388,6 +394,34 @@ export function createStoreRuntime(set: StoreSet, get: StoreGet) {
           next.images,
           next.documents ?? [],
         );
+      } else {
+        // `/goal`: keep working toward the thread's goal across automatic
+        // checkpoints until it is proven complete, blocked, stopped or capped.
+        const goalThread = get().threads.find((t) => t.id === threadId);
+        const activeGoal = goalThread?.goal;
+        if (goalThread && activeGoal && activeGoal.status === 'active') {
+          const lastAssistant = [...goalThread.messages]
+            .reverse()
+            .find((m) => m.role === 'assistant');
+          const decision = evaluateGoalAfterRun(activeGoal, lastAssistant);
+          if (decision.action === 'finish') {
+            get().updateThreadGoal(threadId, {
+              status: decision.status,
+              ...(decision.note ? { note: decision.note } : {}),
+            });
+            get().pushToast(decision.toastKind, decision.toast);
+          } else if (decision.action === 'continue') {
+            get().updateThreadGoal(threadId, { steps: decision.step, note: undefined });
+            appendLocalMessage(
+              threadId,
+              `Goal checkpoint ${decision.step}/${MAX_GOAL_STEPS}`,
+              'Goal',
+            );
+            void startThreadRun(threadId, decision.prompt, [], [], [], {
+              skipUserMessage: true,
+            });
+          }
+        }
       }
     }
   };
@@ -455,6 +489,84 @@ export function createStoreRuntime(set: StoreSet, get: StoreGet) {
         return;
       }
     }
+    let goalPromptOverride: string | null = null;
+    if (slash?.kind === 'builtin' && slash.name === 'goal') {
+      const goalArgs = slash.args.trim();
+      const [head, ...restParts] = goalArgs.split(/\s+/);
+      const sub = (head ?? '').toLowerCase();
+      const current = get().threads.find((t) => t.id === threadId)?.goal;
+      const goalUsage = [
+        '### Goal',
+        'Keep NexusAgent working toward one durable objective across automatic checkpoints until it proves the goal is complete.',
+        '',
+        '- `/goal <objective>` — set (or replace) this thread’s goal',
+        '- `/goal` — show the current goal',
+        '- `/goal pause` — pause after the current reply',
+        '- `/goal resume` — resume a paused or blocked goal',
+        '- `/goal clear` — remove the goal from this thread',
+      ].join('\n');
+      if (!goalArgs) {
+        appendLocalMessage(
+          threadId,
+          current
+            ? [
+                '### Goal',
+                `- **Objective:** ${current.objective}`,
+                `- **Status:** ${current.status}${current.status === 'active' ? ` (checkpoint ${current.steps}/${MAX_GOAL_STEPS})` : ''}`,
+                ...(current.note ? [`- **Note:** ${current.note}`] : []),
+                '',
+                'Commands: `/goal <objective>`, `/goal pause`, `/goal resume`, `/goal clear`.',
+              ].join('\n')
+            : goalUsage,
+          'Goal',
+        );
+        return;
+      }
+      if (sub === 'pause' && restParts.length === 0) {
+        if (!current) {
+          appendLocalMessage(threadId, goalUsage, 'Goal');
+          return;
+        }
+        get().updateThreadGoal(threadId, {
+          status: 'paused',
+          note: 'Paused by you. Use /goal resume to continue.',
+        });
+        appendLocalMessage(
+          threadId,
+          'Goal paused. Use `/goal resume` to continue or `/goal clear` to remove it.',
+          'Goal',
+        );
+        return;
+      }
+      if (sub === 'clear' && restParts.length === 0) {
+        if (!current) {
+          appendLocalMessage(threadId, goalUsage, 'Goal');
+          return;
+        }
+        get().clearThreadGoal(threadId);
+        appendLocalMessage(threadId, 'Goal cleared for this thread.', 'Goal');
+        return;
+      }
+      if (sub === 'resume' && restParts.length === 0) {
+        if (!current) {
+          appendLocalMessage(threadId, goalUsage, 'Goal');
+          return;
+        }
+        if (current.status === 'done') {
+          appendLocalMessage(
+            threadId,
+            'This goal is already complete. Set a new one with `/goal <objective>`.',
+            'Goal',
+          );
+          return;
+        }
+        get().updateThreadGoal(threadId, { status: 'active', steps: 0, note: undefined });
+        goalPromptOverride = buildGoalContinuationPrompt(current.objective, 1);
+      } else {
+        get().setThreadGoal(threadId, goalArgs);
+        goalPromptOverride = buildGoalStartPrompt(goalArgs);
+      }
+    }
     if (slash?.kind === 'builtin' && slash.name === 'help') {
       appendLocalMessage(
         threadId,
@@ -463,6 +575,7 @@ export function createStoreRuntime(set: StoreSet, get: StoreGet) {
           '- `/clear` — clear this thread’s messages (keeps thread & settings)',
           '- `/compact` — summarize older turns to free context space',
           '- `/plan [task]` — switch to Plan (read-only) mode for built-in and MCP tools',
+          '- `/goal [objective | pause | resume | clear]` — keep working toward a durable goal across automatic checkpoints until it is proven complete',
           '- `/review [focus]` — code review of workspace files',
           '- `/explain [focus]` — explain code architecture and flow',
           '- `/test [focus]` — write or improve tests and run them',
@@ -536,6 +649,8 @@ export function createStoreRuntime(set: StoreSet, get: StoreGet) {
         `User request: ${slash.args || 'Apply this skill to the current task in our workspace.'}`,
       ].join('\n');
     }
+
+    if (goalPromptOverride) effectivePrompt = goalPromptOverride;
 
     // Fresh install: the thread starts without a chosen model. If a provider
     // became usable meanwhile, adopt it; otherwise open the model picker
@@ -935,7 +1050,11 @@ export function createStoreRuntime(set: StoreSet, get: StoreGet) {
           return;
         }
         const threadTitle = get().threads.find((t) => t.id === threadId)?.title;
-        const enriched = threadTitle ? { ...req, threadLabel: threadTitle } : req;
+        const enriched = {
+          ...req,
+          id: req.id ?? createId('approval'),
+          ...(threadTitle ? { threadLabel: threadTitle } : {}),
+        };
         const approvalStartedAt = Date.now();
         const entry: PendingApprovalEntry = {
           request: enriched,

@@ -1,6 +1,7 @@
 export type BuiltinSlashCommand =
   | 'clear'
   | 'compact'
+  | 'goal'
   | 'help'
   | 'plan'
   | 'review'
@@ -18,6 +19,7 @@ export interface ParsedSlashCommand {
 const BUILTIN_SET = new Set<string>([
   'clear',
   'compact',
+  'goal',
   'help',
   'plan',
   'review',

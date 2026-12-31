@@ -5,6 +5,7 @@
  */
 import { create } from 'zustand';
 import { isMirrorSnapshot, type RemoteMirrorSnapshot } from './remoteMirror';
+import type { OpenAIApiStyle, PermissionMode, PromptMode } from '../types';
 
 export const REMOTE_MARKER_NAME = 'nexus-remote';
 export const REMOTE_ACTIONS_PATH = '/api/remote/action';
@@ -17,7 +18,17 @@ export type RemoteAction =
   | { type: 'select_thread'; threadId: string }
   | { type: 'rename_thread'; threadId: string; title: string }
   | { type: 'delete_thread'; threadId: string }
-  | { type: 'approval'; choice: 'allow' | 'always' | 'deny' };
+  | { type: 'set_permission'; threadId: string; mode: PermissionMode }
+  | {
+      type: 'set_model';
+      threadId: string;
+      providerId: string;
+      model: string;
+      apiStyle?: OpenAIApiStyle;
+    }
+  | { type: 'set_effort'; threadId: string; effort: string }
+  | { type: 'set_prompt_mode'; mode: PromptMode }
+  | { type: 'approval'; approvalId: string; choice: 'allow' | 'always' | 'deny' };
 
 /** True when this page is the mirrored UI served by the desktop remote server. */
 export function isRemoteClient(): boolean {

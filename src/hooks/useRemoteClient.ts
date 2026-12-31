@@ -9,6 +9,7 @@ import {
   type RemoteAction,
 } from '../lib/remoteClient';
 import type { RemoteMirrorSnapshot } from '../lib/remoteMirror';
+import type { OpenAIApiStyle, PermissionMode, ProviderId } from '../types';
 
 const POLL_MS = 700;
 let actionsInstalled = false;
@@ -79,7 +80,39 @@ function installRemoteActions() {
     renameThread: (threadId: string, title: string) =>
       fire({ type: 'rename_thread', threadId, title }),
     deleteThread: async (threadId: string) => fire({ type: 'delete_thread', threadId }),
-    resolveApproval: (choice) => fire({ type: 'approval', choice }),
+    setThreadPermissionMode: (mode: PermissionMode) => {
+      fire({ type: 'set_permission', threadId: useAppStore.getState().activeThreadId, mode });
+    },
+    setThreadModel: (providerId: ProviderId, model: string, apiStyle?: OpenAIApiStyle) => {
+      fire({
+        type: 'set_model',
+        threadId: useAppStore.getState().activeThreadId,
+        providerId,
+        model,
+        ...(apiStyle ? { apiStyle } : {}),
+      });
+    },
+    setThreadEffort: (effort: string | undefined) => {
+      fire({
+        type: 'set_effort',
+        threadId: useAppStore.getState().activeThreadId,
+        effort: effort ?? '',
+      });
+    },
+    updateSettings: (partial) => {
+      // Only the Agent/Chat mode switch is mirrored; every other setting stays desktop-only.
+      if (partial.promptMode === 'chat' || partial.promptMode === 'agentic') {
+        fire({ type: 'set_prompt_mode', mode: partial.promptMode });
+      }
+    },
+    resolveApproval: (choice) => {
+      const approvalId = useAppStore.getState().pendingApproval?.id;
+      if (!approvalId) {
+        useAppStore.getState().pushToast('error', 'That approval request is no longer active.');
+        return;
+      }
+      fire({ type: 'approval', approvalId, choice });
+    },
   });
 }
 

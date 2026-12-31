@@ -55,7 +55,7 @@ test.describe('QA follow-ups (0.21.5)', () => {
     await expect(dialog.locator('input[aria-label="API key"]')).toBeVisible();
   });
 
-  test('slash menu lists all nine built-in commands, including /help, /test and /fix', async ({
+  test('slash menu lists all ten built-in commands, including /goal, /help, /test and /fix', async ({
     page,
   }) => {
     await installMockDesktop(page);
@@ -68,6 +68,7 @@ test.describe('QA follow-ups (0.21.5)', () => {
       '/compact',
       '/clear',
       '/plan',
+      '/goal',
       '/subagent',
       '/review',
       '/explain',
@@ -77,8 +78,8 @@ test.describe('QA follow-ups (0.21.5)', () => {
     ]) {
       await expect(listbox.getByText(cmd, { exact: false }).first()).toBeVisible();
     }
-    // 9 built-ins + the mock's deploy-staging skill.
-    expect(await listbox.getByRole('option').count()).toBeGreaterThanOrEqual(9);
+    // 10 built-ins + the mock's deploy-staging skill.
+    expect(await listbox.getByRole('option').count()).toBeGreaterThanOrEqual(10);
   });
 
   test('command palette includes Help and the folder command', async ({ page }) => {
@@ -375,6 +376,9 @@ test.describe('QA follow-ups (0.21.5)', () => {
     expect(initialLink).toContain('https://192.168.1.10:8765/?token=');
     await expect(active.locator('[data-testid="remote-fingerprint"]')).toContainText('AA:BB:CC');
     await expect(active).toContainText('Encrypted (HTTPS)');
+    await expect(active).toContainText('Anyone with');
+    await expect(active).toContainText('change the model or permissions');
+    await expect(active).toContainText('approve tool actions');
 
     // Closing and reopening Settings preserves the QR code, link, and fingerprint.
     await dialog.getByRole('button', { name: 'Close settings' }).click();

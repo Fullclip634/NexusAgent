@@ -632,9 +632,23 @@ export interface ChatMessage {
   costUsd?: number;
 }
 
+export interface ThreadGoal {
+  /** Durable objective the agent keeps working toward across automatic checkpoints. */
+  objective: string;
+  status: 'active' | 'paused' | 'done' | 'blocked';
+  /** Automatic continuation prompts sent so far in the current run of this goal. */
+  steps: number;
+  createdAt: number;
+  updatedAt: number;
+  /** Why the goal was paused/blocked (cleared when resumed). */
+  note?: string;
+}
+
 export interface Thread {
   id: string;
   title: string;
+  /** Long-running `/goal` objective attached to this thread, if any. */
+  goal?: ThreadGoal;
   providerId: ProviderId;
   model: string;
   /**

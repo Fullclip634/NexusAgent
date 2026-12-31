@@ -17,6 +17,7 @@ import { takeNotificationTarget } from './lib/notifications';
 import { useRemoteAccessBridge } from './hooks/useRemoteAccessBridge';
 import { useRemoteClient } from './hooks/useRemoteClient';
 import { RemoteConnectionBanner } from './components/RemoteConnectionBanner';
+import { RemoteSettingsNotice } from './components/RemoteSettingsNotice';
 import { useScheduledTasks } from './hooks/useScheduledTasks';
 import { isTauriRuntime } from './lib/tauriBridge';
 import { useAppStore } from './store/useAppStore';
@@ -361,7 +362,7 @@ export function App() {
       )}
       </div>
 
-      <SettingsModal />
+      {remoteClient ? <RemoteSettingsNotice /> : <SettingsModal />}
       <HelpModal />
       <CheckpointsModal />
       <CommandPalette />

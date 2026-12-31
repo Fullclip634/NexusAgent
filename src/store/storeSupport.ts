@@ -68,6 +68,7 @@ import type {
   ToolTranscriptMessage,
   WorkspaceNode,
   ScheduledTask,
+  ThreadGoal,
 } from '../types';
 
 export type { PendingDocumentAttachment, PendingImageAttachment } from '../types';
@@ -727,6 +728,14 @@ export interface AppState {
   setThreadSubagentsEnabled: (threadId: string, enabled: boolean) => void;
   /** Stops one running subagent without stopping the rest of the turn. */
   stopSubagent: (threadId: string, activityId: string) => void;
+  /** `/goal`: sets (or replaces) the long-running objective on a thread. */
+  setThreadGoal: (threadId: string, objective: string) => void;
+  /** Patches an existing goal's status, checkpoint count or note. */
+  updateThreadGoal: (
+    threadId: string,
+    patch: Partial<Pick<ThreadGoal, 'status' | 'steps' | 'note'>>,
+  ) => void;
+  clearThreadGoal: (threadId: string) => void;
   /** Scheduler: create or update a scheduled prompt task (recomputes nextRunAt). */
   saveScheduledTask: (task: ScheduledTask) => void;
   deleteScheduledTask: (id: string) => void;
@@ -776,6 +785,11 @@ export interface AppState {
   clearFinishedBackgroundTasks: () => void;
   removeQueuedMessage: (threadId: string, queueId: string) => void;
   resolveApproval: (choice: ApprovalChoice) => void;
+  /**
+   * Resolves the pending approval only when `approvalId` matches the request at
+   * the head of the queue (used by LAN remote control so stale taps are ignored).
+   */
+  resolveApprovalById: (approvalId: string, choice: ApprovalChoice) => boolean;
   /** Queues a local CLI permission prompt coming from the desktop runtime. */
   receiveCliApproval: (event: CliApprovalEvent) => void;
   compactActiveThread: () => Promise<void>;

@@ -126,6 +126,7 @@ export const APP_HELP_SECTIONS: HelpSection[] = [
     points: [
       '/help — list commands; /clear — clear the current thread; /compact — summarize older turns to free context space',
       '/plan [task] — switch to Plan mode; /review, /explain, /test, and /fix — prompt templates for common tasks',
+      '/goal <objective> — keep working toward one durable goal across automatic checkpoints until it is proven complete (markers GOAL_COMPLETE / GOAL_BLOCKED); /goal shows status, /goal pause, /goal resume, /goal clear control it',
       '/subagent <agent> <task> — run one task through a subagent (same as mentioning @<agent>; see the Subagents section)',
       '/skill-name [args] — run a skill from .agents/skills, .codex/skills, .claude/skills, .nexus/skills, or .gemini/skills; enabled skills also appear in the / menu. Manage and toggle them in Settings → Agent & Behavior → Skills (the invoked skill shows as a Skill pill above your message).',
       '@filename or @"path with spaces" — attach workspace files to the message',
