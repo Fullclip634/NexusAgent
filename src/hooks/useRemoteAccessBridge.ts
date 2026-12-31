@@ -1,31 +1,71 @@
 import { useEffect } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
+import type { ApprovalChoice } from '../lib/agentTools';
+import { buildMirrorSnapshot } from '../lib/remoteMirror';
 import { isTauriRuntime } from '../lib/tauriBridge';
 import { useAppStore } from '../store/useAppStore';
 
-const SNAPSHOT_DEBOUNCE_MS = 400;
-const SNAPSHOT_MESSAGES = 14;
-const SNAPSHOT_CHARS = 24_000;
+const SNAPSHOT_DEBOUNCE_MS = 250;
+const MAX_REMOTE_TEXT = 8000;
+const MAX_ID = 200;
+const APPROVAL_CHOICES: ApprovalChoice[] = ['allow', 'always', 'deny'];
 
-function snapshotText(): string {
-  const state = useAppStore.getState();
-  const thread = state.threads.find((t) => t.id === state.activeThreadId);
-  if (!thread) return JSON.stringify({ title: '', text: '' });
-  const recent = thread.messages.slice(-SNAPSHOT_MESSAGES);
-  const lines = recent.map((m) => {
-    const who = m.role === 'user' ? 'You' : m.role === 'assistant' ? 'NexusAgent' : m.role;
-    return `${who}:\n${String(m.content ?? '')}`;
-  });
-  let text = lines.join('\n\n');
-  if (text.length > SNAPSHOT_CHARS) text = `…${text.slice(-SNAPSHOT_CHARS)}`;
-  return JSON.stringify({ title: thread.title, text });
+function isApprovalChoice(value: unknown): value is ApprovalChoice {
+  return typeof value === 'string' && APPROVAL_CHOICES.includes(value as ApprovalChoice);
+}
+
+/** Runs a validated action coming from the mirrored phone UI on the desktop store. */
+export function dispatchRemoteAction(raw: string) {
+  let action: Record<string, unknown>;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+    action = parsed as Record<string, unknown>;
+  } catch {
+    return;
+  }
+  const store = useAppStore.getState();
+  const type = action.type;
+  const threadId = typeof action.threadId === 'string' ? action.threadId.slice(0, MAX_ID) : '';
+  switch (type) {
+    case 'send_message': {
+      const text = typeof action.text === 'string' ? action.text.trim().slice(0, MAX_REMOTE_TEXT) : '';
+      if (!text) return;
+      store.pushToast('info', 'Prompt received from remote control.');
+      void store.sendMessage(text).catch(() => undefined);
+      return;
+    }
+    case 'stop':
+      store.stopStreaming();
+      return;
+    case 'new_thread':
+      void store.createThread().catch(() => undefined);
+      return;
+    case 'select_thread':
+      if (threadId) void store.selectThread(threadId).catch(() => undefined);
+      return;
+    case 'rename_thread': {
+      const title = typeof action.title === 'string' ? action.title.trim().slice(0, MAX_ID) : '';
+      if (threadId && title) store.renameThread(threadId, title);
+      return;
+    }
+    case 'delete_thread':
+      if (threadId) void store.deleteThread(threadId).catch(() => undefined);
+      return;
+    case 'approval':
+      if (isApprovalChoice(action.choice)) store.resolveApproval(action.choice);
+      return;
+    default:
+      return;
+  }
 }
 
 /**
- * Bridges the LAN remote console (Rust `remote_access` server) to the store:
- * pushes a text snapshot of the active thread for the phone view, and forwards
- * prompts / Stop presses received from a paired remote back into the chat.
+ * Bridges the LAN remote mirror (Rust `remote_access` server) to the store:
+ * pushes a secret-free snapshot of the desktop state for the phone's real UI,
+ * and forwards prompts, Stop and thread actions received from a paired phone
+ * back into this app. Also keeps the legacy text-API events working.
  */
 export function useRemoteAccessBridge() {
   useEffect(() => {
@@ -35,32 +75,37 @@ export function useRemoteAccessBridge() {
     let last = '';
     const push = () => {
       if (disposed) return;
-      const next = snapshotText();
+      const next = buildMirrorSnapshot(useAppStore.getState());
       if (next === last) return;
       last = next;
       void invoke('remote_access_set_state', { state: next }).catch(() => undefined);
     };
+    // Throttle (not debounce): during streaming the store changes several times
+    // a second, and the phone should still receive a fresh snapshot at a steady
+    // ~4 Hz instead of waiting for the stream to pause.
     const schedule = () => {
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(push, SNAPSHOT_DEBOUNCE_MS);
+      if (timer) return;
+      timer = setTimeout(() => {
+        timer = null;
+        push();
+      }, SNAPSHOT_DEBOUNCE_MS);
     };
     const unsubscribe = useAppStore.subscribe(schedule);
     const unlisteners: Array<() => void> = [];
-    void listen<string>('remote-access-send', (event) => {
-      const text = String(event.payload ?? '').trim();
-      if (!text) return;
-      const store = useAppStore.getState();
-      store.pushToast('info', 'Prompt received from remote control.');
-      void store.sendMessage(text).catch(() => undefined);
-    }).then((un) => {
-      if (disposed) un();
-      else unlisteners.push(un);
+    const listenEvent = <T,>(event: string, handler: (payload: T) => void) => {
+      void listen<T>(event, (e) => handler(e.payload)).then((un) => {
+        if (disposed) un();
+        else unlisteners.push(un);
+      });
+    };
+    listenEvent<string>('remote-access-action', (payload) => {
+      dispatchRemoteAction(String(payload ?? ''));
     });
-    void listen('remote-access-stop', () => {
+    listenEvent<string>('remote-access-send', (payload) => {
+      dispatchRemoteAction(JSON.stringify({ type: 'send_message', text: String(payload ?? '') }));
+    });
+    listenEvent<unknown>('remote-access-stop', () => {
       useAppStore.getState().stopStreaming();
-    }).then((un) => {
-      if (disposed) un();
-      else unlisteners.push(un);
     });
     push();
     return () => {
