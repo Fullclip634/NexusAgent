@@ -5,6 +5,18 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.21.20] - 2026-12-31
+
+### Fixed
+
+- **The mirrored phone UI now behaves like a phone app.** `index.html` opts into `viewport-fit=cover`; `src/index.css` uses the dynamic viewport (`100dvh`, with the old `100%` fallback) so the composer stays above mobile URL bars and the on-screen keyboard, pads the title bar and composer with `env(safe-area-inset-top/bottom)` for notches and home bars (`#nexus-titlebar`, new `#nexus-composer` hook on the composer wrapper), and forces form fields to 16 px at ≤768 px so iOS Safari does not zoom the page when the composer or a dialog input gets focus.
+- **No more silently dropped attachments from remote control.** In remote-client mode the composer's send action checks the phone's staged files/images/documents first: if anything is attached it shows “Attachments can only be sent from the desktop app — remove them to send from remote control.” and does not call the desktop, instead of sending the text without the files.
+- **Stale views are now obvious when the LAN link drops.** A persistent warning banner (`RemoteConnectionBanner`, `data-testid="remote-disconnected-banner"`, driven by the new `useRemoteLinkState` store) appears under the title bar whenever polling `/api/remote/state` fails after a successful connection, keeps the last mirrored conversation readable, and clears itself (plus the reconnect toast) as soon as the desktop answers again.
+
+### Tests
+
+- **581 unit tests** across 87 files; **60 Playwright tests** (two new phone-viewport cases for the mirror: 390×844 layout has no horizontal overflow, the composer and Send button stay inside the viewport at ≥24 px, composer text is 16 px, the sidebar starts collapsed as an overlay and selecting a thread forwards `select_thread` and follows the desktop to the other thread; and the offline banner appears, keeps the conversation readable, and clears on reconnect). Local run: `tsc -b`, `biome check src tests`, `vitest run`, `npm run build` + `verify-frontend-build`, `playwright test` all pass.
+
 ## [0.21.19] - 2026-12-31
 
 ### Changed

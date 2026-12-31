@@ -62,6 +62,7 @@ export function ComposerBar() {
 
   return (
     <div
+      id="nexus-composer"
       className={`shrink-0 ${
         (activeThread?.messages.length ?? 0) > 0
           ? 'border-t border-[var(--border-subtle)]'
