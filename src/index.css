@@ -458,3 +458,34 @@ input.font-mono,
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong) transparent;
 }
+
+/* Phone browsers (the LAN-mirrored UI opened from a QR code): use the dynamic
+   viewport so the composer stays above mobile toolbars/keyboards, respect
+   notch/home-bar safe areas, and keep form text at 16px so iOS does not zoom
+   the page when the composer or a dialog input gets focus. */
+@supports (height: 100dvh) {
+  html,
+  body,
+  #root {
+    height: 100dvh;
+  }
+}
+
+@supports (padding: env(safe-area-inset-top)) {
+  #nexus-titlebar {
+    height: auto;
+    min-height: 2.75rem;
+    padding-top: env(safe-area-inset-top);
+  }
+  #nexus-composer {
+    padding-bottom: calc(1rem + env(safe-area-inset-bottom));
+  }
+}
+
+@media (max-width: 768px) {
+  input:not([type='checkbox']):not([type='radio']):not([type='range']),
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+}

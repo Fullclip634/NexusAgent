@@ -16,6 +16,7 @@ import { listenCliApprovalRequests } from './lib/cliApprovals';
 import { takeNotificationTarget } from './lib/notifications';
 import { useRemoteAccessBridge } from './hooks/useRemoteAccessBridge';
 import { useRemoteClient } from './hooks/useRemoteClient';
+import { RemoteConnectionBanner } from './components/RemoteConnectionBanner';
 import { useScheduledTasks } from './hooks/useScheduledTasks';
 import { isTauriRuntime } from './lib/tauriBridge';
 import { useAppStore } from './store/useAppStore';
@@ -273,6 +274,7 @@ export function App() {
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+      {remoteClient && <RemoteConnectionBanner />}
       <div
         aria-hidden={modalOpen || undefined}
         inert={modalOpen ? true : undefined}

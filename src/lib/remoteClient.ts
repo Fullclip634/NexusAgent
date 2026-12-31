@@ -3,6 +3,7 @@
  * the desktop injects when serving the real frontend over LAN HTTPS. Auth uses
  * the HttpOnly session cookie set on the initial QR-link page load.
  */
+import { create } from 'zustand';
 import { isMirrorSnapshot, type RemoteMirrorSnapshot } from './remoteMirror';
 
 export const REMOTE_MARKER_NAME = 'nexus-remote';
@@ -45,3 +46,11 @@ export async function fetchRemoteSnapshot(): Promise<RemoteMirrorSnapshot> {
   if (!isMirrorSnapshot(data)) throw new Error('Remote state has an unexpected shape');
   return data;
 }
+
+/**
+ * Connection state of the LAN mirror link, rendered by RemoteConnectionBanner
+ * so a stale phone view clearly shows it is offline instead of looking live.
+ */
+export const useRemoteLinkState = create<{ connected: boolean; everConnected: boolean }>(
+  () => ({ connected: false, everConnected: false }),
+);

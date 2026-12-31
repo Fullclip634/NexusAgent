@@ -5,6 +5,7 @@ import {
   fetchRemoteSnapshot,
   isRemoteClient,
   postRemoteAction,
+  useRemoteLinkState,
   type RemoteAction,
 } from '../lib/remoteClient';
 import type { RemoteMirrorSnapshot } from '../lib/remoteMirror';
@@ -51,8 +52,23 @@ function installRemoteActions() {
   actionsInstalled = true;
   useAppStore.setState({
     sendMessage: async (text: string) => {
+      const state = useAppStore.getState();
+      // Attachments only exist on this phone; never drop them silently.
+      if (
+        state.attachedFiles.length > 0 ||
+        state.pendingImages.length > 0 ||
+        state.pendingDocuments.length > 0
+      ) {
+        state.pushToast(
+          'error',
+          'Attachments can only be sent from the desktop app — remove them to send from remote control.',
+        );
+        return;
+      }
+      const trimmed = text.trim();
+      if (!trimmed) return;
       try {
-        await postRemoteAction({ type: 'send_message', text });
+        await postRemoteAction({ type: 'send_message', text: trimmed });
       } catch {
         reportActionError();
       }
@@ -96,10 +112,12 @@ export function useRemoteClient(): boolean {
         }
         hasConnected = true;
         connected = true;
+        useRemoteLinkState.setState({ connected: true, everConnected: true });
       } catch {
         if (disposed) return;
         if (hasConnected && connected) {
           connected = false;
+          useRemoteLinkState.setState({ connected: false });
           useAppStore
             .getState()
             .pushToast('error', 'Remote desktop unreachable — retrying…');
