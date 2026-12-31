@@ -6,15 +6,17 @@ Version: 0.21.21 · License: MIT ([LICENSE](LICENSE)) · [Changelog](CHANGELOG.m
 
 ## Screenshots
 
-![NexusAgent overview: chat with a task checklist and reviewable diff, workspace file tree, MCP server settings, and the model switcher](docs/screenshots/overview.png)
+![NexusAgent overview: chat with a task checklist, reviewable diff and goal strip; Automation settings with scheduled tasks and an encrypted LAN remote-control QR code; MCP server settings; and the model switcher](docs/screenshots/overview.png)
 
 | Main view, light theme | MCP servers: stdio, Streamable HTTP, and legacy SSE |
 | --- | --- |
-| ![NexusAgent main view in light theme](docs/screenshots/main-light.png) | ![MCP server settings showing stdio, HTTP, and SSE transports](docs/screenshots/mcp-settings-dark.png) |
+| ![NexusAgent main view in light theme with a task checklist, reviewable diff and goal strip](docs/screenshots/main-light.png) | ![MCP server settings showing stdio, HTTP, and SSE transports](docs/screenshots/mcp-settings-dark.png) |
 | **Project workspace** | **Model and CLI switcher** |
 | ![Workspace tab with a project file tree](docs/screenshots/workspace-dark.png) | ![Model switcher listing local AI apps and direct API providers](docs/screenshots/model-switcher-dark.png) |
+| **Automation: scheduled tasks and encrypted LAN remote control** | **`/goal` and the slash command menu** |
+| ![Automation settings showing scheduled tasks and an active remote-control QR code with certificate fingerprint](docs/screenshots/automation-dark.png) | ![Slash command menu listing /goal above the composer with the active goal strip](docs/screenshots/slash-goal-dark.png) |
 
-Screenshots show a sample workspace and conversation.
+Screenshots show a sample workspace, conversation and Automation settings (scheduled tasks and remote control are shown with sample data).
 
 ## What it does
 
