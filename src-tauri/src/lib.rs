@@ -8,6 +8,7 @@ mod http_fetch;
 mod keyring_store;
 mod mcp_client;
 mod remote_access;
+mod remote_tls;
 mod skills;
 mod terminal;
 mod web_tools;

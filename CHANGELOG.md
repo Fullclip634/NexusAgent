@@ -5,6 +5,23 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.21.18] - 2026-12-31
+
+### Security
+
+- **Remote control is now encrypted with HTTPS (TLS).** `src-tauri/src/remote_tls.rs` generates a fresh ephemeral in-memory ECDSA P-256 self-signed X.509 certificate per session using `ring` (zero new crates, no private key saved to disk, works identically on Windows, macOS, and Linux). `src-tauri/src/remote_access.rs` serves exclusively over `rustls` TLS (`https://` URLs only; plain HTTP is rejected). Settings → Automation displays the SHA-256 certificate fingerprint so users can verify it before accepting the browser's one-time self-signed warning. The mobile console immediately strips `?token=` from the URL bar with `history.replaceState`, sends the session token via `X-Remote-Token`, serves a strict `Content-Security-Policy` plus `Referrer-Policy: no-referrer` and `X-Frame-Options: DENY`, and rejects cross-origin `POST` requests to `/api/send` and `/api/stop`.
+- **Unauthenticated stall / DoS protection on remote control.** Replaced the single-threaded accept loop with concurrent worker threads bounded globally (`MAX_CONCURRENT_CONNS = 64`) and per source IP (`MAX_CONNS_PER_IP = 16`), added strict total `Instant` deadlines on TLS handshakes (3 s) and HTTP requests (5 s) so slowloris or idle sockets cannot hold threads indefinitely, and enforced token/origin authorization before reading request bodies. Stopping or restarting remote control now uses a per-session stop flag and joins the accept thread to release the port cleanly.
+
+### Fixed
+
+- **Automation button and toggle contrast.** Primary buttons (`Add scheduled task`, `Start remote control`) and enabled task toggles in `Settings → Automation` now use `--primary-bg` / `--primary-fg` (and semantic `--warning` / `--danger` tokens) instead of white text on the light monochrome `--accent` surface.
+- **QR code, link, and fingerprint persist when reopening Settings.** `remote_access_status` now returns the active session's `token`, `urls`, and `certFingerprint` so closing and reopening Settings → Automation (or reloading the window) restores the QR code, HTTPS link, and fingerprint while the server is running. Stopping remote control rotates the token for the next session.
+- **Scheduled task chats keep their task name.** Sending the first message in `src/store/storeRuntime.ts` now only auto-derives a thread title when the thread is still named `New Thread`, so `⏱ <task name>` (and manually renamed empty threads) are preserved instead of being overwritten by the prompt text.
+
+### Tests
+
+- **571 unit tests** across 85 files (new regression test confirming `sendMessage` preserves pre-renamed/scheduled task titles; `remoteAccess` updated for `https://` links); **57 Playwright tests** (Automation test now checks primary button contrast, HTTPS link, SHA-256 fingerprint, and QR/link persistence after closing and reopening Settings); **142 Rust unit tests** (new `remote_tls` certificate/date tests and an end-to-end HTTPS integration test verifying plain HTTP rejection, `rustls-webpki` certificate validation, unauthorized 401s, cross-origin 403s, CSP/token-stripping page output, and prompt responses alongside 10 idle sockets and a slowloris connection); `cargo fmt --check` and `cargo clippy --all-targets --locked -- -D warnings` clean.
+
 ## [0.21.17] - 2026-12-30
 
 ### Added
