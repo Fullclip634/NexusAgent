@@ -100,8 +100,9 @@ export function normalizeThreadGoal(raw: unknown): ThreadGoal | undefined {
 /** True when a persisted thread's provider can still be resolved by the app. */
 function providerIdIsResolvable(providerId: unknown, providers: ProviderSettingsMap): boolean {
   if (typeof providerId !== 'string' || !providerId) return false;
-  if (providerId in PROVIDER_REGISTRY) return true;
-  if (providerId in CLI_TOOL_BY_PROVIDER) return true;
+  // Own properties only — `in` would treat "constructor"/"toString" as valid.
+  if (Object.hasOwn(PROVIDER_REGISTRY, providerId)) return true;
+  if (Object.hasOwn(CLI_TOOL_BY_PROVIDER, providerId)) return true;
   if (isOpenAiCompatibleProviderId(providerId)) return Boolean(providers[providerId]);
   return false;
 }

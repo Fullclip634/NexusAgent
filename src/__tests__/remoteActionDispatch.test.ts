@@ -147,6 +147,9 @@ describe('dispatchRemoteAction', () => {
     dispatchRemoteAction('{"type":"set_model","threadId":"t1","providerId":"not-a-provider","model":"m"}');
     // API providers need a real model; only local CLI providers accept "".
     dispatchRemoteAction('{"type":"set_model","threadId":"t1","providerId":"anthropic","model":""}');
+    // Inherited object property names are not providers.
+    dispatchRemoteAction('{"type":"set_model","threadId":"t1","providerId":"toString","model":""}');
+    dispatchRemoteAction('{"type":"set_model","threadId":"t1","providerId":"constructor","model":"m"}');
     expect(fns.setThreadModel).not.toHaveBeenCalled();
     expect(fns.pushToast).toHaveBeenCalledWith(
       'info',

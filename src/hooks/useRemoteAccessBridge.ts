@@ -50,8 +50,10 @@ function targetsActiveThread(store: AppState, threadId: string): boolean {
 /** True when `providerId` names a provider this install can actually select. */
 function isKnownProviderId(store: AppState, providerId: string): boolean {
   if (!providerId) return false;
-  if (providerId in PROVIDER_REGISTRY) return true;
-  if (providerId in CLI_TOOL_BY_PROVIDER) return true;
+  // Own-property checks only: `in` would also accept inherited names such as
+  // "toString" or "constructor" as "known providers".
+  if (Object.hasOwn(PROVIDER_REGISTRY, providerId)) return true;
+  if (Object.hasOwn(CLI_TOOL_BY_PROVIDER, providerId)) return true;
   if (isOpenAiCompatibleProviderId(providerId)) {
     const providers = store.settings?.providers;
     // Without hydrated settings only the id shape can be checked; with them the
@@ -130,7 +132,7 @@ export function dispatchRemoteAction(raw: string) {
       if (!targetsActiveThread(store, threadId)) return;
       // An empty model only means "provider default" for local CLI providers;
       // API providers must name a real model or the thread cannot run.
-      const isCli = providerId in CLI_TOOL_BY_PROVIDER;
+      const isCli = Object.hasOwn(CLI_TOOL_BY_PROVIDER, providerId);
       if ((!model && !isCli) || !isKnownProviderId(store, providerId)) {
         noteRemote(store, 'Ignored a remote model change that this app cannot apply.');
         return;
