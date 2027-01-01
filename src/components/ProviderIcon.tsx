@@ -320,8 +320,10 @@ function Glyph({ icon, size, title, className }: GlyphProps) {
         </Svg>
       );
     case 'grok':
+      // The xAI mark is a wide glyph (512 × 196); keep its aspect ratio so it
+      // is letterboxed inside the square icon slot like the source artwork.
       return (
-        <Svg size={size} title={title} className={className} viewBox="0 0 24 24">
+        <Svg size={size} title={title} className={className} viewBox="0 0 512 196">
           <path fill="currentColor" d={BRAND_PATHS.grok} />
         </Svg>
       );
