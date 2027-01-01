@@ -262,6 +262,8 @@ fn cli_permission_flags_present_on_every_variant_for_all_providers() {
         "kilo",
         "pi",
         "hermes",
+        "cursor",
+        "grok",
     ];
     for provider in providers {
         for mode in ["plan", "ask", "auto_edit", "full_auto"] {
@@ -289,6 +291,14 @@ fn cli_permission_flags_present_on_every_variant_for_all_providers() {
                     // Hermes fails closed headlessly; only full_auto passes --yolo.
                     continue;
                 }
+                if provider == "cursor" && mode == "auto_edit" {
+                    // Cursor's default agent mode is auto-edit; only plan/ask/full_auto need flags.
+                    continue;
+                }
+                if provider == "grok" && mode == "ask" {
+                    // Headless Grok always starts in ask mode; no flag is needed.
+                    continue;
+                }
                 assert!(
                     variant
                         .args
@@ -306,6 +316,7 @@ fn cli_permission_flags_present_on_every_variant_for_all_providers() {
                             || a == "-y"
                             || a == "--plan"
                             || a == "--yolo"
+                            || a == "--always-approve"
                             || a == "--dangerously-skip-permissions"),
                     "missing permission flag for {provider}/{mode}: {:?}",
                     variant.args
@@ -1487,7 +1498,13 @@ fn kilo_models_verbose_parser_reads_names_variants_and_context() {
 
 #[test]
 fn new_cli_provider_specs_and_auth_hints_are_present() {
-    for (provider, bin) in [("kilo", "kilo"), ("pi", "pi"), ("hermes", "hermes")] {
+    for (provider, bin) in [
+        ("kilo", "kilo"),
+        ("pi", "pi"),
+        ("hermes", "hermes"),
+        ("cursor", "cursor-agent"),
+        ("grok", "grok"),
+    ] {
         let spec = provider_spec(provider).unwrap();
         assert_eq!(spec.id, provider);
         assert_eq!(spec.default_bin, bin);
@@ -1499,6 +1516,8 @@ fn new_cli_provider_specs_and_auth_hints_are_present() {
     );
     assert!(provider_spec("pi").unwrap().login_args.is_empty());
     assert_eq!(provider_spec("hermes").unwrap().login_args, &["auth"]);
+    assert_eq!(provider_spec("cursor").unwrap().login_args, &["login"]);
+    assert_eq!(provider_spec("grok").unwrap().login_args, &["login"]);
 }
 
 #[test]
@@ -1564,6 +1583,18 @@ fn install_specs_cover_every_cli_with_official_commands() {
             "manual",
             None,
             "curl -fsSL https://hermesagent.com/install.sh | bash",
+        ),
+        (
+            "cursor",
+            "manual",
+            None,
+            "curl https://cursor.com/install -fsS | bash",
+        ),
+        (
+            "grok",
+            "manual",
+            None,
+            "curl -fsSL https://x.ai/cli/unified/install.sh | bash",
         ),
     ];
     for (provider, method, package, command) in expected {
@@ -1867,6 +1898,7 @@ fn provider_specs_declare_logout_commands_and_fallbacks() {
         ("codex", vec!["logout"]),
         ("antigravity", vec!["logout"]),
         ("hermes", vec!["logout"]),
+        ("cursor", vec!["logout"]),
     ];
     for (provider, expected) in direct {
         let spec = provider_spec(provider).unwrap();
@@ -1885,7 +1917,7 @@ fn provider_specs_declare_logout_commands_and_fallbacks() {
         assert!(spec.logout_interactive, "{provider}");
     }
     // No CLI logout command: credentials are cleared from files.
-    for provider in ["copilot", "codebuddy", "cline", "gemini"] {
+    for provider in ["copilot", "codebuddy", "cline", "gemini", "grok"] {
         let spec = provider_spec(provider).unwrap();
         assert!(spec.logout_args.is_empty(), "{provider}");
         assert!(!spec.logout_interactive, "{provider}");
@@ -2101,4 +2133,174 @@ async fn launch_cli_logout_rejects_unknown_provider() {
         .await
         .unwrap_err();
     assert!(err.contains("Unsupported CLI provider"));
+}
+
+#[test]
+fn cursor_cli_builds_headless_stream_json_invocations() {
+    let plan = build_cli_arg_variants_with_mode("cursor", "fix it", None, false, Some("plan"));
+    assert_eq!(plan.len(), 3);
+    let first = plan[0].args.iter().map(String::as_str).collect::<Vec<_>>();
+    assert_eq!(
+        first,
+        vec![
+            "-p",
+            "--output-format",
+            "stream-json",
+            "--stream-partial-output",
+            "--trust",
+            "--mode",
+            "plan",
+            "--",
+            "fix it",
+        ]
+    );
+    assert!(plan[0].stdin_prompt.is_none());
+    assert!(
+        !plan[1].args.iter().any(|a| a == "--stream-partial-output"),
+        "fallback variant must drop the partial-output flag"
+    );
+    assert!(plan[1].args.iter().any(|a| a == "stream-json"));
+    // Last resort variant also drops `--trust` for builds that reject it.
+    assert!(!plan[2].args.iter().any(|a| a == "--trust"));
+    assert!(plan[2].args.iter().any(|a| a == "stream-json"));
+
+    let ask = build_cli_arg_variants_with_mode("cursor", "q", None, false, Some("ask"));
+    assert!(ask[0].args.windows(2).any(|w| w == ["--mode", "ask"]));
+
+    // Auto-edit is Cursor's default agent mode: no mode/force flag.
+    let auto = build_cli_arg_variants_with_mode("cursor", "q", None, false, Some("auto_edit"));
+    assert!(!auto[0]
+        .args
+        .iter()
+        .any(|a| a == "--force" || a == "--mode" || a == "--yolo"));
+
+    let full = build_cli_arg_variants_with_mode("cursor", "q", None, false, Some("full_auto"));
+    assert!(full[0].args.iter().any(|a| a == "--force"));
+
+    // The prompt is positional after `--`, so a leading dash stays a prompt.
+    let dashed =
+        build_cli_arg_variants_with_mode("cursor", "-weird prompt", None, false, Some("ask"));
+    let args = dashed[0]
+        .args
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    assert_eq!(args[args.len() - 2], "--");
+    assert_eq!(args[args.len() - 1], "-weird prompt");
+}
+
+#[test]
+fn grok_cli_builds_headless_streaming_json_invocations() {
+    let auto = build_cli_arg_variants_with_mode("grok", "fix it", None, false, Some("auto_edit"));
+    assert_eq!(auto.len(), 3);
+    let first = auto[0].args.iter().map(String::as_str).collect::<Vec<_>>();
+    assert_eq!(
+        first,
+        vec![
+            "--output-format",
+            "streaming-json",
+            "--no-auto-update",
+            "--allow",
+            "Edit",
+            "--allow",
+            "Write",
+            "--single=fix it",
+        ]
+    );
+    assert!(auto[0].stdin_prompt.is_none());
+    // Fallback variants for builds without streaming-json / --no-auto-update.
+    assert!(auto[1].args.iter().any(|a| a == "json"));
+    assert!(!auto[2].args.iter().any(|a| a == "--no-auto-update"));
+
+    let plan = build_cli_arg_variants_with_mode("grok", "q", None, false, Some("plan"));
+    assert!(plan[0]
+        .args
+        .windows(2)
+        .any(|w| w == ["--permission-mode", "plan"]));
+
+    let full = build_cli_arg_variants_with_mode("grok", "q", None, false, Some("full_auto"));
+    assert!(full[0].args.iter().any(|a| a == "--always-approve"));
+
+    // Headless Grok starts in ask mode already: no permission flags.
+    let ask = build_cli_arg_variants_with_mode("grok", "q", None, false, Some("ask"));
+    assert!(!ask[0].args.iter().any(|a| {
+        a.starts_with("--permission-mode") || a.starts_with("--allow") || a == "--always-approve"
+    }));
+
+    // The prompt is attached with `=` so a leading dash is never a flag.
+    let dashed = build_cli_arg_variants_with_mode("grok", "-weird", None, false, Some("ask"));
+    assert!(dashed[0].args.iter().any(|a| a == "--single=-weird"));
+}
+
+#[test]
+fn cursor_and_grok_resume_invocations_keep_the_prompt_safe() {
+    let cursor = build_cli_arg_variants_with_mode("cursor", "again", None, false, Some("ask"));
+    let resumed = build_resume_invocation("cursor", &cursor[0], "ask", "chat-123", "again");
+    let args = resumed.args.iter().map(String::as_str).collect::<Vec<_>>();
+    let dash = args.iter().position(|a| *a == "--").expect("-- marker");
+    assert_eq!(&args[dash - 2..dash], &["--resume", "chat-123"]);
+    assert_eq!(args[dash + 1], "again");
+
+    let grok = build_cli_arg_variants_with_mode("grok", "again", None, false, Some("ask"));
+    let resumed = build_resume_invocation("grok", &grok[0], "ask", "abc123", "again");
+    assert!(resumed.args.windows(2).any(|w| w == ["--resume", "abc123"]));
+}
+
+#[test]
+fn cursor_custom_args_keep_the_prompt_after_double_dash() {
+    let override_args = vec!["--mode".to_string(), "plan".to_string()];
+    let variants = build_cli_arg_variants_with_mode(
+        "cursor",
+        "hello",
+        Some(&override_args),
+        false,
+        Some("plan"),
+    );
+    let args = variants[0]
+        .args
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    assert!(args.contains(&"-p"));
+    assert!(args.contains(&"stream-json"));
+    assert!(args.contains(&"--trust"));
+    let dash = args.iter().position(|a| *a == "--").expect("-- marker");
+    assert_eq!(args[dash + 1], "hello");
+}
+
+#[test]
+fn parses_cursor_and_grok_model_lists() {
+    let cursor = parse_cursor_models(
+        "Available models\n\nauto - Auto\ngpt-5.3-codex-low - Codex 5.3 Low\n\nTip: use --model <id> (or /model <id> in interactive mode) to switch.\n",
+    );
+    assert_eq!(cursor.len(), 2);
+    assert_eq!(cursor[0].id, "auto");
+    assert_eq!(cursor[0].label.as_deref(), Some("Auto"));
+    assert_eq!(cursor[1].id, "gpt-5.3-codex-low");
+    assert!(parse_cursor_models("").is_empty());
+    assert!(parse_cursor_models("Available models\nTip: nothing here\n").is_empty());
+
+    let grok = parse_grok_models(
+        "You are using XAI_API_KEY.\n\nDefault model: grok-4.6\n\nAvailable models:\n  * grok-4.6 (default)\n  - grok-build\n  - grok-4.5\n",
+    );
+    assert_eq!(grok.len(), 3);
+    assert_eq!(grok[0].id, "grok-4.6");
+    assert_eq!(grok[0].label.as_deref(), Some("Default"));
+    assert_eq!(grok[1].id, "grok-build");
+    assert_eq!(grok[2].id, "grok-4.5");
+    assert!(parse_grok_models("You are not authenticated.\n").is_empty());
+
+    // Tolerant of a future JSON catalogue from `cursor-agent models`.
+    let cursor_json =
+        parse_cursor_models(r#"[{"id":"gpt-5.3","name":"GPT 5.3"},{"id":"auto"},"composer-2"]"#);
+    assert_eq!(cursor_json.len(), 3);
+    assert_eq!(cursor_json[0].id, "gpt-5.3");
+    assert_eq!(cursor_json[0].label.as_deref(), Some("GPT 5.3"));
+    assert_eq!(cursor_json[2].id, "composer-2");
+
+    // Tolerant of plain ids after the Grok header and of unicode bullets.
+    let grok_plain = parse_grok_models("Available models:\ngrok-4.5\n• grok-build\n");
+    assert_eq!(grok_plain.len(), 2);
+    assert_eq!(grok_plain[0].id, "grok-4.5");
+    assert_eq!(grok_plain[1].id, "grok-build");
 }

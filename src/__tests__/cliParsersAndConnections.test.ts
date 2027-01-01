@@ -389,6 +389,8 @@ describe('Named OpenAI-compatible connections', () => {
         gemini: { binaryPath: '', customArgs: '' },        kilo: { binaryPath: '', customArgs: '' },
         pi: { binaryPath: '', customArgs: '' },
         hermes: { binaryPath: '', customArgs: '' },
+        cursor: { binaryPath: '', customArgs: '' },
+        grok: { binaryPath: '', customArgs: '' },
 
       },
       providers: {

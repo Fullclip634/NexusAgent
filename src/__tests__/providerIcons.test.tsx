@@ -20,6 +20,8 @@ describe('provider icon resolution', () => {
       'kilo-cli': 'kilo',
       'pi-cli': 'pi',
       'hermes-cli': 'hermes',
+      'cursor-cli': 'cursor',
+      'grok-cli': 'grok',
     } as const;
     for (const [id, icon] of Object.entries(expected)) {
       expect(resolveProviderIcon(id)).toBe(icon);

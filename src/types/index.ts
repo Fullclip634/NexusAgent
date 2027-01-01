@@ -11,7 +11,9 @@ export type CliToolKey =
   | 'gemini'
   | 'kilo'
   | 'pi'
-  | 'hermes';
+  | 'hermes'
+  | 'cursor'
+  | 'grok';
 
 export type CliProviderId =
   | 'claude-cli'
@@ -24,7 +26,9 @@ export type CliProviderId =
   | 'gemini-cli'
   | 'kilo-cli'
   | 'pi-cli'
-  | 'hermes-cli';
+  | 'hermes-cli'
+  | 'cursor-cli'
+  | 'grok-cli';
 
 export type StaticApiProviderId = 'anthropic' | 'openai' | 'gemini';
 

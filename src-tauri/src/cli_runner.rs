@@ -325,6 +325,24 @@ fn provider_spec(provider: &str) -> Result<ProviderSpec, String> {
             logout_interactive: false,
             auth_hint: "Run `hermes setup` or `hermes model` to connect a provider and choose a model.",
         }),
+        "cursor" => Ok(ProviderSpec {
+            id: "cursor",
+            default_bin: "cursor-agent",
+            login_args: &["login"],
+            logout_args: &["logout"],
+            logout_interactive: false,
+            auth_hint: "Run `cursor-agent login` to sign in with your Cursor account, or set CURSOR_API_KEY.",
+        }),
+        "grok" => Ok(ProviderSpec {
+            id: "grok",
+            default_bin: "grok",
+            login_args: &["login"],
+            // Grok Build has no non-interactive logout command documented;
+            // sign-out clears ~/.grok/auth.json (see clear_cli_credentials).
+            logout_args: &[],
+            logout_interactive: false,
+            auth_hint: "Run `grok login` to sign in with your Grok Build account, or set XAI_API_KEY.",
+        }),
         other => Err(format!("Unsupported CLI provider: {other}")),
     }
 }
@@ -465,6 +483,9 @@ pub(crate) fn resolve_provider_binary(
     let aliases: &[&str] = match provider {
         "antigravity" => &["antigravity"],
         "codebuddy" => &["cbc"],
+        // The Cursor installer publishes the same program as `cursor-agent`
+        // and the legacy `agent` name.
+        "cursor" => &["agent"],
         _ => &[],
     };
     resolve_binary(default_bin, custom).or_else(|| {
@@ -2526,6 +2547,100 @@ async fn probe_hermes_auth() -> AuthInfo {
     AuthInfo::new("signed_out").detail("No Hermes credentials configured. Run `hermes setup`.")
 }
 
+fn cursor_auth_file() -> Option<PathBuf> {
+    home_dir().map(|home| home.join(".cursor").join("auth.json"))
+}
+
+/// Cursor CLI login state. `cursor-agent status --format json` reports
+/// `isAuthenticated` plus the account email; when the command is unavailable
+/// (older builds) the stored credential file and CURSOR_API_KEY are used.
+async fn probe_cursor_auth(bin: &Path) -> AuthInfo {
+    if let Some(out) = run_probe(bin, &["status", "--format", "json"], 8000).await {
+        let combined = out.combined();
+        if let Some(start) = combined.find('{') {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&combined[start..]) {
+                let authenticated = value
+                    .get("isAuthenticated")
+                    .and_then(serde_json::Value::as_bool)
+                    .or_else(|| {
+                        value
+                            .get("status")
+                            .and_then(serde_json::Value::as_str)
+                            .map(|s| s.eq_ignore_ascii_case("authenticated"))
+                    });
+                if authenticated == Some(true) {
+                    let email = value
+                        .get("userInfo")
+                        .and_then(|info| info.get("email"))
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("")
+                        .trim();
+                    let detail = if email.is_empty() {
+                        "Signed in with Cursor".to_string()
+                    } else {
+                        format!("Signed in as {email}")
+                    };
+                    return AuthInfo::new("signed_in")
+                        .detail(detail)
+                        .method("Cursor account");
+                }
+                if authenticated == Some(false) {
+                    if let Some(var) = first_env_auth(&["CURSOR_API_KEY"]) {
+                        return AuthInfo::new("signed_in")
+                            .detail(format!("Using {var} from the environment"))
+                            .method(var);
+                    }
+                    return AuthInfo::new("signed_out")
+                        .detail("Not signed in. Run `cursor-agent login` or set CURSOR_API_KEY.");
+                }
+            }
+        }
+    }
+    if let Some(path) = cursor_auth_file() {
+        if json_file_has_secret(&path) {
+            return AuthInfo::new("signed_in")
+                .detail(format!("Credentials found at {}", path.display()))
+                .method("Cursor credentials");
+        }
+    }
+    if let Some(var) = first_env_auth(&["CURSOR_API_KEY"]) {
+        return AuthInfo::new("signed_in")
+            .detail(format!("Using {var} from the environment"))
+            .method(var);
+    }
+    AuthInfo::new("unknown").detail("Could not read `cursor-agent status` output.")
+}
+
+fn grok_home_dir() -> Option<PathBuf> {
+    if let Ok(raw) = std::env::var("GROK_HOME") {
+        let trimmed = raw.trim().trim_matches('"');
+        if !trimmed.is_empty() {
+            return Some(PathBuf::from(trimmed));
+        }
+    }
+    home_dir().map(|home| home.join(".grok"))
+}
+
+/// Grok Build login state: the CLI keeps its session in `~/.grok/auth.json`
+/// (the file Grok's own README documents) and also accepts XAI_API_KEY.
+async fn probe_grok_auth() -> AuthInfo {
+    if let Some(dir) = grok_home_dir() {
+        let auth = dir.join("auth.json");
+        if json_file_has_secret(&auth) {
+            return AuthInfo::new("signed_in")
+                .detail(format!("Credentials found at {}", auth.display()))
+                .method("Grok Build credentials");
+        }
+    }
+    if let Some(var) = first_env_auth(&["XAI_API_KEY", "GROK_API_KEY"]) {
+        return AuthInfo::new("signed_in")
+            .detail(format!("Using {var} from the environment"))
+            .method(var);
+    }
+    AuthInfo::new("signed_out")
+        .detail("No Grok Build credentials configured. Run `grok login` or set XAI_API_KEY.")
+}
+
 async fn probe_auth(bin: &Path, provider: &str) -> AuthInfo {
     match provider {
         "claude" => probe_claude_auth(bin).await,
@@ -2539,6 +2654,8 @@ async fn probe_auth(bin: &Path, provider: &str) -> AuthInfo {
         "kilo" => probe_kilo_auth(bin).await,
         "pi" => probe_pi_auth(bin).await,
         "hermes" => probe_hermes_auth().await,
+        "cursor" => probe_cursor_auth(bin).await,
+        "grok" => probe_grok_auth().await,
         _ => AuthInfo::new("unknown"),
     }
 }
@@ -2625,6 +2742,18 @@ async fn probe_capabilities(bin: &Path, provider: &str) -> (CliCapabilities, Str
                 None
             }
         }
+        // Grok Build and Cursor CLI advertise their reasoning-effort flag in
+        // `--help`; whichever name the installed build uses is picked up here,
+        // so a future rename needs no code change.
+        "grok" | "cursor" => {
+            if help.contains("--reasoning-effort") {
+                Some("--reasoning-effort".to_string())
+            } else if help.contains("--effort") {
+                Some("--effort".to_string())
+            } else {
+                None
+            }
+        }
         _ => None,
     };
     let effort_values = effort_flag
@@ -2634,7 +2763,15 @@ async fn probe_capabilities(bin: &Path, provider: &str) -> (CliCapabilities, Str
     let supports_stream_json = help.contains("stream-json") || help.contains("--json");
     let supports_model_listing = matches!(
         provider,
-        "codex" | "opencode" | "antigravity" | "cline" | "gemini" | "kilo" | "pi"
+        "codex"
+            | "opencode"
+            | "antigravity"
+            | "cline"
+            | "gemini"
+            | "kilo"
+            | "pi"
+            | "cursor"
+            | "grok"
     );
     (
         CliCapabilities {
@@ -2667,6 +2804,172 @@ fn gemini_model_aliases() -> Vec<CliModelInfo> {
         context_window: None,
     })
     .collect()
+}
+
+/// Parses `cursor-agent models`: one `<id> - <display name>` per line, with an
+/// "Available models" header and a trailing "Tip: …" line.
+fn parse_cursor_models(output: &str) -> Vec<CliModelInfo> {
+    let mut models: Vec<CliModelInfo> = Vec::new();
+    // Forward compatibility: a future build may emit JSON instead of the plain
+    // `<id> - <name>` listing — accept an array of ids/objects when present.
+    let trimmed_output = output.trim();
+    if trimmed_output.starts_with('[') || trimmed_output.starts_with('{') {
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(trimmed_output) {
+            let items = value
+                .get("models")
+                .or_else(|| value.get("data"))
+                .and_then(serde_json::Value::as_array)
+                .or_else(|| value.as_array());
+            if let Some(items) = items {
+                for item in items {
+                    let (id, label) = match item {
+                        serde_json::Value::String(id) => (id.trim().to_string(), None),
+                        serde_json::Value::Object(map) => {
+                            let id = map
+                                .get("id")
+                                .or_else(|| map.get("model"))
+                                .and_then(serde_json::Value::as_str)
+                                .unwrap_or("")
+                                .trim()
+                                .to_string();
+                            let label = map
+                                .get("label")
+                                .or_else(|| map.get("name"))
+                                .or_else(|| map.get("displayName"))
+                                .and_then(serde_json::Value::as_str)
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_string);
+                            (id, label)
+                        }
+                        _ => (String::new(), None),
+                    };
+                    if id.is_empty()
+                        || id.len() > 120
+                        || id.contains(char::is_whitespace)
+                        || models.iter().any(|m| m.id == id)
+                    {
+                        continue;
+                    }
+                    models.push(CliModelInfo {
+                        id,
+                        label,
+                        effort_levels: Vec::new(),
+                        default_effort: None,
+                        context_window: None,
+                    });
+                    if models.len() >= 500 {
+                        break;
+                    }
+                }
+            }
+        }
+        if !models.is_empty() {
+            return models;
+        }
+    }
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty()
+            || trimmed.eq_ignore_ascii_case("available models")
+            || trimmed.to_lowercase().starts_with("tip:")
+        {
+            continue;
+        }
+        let Some((raw_id, raw_label)) = trimmed.split_once(" - ") else {
+            continue;
+        };
+        let id = raw_id.trim();
+        let label = raw_label.trim();
+        let valid_id = !id.is_empty()
+            && id.len() <= 120
+            && !id.contains(char::is_whitespace)
+            && id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_.:/@+".contains(c));
+        if !valid_id || models.iter().any(|m| m.id == id) {
+            continue;
+        }
+        models.push(CliModelInfo {
+            id: id.to_string(),
+            label: if label.is_empty() {
+                None
+            } else {
+                Some(label.to_string())
+            },
+            effort_levels: Vec::new(),
+            default_effort: None,
+            context_window: None,
+        });
+        if models.len() >= 500 {
+            break;
+        }
+    }
+    models
+}
+
+/// Parses `grok models`: an auth line, `Default model: <id>`, then
+/// `Available models:` with `  * <id> (default)` / `  - <id>` entries.
+fn parse_grok_models(output: &str) -> Vec<CliModelInfo> {
+    let mut models: Vec<CliModelInfo> = Vec::new();
+    let has_header = output
+        .lines()
+        .any(|line| line.trim().eq_ignore_ascii_case("available models:"));
+    let mut in_list = !has_header;
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if trimmed.eq_ignore_ascii_case("available models:") {
+            in_list = true;
+            continue;
+        }
+        if !in_list {
+            continue;
+        }
+        // Bullet prefixes (`* id (default)`, `- id`, `• id`) plus a tolerant
+        // fallback for builds that print plain ids once the list has started.
+        let entry = trimmed
+            .strip_prefix("* ")
+            .or_else(|| trimmed.strip_prefix("- "))
+            .or_else(|| trimmed.strip_prefix("• "))
+            .or_else(|| trimmed.strip_prefix("+ "))
+            .or_else(|| {
+                if has_header && !trimmed.contains(char::is_whitespace) {
+                    Some(trimmed)
+                } else {
+                    None
+                }
+            });
+        let Some(entry) = entry else {
+            continue;
+        };
+        let is_default = entry.trim_end().ends_with("(default)");
+        let entry = entry.trim_end().trim_end_matches("(default)").trim();
+        let id = entry.split_whitespace().next().unwrap_or("");
+        if id.is_empty()
+            || id.len() > 120
+            || !id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_.:/@+".contains(c))
+            || models.iter().any(|m| m.id == id)
+        {
+            continue;
+        }
+        models.push(CliModelInfo {
+            id: id.to_string(),
+            label: if is_default {
+                Some("Default".to_string())
+            } else {
+                None
+            },
+            effort_levels: Vec::new(),
+            default_effort: None,
+            context_window: None,
+        });
+        if models.len() >= 500 {
+            break;
+        }
+    }
+    models
 }
 
 async fn probe_models(
@@ -2777,6 +3080,37 @@ async fn probe_models(
         // Hermes has no model-list command: it uses the model configured with
         // `hermes model`, and `--model` overrides it per run.
         "hermes" => (Vec::new(), None),
+        "cursor" => match run_probe(bin, &["models"], 12000).await {
+            Some(out) => {
+                let models = parse_cursor_models(&out.stdout);
+                if models.is_empty() {
+                    (
+                        models,
+                        Some("`cursor-agent models` returned no models.".to_string()),
+                    )
+                } else {
+                    (models, None)
+                }
+            }
+            None => (
+                Vec::new(),
+                Some("Could not run `cursor-agent models`.".to_string()),
+            ),
+        },
+        "grok" => match run_probe(bin, &["models"], 12000).await {
+            Some(out) => {
+                let models = parse_grok_models(&out.stdout);
+                if models.is_empty() {
+                    (
+                        models,
+                        Some("`grok models` returned no models.".to_string()),
+                    )
+                } else {
+                    (models, None)
+                }
+            }
+            None => (Vec::new(), Some("Could not run `grok models`.".to_string())),
+        },
         "antigravity" => {
             if auth_state != "signed_in" {
                 return (
@@ -2879,6 +3213,8 @@ pub async fn detect_cli_tools(
         "kilo",
         "pi",
         "hermes",
+        "cursor",
+        "grok",
     ];
     // Probing every CLI at once spawns dozens of short-lived processes (some are
     // 200 MB binaries that take seconds to start); cap concurrency so probes do
@@ -2959,6 +3295,20 @@ fn install_spec(provider: &str) -> Result<InstallSpec, String> {
             method: "manual",
             package: None,
             command: "curl -fsSL https://hermesagent.com/install.sh | bash",
+        }),
+        // Cursor CLI ships as the vendor's install script (macOS/Linux); NexusAgent
+        // never pipes a remote script into a shell on the user's behalf.
+        "cursor" => Ok(InstallSpec {
+            method: "manual",
+            package: None,
+            command: "curl https://cursor.com/install -fsS | bash",
+        }),
+        // Grok Build's TUI is published as a vendor install script (Windows uses
+        // PowerShell: irm https://x.ai/cli/unified/install.ps1 | iex).
+        "grok" => Ok(InstallSpec {
+            method: "manual",
+            package: None,
+            command: "curl -fsSL https://x.ai/cli/unified/install.sh | bash",
         }),
         // Antigravity ships as a remote shell script. NexusAgent never pipes a
         // remote script into a shell on the user's behalf; the command and the
@@ -3139,6 +3489,8 @@ pub async fn plan_cli_installs() -> Result<Vec<CliInstallPlan>, String> {
         "codebuddy",
         "cline",
         "gemini",
+        "cursor",
+        "grok",
     ];
     let mut plans = Vec::with_capacity(providers.len());
     for provider in providers {
@@ -4418,6 +4770,39 @@ fn clear_cli_credentials(provider: &str) -> Vec<String> {
                 remove_file_tracked(&dir.join("auth.json"), &mut removed);
             }
         }
+        // `cursor-agent logout` normally handles this. On macOS the CLI keeps
+        // its tokens in the Keychain when no file backend is configured; the
+        // file backend writes ~/.cursor/auth.json.
+        "cursor" => {
+            if let Some(path) = cursor_auth_file() {
+                remove_file_tracked(&path, &mut removed);
+            }
+            #[cfg(target_os = "macos")]
+            {
+                for service in ["cursor-access-token", "cursor-refresh-token"] {
+                    let status = std::process::Command::new("security")
+                        .args([
+                            "delete-generic-password",
+                            "-s",
+                            service,
+                            "-a",
+                            "cursor-user",
+                        ])
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status();
+                    if status.map(|s| s.success()).unwrap_or(false) {
+                        removed.push(format!("macOS Keychain: {service}"));
+                    }
+                }
+            }
+        }
+        // Grok Build has no logout subcommand; its session lives in auth.json.
+        "grok" => {
+            if let Some(dir) = grok_home_dir() {
+                remove_file_tracked(&dir.join("auth.json"), &mut removed);
+            }
+        }
         _ => {}
     }
     removed
@@ -4696,6 +5081,36 @@ fn hermes_permission_args(mode: &str) -> Vec<String> {
     }
 }
 
+/// Cursor CLI (`cursor-agent -p`): `--mode plan` plans without edits, `--mode
+/// ask` is read-only Q&A, the default agent mode applies edits while shell
+/// commands that need approval are denied headless, and `--force` auto-runs.
+fn cursor_permission_args(mode: &str) -> Vec<String> {
+    match mode {
+        "plan" => vec!["--mode".into(), "plan".into()],
+        "ask" => vec!["--mode".into(), "ask".into()],
+        "full_auto" => vec!["--force".into()],
+        _ => Vec::new(),
+    }
+}
+
+/// Grok Build headless runs always start in ask mode. Plan mode uses
+/// `--permission-mode plan`, auto-edit allows file edits through rule grants
+/// (shell commands still ask and are denied without a TTY), and Full auto uses
+/// `--always-approve` (its documented alias of `--yolo`).
+fn grok_permission_args(mode: &str) -> Vec<String> {
+    match mode {
+        "plan" => vec!["--permission-mode".into(), "plan".into()],
+        "auto_edit" => vec![
+            "--allow".into(),
+            "Edit".into(),
+            "--allow".into(),
+            "Write".into(),
+        ],
+        "full_auto" => vec!["--always-approve".into()],
+        _ => Vec::new(),
+    }
+}
+
 fn provider_permission_args(provider: &str, mode: &str) -> Vec<String> {
     match provider {
         "claude" => claude_permission_args(mode),
@@ -4708,6 +5123,8 @@ fn provider_permission_args(provider: &str, mode: &str) -> Vec<String> {
         "gemini" => gemini_permission_args(mode),
         "kilo" => kilo_permission_args(mode),
         "hermes" => hermes_permission_args(mode),
+        "cursor" => cursor_permission_args(mode),
+        "grok" => grok_permission_args(mode),
         _ => Vec::new(),
     }
 }
@@ -4741,6 +5158,9 @@ fn resolve_use_stdin(provider: &str, requested: bool, prompt_len: usize) -> bool
         "copilot" => true,
         // Codex `-` reads instructions from stdin in every variant.
         "codex" => true,
+        // Cursor takes the prompt as a positional argument and Grok Build reads
+        // it from `--single=`; neither reads the prompt from stdin.
+        "cursor" | "grok" => false,
         _ => requested || prompt_len > STDIN_PROMPT_THRESHOLD_BYTES,
     }
 }
@@ -5059,6 +5479,59 @@ fn build_default_variants(
                 vec![make_invocation(a1, None), make_invocation(a2, None)]
             }
         }
+        "cursor" => {
+            // `cursor-agent -p` takes the prompt as a positional argument; `--`
+            // keeps a prompt that starts with "-" from being read as an option.
+            // The second variant drops `--stream-partial-output` for builds
+            // that reject it (the parser then uses the terminal result text).
+            let build = |partial: bool| -> Vec<String> {
+                let mut args = vec!["-p".into(), "--output-format".into(), "stream-json".into()];
+                if partial {
+                    args.push("--stream-partial-output".into());
+                }
+                args.push("--trust".into());
+                args.extend(perm.clone());
+                args.push("--".into());
+                args.push(prompt.to_string());
+                args
+            };
+            let build_no_trust = |partial: bool| -> Vec<String> {
+                let mut args = vec!["-p".into(), "--output-format".into(), "stream-json".into()];
+                if partial {
+                    args.push("--stream-partial-output".into());
+                }
+                args.extend(perm.clone());
+                args.push("--".into());
+                args.push(prompt.to_string());
+                args
+            };
+            // Variants degrade one flag at a time so builds that reject
+            // --stream-partial-output or --trust still run headless.
+            vec![
+                make_invocation(build(true), None),
+                make_invocation(build(false), None),
+                make_invocation(build_no_trust(false), None),
+            ]
+        }
+        "grok" => {
+            // `--single=<prompt>` keeps the prompt attached to the flag so a
+            // leading "-" is never parsed as an option. Later variants degrade
+            // streaming-json → json and drop --no-auto-update for older builds.
+            let build = |output_format: &str, auto_update_flag: bool| -> Vec<String> {
+                let mut args = vec!["--output-format".into(), output_format.into()];
+                if auto_update_flag {
+                    args.push("--no-auto-update".into());
+                }
+                args.extend(perm.clone());
+                args.push(format!("--single={prompt}"));
+                args
+            };
+            vec![
+                make_invocation(build("streaming-json", true), None),
+                make_invocation(build("json", true), None),
+                make_invocation(build("json", false), None),
+            ]
+        }
         _ => Vec::new(),
     }
 }
@@ -5130,6 +5603,40 @@ fn build_cli_arg_variants_with_mode(
                 } else {
                     cleaned.push("-p".to_string());
                     cleaned.push(prompt.to_string());
+                    None
+                }
+            }
+            "cursor" => {
+                if has_placeholder {
+                    None
+                } else {
+                    // Cursor takes the prompt as a positional argument; `--`
+                    // keeps a prompt that starts with "-" from being an option.
+                    if !cleaned.iter().any(|a| a == "--") {
+                        cleaned.push("--".to_string());
+                    }
+                    cleaned.push(prompt.to_string());
+                    None
+                }
+            }
+            "grok" => {
+                if has_placeholder {
+                    None
+                } else if cleaned.iter().any(|a| {
+                    a == "-p"
+                        || a == "--single"
+                        || a.starts_with("--single=")
+                        || a == "--prompt-file"
+                        || a.starts_with("--prompt-file=")
+                        || a == "--prompt-json"
+                        || a.starts_with("--prompt-json=")
+                }) {
+                    // Custom args already carry the prompt (for example `-p`).
+                    None
+                } else {
+                    // Grok Build reads no prompt from stdin; attach it to
+                    // --single so a leading "-" is never parsed as a flag.
+                    cleaned.push(format!("--single={prompt}"));
                     None
                 }
             }
@@ -5205,6 +5712,8 @@ fn strip_managed_permission_args(
         ],
         "opencode" => &[],
         "kilo" => &["--agent"],
+        "cursor" => &["--mode"],
+        "grok" => &["--permission-mode", "--allow", "--deny"],
         _ => &[],
     };
     let bool_flags: &[&str] = match provider {
@@ -5231,6 +5740,8 @@ fn strip_managed_permission_args(
         "opencode" => &["--auto"],
         "kilo" => &["--auto"],
         "hermes" => &["--yolo"],
+        "cursor" => &["--force", "--yolo", "--plan"],
+        "grok" => &["--always-approve", "--yolo"],
         _ => &[],
     };
 
@@ -5366,6 +5877,36 @@ fn ensure_noninteractive_shape(provider: &str, mut args: Vec<String>) -> Vec<Str
                 args.push("-".to_string());
             }
         }
+        "cursor" => {
+            if !args.iter().any(|a| a == "-p" || a == "--print") {
+                args.insert(0, "-p".to_string());
+            }
+            let has_format = args
+                .iter()
+                .any(|a| a == "--output-format" || a.starts_with("--output-format="));
+            if !has_format {
+                args.push("--output-format".to_string());
+                args.push("stream-json".to_string());
+                args.push("--stream-partial-output".to_string());
+            }
+            if !args.iter().any(|a| a == "--trust") {
+                args.push("--trust".to_string());
+            }
+        }
+        "grok" => {
+            // Print mode and the prompt itself are added by the caller
+            // (`--single=<prompt>`), so only the output shape is ensured here.
+            let has_format = args
+                .iter()
+                .any(|a| a == "--output-format" || a.starts_with("--output-format="));
+            if !has_format {
+                args.push("--output-format".to_string());
+                args.push("streaming-json".to_string());
+            }
+            if !args.iter().any(|a| a == "--no-auto-update") {
+                args.push("--no-auto-update".to_string());
+            }
+        }
         _ => {}
     }
     args
@@ -5377,7 +5918,7 @@ const CODEX_EFFORT_FLAG: &str = "-c model_reasoning_effort={value}";
 
 fn default_model_flag(provider: &str) -> &'static str {
     match provider {
-        "codex" | "opencode" | "cline" | "kilo" | "hermes" => "-m",
+        "codex" | "opencode" | "cline" | "kilo" | "hermes" | "grok" => "-m",
         _ => "--model",
     }
 }
@@ -5390,6 +5931,10 @@ fn default_effort_flag(provider: &str) -> &'static str {
         "pi" => "--thinking",
         // Hermes has no per-run effort flag (configured in ~/.hermes/config.yaml).
         "hermes" => "",
+        // Grok Build: --reasoning-effort / --effort (the help probe picks the flag).
+        "grok" => "--reasoning-effort",
+        // Cursor CLI has no reasoning-effort flag.
+        "cursor" => "",
         _ => "--effort",
     }
 }
@@ -5714,6 +6259,45 @@ fn build_resume_invocation(
                 stdin_prompt: base.stdin_prompt.clone(),
             }
         }
+        "cursor" => {
+            if !args
+                .iter()
+                .any(|a| a == "--resume" || a.starts_with("--resume=") || a == "--continue")
+            {
+                // The prompt is positional after `--`; resume must be a flag
+                // before it so Cursor never treats it as part of the prompt.
+                match args.iter().position(|a| a == "--") {
+                    Some(pos) => {
+                        let mut next: Vec<String> = Vec::with_capacity(args.len() + 2);
+                        next.extend(args.iter().take(pos).cloned());
+                        next.push("--resume".to_string());
+                        next.push(sid.to_string());
+                        next.extend(args.iter().skip(pos).cloned());
+                        args = next;
+                    }
+                    None => {
+                        args.push("--resume".to_string());
+                        args.push(sid.to_string());
+                    }
+                }
+            }
+            CliInvocation {
+                args,
+                stdin_prompt: base.stdin_prompt.clone(),
+            }
+        }
+        "grok" => {
+            if !args.iter().any(|a| {
+                a == "--resume" || a.starts_with("--resume=") || a == "-r" || a == "--continue"
+            }) {
+                args.push("--resume".to_string());
+                args.push(sid.to_string());
+            }
+            CliInvocation {
+                args,
+                stdin_prompt: base.stdin_prompt.clone(),
+            }
+        }
         "copilot" => {
             if !args
                 .iter()
@@ -5862,7 +6446,15 @@ fn should_retry_without_resume(
 ) -> bool {
     let supports_resume = matches!(
         provider,
-        "claude" | "codex" | "opencode" | "copilot" | "codebuddy" | "antigravity" | "gemini"
+        "claude"
+            | "codex"
+            | "opencode"
+            | "copilot"
+            | "codebuddy"
+            | "antigravity"
+            | "gemini"
+            | "cursor"
+            | "grok"
     );
     supports_resume
         && has_resume_id
@@ -6663,7 +7255,7 @@ pub async fn run_agent_cli(
     if enabled_mcp_count > 0
         && matches!(
             provider.as_str(),
-            "antigravity" | "cline" | "gemini" | "kilo" | "pi" | "hermes"
+            "antigravity" | "cline" | "gemini" | "kilo" | "pi" | "hermes" | "cursor" | "grok"
         )
     {
         let own_cmd = match provider.as_str() {
@@ -6672,6 +7264,8 @@ pub async fn run_agent_cli(
             "kilo" => "`kilo mcp`",
             "pi" => "`pi mcp`",
             "hermes" => "`hermes mcp`",
+            "cursor" => "`cursor-agent mcp`",
+            "grok" => "`grok mcp`",
             _ => "`gemini mcp add`",
         };
         let _ = app.emit(

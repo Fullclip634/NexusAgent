@@ -60,6 +60,16 @@ export const CLI_META: Record<
     defaultCmd: 'hermes chat --format stream-json -q "{{prompt}}" (older builds fall back to -Q plain output)',
     argsHint: 'chat --format stream-json -q {{prompt}} (omit {{prompt}} for stdin via --query-file -; --yolo is managed from mode)',
   },
+  cursor: {
+    title: 'Cursor CLI',
+    defaultCmd: 'cursor-agent -p --output-format stream-json --stream-partial-output --trust <mode flags> -- "{{prompt}}"',
+    argsHint: '-p --output-format stream-json --trust (prompt is the positional argument after --; --mode plan|ask and --force are managed from mode; binary aliases cursor-agent / agent)',
+  },
+  grok: {
+    title: 'Grok Build CLI',
+    defaultCmd: 'grok --output-format streaming-json --no-auto-update <mode flags> --single="{{prompt}}"',
+    argsHint: '--output-format streaming-json --single={{prompt}} (prompt is attached with = so a leading "-" is never parsed as a flag; --permission-mode plan, --allow Edit --allow Write and --always-approve are managed from mode; --resume <id> continues a session)',
+  },
 };
 
 export interface CliPreview {

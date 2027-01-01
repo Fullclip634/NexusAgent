@@ -421,6 +421,8 @@ describe('retry and secret persistence', () => {
         gemini: { binaryPath: '', customArgs: '' },        kilo: { binaryPath: '', customArgs: '' },
         pi: { binaryPath: '', customArgs: '' },
         hermes: { binaryPath: '', customArgs: '' },
+        cursor: { binaryPath: '', customArgs: '' },
+        grok: { binaryPath: '', customArgs: '' },
 
       },
       providers: {
