@@ -554,9 +554,13 @@ export function ComposerControls({ ctx }: { ctx: ComposerController }) {
                 <button
                   id="send-message-btn"
                   type="button"
-                  disabled={!draft.trim() || !canSend || effortSelectionMissing}
+                  disabled={!draft.trim() || effortSelectionMissing}
                   onClick={handleSubmit}
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--text-primary)] text-[var(--bg-canvas)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:bg-[var(--bg-elevated)] disabled:text-[var(--text-muted)] disabled:opacity-100"
+                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:bg-[var(--bg-elevated)] disabled:text-[var(--text-muted)] disabled:opacity-100 ${
+                    canSend
+                      ? 'bg-[var(--text-primary)] text-[var(--bg-canvas)]'
+                      : 'border border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
+                  }`}
                   title={
                     !canSend
                       ? providerChecking

@@ -142,6 +142,13 @@ type ScopedHttpMessage =
  */
 async function scopedTauriFetch(input: string, init?: RequestInit): Promise<Response> {
   const signal = init?.signal;
+  const requestHost = (() => {
+    try {
+      return new URL(input).host;
+    } catch {
+      return 'the provider';
+    }
+  })();
   const requestId = `http-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
   const transportController = new AbortController();
   const cancelRust = () => {
@@ -269,7 +276,7 @@ async function scopedTauriFetch(input: string, init?: RequestInit): Promise<Resp
   const headTimeout = new Promise<never>((_, reject) => {
     headTimer = setTimeout(() => {
       const err = new Error(
-        `Model stream stalled: no response for ${Math.round(STREAM_IDLE_TIMEOUT_MS / 1000)}s (idle timeout).`,
+        `Model stream stalled: no response from ${requestHost} after ${Math.round(STREAM_IDLE_TIMEOUT_MS / 1000)}s (idle timeout). Check your internet connection, VPN/proxy or firewall, then try again.`,
       );
       transportController.abort();
       cancelRust();

@@ -35,6 +35,33 @@ export function isMcpServerRunnable(server: McpServerConfig): boolean {
 }
 
 const STREAM_IDLE_TIMEOUT_MS = 180_000;
+/** Upper bounds for pre-flight IPC (workspace scan, skill/agent reload, CLI detection). */
+const PREFLIGHT_TREE_TIMEOUT_MS = 8_000;
+const PREFLIGHT_REFRESH_TIMEOUT_MS = 5_000;
+const PREFLIGHT_DETECT_TIMEOUT_MS = 25_000;
+
+/**
+ * Resolves with the promise's value, or with `fallback` after `ms`. Pre-flight
+ * steps such as a workspace scan run before a turn becomes visible; a hung IPC
+ * call there used to leave Enter/Send with no visible effect at all.
+ */
+function withPreflightTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return new Promise<T>((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      resolve(fallback);
+    }, ms);
+    const finish = (value: T) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(value);
+    };
+    promise.then(finish, () => finish(fallback));
+  });
+}
 const STREAM_STALLED_MESSAGE =
   'The model stopped responding for 3 minutes, so the turn was cancelled. Press Retry to try again.';
 
@@ -469,7 +496,7 @@ export function createStoreRuntime(set: StoreSet, get: StoreGet) {
   };
 
 
-  const startThreadRun = async (
+  const startThreadRunInner = async (
     threadId: string,
     rawText: string,
     queuedAttachments: AttachedFile[] = [],
@@ -494,13 +521,26 @@ export function createStoreRuntime(set: StoreSet, get: StoreGet) {
       workspacePath && workspacePath === state.workspacePath
         ? state.fileTree
         : workspacePath
-          ? await loadWorkspaceTree(workspacePath).catch(() => [])
+          ? await withPreflightTimeout(
+              loadWorkspaceTree(workspacePath).catch(() => []),
+              PREFLIGHT_TREE_TIMEOUT_MS,
+              [],
+            )
           : [];
 
     // Pick up newly added skills for every run; direct API runs also reload custom agents.
-    await get().refreshSkills();
+    // Bounded: a stuck workspace/user scan must never block the turn from starting.
+    await withPreflightTimeout(
+      get().refreshSkills(),
+      PREFLIGHT_REFRESH_TIMEOUT_MS,
+      undefined,
+    );
     if (!isCliProvider(activeThread.providerId)) {
-      await get().refreshCustomAgents();
+      await withPreflightTimeout(
+        get().refreshCustomAgents(),
+        PREFLIGHT_REFRESH_TIMEOUT_MS,
+        undefined,
+      );
     }
 
     // Handle builtin slash commands and skill invocations first.
@@ -760,7 +800,7 @@ export function createStoreRuntime(set: StoreSet, get: StoreGet) {
     // once, then refuse to create an empty failed turn for an unusable provider
     // and point the user at setup instead.
     if (isCli && (get().isDetectingClis || !cliStatus?.checkedAt)) {
-      await get().detectClis();
+      await withPreflightTimeout(get().detectClis(), PREFLIGHT_DETECT_TIMEOUT_MS, undefined);
       // Detection may have retargeted this untouched thread to another
       // provider; restart the turn against the updated target.
       const refreshed = get().threads.find((t) => t.id === threadId);
@@ -3075,6 +3115,65 @@ export function createStoreRuntime(set: StoreSet, get: StoreGet) {
             : undefined,
         );
       }
+    }
+  };
+
+  /**
+   * Starts a turn and guarantees that a failure can never be silent. The run's
+   * own try/catch covers everything after the run is registered; this wrapper
+   * covers the pre-flight phase (workspace scan, skill/agent reload, provider
+   * checks, CLI detection). Those steps run before the user's message is added
+   * to the thread, so an unexpected exception there used to reject into
+   * `void sendMessage(...)` — the draft was already cleared and the user saw
+   * nothing happen. Now the thread gets a retryable error bubble, a toast
+   * explains what failed, and the thread is released for the next send.
+   */
+  const startThreadRun = async (
+    threadId: string,
+    rawText: string,
+    queuedAttachments: AttachedFile[] = [],
+    queuedImages: PendingImageAttachment[] = [],
+    queuedDocuments: PendingDocumentAttachment[] = [],
+    options: { skipUserMessage?: boolean } = {},
+  ): Promise<void> => {
+    try {
+      await startThreadRunInner(
+        threadId,
+        rawText,
+        queuedAttachments,
+        queuedImages,
+        queuedDocuments,
+        options,
+      );
+    } catch (err) {
+      const message = toErrorMessage(err, 'Could not start this turn.');
+      activeRuns.delete(threadId);
+      denyApprovalsForThread(threadId);
+      set((state) => {
+        const { [threadId]: _removed, ...restRunStates } = state.runStates;
+        return {
+          runningThreadIds: state.runningThreadIds.filter((id) => id !== threadId),
+          runStates: restRunStates,
+        };
+      });
+      const failedThread = get().threads.find((t) => t.id === threadId);
+      if (failedThread) {
+        const errorMsg: ChatMessage = {
+          id: createId('msg'),
+          role: 'assistant',
+          content: '',
+          error: message,
+          createdAt: Date.now(),
+        };
+        const nextThreads = get().threads.map((t) =>
+          t.id === threadId
+            ? { ...t, messages: [...t.messages, errorMsg], updatedAt: Date.now() }
+            : t,
+        );
+        set({ threads: nextThreads });
+        persistThreads(nextThreads, get().activeThreadId);
+      }
+      get().pushToast('error', message);
     }
   };
 

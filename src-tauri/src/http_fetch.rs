@@ -293,6 +293,7 @@ where
     };
 
     let client = http_client(params.connect_timeout_ms.unwrap_or(30_000))?;
+    let request_host = parsed.host_str().unwrap_or("the provider").to_string();
     let mut req = client.request(method, parsed);
     for (k, v) in params.headers.unwrap_or_default() {
         if is_forbidden_request_header(&k) || k.trim().is_empty() {
@@ -346,12 +347,27 @@ where
         }
     };
 
+    // `connect_timeout` only bounds connection establishment; a DNS lookup that
+    // never returns or a peer that accepts the socket and never sends response
+    // headers used to hang the request indefinitely (the webview showed only a
+    // generic 120 s stall). Bound the whole request-head phase so the failure is
+    // named and attributed to the host.
+    const HEAD_TIMEOUT: Duration = Duration::from_secs(90);
     let response = tokio::select! {
-        r = req.send() => r.map_err(|e| {
-            let msg = describe_request_error(&e);
-            let _ = emit(&ApiFetchEvent::Error { message: msg.clone() });
-            msg
-        })?,
+        r = async {
+            match tokio::time::timeout(HEAD_TIMEOUT, req.send()).await {
+                Ok(result) => result.map_err(|e| describe_request_error(&e)),
+                Err(_) => Err(format!(
+                    "No response from {request_host} within {}s — the request did not complete. Check your internet connection, VPN/proxy or firewall settings, then try again.",
+                    HEAD_TIMEOUT.as_secs()
+                )),
+            }
+        } => {
+            if let Err(msg) = &r {
+                let _ = emit(&ApiFetchEvent::Error { message: msg.clone() });
+            }
+            r?
+        }
         _ = send_cancel => {
             return Ok(());
         }

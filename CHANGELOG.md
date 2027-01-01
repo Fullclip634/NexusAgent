@@ -5,6 +5,20 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.22.3] - 2027-01-01
+
+### Fixed
+
+- **Sending can no longer fail silently (the "I press Enter and nothing happens" report).** Two causes are covered:
+  - **Blocked send now explains itself.** When the composer refuses to send — no model chosen, a connection without its key, a CLI that is not installed or signed in, or Antigravity without a reasoning effort — Enter and the Send button now show a toast naming the reason and open the model picker, the right Settings tab, or focus the effort picker, keeping the typed text. The Send button stays clickable when there is text (styled as idle until the model is usable) so a mouse click explains too. Previously `handleSubmit` returned without any message and a background CLI re-check could leave the button disabled with no hint.
+  - **Turn-start failures are surfaced and recoverable.** `startThreadRun` is now wrapped so any exception in the pre-flight phase (workspace scan, skill/agent reload, provider checks, CLI detection — everything before the run registers) becomes a retryable error bubble in the thread, an error toast, and a released thread state instead of an unhandled rejection that only cleared the draft. Pre-flight awaits are bounded (workspace tree 8 s, skill/agent refresh 5 s, CLI detection 25 s) so a hung IPC/scan can no longer block a turn from starting.
+  - `handleSubmit` also catches a rejected `sendMessage` and toasts it rather than dropping it.
+- **HTTP stalls are named and bounded earlier.** The Rust HTTP client now bounds the whole request-head phase (90 s, covering DNS/connect/TLS/first byte — `connect_timeout` alone did not) and reports "No response from <host> within 90 s — the request did not complete. Check your internet connection, VPN/proxy or firewall settings, then try again."; the webview's 120 s head timeout message now names the host and gives the same guidance. A stalled API test or turn therefore says which host failed and why instead of a bare "idle timeout".
+
+### Tests
+
+- New `sendRecovery` unit suite (a failure in the pre-flight phase yields a visible, retryable error and the next send works; a hung pre-flight step is bounded and the turn still starts), new `send-feedback` Playwright suite (first-run picker, missing API key opens Settings, Antigravity effort focus), 626 unit tests across 93 files and 67 Playwright tests.
+
 ## [0.22.2] - 2027-01-01
 
 ### Changed
