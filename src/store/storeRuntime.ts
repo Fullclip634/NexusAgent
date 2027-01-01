@@ -23,6 +23,17 @@ import {
   evaluateGoalAfterRun,
   MAX_GOAL_STEPS,
 } from '../lib/goals';
+/**
+ * True when an MCP server can actually be connected in a run: stdio servers
+ * need a command, http/sse servers need an endpoint URL.
+ */
+export function isMcpServerRunnable(server: McpServerConfig): boolean {
+  if (!server.enabled) return false;
+  const transport = server.transport ?? 'stdio';
+  if (transport === 'http' || transport === 'sse') return Boolean(server.url?.trim());
+  return server.command.trim().length > 0;
+}
+
 const STREAM_IDLE_TIMEOUT_MS = 180_000;
 const STREAM_STALLED_MESSAGE =
   'The model stopped responding for 3 minutes, so the turn was cancelled. Press Retry to try again.';
@@ -58,6 +69,7 @@ import type {
   ToolResultMessage,
 } from '../providers/types';
 import { listMcpTools, type McpServerToolsReport } from '../lib/mcpBridge';
+import type { McpServerConfig } from '../types';
 import { budgetState,
   budgetStateLabel,
   estimateCostUsd,
@@ -1225,9 +1237,9 @@ export function createStoreRuntime(set: StoreSet, get: StoreGet) {
         nativeSystemPrompt += `\n\n${skillsBlock}`;
       }
 
-      const enabledMcpServers = settings.mcpServers.filter(
-        (s) => s.enabled && s.command.trim().length > 0,
-      );
+      // Remote transports (http/sse) have a URL and no command, so a
+      // command-only filter silently excluded every HTTP/SSE server from runs.
+      const enabledMcpServers = settings.mcpServers.filter(isMcpServerRunnable);
       const adapter = getProvider(providerId);
       if (userImages.length > 0 && !isCli && !adapter.capabilities.supportsVision) {
         get().pushToast(

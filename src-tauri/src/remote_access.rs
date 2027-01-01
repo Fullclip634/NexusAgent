@@ -1162,7 +1162,7 @@ fn stop_active_session() {
     {
         let mut guard = lock_session(c);
         if let Some(prev) = guard.take() {
-            prev.stop.store(true, Ordering::Acquire);
+            prev.stop.store(true, Ordering::Release);
         }
     }
     let handle = c

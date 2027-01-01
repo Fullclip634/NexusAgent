@@ -18,6 +18,7 @@ import {
   STORAGE_KEY_THREADS,
 } from '../store/storeSupport';
 import { normalizeThreadGoal } from '../store/slices/settingsActions';
+import { isMcpServerRunnable } from '../store/storeRuntime';
 import { runScheduledTask } from '../lib/scheduledRunner';
 import { useAppStore } from '../store/useAppStore';
 import type { ChatMessage, ProviderSettings, Thread } from '../types';
@@ -146,5 +147,26 @@ describe('scheduled task runs', () => {
     );
     // No thread switching / new-thread creation happens here: the runner delegates.
     useAppStore.setState({ scheduledTasks: [] });
+  });
+});
+
+describe('MCP server runnability', () => {
+  const base = {
+    id: 's1',
+    name: 'Server',
+    command: '',
+    args: [],
+    enabled: true,
+  };
+  it('includes enabled HTTP/SSE servers that have a URL and no command', () => {
+    expect(isMcpServerRunnable({ ...base, transport: 'http', url: ' https://mcp.example.com' })).toBe(true);
+    expect(isMcpServerRunnable({ ...base, transport: 'sse', url: 'https://mcp.example.com/sse' })).toBe(true);
+    expect(isMcpServerRunnable({ ...base, transport: 'http', url: '   ' })).toBe(false);
+    expect(isMcpServerRunnable({ ...base, transport: 'http', url: 'https://x', enabled: false })).toBe(false);
+  });
+
+  it('still requires a command for stdio servers', () => {
+    expect(isMcpServerRunnable({ ...base, command: '  ', args: [] })).toBe(false);
+    expect(isMcpServerRunnable({ ...base, transport: 'stdio', command: 'npx', args: [] })).toBe(true);
   });
 });
