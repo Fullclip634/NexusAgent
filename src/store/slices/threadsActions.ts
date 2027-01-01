@@ -2,6 +2,7 @@ import { createId } from '../../lib/diffUtils';
 import { toErrorMessage } from '../../lib/errors';
 import { isProviderUsable } from '../../lib/providerReadiness';
 import { gitWorktreeAdd } from '../../lib/tauriBridge';
+import { withTimeout } from '../../lib/timeout';
 import { writePersistedValue } from '../../lib/storage';
 import type { } from '../../lib/diagnostics';
 import { cancelAgentCli,
@@ -66,7 +67,12 @@ export function createThreadsActions(set: StoreSet, get: StoreGet, rt: StoreRunt
     }
     let worktree: GitWorktreeInfo;
     try {
-      worktree = await gitWorktreeAdd(baseWorkspace, branchName);
+      // Bounded: a hung `git worktree add` used to leave the dialog "creating" forever.
+      worktree = await withTimeout(
+        gitWorktreeAdd(baseWorkspace, branchName),
+        60_000,
+        'Creating the Git worktree took too long (60 s). Check that git is not blocked by another process or a lock file, then try again.',
+      );
     } catch (err) {
       get().pushToast(
         'error',

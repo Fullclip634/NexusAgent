@@ -9,6 +9,7 @@ import { artifactTypeForPath } from '../../lib/preview';
 import { gitFileDiff,
   listCustomAgents } from '../../lib/tauriBridge';
 import { extractPdfText } from '../../lib/pdfText';
+import { withTimeout } from '../../lib/timeout';
 import { extractOfficeText,
   officeKindFromMime,
   officeKindFromName,
@@ -175,7 +176,12 @@ export function createWorkspaceActions(set: StoreSet, get: StoreGet): Pick<AppSt
     void get().refreshCustomAgents();
     void get().refreshSkills();
     try {
-      const tree = await loadWorkspaceTree(root);
+      // Bounded: a hung scan must not leave the tree spinner running forever.
+      const tree = await withTimeout(
+        loadWorkspaceTree(root),
+        15_000,
+        'Scanning the workspace took too long (15 s). The folder tree may be incomplete — press Refresh file tree to try again.',
+      );
       set({ fileTree: tree, isLoadingTree: false });
     } catch (err) {
       set({ isLoadingTree: false });
