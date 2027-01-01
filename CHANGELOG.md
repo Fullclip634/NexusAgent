@@ -5,6 +5,17 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.22.4] - 2027-01-01
+
+### Fixed
+
+- **Workspace tree scans can no longer spin forever.** `refreshWorkspaceTree` bounds the `scan_workspace` call at 15 s: on timeout `isLoadingTree` is cleared and a toast explains that the scan took too long and that Refresh can be retried — previously a hung scan left the file-tree spinner running with no feedback.
+- **"New thread in a Git worktree" can no longer stay on "creating".** `createThreadInWorktree` bounds `git_worktree_add` at 60 s with a clear error toast (check for a git lock or another process), instead of leaving the dialog waiting indefinitely if the command never returns. Combined with the bounded workspace scan, the whole worktree flow now always ends in either a new thread or an explained error.
+
+### Tests
+
+- New `timeouts` suite (the `withTimeout` helper; a never-resolving workspace scan clears `isLoadingTree` and raises an error toast); 628 unit tests across 94 files, 67 Playwright tests.
+
 ## [0.22.3] - 2027-01-01
 
 ### Fixed
