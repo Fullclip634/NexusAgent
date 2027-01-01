@@ -316,6 +316,7 @@ fn cli_permission_flags_present_on_every_variant_for_all_providers() {
                             || a == "-y"
                             || a == "--plan"
                             || a == "--yolo"
+                            || a == "--force"
                             || a == "--always-approve"
                             || a == "--dangerously-skip-permissions"),
                     "missing permission flag for {provider}/{mode}: {:?}",
