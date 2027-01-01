@@ -6,25 +6,25 @@ Version: 0.22.0 · License: MIT ([LICENSE](LICENSE)) · [Changelog](CHANGELOG.md
 
 ## Screenshots
 
-![NexusAgent overview: chat with a task checklist, reviewable diff and goal strip; Automation settings with scheduled tasks and an encrypted LAN remote-control QR code; MCP server settings; and the model switcher](docs/screenshots/overview.png)
+![NexusAgent overview: chat with a task checklist, reviewable diff and goal strip; Automation settings with scheduled tasks and an encrypted LAN remote-control QR code; MCP server settings; and the model switcher including Cursor CLI and Grok Build CLI](docs/screenshots/overview.png)
 
 | Main view, light theme | MCP servers: stdio, Streamable HTTP, and legacy SSE |
 | --- | --- |
 | ![NexusAgent main view in light theme with a task checklist, reviewable diff and goal strip](docs/screenshots/main-light.png) | ![MCP server settings showing stdio, HTTP, and SSE transports](docs/screenshots/mcp-settings-dark.png) |
 | **Project workspace** | **Model and CLI switcher** |
-| ![Workspace tab with a project file tree](docs/screenshots/workspace-dark.png) | ![Model switcher listing local AI apps and direct API providers](docs/screenshots/model-switcher-dark.png) |
+| ![Workspace tab with a project file tree](docs/screenshots/workspace-dark.png) | ![Model switcher listing local AI apps — including Cursor CLI and Grok Build CLI — and direct API providers](docs/screenshots/model-switcher-dark.png) |
+| **Local AI apps: Cursor CLI and Grok Build CLI** | **Diagnostics report** |
+| ![Settings Local AI apps tab showing the Cursor CLI and Grok Build CLI cards with their official install commands and sign-in hints, alongside the other local AI apps](docs/screenshots/local-apps-dark.png) | ![Settings Diagnostics tab with the copyable report of version, connections, local AI apps — including Cursor CLI and Grok Build CLI — and recent errors](docs/screenshots/diagnostics-dark.png) |
 | **Automation: scheduled tasks and encrypted LAN remote control** | **`/goal` and the slash command menu** |
 | ![Automation settings showing scheduled tasks and an active remote-control QR code with certificate fingerprint](docs/screenshots/automation-dark.png) | ![Slash command menu listing /goal above the composer with the active goal strip](docs/screenshots/slash-goal-dark.png) |
-
 | **`/goal` running: automatic checkpoints, live activity and Stop** | **Approval dialog for a tool call, with a reviewable diff** |
-| --- | --- |
 | ![Chat running a long-running goal with checkpoint notes, live command activity, the goal strip and the Stop button](docs/screenshots/goal-loop-dark.png) | ![Approval dialog asking to allow a write_file call, showing the old and new file contents with Deny, Allow for this session and Allow once buttons](docs/screenshots/approval-dark.png) |
 | **Mirrored phone view (390 px wide)** | **Right panel: Git status, branch and changed files** |
 | ![Phone-sized NexusAgent UI mirrored from the desktop, with the goal strip, chat and composer](docs/screenshots/phone-mirror-dark.png) | ![Right panel Git tab showing the current branch and modified and added files](docs/screenshots/git-panel-dark.png) |
-| **Diagnostics report** | **Agent & Behavior settings** |
-| ![Settings Diagnostics tab with the copyable report of version, connections, local AI apps and recent errors](docs/screenshots/diagnostics-dark.png) | ![Settings Agent & Behavior tab with permission modes, approvals and response settings](docs/screenshots/settings-general-dark.png) |
+| **Agent & Behavior settings** | **Main view, dark theme** |
+| ![Settings Agent & Behavior tab with permission modes, approvals and response settings](docs/screenshots/settings-general-dark.png) | ![NexusAgent main view in dark theme](docs/screenshots/main-dark.png) |
 
-Screenshots show a sample workspace and conversation; Automation (scheduled tasks and remote control), the running goal, the approval dialog and the mirrored phone view are shown with sample data.
+Screenshots show a sample workspace and conversation; Automation (scheduled tasks and remote control), the running goal, the approval dialog, the mirrored phone view and the Cursor CLI / Grok Build CLI entries are shown with sample data. The Local AI apps capture shows the two new CLI install cards (Cursor CLI and Grok Build CLI); the model-switcher, Diagnostics and overview captures list them next to the other local AI apps.
 
 ## What it does
 

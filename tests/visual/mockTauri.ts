@@ -220,7 +220,10 @@ export const MOCK_THREADS = {
   ],
 };
 
-export async function installMockDesktop(page: Page): Promise<void> {
+export async function installMockDesktop(
+  page: Page,
+  options: { cliStatuses?: unknown[] } = {},
+): Promise<void> {
   await page.addInitScript(
     (payload) => {
       try {
@@ -443,6 +446,10 @@ export async function installMockDesktop(page: Page): Promise<void> {
       };
       (window as any).__TAURI_INTERNALS__ = internals;
     },
-    { cliStatuses: MOCK_CLI_STATUSES, settings: MOCK_SETTINGS, threads: MOCK_THREADS },
+    {
+      cliStatuses: options.cliStatuses ?? MOCK_CLI_STATUSES,
+      settings: MOCK_SETTINGS,
+      threads: MOCK_THREADS,
+    },
   );
 }
