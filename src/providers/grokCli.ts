@@ -278,8 +278,18 @@ export function handleGrokStreamLine(
     const status = typeof obj.status === 'string' ? obj.status.toLowerCase() : '';
     const failed = status === 'failed' || status === 'error';
     const done = status === 'completed' || status === 'complete' || failed;
-    const output = obj.rawOutput ?? obj.output;
-    const detail = grokToolDetail(output);
+    // Only replace the row's detail when the update carries readable text;
+    // structured outputs (for example `{ lines: 42 }`) would hide the path or
+    // command shown while the call was running.
+    const output = asRecord(obj.rawOutput ?? obj.output) ?? asRecord(obj);
+    let detail: string | undefined;
+    for (const key of ['text', 'content', 'output', 'error', 'message']) {
+      const value = output?.[key];
+      if (typeof value === 'string' && value.trim()) {
+        detail = value.trim().slice(0, 180);
+        break;
+      }
+    }
     const callId = typeof obj.toolCallId === 'string' ? obj.toolCallId : undefined;
     onChunk({
       type: 'activity',

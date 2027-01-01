@@ -65,6 +65,11 @@ function cursorToolName(payloadKey: string, payload: Record<string, any>): {
   name: string;
   label: string;
 } {
+  // "Other tools" use `tool_call.function = { name, arguments }`: the function
+  // object is the payload itself, so its own name wins over the key.
+  const fnName =
+    payloadKey === 'function' && typeof payload.name === 'string' ? payload.name.trim() : '';
+  if (fnName) return { name: fnName, label: fnName };
   const fn = asRecord(payload.function);
   if (typeof fn?.name === 'string' && fn.name.trim()) {
     return { name: fn.name.trim(), label: fn.name.trim() };
@@ -269,7 +274,15 @@ export function handleCursorStreamLine(
     const payloadKey = toolCall ? Object.keys(toolCall)[0] ?? '' : '';
     const payload = asRecord(payloadKey ? toolCall?.[payloadKey] : undefined);
     const { name, label } = cursorToolName(payloadKey, payload ?? {});
-    const args = asRecord(payload?.args);
+    let args = asRecord(payload?.args);
+    if (!args && typeof payload?.arguments === 'string') {
+      // `function.arguments` is a JSON-encoded string.
+      try {
+        args = asRecord(JSON.parse(payload.arguments));
+      } catch {
+        args = undefined;
+      }
+    }
     const detail = toolDetail(args);
     const classified = classifyToolActivity(name, args);
     const isWeb =
