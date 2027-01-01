@@ -2,7 +2,7 @@
 
 A desktop app for working with AI coding assistants. It runs on Windows, macOS, and Linux (Tauri v2) and connects either to the local AI apps you already have — Claude Code, Codex, GitHub Copilot, OpenCode, Kilo Code, CodeBuddy, Cline, Gemini, Pi, Hermes Agent, Cursor CLI, Grok Build CLI, and Google Antigravity — or to direct API providers and local OpenAI-compatible servers.
 
-Version: 0.22.1 · License: MIT ([LICENSE](LICENSE)) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
+Version: 0.22.2 · License: MIT ([LICENSE](LICENSE)) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
 
 ## Screenshots
 
@@ -130,7 +130,7 @@ npm 12+ blocks remote tarball dependencies and dependency install scripts by def
 
 ## Brand icons
 
-Provider icons are bundled inline (SVGs, plus one 48 px PNG data URI for the Hermes Agent mascot), so they render offline and stay within the app's CSP. Monochrome marks (OpenAI, OpenCode, Kilo Code, Pi, Cline, LM Studio, Ollama) use `currentColor`; color marks keep their official brand colors and gradients.
+Provider icons are bundled inline (SVGs, plus one 48 px PNG data URI for the Hermes Agent mascot), so they render offline and stay within the app's CSP. Monochrome marks (OpenAI, OpenCode, Kilo Code, Pi, Cline, LM Studio, Ollama, Cursor, and the xAI mark for Grok Build) use `currentColor`; color marks keep their official brand colors and gradients.
 
 All marks remain trademarks of their respective owners and are used only to identify the provider a thread is talking to. NexusAgent is not affiliated with or endorsed by them. Sources and licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 

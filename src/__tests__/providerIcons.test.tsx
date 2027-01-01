@@ -29,6 +29,15 @@ describe('provider icon resolution', () => {
     }
   });
 
+  it('renders the official Cursor and xAI marks for the two newest CLIs', () => {
+    const cursor = renderToStaticMarkup(<ProviderIcon providerId="cursor-cli" />);
+    expect(cursor).toContain('viewBox="0 0 24 24"');
+    expect(cursor).toContain('M11.503.131 1.891 5.678');
+    const grok = renderToStaticMarkup(<ProviderIcon providerId="grok-cli" />);
+    expect(grok).toContain('viewBox="0 0 512 196"');
+    expect(grok).toContain('M512 .18c-59.067 4.815');
+  });
+
   it('maps direct API providers to their model family', () => {
     expect(resolveProviderIcon('anthropic', { model: 'claude-opus-4-6' })).toBe(
       'claude',

@@ -30,8 +30,8 @@ The glyph geometry and colors are bundled inline in `src/components/icons/brandP
 | Kilo Code | Kilo Code CLI | [kilocode.ai](https://kilocode.ai) official square logo | Trademark of Kilo Code |
 | Pi | Pi CLI | [pi.dev/favicon.svg](https://pi.dev/favicon.svg) | Trademark of Earendil Works |
 | Hermes Agent | Hermes Agent CLI | [NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent) desktop `mono.png` | Trademark of Nous Research |
-| Cursor (geometric stand-in) | Cursor CLI | Drawn for NexusAgent (isometric cube); no official vector mark was available | Trademark of Anysphere |
-| Grok Build (geometric stand-in) | Grok Build CLI | Drawn for NexusAgent (ring with orbit slash); no official vector mark was available | Trademark of xAI |
+| Cursor | Cursor CLI | [Simple Icons](https://simpleicons.org/) (`cursor`) | CC0 1.0; trademark of Anysphere |
+| xAI (Grok Build) | Grok Build CLI | [Iconify `logos` collection](https://iconify.design/) (`logos:x-ai`, sourced from xAI brand assets) | CC0 1.0; trademark of xAI |
 
 Simple Icons files are released under CC0 1.0; the trademarks themselves remain the property of their owners. If you are a rights holder and want a mark changed or removed, please open an issue.
 ## MCP server icons
