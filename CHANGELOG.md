@@ -5,6 +5,17 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.22.1] - 2027-01-01
+
+### Fixed
+
+- **Cursor CLI tool calls in the generic `function` shape.** `tool_call.function = { name, arguments }` (used for tools without a dedicated payload key) is now read from the function object itself and its JSON-encoded `arguments` string is parsed, so those calls get the real tool name, activity kind and detail instead of "Function tool".
+- **Grok Build `tool_call_update` keeps the row's detail.** A completed call's structured output (for example `{ lines: 42 }`) no longer replaces the path or command shown while it was running; only readable text (`text`, `content`, `output`, `error`, `message`) updates the row.
+
+### Tests
+
+- `cursorGrokCli` covers the function-style tool call and the detail-preserving Grok update (623 unit tests across 92 files); 64 Playwright tests.
+
 ## [0.22.0] - 2027-01-01
 
 ### Added

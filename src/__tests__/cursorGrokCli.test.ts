@@ -166,6 +166,30 @@ describe('Cursor CLI stream-json parser', () => {
     );
     expect(chunks.find((c) => c.type === 'error')?.error).toContain('Auth failed');
   });
+
+  it('reads the generic function-style tool call shape', () => {
+    const state = createCursorStreamState(true);
+    const { chunks, onChunk } = collect();
+    handleCursorStreamLine(
+      JSON.stringify({
+        type: 'tool_call',
+        subtype: 'started',
+        call_id: 'fn-1',
+        tool_call: {
+          function: { name: 'run_command', arguments: '{"command":"npm test"}' },
+        },
+      }),
+      state,
+      onChunk,
+    );
+    expect(chunks[0].activity).toMatchObject({
+      id: 'fn-1',
+      kind: 'command',
+      label: 'run_command',
+      detail: 'npm test',
+      status: 'running',
+    });
+  });
 });
 
 describe('Grok Build CLI streaming-json parser', () => {
@@ -246,6 +270,8 @@ describe('Grok Build CLI streaming-json parser', () => {
       status: 'running',
     });
     expect(activities[1].activity).toMatchObject({ id: 'call_1', kind: 'file', status: 'done' });
+    // Structured output without readable text keeps the row's original detail.
+    expect(activities[1].activity?.detail).toBeUndefined();
   });
 
   it('accepts the single-object json format and surfaces error events', () => {
