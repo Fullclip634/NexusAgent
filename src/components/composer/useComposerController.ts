@@ -472,11 +472,50 @@ export function useComposerController() {
   };
 
   const handleSubmit = () => {
-    if (!draft.trim() || !canSend) return;
-    if (effortSelectionMissing) return;
+    if (!draft.trim()) return;
+    if (!canSend) {
+      // Never swallow Enter / Send silently: tell the user what is missing and
+      // take them to the control that fixes it. The draft is kept so nothing is
+      // lost while they connect a model.
+      const store = useAppStore.getState();
+      if (providerChecking) {
+        // No status yet (first check still running, or an earlier detection
+        // failed): start one so the disabled state can recover by itself.
+        if (!isDetectingClis) void store.detectClis();
+        store.pushToast('info', 'Checking local AI apps — try sending again in a moment.');
+        return;
+      }
+      if (providerUnset) {
+        window.dispatchEvent(new CustomEvent('nexus:open-model-picker'));
+        store.pushToast('info', 'Choose a model before sending a message.');
+        return;
+      }
+      store.pushToast(
+        'info',
+        currentIsCli
+          ? `${currentProvider.shortName} isn’t installed or signed in yet — finish setup in Settings to send messages.`
+          : `${currentConnectionLabel ?? currentProvider.shortName} isn’t connected yet — add its API key in Settings to send messages.`,
+      );
+      store.setSettingsOpen(true, currentIsCli ? 'clis' : currentProviderId);
+      return;
+    }
+    if (effortSelectionMissing) {
+      useAppStore
+        .getState()
+        .pushToast('info', 'Choose a reasoning effort for this model before sending.');
+      document
+        .querySelector<HTMLSelectElement>('select[aria-label="Reasoning effort (required)"]')
+        ?.focus();
+      return;
+    }
     const text = draft;
     updateDraft('');
-    void sendMessage(text);
+    // Surface an unexpected failure instead of dropping it with the cleared draft.
+    void sendMessage(text).catch((err: unknown) => {
+      useAppStore
+        .getState()
+        .pushToast('error', err instanceof Error ? err.message : String(err));
+    });
   };
 
   const handleKeyDown = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
