@@ -141,6 +141,30 @@ export const MOCK_CLI_STATUSES = [
       authMethod: null,
     }),
   ),
+  // Cursor CLI and Grok Build CLI: detected-but-missing, same as the other
+  // install-script CLIs, so Settings shows their official install commands.
+  status({
+    provider: 'cursor',
+    binaryName: 'cursor-agent',
+    installed: false,
+    resolvedPath: null,
+    version: null,
+    loginCommand: 'cursor-agent login',
+    auth: 'unknown',
+    authDetail: 'Not installed',
+    authMethod: null,
+  }),
+  status({
+    provider: 'grok',
+    binaryName: 'grok',
+    installed: false,
+    resolvedPath: null,
+    version: null,
+    loginCommand: 'grok login',
+    auth: 'unknown',
+    authDetail: 'Not installed',
+    authMethod: null,
+  }),
 ];
 
 export const MOCK_SETTINGS = {
@@ -196,7 +220,10 @@ export const MOCK_THREADS = {
   ],
 };
 
-export async function installMockDesktop(page: Page): Promise<void> {
+export async function installMockDesktop(
+  page: Page,
+  options: { cliStatuses?: unknown[] } = {},
+): Promise<void> {
   await page.addInitScript(
     (payload) => {
       try {
@@ -419,6 +446,10 @@ export async function installMockDesktop(page: Page): Promise<void> {
       };
       (window as any).__TAURI_INTERNALS__ = internals;
     },
-    { cliStatuses: MOCK_CLI_STATUSES, settings: MOCK_SETTINGS, threads: MOCK_THREADS },
+    {
+      cliStatuses: options.cliStatuses ?? MOCK_CLI_STATUSES,
+      settings: MOCK_SETTINGS,
+      threads: MOCK_THREADS,
+    },
   );
 }

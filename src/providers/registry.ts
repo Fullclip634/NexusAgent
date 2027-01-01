@@ -19,7 +19,9 @@ import { clineCliProvider } from './clineCli';
 import { codebuddyCliProvider } from './codebuddyCli';
 import { codexCliProvider } from './codexCli';
 import { copilotCliProvider } from './copilotCli';
+import { cursorCliProvider } from './cursorCli';
 import { geminiCliProvider } from './geminiCli';
+import { grokCliProvider } from './grokCli';
 import { hermesCliProvider } from './hermesCli';
 import { kiloCliProvider } from './kiloCli';
 import { piCliProvider } from './piCli';
@@ -49,6 +51,8 @@ export const CLI_PROVIDER_BY_TOOL: Record<CliToolKey, CliProviderId> = {
   kilo: 'kilo-cli',
   pi: 'pi-cli',
   hermes: 'hermes-cli',
+  cursor: 'cursor-cli',
+  grok: 'grok-cli',
 };
 
 export const CLI_TOOL_BY_PROVIDER: Record<CliProviderId, CliToolKey> = {
@@ -63,6 +67,8 @@ export const CLI_TOOL_BY_PROVIDER: Record<CliProviderId, CliToolKey> = {
   'kilo-cli': 'kilo',
   'pi-cli': 'pi',
   'hermes-cli': 'hermes',
+  'cursor-cli': 'cursor',
+  'grok-cli': 'grok',
 };
 
 const CLI_PROVIDERS: Record<string, AgentProvider> = {
@@ -77,6 +83,8 @@ const CLI_PROVIDERS: Record<string, AgentProvider> = {
   'kilo-cli': kiloCliProvider,
   'pi-cli': piCliProvider,
   'hermes-cli': hermesCliProvider,
+  'cursor-cli': cursorCliProvider,
+  'grok-cli': grokCliProvider,
 };
 
 export const PROVIDER_REGISTRY: Record<string, AgentProvider> = {
@@ -99,6 +107,8 @@ export const CLI_TOOL_KEYS: CliToolKey[] = [
   'kilo',
   'pi',
   'hermes',
+  'cursor',
+  'grok',
 ];
 
 export const CLI_PROVIDER_ORDER: ProviderId[] = [
@@ -113,6 +123,8 @@ export const CLI_PROVIDER_ORDER: ProviderId[] = [
   'kilo-cli',
   'pi-cli',
   'hermes-cli',
+  'cursor-cli',
+  'grok-cli',
 ];
 
 export const API_PROVIDER_ORDER: StaticApiProviderId[] = [
@@ -133,6 +145,8 @@ export const DEFAULT_CLI_SETTINGS: Record<CliToolKey, CliProviderSettings> = {
   kilo: { binaryPath: '', customArgs: '' },
   pi: { binaryPath: '', customArgs: '' },
   hermes: { binaryPath: '', customArgs: '' },
+  cursor: { binaryPath: '', customArgs: '' },
+  grok: { binaryPath: '', customArgs: '' },
 };
 
 export interface ApiConnectionPreset {

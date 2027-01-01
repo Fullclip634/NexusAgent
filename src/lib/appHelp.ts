@@ -48,7 +48,7 @@ export const APP_HELP_SECTIONS: HelpSection[] = [
     summary: 'Two ways to get an AI model. You only need one.',
     points: [
       'API providers: DeepSeek, OpenRouter, Groq, Ollama (local), LM Studio (local), and any custom OpenAI-compatible endpoint. On desktop, keys are stored in your OS keychain; browser preview uses local storage.',
-      'Local AI apps: Claude Code, OpenAI Codex, Antigravity, OpenCode, GitHub Copilot, CodeBuddy / WorkBuddy, Cline, Gemini, Kilo Code, Pi, and Hermes Agent. NexusAgent detects them and shows whether each is installed, signed in, or needs a sign-in.',
+      'Local AI apps: Claude Code, OpenAI Codex, Antigravity, OpenCode, GitHub Copilot, CodeBuddy / WorkBuddy, Cline, Gemini, Kilo Code, Pi, Hermes Agent, Cursor CLI, and Grok Build CLI. NexusAgent detects them and shows whether each is installed, signed in, or needs a sign-in.',
       'Use "Test connection" to verify an API key. A red dot in Settings means the key failed to save or the last check failed.',
       'Model lists come from the provider and are cached for 24 hours. Add custom model IDs in Settings if a model is missing.',
     ],

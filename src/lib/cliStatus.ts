@@ -17,6 +17,8 @@ export const CLI_TOOL_LABELS: Record<CliToolKey, string> = {
   kilo: 'Kilo Code CLI',
   pi: 'Pi CLI',
   hermes: 'Hermes Agent CLI',
+  cursor: 'Cursor CLI',
+  grok: 'Grok Build CLI',
 };
 
 /**
@@ -67,6 +69,14 @@ export const CLI_INSTALL_INFO: Record<CliToolKey, { command: string; url: string
   hermes: {
     command: 'curl -fsSL https://hermesagent.com/install.sh | bash',
     url: 'https://hermesagent.com/docs/',
+  },
+  cursor: {
+    command: 'curl https://cursor.com/install -fsS | bash',
+    url: 'https://cursor.com/docs/cli',
+  },
+  grok: {
+    command: 'curl -fsSL https://x.ai/cli/unified/install.sh | bash',
+    url: 'https://x.ai/docs/install',
   },
 };
 

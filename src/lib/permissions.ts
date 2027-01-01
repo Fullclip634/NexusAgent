@@ -335,6 +335,18 @@ const CLI_PERMISSION_LABELS: Record<CliToolKey, Record<PermissionMode, string>> 
     auto_edit: 'Auto-edit (edits apply; dangerous commands denied headless)',
     full_auto: 'Full auto (--yolo)',
   },
+  cursor: {
+    plan: 'Plan (--mode plan)',
+    ask: 'Ask (--mode ask; read-only Q&A)',
+    auto_edit: 'Auto-edit (agent mode; commands needing approval are denied headless)',
+    full_auto: 'Full auto (--force)',
+  },
+  grok: {
+    plan: 'Plan (--permission-mode plan)',
+    ask: 'No approvals (headless ask mode; edits and shell prompts denied)',
+    auto_edit: 'Auto-edit (--allow Edit --allow Write; shell prompts denied headless)',
+    full_auto: 'Full auto (--always-approve)',
+  },
 };
 
 const CLI_PERMISSION_DESCRIPTIONS: Record<CliToolKey, Record<PermissionMode, string>> = {
@@ -404,6 +416,18 @@ const CLI_PERMISSION_DESCRIPTIONS: Record<CliToolKey, Record<PermissionMode, str
     auto_edit: 'File edits apply automatically; dangerous shell commands are denied because no approval prompt can be answered (HERMES_INTERACTIVE=1).',
     full_auto: 'Passes `--yolo`, bypassing Hermes\' dangerous-command approval prompts.',
   },
+  cursor: {
+    plan: 'Runs `cursor-agent -p --mode plan --trust`: Cursor plans without making file edits.',
+    ask: 'Runs `cursor-agent -p --mode ask --trust`: read-only questions about the codebase, with no file edits or shell commands.',
+    auto_edit: 'Runs `cursor-agent -p --trust` in the default agent mode: file edits apply automatically, while shell commands that need approval are denied because print mode cannot show prompts.',
+    full_auto: 'Passes `--force` (alias `--yolo`): Cursor auto-runs tools and applies edits; Cursor\'s own deny rules still apply.',
+  },
+  grok: {
+    plan: 'Runs `grok -p --permission-mode plan`. Grok accepts `plan` for Claude-compatible configurations; headless runs never auto-approve, so file edits and shell commands that need approval are denied (only read-only tools and read-only shell commands run).',
+    ask: 'Headless Grok always starts in ask mode: read-only tools and read-only shell commands run, while file edits and other shell commands are denied because no prompt can be answered.',
+    auto_edit: 'Passes `--allow Edit --allow Write`: file edits apply automatically, while shell commands that need approval are denied headless.',
+    full_auto: 'Passes `--always-approve`: Grok runs tool calls without permission prompts (its deny rules and hooks still apply).',
+  },
 };
 
 const CLI_PERMISSION_SUMMARIES: Record<CliToolKey, Record<PermissionMode, string>> = {
@@ -472,6 +496,18 @@ const CLI_PERMISSION_SUMMARIES: Record<CliToolKey, Record<PermissionMode, string
     ask: 'No approvals: dangerous shell commands are denied headless; file edits still apply.',
     auto_edit: 'Hermes edits files automatically; dangerous shell commands are denied.',
     full_auto: 'Hermes runs without dangerous-command approval prompts.',
+  },
+  cursor: {
+    plan: 'Cursor plans only: it cannot edit files or run shell commands in Plan mode.',
+    ask: 'Cursor answers questions read-only: no file edits and no shell commands.',
+    auto_edit: 'Cursor edits files automatically; shell commands that need approval are denied.',
+    full_auto: 'Cursor runs tools without permission prompts.',
+  },
+  grok: {
+    plan: 'Grok runs in Plan mode: only Markdown plan edits are allowed.',
+    ask: 'No approvals: Grok runs read-only tools; file edits and shell commands are denied.',
+    auto_edit: 'Grok edits files automatically; shell commands that need approval are denied.',
+    full_auto: 'Grok runs tools without permission prompts.',
   },
 };
 

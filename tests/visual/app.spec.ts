@@ -113,6 +113,24 @@ test.describe('NexusAgent visual states (mocked desktop bridge)', () => {
     await capture(page, testInfo, '05-settings-local-clis');
   });
 
+  test('Cursor CLI and Grok Build CLI are listed as local AI apps with their install commands', async ({
+    page,
+  }, testInfo) => {
+    await page.getByRole('button', { name: 'Settings' }).first().click();
+    const dialog = page.getByRole('dialog', { name: 'Settings' });
+    await dialog.getByRole('button', { name: /Local AI apps/ }).click();
+    await expect(dialog.getByText('Cursor CLI').first()).toBeVisible();
+    await expect(dialog.getByText('Grok Build CLI').first()).toBeVisible();
+    // Both install-script CLIs keep a copyable official command (never run by the app).
+    await expect(
+      dialog.getByText('curl https://cursor.com/install -fsS | bash').first(),
+    ).toBeVisible();
+    await expect(
+      dialog.getByText('curl -fsSL https://x.ai/cli/unified/install.sh | bash').first(),
+    ).toBeVisible();
+    await capture(page, testInfo, '05b-settings-cursor-grok');
+  });
+
   test('Claude connection exposes the provider-native web search toggle', async ({
     page,
   }, testInfo) => {

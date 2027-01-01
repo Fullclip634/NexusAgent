@@ -241,6 +241,53 @@ export function getFallbackCliInvocationPreviews(
       },
     ];
   }
+  if (provider === 'cursor') {
+    const m: Record<PermissionMode, string[]> = {
+      plan: ['--mode', 'plan'],
+      ask: ['--mode', 'ask'],
+      auto_edit: [],
+      full_auto: ['--force'],
+    };
+    return [
+      {
+        binary: bin,
+        args: [
+          '-p',
+          '--output-format',
+          'stream-json',
+          '--stream-partial-output',
+          '--trust',
+          ...m[permissionMode],
+          '--',
+          '{{prompt}}',
+        ],
+        stdinPrompt: null,
+        promptTransport: 'argv-positional',
+      },
+    ];
+  }
+  if (provider === 'grok') {
+    const m: Record<PermissionMode, string[]> = {
+      plan: ['--permission-mode', 'plan'],
+      ask: [],
+      auto_edit: ['--allow', 'Edit', '--allow', 'Write'],
+      full_auto: ['--always-approve'],
+    };
+    return [
+      {
+        binary: bin,
+        args: [
+          '--output-format',
+          'streaming-json',
+          '--no-auto-update',
+          ...m[permissionMode],
+          '--single={{prompt}}',
+        ],
+        stdinPrompt: null,
+        promptTransport: 'argv',
+      },
+    ];
+  }
   const agyPerm: Record<PermissionMode, string[]> = {
     plan: ['--mode', 'plan'],
     ask: ['--mode', 'default'],
@@ -337,6 +384,16 @@ const FALLBACK_CLI_META: Record<
     loginCommand: 'hermes auth',
     authHint: 'Run `hermes setup` or `hermes model` to connect a provider and choose a model.',
   },
+  cursor: {
+    binaryName: 'cursor-agent',
+    loginCommand: 'cursor-agent login',
+    authHint: 'Run `cursor-agent login` to sign in with your Cursor account (or set CURSOR_API_KEY).',
+  },
+  grok: {
+    binaryName: 'grok',
+    loginCommand: 'grok login',
+    authHint: 'Run `grok login` to sign in with your Grok Build account (or set XAI_API_KEY).',
+  },
 };
 
 const CLI_FALLBACK_ORDER: CliToolKey[] = [
@@ -351,6 +408,8 @@ const CLI_FALLBACK_ORDER: CliToolKey[] = [
   'kilo',
   'pi',
   'hermes',
+  'cursor',
+  'grok',
 ];
 
 export async function detectCliTools(

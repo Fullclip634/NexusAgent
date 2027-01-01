@@ -43,7 +43,13 @@ export const useAppStore = create<AppState>((set, get) => {
   cliStatuses: CLI_TOOL_KEYS.map((key) => ({
     provider: key,
     binaryName:
-      key === 'antigravity' ? 'agy' : key === 'codebuddy' ? 'codebuddy' : key,
+      key === 'antigravity'
+        ? 'agy'
+        : key === 'codebuddy'
+          ? 'codebuddy'
+          : key === 'cursor'
+            ? 'cursor-agent'
+            : key,
     resolvedPath: null,
     installed: false,
     version: null,
@@ -62,11 +68,13 @@ export const useAppStore = create<AppState>((set, get) => {
                   ? 'pi'
                   : key === 'hermes'
                     ? 'hermes auth'
-                    : key === 'antigravity'
-                      ? 'agy login'
-                      : key === 'codebuddy'
-                        ? 'codebuddy'
-                        : `${key} login`,
+                    : key === 'cursor'
+                      ? 'cursor-agent login'
+                      : key === 'antigravity'
+                        ? 'agy login'
+                        : key === 'codebuddy'
+                          ? 'codebuddy'
+                          : `${key} login`,
     authHint:
       key === 'codebuddy'
         ? 'Run `codebuddy`, then use `/login` (or set CODEBUDDY_API_KEY / CODEBUDDY_AUTH_TOKEN).'

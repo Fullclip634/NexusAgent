@@ -33,6 +33,8 @@ export type ProviderIconKey =
   | 'kilo'
   | 'pi'
   | 'hermes'
+  | 'cursor'
+  | 'grok'
   | 'qwen'
   | 'mistral'
   | 'meta'
@@ -64,6 +66,12 @@ const CLI_ICONS: Record<string, ProviderIconKey> = {
   'pi-cli': 'pi',
   hermes: 'hermes',
   'hermes-cli': 'hermes',
+  cursor: 'cursor',
+  'cursor-cli': 'cursor',
+  'cursor-agent': 'cursor',
+  grok: 'grok',
+  'grok-cli': 'grok',
+  'grok-build': 'grok',
 };
 
 const PRESET_ICONS: Record<string, ProviderIconKey> = {
@@ -304,6 +312,18 @@ function Glyph({ icon, size, title, className }: GlyphProps) {
           draggable={false}
           className={`block shrink-0 select-none ${className ?? ''}`}
         />
+      );
+    case 'cursor':
+      return (
+        <Svg size={size} title={title} className={className} viewBox="0 0 24 24">
+          <path fill="currentColor" d={BRAND_PATHS.cursor} />
+        </Svg>
+      );
+    case 'grok':
+      return (
+        <Svg size={size} title={title} className={className} viewBox="0 0 24 24">
+          <path fill="currentColor" d={BRAND_PATHS.grok} />
+        </Svg>
       );
     case 'qwen':
       return (
