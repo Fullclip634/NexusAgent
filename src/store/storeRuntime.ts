@@ -918,22 +918,27 @@ export function createStoreRuntime(set: StoreSet, get: StoreGet) {
     // the composer only queues messages while a run is registered.
     let streamStalled = false;
     let lastStreamActivity = Date.now();
-    const streamWatchdog = setInterval(() => {
-      if (controller.signal.aborted || streamStalled) return;
-      const live = get().runStates[threadId];
-      // A tool call, background command or approval prompt is legitimate
-      // silence: only a stream that is waiting on the model can be stalled.
-      if (
-        live &&
-        (live.status === 'waiting_approval' || live.activity?.status === 'running')
-      ) {
-        lastStreamActivity = Date.now();
-        return;
-      }
-      if (Date.now() - lastStreamActivity < STREAM_IDLE_TIMEOUT_MS) return;
-      streamStalled = true;
-      controller.abort();
-    }, 10_000);
+    // Created inside the run's try block (below) so no timer can outlive an
+    // early return, and cleared in its finally.
+    let streamWatchdog: ReturnType<typeof setInterval> | null = null;
+    const startStreamWatchdog = () => {
+      streamWatchdog = setInterval(() => {
+        if (controller.signal.aborted || streamStalled) return;
+        const live = get().runStates[threadId];
+        // A tool call, background command or approval prompt is legitimate
+        // silence: only a stream that is waiting on the model can be stalled.
+        if (
+          live &&
+          (live.status === 'waiting_approval' || live.activity?.status === 'running')
+        ) {
+          lastStreamActivity = Date.now();
+          return;
+        }
+        if (Date.now() - lastStreamActivity < STREAM_IDLE_TIMEOUT_MS) return;
+        streamStalled = true;
+        controller.abort();
+      }, 10_000);
+    };
     const startedAt = Date.now();
     const run: ActiveRun = {
       threadId,
@@ -1196,6 +1201,7 @@ export function createStoreRuntime(set: StoreSet, get: StoreGet) {
       });
 
     try {
+      startStreamWatchdog();
       let [rulesText, skillsList] = ['', [] as SkillInfo[]] as [string, SkillInfo[]];
       if (workspacePath) {
         try {
@@ -2978,7 +2984,7 @@ export function createStoreRuntime(set: StoreSet, get: StoreGet) {
         updateAssistant((m) => ({ ...m, error: message, isStreaming: false }));
       }
     } finally {
-      clearInterval(streamWatchdog);
+      if (streamWatchdog) clearInterval(streamWatchdog);
       streamStalled = false;
       closeThinking();
       flushBuffered();

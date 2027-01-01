@@ -75,6 +75,10 @@ export function createThreadsActions(set: StoreSet, get: StoreGet, rt: StoreRunt
       return false;
     }
     const current = get().threads.find((t) => t.id === get().activeThreadId);
+    // "Allow for this session" grants belong to the thread they were given
+    // in: a brand-new thread must ask again (cleared only once the user has
+    // confirmed creating it).
+    sessionGrants.clear();
     const fallbackTarget = defaultThreadTarget(get().settings, get().cliStatuses);
     const inheritCurrent = Boolean(
       current &&
@@ -154,9 +158,6 @@ export function createThreadsActions(set: StoreSet, get: StoreGet, rt: StoreRunt
       focusComposerInput();
       return;
     }
-    // "Allow for this session" grants belong to the thread they were given
-    // in: a brand-new thread must ask again.
-    sessionGrants.clear();
     if (get().inspector?.isDirty) {
       const ok = await get().requestConfirm({
         title: 'Discard unsaved edits?',

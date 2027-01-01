@@ -5,6 +5,19 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.21.23] - 2027-01-01
+
+### Fixed
+
+- **Provider-id validation ignores inherited object names.** The remote model-change check and the hydrate-time thread repair now use own-property lookups (`Object.hasOwn`), so prototype names such as `toString` or `constructor` can never be accepted as a provider (a follow-up hole in the BUG-02/BUG-06 fix shipped in 0.21.22).
+- **MCP Streamable HTTP and legacy SSE servers are no longer filtered out of runs.** The run pipeline required a non-empty `command`, which every remote-transport server lacks (they only have a `url`); enabled `http`/`sse` servers with a URL are now included alongside stdio servers.
+- **Stream watchdog lifecycle.** The per-run inactivity timer is created inside the run's `try` block, so no timer can outlive an early setup failure.
+- **Session grants are cleared only after a new thread is confirmed** (a cancelled "discard edits?" confirmation no longer revokes them for nothing).
+
+### Tests
+
+- **613 unit tests** across 91 files (remote-action dispatch rejects `toString`/`constructor` as provider ids; MCP runnability helper tests); 61 Playwright tests pass locally.
+
 ## [0.21.22] - 2027-01-01
 
 ### Fixed — P0
