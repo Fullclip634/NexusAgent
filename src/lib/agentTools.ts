@@ -334,8 +334,6 @@ export function getBuiltinToolDefinitions(mode: PermissionMode): AgentToolDefini
  * and the task checklist). Other built-in tools need a workspace.
  */
 const WORKSPACE_INDEPENDENT_TOOL_NAMES = new Set(['web_search', 'web_fetch', 'update_tasks']);
-/** Built-ins that work without a workspace folder (so "open a folder" is not their problem). */
-const MCP_FREE_TOOLS = new Set(['web_search', 'web_fetch', 'update_tasks']);
 
 /** Keeps only workspace-independent tools when no folder is open. */
 export function filterBuiltinToolsForWorkspace(
@@ -865,7 +863,7 @@ export async function executeAgentTool(
         !ctx.workspacePath &&
         !mcpInfo &&
         toolName !== 'get_app_help' &&
-        !MCP_FREE_TOOLS.has(toolName)
+        !WORKSPACE_INDEPENDENT_TOOL_NAMES.has(toolName)
       ) {
         return {
           content: `Tool "${toolName}" needs an open workspace folder, and this thread has none. Ask the user to open a project folder, or answer without workspace tools.`,
