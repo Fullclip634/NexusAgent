@@ -93,6 +93,17 @@ function normalizeAuth(auth: CliAuthState | undefined): CliAuthState {
 }
 
 /**
+ * True only when the probe confirmed an installed CLI is signed in. This is the
+ * single definition used by every "connected" count in the UI, so the sidebar
+ * and the onboarding checklist can never show two different numbers.
+ */
+export function isCliStatusConnected(
+  status: Pick<CliStatus, 'installed' | 'auth'> | undefined,
+): boolean {
+  return Boolean(status?.installed) && normalizeAuth(status?.auth) === 'signed_in';
+}
+
+/**
  * Turns the raw CLI probe result into one unambiguous state the UI can show.
  * Never claims a CLI is connected unless the probe actually confirmed it.
  */

@@ -64,22 +64,59 @@ export interface GoalOutcome {
   note?: string;
 }
 
+/** Labels that may precede a completion marker on the same line ("Done — GOAL_COMPLETE"). */
+const DONE_LABELS =
+  /^(done|finished|status|result|goal|complete|completed|outcome|verdict|state|final)$/i;
+
+/**
+ * True when a line ends with the completion marker as a standing signal —
+ * either the marker alone, after a short dash/colon label ("Status: GOAL_COMPLETE"),
+ * or after a recognised label word ("Done GOAL_COMPLETE"). A sentence that merely
+ * mentions the marker ("do not print GOAL_COMPLETE") does not count.
+ */
+function isDoneMarkerLine(line: string): boolean {
+  if (line === GOAL_COMPLETE_LINE) return true;
+  const dashed = /^(.*?)\s*[\u2014\u2013:-]\s*GOAL_COMPLETE$/.exec(line);
+  if (dashed && dashed[1].trim().length > 0 && dashed[1].trim().length <= 40) return true;
+  const bare = /^([A-Za-z][A-Za-z ]{0,23}?)\s+GOAL_COMPLETE$/.exec(line);
+  return Boolean(bare && DONE_LABELS.test(bare[1].trim()));
+}
+
+/**
+ * Reads GOAL_BLOCKED from a line, but only when the marker starts the line or
+ * follows a short label with a separator ("Status: GOAL_BLOCKED: reason").
+ * The optional leading ":" / "-" after the marker separates it from the reason.
+ */
+function blockedReasonFromLine(line: string): string | null {
+  const match = /^(?:(.{0,40}?)\s*[\u2014\u2013-]\s*)?GOAL_BLOCKED\b\s*[:\uFF1A-]?\s*(.*)$/.exec(
+    line,
+  );
+  if (!match) return null;
+  return (match[2] ?? '').trim();
+}
+
 /**
  * Reads the goal marker from the end of an assistant reply. Looks at the last
- * few non-empty lines (tolerating bold/backtick formatting and trailing notes).
+ * four non-empty lines (tolerating bold/backtick formatting and trailing
+ * notes). Fenced code blocks are ignored so an example marker inside a code
+ * sample never ends the goal.
  */
 export function parseGoalOutcome(text: string): GoalOutcome {
-  const lines = (text ?? '')
-    .split(/\r?\n/)
-    .map(cleanMarkerLine)
-    .filter(Boolean);
+  let inFence = false;
+  const lines: string[] = [];
+  for (const raw of (text ?? '').split(/\r?\n/)) {
+    if (/^\s*(```|~~~)/.test(raw)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) continue;
+    const cleaned = cleanMarkerLine(raw.replace(/`/g, '').replace(/\*\*/g, '').replace(/__/g, ''));
+    if (cleaned) lines.push(cleaned);
+  }
   for (const line of lines.slice(-4)) {
-    // The marker must be the last word of its line ("GOAL_COMPLETE", "**GOAL_COMPLETE**.",
-    // "Done — GOAL_COMPLETE"), so ordinary prose mentioning it does not stop the goal.
-    if (/(^|[^A-Z_])GOAL_COMPLETE$/.test(line)) return { status: 'done' };
-    const blocked = /GOAL_BLOCKED\s*[::—-]?\s*(.*)$/.exec(line);
-    if (blocked) {
-      const reason = blocked[1].trim();
+    if (isDoneMarkerLine(line)) return { status: 'done' };
+    const reason = blockedReasonFromLine(line);
+    if (reason !== null) {
       return { status: 'blocked', ...(reason ? { note: reason } : {}) };
     }
   }

@@ -1,4 +1,5 @@
 import { isValidElement, memo, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { announce } from '../lib/announcer';
 import ReactMarkdown from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import remarkGfm from 'remark-gfm';
@@ -131,6 +132,7 @@ function CopyMessageButton({ text, label }: { text: string; label: string }) {
       if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable');
       await navigator.clipboard.writeText(text);
       setCopied(true);
+      announce('Copied to clipboard');
     } catch {
       try {
         const area = document.createElement('textarea');
@@ -144,6 +146,7 @@ function CopyMessageButton({ text, label }: { text: string; label: string }) {
         area.remove();
         if (!ok) throw new Error('Copy command failed');
         setCopied(true);
+        announce('Copied to clipboard');
       } catch {
         useAppStore
           .getState()
@@ -168,9 +171,6 @@ function CopyMessageButton({ text, label }: { text: string; label: string }) {
       ) : (
         <Copy className="h-3.5 w-3.5" aria-hidden="true" />
       )}
-      <span role="status" aria-live="polite" className="sr-only">
-        {copied ? 'Copied' : ''}
-      </span>
     </button>
   );
 }
@@ -513,14 +513,14 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
               <button
                 type="button"
                 onClick={() => void acceptAllFileEdits(message.id)}
-                className="rounded-md bg-[var(--primary-bg)] px-2 py-0.5 font-medium text-[var(--primary-fg)] hover:bg-[var(--primary-hover)]"
+                className="min-h-6 rounded-md bg-[var(--primary-bg)] px-2 py-1 font-medium text-[var(--primary-fg)] hover:bg-[var(--primary-hover)]"
               >
                 {pendingCliCount === 0 ? 'Apply all' : 'Keep all'}
               </button>
               <button
                 type="button"
                 onClick={() => void rejectAllFileEdits(message.id)}
-                className="rounded-md border border-[var(--border-strong)] px-2 py-0.5 font-medium hover:text-[var(--danger)]"
+                className="min-h-6 rounded-md border border-[var(--border-strong)] px-2 py-1 font-medium hover:text-[var(--danger)]"
               >
                 {pendingCliCount === 0 ? 'Reject all' : 'Undo all'}
               </button>
@@ -641,7 +641,7 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
                   <button
                     type="button"
                     onClick={() => void rollbackTurn(message.id)}
-                    className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:border-[var(--danger)]/40 hover:text-[var(--danger)]"
+                    className="inline-flex min-h-6 items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 py-1 text-[11px] text-[var(--text-secondary)] hover:border-[var(--danger)]/40 hover:text-[var(--danger)]"
                     title="Undo all file changes made during this reply"
                   >
                     <RotateCcw className="h-3 w-3" />
@@ -696,7 +696,7 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
               <button
                 type="button"
                 onClick={() => void retryMessage(message.id)}
-                className="inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] px-2 py-0.5 font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--text-primary)]"
+                className="inline-flex min-h-6 items-center gap-1 rounded-md border border-[var(--border-strong)] px-2 py-1 font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--text-primary)]"
               >
                 <RefreshCw className="h-3 w-3" aria-hidden="true" />
                 Retry
@@ -716,7 +716,7 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
                 <button
                   type="button"
                   onClick={() => void retryMessage(message.id)}
-                  className="inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] px-2 py-0.5 font-medium transition-colors hover:border-[var(--accent)]"
+                  className="inline-flex min-h-6 items-center gap-1 rounded-md border border-[var(--border-strong)] px-2 py-1 font-medium transition-colors hover:border-[var(--accent)]"
                 >
                   <RefreshCw className="h-3 w-3" aria-hidden="true" />
                   Try again
@@ -728,7 +728,7 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
                       window.dispatchEvent(new CustomEvent('nexus:open-model-picker'));
                     }
                   }}
-                  className="inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] px-2 py-0.5 font-medium transition-colors hover:border-[var(--accent)]"
+                  className="inline-flex min-h-6 items-center gap-1 rounded-md border border-[var(--border-strong)] px-2 py-1 font-medium transition-colors hover:border-[var(--accent)]"
                 >
                   <Settings className="h-3 w-3" aria-hidden="true" />
                   Choose another model
@@ -749,7 +749,7 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
                 <button
                   type="button"
                   onClick={() => void retryMessage(message.id)}
-                  className="inline-flex items-center gap-1 rounded-md border border-[var(--danger)]/40 px-2 py-0.5 font-medium transition-colors hover:bg-[var(--danger)]/10"
+                  className="inline-flex min-h-6 items-center gap-1 rounded-md border border-[var(--danger)]/40 px-2 py-1 font-medium transition-colors hover:bg-[var(--danger)]/10"
                 >
                   <RefreshCw className="h-3 w-3" aria-hidden="true" />
                   Retry
@@ -757,7 +757,7 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
                 <button
                   type="button"
                   onClick={() => setSettingsOpen(true)}
-                  className="inline-flex items-center gap-1 rounded-md border border-[var(--danger)]/40 px-2 py-0.5 font-medium transition-colors hover:bg-[var(--danger)]/10"
+                  className="inline-flex min-h-6 items-center gap-1 rounded-md border border-[var(--danger)]/40 px-2 py-1 font-medium transition-colors hover:bg-[var(--danger)]/10"
                 >
                   <Settings className="h-3 w-3" aria-hidden="true" />
                   Open Settings
@@ -806,7 +806,7 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
                         )
                         .catch(() => undefined);
                     }}
-                    className="inline-flex items-center gap-1 rounded-md border border-[var(--danger)]/40 px-2 py-0.5 font-medium transition-colors hover:bg-[var(--danger)]/10"
+                    className="inline-flex min-h-6 items-center gap-1 rounded-md border border-[var(--danger)]/40 px-2 py-1 font-medium transition-colors hover:bg-[var(--danger)]/10"
                   >
                     <Copy className="h-3 w-3" aria-hidden="true" />
                     Copy details

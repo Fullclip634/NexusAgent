@@ -262,7 +262,29 @@ async function scopedTauriFetch(input: string, init?: RequestInit): Promise<Resp
     onEvent: channel,
   }).catch((err) => fail(err));
 
-  const response = await headPromise;
+  // The body idle timeout below only starts once headers arrive. A provider
+  // that accepts the connection and then never sends a response head would
+  // otherwise hang the turn (and keep the thread's run registered) forever.
+  let headTimer: ReturnType<typeof setTimeout> | null = null;
+  const headTimeout = new Promise<never>((_, reject) => {
+    headTimer = setTimeout(() => {
+      const err = new Error(
+        `Model stream stalled: no response for ${Math.round(STREAM_IDLE_TIMEOUT_MS / 1000)}s (idle timeout).`,
+      );
+      transportController.abort();
+      cancelRust();
+      reject(err);
+    }, STREAM_IDLE_TIMEOUT_MS);
+  });
+  let response: Response;
+  try {
+    response = await Promise.race([headPromise, headTimeout]);
+  } catch (err) {
+    fail(err);
+    throw err;
+  } finally {
+    if (headTimer) clearTimeout(headTimer);
+  }
   return withIdleTimeout(response, STREAM_IDLE_TIMEOUT_MS, transportController, signal);
 }
 

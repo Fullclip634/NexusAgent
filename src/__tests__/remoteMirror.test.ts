@@ -136,4 +136,52 @@ describe('remoteMirror', () => {
     expect(isMirrorSnapshot({})).toBe(false);
     expect(isMirrorSnapshot({ threads: [], activeThreadId: 't', settings: {}, cliStatuses: [] })).toBe(false);
   });
+
+  it('never ships full before/after file contents in detectedFiles to the phone', () => {
+    const message: ChatMessage = {
+      id: 'a1',
+      role: 'assistant',
+      content: 'done',
+      createdAt: 1,
+      detectedFiles: [
+        {
+          relativePath: 'src/secret.ts',
+          status: 'M',
+          originalContent: 'ORIGINAL-FILE-CONTENT',
+          currentContent: 'NEW-FILE-CONTENT',
+          originalBase64: 'T1JJR0lOQUwtQjY0',
+          currentBase64: 'TkVXLUI2NA==',
+        },
+      ],
+    };
+    const trimmed = trimMessageForRemote(message);
+    const serialized = JSON.stringify(trimmed);
+    expect(trimmed.detectedFiles).toEqual([
+      { relativePath: 'src/secret.ts', status: 'M', originalContent: '', currentContent: '' },
+    ]);
+    for (const secret of [
+      'ORIGINAL-FILE-CONTENT',
+      'NEW-FILE-CONTENT',
+      'T1JJR0lOQUwtQjY0',
+      'TkVXLUI2NA==',
+    ]) {
+      expect(serialized).not.toContain(secret);
+    }
+  });
+
+  it('still bounds the snapshot when the active thread is missing from the list', () => {
+    const many: ChatMessage[] = Array.from({ length: 120 }, (_, i) => ({
+      id: `m${i}`,
+      role: i % 2 === 0 ? 'user' : 'assistant',
+      content: 'z'.repeat(12_000),
+      createdAt: i,
+    }));
+    const json = buildMirrorSnapshot(
+      source({
+        activeThreadId: 'missing-thread',
+        threads: [thread('t1', 'Huge', many), thread('t2', 'Other', many)],
+      }),
+    );
+    expect(json.length).toBeLessThanOrEqual(400_000);
+  });
 });

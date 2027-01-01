@@ -1085,14 +1085,18 @@ fn build_bwrap_shell_command(cwd: &Path, command: &str, read_only: bool) -> Comm
         "--proc".into(),
         "/proc".into(),
     ]);
+    // Neither mode gets network: the agent's shell is confined to the
+    // workspace, so it must not be able to fetch or exfiltrate data over the
+    // LAN or internet (previously only read-only commands were isolated).
+    args.push("--unshare-net".into());
     if read_only {
-        args.push("--unshare-net".into());
         args.push("--ro-bind".into());
         args.push(cwd.to_string_lossy().to_string());
         args.push(cwd.to_string_lossy().to_string());
     } else {
-        // Writable mode allows network access: bind resolver, NSS, hosts, user
-        // lookup, and CA trust store so DNS and TLS actually work inside bwrap.
+        // Writable mode: the workspace is bind-mounted read-write. The host
+        // files below stay read-only binds so tools that run offline keep
+        // working (user/group lookup, timezone, CA files loaded at startup).
         for etc in [
             "/etc/resolv.conf",
             "/etc/hosts",

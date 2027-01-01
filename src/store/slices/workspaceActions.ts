@@ -21,6 +21,7 @@ import { createWorkspaceEntry,
   loadWorkspaceTree,
   pickWorkspaceFolder,
   readWorkspaceFileByRelative,
+  readWorkspaceFileBytesBase64,
   renameWorkspaceEntry,
   revealWorkspacePathInOs,
   writeWorkspaceFile } from '../../lib/tauriBridge';
@@ -117,7 +118,19 @@ export function createWorkspaceActions(set: StoreSet, get: StoreGet): Pick<AppSt
       return;
     }
     const root = get().workspacePath;
-    const files = await listCustomAgents(root);
+    // A failed scan (permission error, unreadable folder) must never abort the
+    // caller: this runs at the start of every turn, and an unhandled rejection
+    // there would make the turn vanish without a message.
+    let files: Awaited<ReturnType<typeof listCustomAgents>>;
+    try {
+      files = await listCustomAgents(root);
+    } catch (err) {
+      set({
+        customAgents: [],
+        customAgentErrors: [{ path: root ?? '', error: toErrorMessage(err, 'Could not load custom agents.') }],
+      });
+      return;
+    }
     const agents: SubagentDefinition[] = [];
     const errors: Array<{ path: string; error: string }> = [];
     for (const file of files) {
@@ -302,6 +315,53 @@ export function createWorkspaceActions(set: StoreSet, get: StoreGet): Pick<AppSt
       if (!ok) return;
     }
     try {
+      const isPdf = node.name.toLowerCase().endsWith('.pdf');
+      // A PDF must actually parse before it is attached: otherwise its raw
+      // bytes would be inlined as text with no warning to the user.
+      if (isPdf) {
+        const base64 = await readWorkspaceFileBytesBase64(
+          get().workspacePath ?? '',
+          node.relativePath,
+        );
+        if (!base64) throw new Error(`Could not read ${node.name} (not found or binary).`);
+        let extracted: Awaited<ReturnType<typeof extractPdfText>>;
+        try {
+          extracted = await extractPdfText(base64);
+        } catch {
+          throw new Error(
+            `${node.name} could not be read as a PDF (the file may be corrupt). Nothing was attached.`,
+          );
+        }
+        if (!extracted.text.trim()) {
+          get().pushToast(
+            'info',
+            `${node.name} has no selectable text (scanned?). Attach it from the paperclip to send it as a document instead.`,
+          );
+          return;
+        }
+        const pdfText = `--- ${node.name} (${extracted.pages} page${
+          extracted.pages === 1 ? '' : 's'
+        }) ---\n\n${extracted.text}`;
+        const pdfClipped =
+          pdfText.length > 100_000
+            ? `${pdfText.slice(0, 100_000)}\n...[truncated at 100KB]`
+            : pdfText;
+        set((state) => ({
+          attachedFiles: [
+            ...state.attachedFiles,
+            {
+              path: node.path,
+              relativePath: node.relativePath,
+              name: node.name,
+              content: pdfClipped,
+              size: new TextEncoder().encode(pdfClipped).length,
+              mimeType: 'text/plain',
+            },
+          ],
+        }));
+        get().pushToast('info', `Attached ${node.relativePath} (extracted PDF text)`);
+        return;
+      }
       const content = await readWorkspaceFileByRelative(
         get().workspacePath ?? '',
         node.relativePath,

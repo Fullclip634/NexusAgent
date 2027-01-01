@@ -32,6 +32,8 @@ export interface RemoteMirrorSnapshot {
   runningThreadIds: string[];
   runStates: Record<string, ThreadRunState>;
   pendingApproval: ApprovalRequest | null;
+  /** Feedback for the phone about an action the desktop ignored. */
+  remoteNotice?: { message: string; at: number } | null;
 }
 
 export interface RemoteMirrorSource {
@@ -43,6 +45,7 @@ export interface RemoteMirrorSource {
   runningThreadIds: string[];
   runStates: Record<string, ThreadRunState>;
   pendingApproval: ApprovalRequest | null;
+  remoteNotice?: { message: string; at: number } | null;
 }
 
 type FileEditStatuses = NonNullable<ChatMessage['fileEditStatuses']>;
@@ -59,13 +62,19 @@ function trimFileEdits(fileEditStatuses: FileEditStatuses): FileEditStatuses {
   return clean;
 }
 
-/** Keeps what the chat view needs, dropping bulky blobs (images, diffs, tool transcripts). */
+/**
+ * Keeps what the chat view needs, dropping bulky/private blobs (images, diffs,
+ * tool transcripts and full before/after file contents). The phone only needs
+ * the file list (path + status) to render diff summaries; the diff itself is
+ * read on the desktop.
+ */
 export function trimMessageForRemote(message: ChatMessage): ChatMessage {
   const {
     attachedImages: _images,
     attachedDocuments: _documents,
     contextMessages: _context,
     fileEditStatuses,
+    detectedFiles,
     ...rest
   } = message;
   let content = rest.content ?? '';
@@ -74,6 +83,16 @@ export function trimMessageForRemote(message: ChatMessage): ChatMessage {
   }
   const trimmed: ChatMessage = { ...rest, content };
   if (fileEditStatuses) trimmed.fileEditStatuses = trimFileEdits(fileEditStatuses);
+  if (detectedFiles && detectedFiles.length > 0) {
+    trimmed.detectedFiles = detectedFiles.map((file) => ({
+      relativePath: file.relativePath,
+      status: file.status,
+      originalContent: '',
+      currentContent: '',
+      ...(file.isNew ? { isNew: true } : {}),
+      ...(file.isDeleted ? { isDeleted: true } : {}),
+    }));
+  }
   return trimmed;
 }
 
@@ -118,6 +137,7 @@ export function buildMirrorSnapshot(state: RemoteMirrorSource): string {
     runningThreadIds: state.runningThreadIds,
     runStates: state.runStates,
     pendingApproval: state.pendingApproval,
+    remoteNotice: state.remoteNotice ?? null,
   };
   let json = JSON.stringify(snapshot);
   if (json.length > REMOTE_SNAPSHOT_LIMIT) {
@@ -126,17 +146,35 @@ export function buildMirrorSnapshot(state: RemoteMirrorSource): string {
     );
     json = JSON.stringify(snapshot);
   }
+  // The active thread is trimmed first (oldest message first). When the active
+  // id is missing from `threads` — or its own history is already down to one
+  // message — keep dropping the oldest messages from whichever thread still
+  // has any, so the snapshot always fits the Rust-side cap.
   const activeIndex = snapshot.threads.findIndex((thread) => thread.id === activeId);
-  while (
-    activeIndex >= 0 &&
-    json.length > REMOTE_SNAPSHOT_LIMIT &&
-    snapshot.threads[activeIndex].messages.length > 1
-  ) {
-    snapshot.threads[activeIndex] = {
-      ...snapshot.threads[activeIndex],
-      messages: snapshot.threads[activeIndex].messages.slice(1),
+  const dropOldest = (index: number) => {
+    snapshot.threads[index] = {
+      ...snapshot.threads[index],
+      messages: snapshot.threads[index].messages.slice(1),
     };
     json = JSON.stringify(snapshot);
+  };
+  while (json.length > REMOTE_SNAPSHOT_LIMIT) {
+    if (activeIndex >= 0 && snapshot.threads[activeIndex].messages.length > 1) {
+      dropOldest(activeIndex);
+      continue;
+    }
+    // The active thread is missing (or down to its last message): take the
+    // oldest message from whichever thread still has more than one.
+    const donor = snapshot.threads.findIndex((thread) => thread.messages.length > 1);
+    if (donor >= 0) {
+      dropOldest(donor);
+      continue;
+    }
+    // Last resort: drop the single preview message from the oldest thread that
+    // still has one, so a pathological snapshot can always be brought under cap.
+    const preview = snapshot.threads.findIndex((thread) => thread.messages.length > 0);
+    if (preview < 0) break;
+    dropOldest(preview);
   }
   return json;
 }

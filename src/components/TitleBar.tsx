@@ -111,7 +111,9 @@ export function TitleBar() {
         <span className="text-[var(--text-muted)] @max-[760px]:hidden">/</span>
 
         <span
-          className="truncate text-[13px] text-[var(--text-secondary)] max-w-[260px] @max-[1100px]:max-w-[160px]"
+          // flex-1: on a phone the title keeps whatever width the remaining
+          // controls leave instead of collapsing to a few unreadable pixels.
+          className="min-w-0 flex-1 truncate text-[13px] text-[var(--text-secondary)] max-w-[260px] @max-[1100px]:max-w-[160px]"
           title={activeThread?.title ?? 'Untitled'}
         >
           {activeThread?.title ?? 'Untitled'}
@@ -134,14 +136,15 @@ export function TitleBar() {
               ? `Workspace folder: ${folderName ?? workspacePath}. Click to switch folder.`
               : 'No folder — no project folder open. Click to open a folder.'
           }
-          className={`inline-flex h-8 min-w-0 max-w-[150px] shrink-0 items-center gap-1 rounded-md border px-1.5 text-[11px] font-medium transition-colors @max-[600px]:max-w-[88px] ${
+          className={`inline-flex h-8 min-w-[24px] max-w-[150px] shrink-0 items-center gap-1 rounded-md border px-1.5 text-[11px] font-medium transition-colors @max-[600px]:max-w-[88px] ${
             workspacePath
               ? 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
               : 'border-dashed border-[var(--border-strong)] text-[var(--text-muted)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]'
           }`}
         >
           <FolderOpen className="h-3 w-3 shrink-0 text-[var(--accent)]" aria-hidden="true" />
-          <span className="truncate">{folderName ?? 'No folder'}</span>
+          {/* Folder name yields to the thread title on phones (icon + aria-label remain). */}
+          <span className="truncate @max-[600px]:hidden">{folderName ?? 'No folder'}</span>
         </button>
 
         {activeThread?.worktreeBranch && (

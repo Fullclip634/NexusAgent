@@ -23,6 +23,21 @@ import {
   evaluateGoalAfterRun,
   MAX_GOAL_STEPS,
 } from '../lib/goals';
+/**
+ * True when an MCP server can actually be connected in a run: stdio servers
+ * need a command, http/sse servers need an endpoint URL.
+ */
+export function isMcpServerRunnable(server: McpServerConfig): boolean {
+  if (!server.enabled) return false;
+  const transport = server.transport ?? 'stdio';
+  if (transport === 'http' || transport === 'sse') return Boolean(server.url?.trim());
+  return server.command.trim().length > 0;
+}
+
+const STREAM_IDLE_TIMEOUT_MS = 180_000;
+const STREAM_STALLED_MESSAGE =
+  'The model stopped responding for 3 minutes, so the turn was cancelled. Press Retry to try again.';
+
 import { buildAgentToolDefinition,
   buildSubagentSystemPrompt,
   DEFAULT_SUBAGENT_TURNS,
@@ -54,6 +69,7 @@ import type {
   ToolResultMessage,
 } from '../providers/types';
 import { listMcpTools, type McpServerToolsReport } from '../lib/mcpBridge';
+import type { McpServerConfig } from '../types';
 import { budgetState,
   budgetStateLabel,
   estimateCostUsd,
@@ -133,10 +149,16 @@ export type StoreGet = StoreApi<AppState>['getState'];
 
 export function createStoreRuntime(set: StoreSet, get: StoreGet) {
   const denyApprovalsForThread = (threadId: string) => {
-    if (!approvalQueue.some((entry) => entry.threadId === threadId)) return;
+    if (
+      !approvalQueue.some((entry) => entry.threadId === threadId && !entry.detached)
+    ) {
+      return;
+    }
     const kept: PendingApprovalEntry[] = [];
     for (const entry of approvalQueue) {
-      if (entry.threadId === threadId) entry.resolve('deny');
+      // Background subagents keep running after the parent turn ends, so
+      // their prompts stay answerable instead of being force-denied.
+      if (entry.threadId === threadId && !entry.detached) entry.resolve('deny');
       else kept.push(entry);
     }
     approvalQueue.length = 0;
@@ -271,6 +293,9 @@ export function createStoreRuntime(set: StoreSet, get: StoreGet) {
     if (isCliProvider(thread.providerId)) {
       storeMutable.compactCliSessionId = compactSessionId;
     }
+    // Goal continuation may only start after a compaction that actually
+    // succeeded: an aborted or failed compaction must never kick off a run.
+    let compactionSucceeded = false;
     try {
       const adapter = getProvider(thread.providerId);
       const isCli = isCliProvider(thread.providerId);
@@ -363,6 +388,7 @@ export function createStoreRuntime(set: StoreSet, get: StoreGet) {
       );
       set({ threads: nextThreads });
       persistThreads(nextThreads, get().activeThreadId);
+      compactionSucceeded = true;
       get().pushToast('success', 'Conversation compacted.');
     } catch (err) {
       if (!controller.signal.aborted) {
@@ -394,35 +420,51 @@ export function createStoreRuntime(set: StoreSet, get: StoreGet) {
           next.images,
           next.documents ?? [],
         );
-      } else {
-        // `/goal`: keep working toward the thread's goal across automatic
-        // checkpoints until it is proven complete, blocked, stopped or capped.
-        const goalThread = get().threads.find((t) => t.id === threadId);
-        const activeGoal = goalThread?.goal;
-        if (goalThread && activeGoal && activeGoal.status === 'active') {
-          const lastAssistant = [...goalThread.messages]
-            .reverse()
-            .find((m) => m.role === 'assistant');
-          const decision = evaluateGoalAfterRun(activeGoal, lastAssistant);
-          if (decision.action === 'finish') {
-            get().updateThreadGoal(threadId, {
-              status: decision.status,
-              ...(decision.note ? { note: decision.note } : {}),
-            });
-            get().pushToast(decision.toastKind, decision.toast);
-          } else if (decision.action === 'continue') {
-            get().updateThreadGoal(threadId, { steps: decision.step, note: undefined });
-            appendLocalMessage(
-              threadId,
-              `Goal checkpoint ${decision.step}/${MAX_GOAL_STEPS}`,
-              'Goal',
-            );
-            void startThreadRun(threadId, decision.prompt, [], [], [], {
-              skipUserMessage: true,
-            });
-          }
-        }
+      } else if (compactionSucceeded) {
+        // `/goal`: a successful compaction counts as the end of a checkpoint,
+        // so the goal may take its next automatic step here. The normal
+        // per-turn path lives in `startThreadRun`'s finally.
+        continueGoalAfterRun(threadId);
       }
+    }
+  };
+
+  /**
+   * `/goal` loop: after a turn (or a successful compaction) ends, finish the
+   * active goal when the reply carries GOAL_COMPLETE / GOAL_BLOCKED, pause it
+   * when the run was stopped or errored, or start the next automatic
+   * checkpoint. Does nothing when no goal is active or another run/compaction
+   * for the thread is already in flight (their own finally decides).
+   */
+  const continueGoalAfterRun = (
+    threadId: string,
+    finalMessage?: Pick<ChatMessage, 'content' | 'error' | 'stopped'>,
+  ) => {
+    const goalThread = get().threads.find((t) => t.id === threadId);
+    const activeGoal = goalThread?.goal;
+    if (!goalThread || !activeGoal || activeGoal.status !== 'active') return;
+    if (activeRuns.has(threadId)) return;
+    if (get().isCompacting && storeMutable.compactThreadId === threadId) return;
+    const lastAssistant =
+      finalMessage ??
+      [...goalThread.messages].reverse().find((m) => m.role === 'assistant');
+    const decision = evaluateGoalAfterRun(activeGoal, lastAssistant);
+    if (decision.action === 'finish') {
+      get().updateThreadGoal(threadId, {
+        status: decision.status,
+        ...(decision.note ? { note: decision.note } : {}),
+      });
+      get().pushToast(decision.toastKind, decision.toast);
+    } else if (decision.action === 'continue') {
+      get().updateThreadGoal(threadId, { steps: decision.step, note: undefined });
+      appendLocalMessage(
+        threadId,
+        `Goal checkpoint ${decision.step}/${MAX_GOAL_STEPS}`,
+        'Goal',
+      );
+      void startThreadRun(threadId, decision.prompt, [], [], [], {
+        skipUserMessage: true,
+      });
     }
   };
 
@@ -490,6 +532,7 @@ export function createStoreRuntime(set: StoreSet, get: StoreGet) {
       }
     }
     let goalPromptOverride: string | null = null;
+    let applyGoal: (() => void) | null = null;
     if (slash?.kind === 'builtin' && slash.name === 'goal') {
       const goalArgs = slash.args.trim();
       const [head, ...restParts] = goalArgs.split(/\s+/);
@@ -560,10 +603,17 @@ export function createStoreRuntime(set: StoreSet, get: StoreGet) {
           );
           return;
         }
-        get().updateThreadGoal(threadId, { status: 'active', steps: 0, note: undefined });
-        goalPromptOverride = buildGoalContinuationPrompt(current.objective, 1);
+        // Resuming keeps the checkpoint counter: resetting it to 0 would grant
+        // a fresh MAX_GOAL_STEPS budget every time the user types /goal resume.
+        const resumeStep = Math.min(current.steps + 1, MAX_GOAL_STEPS);
+        applyGoal = () =>
+          get().updateThreadGoal(threadId, { status: 'active', note: undefined });
+        goalPromptOverride = buildGoalContinuationPrompt(current.objective, resumeStep);
       } else {
-        get().setThreadGoal(threadId, goalArgs);
+        // The goal is only stored once the run is actually allowed to start
+        // (provider guards below); otherwise a failed send would leave an
+        // `active` goal behind that nothing continues.
+        applyGoal = () => get().setThreadGoal(threadId, goalArgs);
         goalPromptOverride = buildGoalStartPrompt(goalArgs);
       }
     }
@@ -741,6 +791,9 @@ export function createStoreRuntime(set: StoreSet, get: StoreGet) {
       return;
     }
 
+    // Provider guards passed: it is safe to persist the goal change now.
+    applyGoal?.();
+
     // Auto-attach @mentioned workspace files so both API and CLI receive their contents.
     const knownRelPaths = flattenTreePaths(fileTree, 1200).filter((p) => !p.endsWith('/'));
     let mentionRels = workspacePath
@@ -859,6 +912,28 @@ export function createStoreRuntime(set: StoreSet, get: StoreGet) {
     );
 
     const controller = new AbortController();
+    // Inactivity watchdog: a provider stream that stops producing output
+    // (no text, thinking, tool event or status update) would otherwise leave
+    // the run — and the thread — wedged until the user pressed Stop, because
+    // the composer only queues messages while a run is registered.
+    let streamStalled = false;
+    let lastStreamActivity = Date.now();
+    const streamWatchdog = setInterval(() => {
+      if (controller.signal.aborted || streamStalled) return;
+      const live = get().runStates[threadId];
+      // A tool call, background command or approval prompt is legitimate
+      // silence: only a stream that is waiting on the model can be stalled.
+      if (
+        live &&
+        (live.status === 'waiting_approval' || live.activity?.status === 'running')
+      ) {
+        lastStreamActivity = Date.now();
+        return;
+      }
+      if (Date.now() - lastStreamActivity < STREAM_IDLE_TIMEOUT_MS) return;
+      streamStalled = true;
+      controller.abort();
+    }, 10_000);
     const startedAt = Date.now();
     const run: ActiveRun = {
       threadId,
@@ -977,6 +1052,7 @@ export function createStoreRuntime(set: StoreSet, get: StoreGet) {
     let lastRunTouch = 0;
     const touchRun = (force = false) => {
       const now = Date.now();
+      lastStreamActivity = now;
       if (!force && now - lastRunTouch < 900) return;
       lastRunTouch = now;
       set((state) => {
@@ -1043,7 +1119,10 @@ export function createStoreRuntime(set: StoreSet, get: StoreGet) {
       });
     };
 
-    const requestApproval = (req: ApprovalRequest) =>
+    const requestApproval = (
+      req: ApprovalRequest,
+      opts?: { detached?: boolean },
+    ) =>
       new Promise<ApprovalChoice>((resolve) => {
         if (controller.signal.aborted) {
           resolve('deny');
@@ -1059,6 +1138,7 @@ export function createStoreRuntime(set: StoreSet, get: StoreGet) {
         const entry: PendingApprovalEntry = {
           request: enriched,
           threadId,
+          ...(opts?.detached ? { detached: true } : {}),
           resolve: (choice) => {
             // Attribute the time spent waiting on this prompt to the running
             // step so its duration reflects work, not the user's thinking time.
@@ -1157,9 +1237,9 @@ export function createStoreRuntime(set: StoreSet, get: StoreGet) {
         nativeSystemPrompt += `\n\n${skillsBlock}`;
       }
 
-      const enabledMcpServers = settings.mcpServers.filter(
-        (s) => s.enabled && s.command.trim().length > 0,
-      );
+      // Remote transports (http/sse) have a URL and no command, so a
+      // command-only filter silently excluded every HTTP/SSE server from runs.
+      const enabledMcpServers = settings.mcpServers.filter(isMcpServerRunnable);
       const adapter = getProvider(providerId);
       if (userImages.length > 0 && !isCli && !adapter.capabilities.supportsVision) {
         get().pushToast(
@@ -1538,6 +1618,17 @@ export function createStoreRuntime(set: StoreSet, get: StoreGet) {
                 : `[MCP] ${r.serverName}: ${r.tools.length} tool(s) ready\n`;
               updateAssistant((m) => ({ ...m, thinking: (m.thinking ?? '') + line }));
             }
+            // A server that cannot start must be visible outside the collapsed
+            // thinking text: tell the user which server failed and where to look.
+            const failed = reports.filter((r) => r.error);
+            if (failed.length > 0) {
+              get().pushToast(
+                'error',
+                `${pluralize(failed.length, 'MCP server')} failed to connect: ${failed
+                  .map((r) => r.serverName)
+                  .join(', ')}. See Settings → MCP Servers for details.`,
+              );
+            }
           }
           const allTools = reports.flatMap((r) => r.tools);
           mcpRegistry = buildMcpToolRegistry(allTools);
@@ -1693,6 +1784,8 @@ export function createStoreRuntime(set: StoreSet, get: StoreGet) {
             depth?: number;
             parentSignal?: AbortSignal;
             parentPermissionMode?: PermissionMode;
+            /** Background subagent: it outlives the parent turn. */
+            detached?: boolean;
           } = {},
         ): Promise<{
           status: 'done' | 'error' | 'stopped';
@@ -1839,7 +1932,10 @@ export function createStoreRuntime(set: StoreSet, get: StoreGet) {
               permissionMode: subMode,
               allowedToolNames: new Set(subToolDefs.map((tool) => tool.name)),
               requestApproval: (req: ApprovalRequest) =>
-                requestApproval({ ...req, subagentLabel: def.name }),
+                requestApproval(
+                  { ...req, subagentLabel: def.name },
+                  { detached: Boolean(options.detached) },
+                ),
               signal: subController.signal,
             };
 
@@ -2074,6 +2170,7 @@ export function createStoreRuntime(set: StoreSet, get: StoreGet) {
                       depth: depth + 1,
                       parentSignal: subController.signal,
                       parentPermissionMode: subMode,
+                      detached: Boolean(options.detached),
                     },
                   );
                   const childStep = steps[steps.length - 1];
@@ -2328,6 +2425,11 @@ export function createStoreRuntime(set: StoreSet, get: StoreGet) {
           });
           updateAssistant((m) => ({
             ...m,
+            // Separate the text streamed before this tool round from whatever
+            // the model streams after it, so two text blocks never run
+            // together as one paragraph ("CheckingDone").
+            content:
+              m.content && !/\n\s*$/.test(m.content) ? `${m.content}\n\n` : m.content,
             thinking: `${m.thinking ?? ''}\n[Agent] Executing ${pluralize(
               roundToolCalls.length,
               'tool call',
@@ -2528,7 +2630,7 @@ export function createStoreRuntime(set: StoreSet, get: StoreGet) {
                       : `Background subagent ${agentDef.name} ${sub.status}.`,
                   );
                 };
-                void runSubagent(agentDef, taskPrompt, activityId)
+                void runSubagent(agentDef, taskPrompt, activityId, { detached: true })
                   .then(finishBackground)
                   .catch((err) => {
                     const message = toErrorMessage(err, 'Background subagent failed.');
@@ -2859,7 +2961,14 @@ export function createStoreRuntime(set: StoreSet, get: StoreGet) {
       }
     } catch (err) {
       flushBuffered();
-      if (
+      if (streamStalled) {
+        updateAssistant((m) => ({
+          ...m,
+          error: STREAM_STALLED_MESSAGE,
+          isStreaming: false,
+        }));
+        get().pushToast('error', STREAM_STALLED_MESSAGE);
+      } else if (
         (err instanceof DOMException && err.name === 'AbortError') ||
         controller.signal.aborted
       ) {
@@ -2869,6 +2978,8 @@ export function createStoreRuntime(set: StoreSet, get: StoreGet) {
         updateAssistant((m) => ({ ...m, error: message, isStreaming: false }));
       }
     } finally {
+      clearInterval(streamWatchdog);
+      streamStalled = false;
       closeThinking();
       flushBuffered();
       if (thinkingMs > 0) {
@@ -2943,6 +3054,19 @@ export function createStoreRuntime(set: StoreSet, get: StoreGet) {
           next.attachments,
           next.images,
           next.documents ?? [],
+        );
+      } else {
+        // `/goal`: the turn is over — honour GOAL_COMPLETE / GOAL_BLOCKED or
+        // start the next automatic checkpoint. This is the per-turn hook (the
+        // compaction path above only covers `/compact` turns, which return
+        // before a run is ever registered).
+        const finalThread = get().threads.find((t) => t.id === threadId);
+        const finalMessage = finalThread?.messages.find((m) => m.id === assistantMsgId);
+        continueGoalAfterRun(
+          threadId,
+          finalMessage
+            ? { content: finalMessage.content, error: finalMessage.error, stopped: finalMessage.stopped }
+            : undefined,
         );
       }
     }

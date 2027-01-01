@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { Check, Copy, Eye } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
+import { announce } from '../lib/announcer';
 
 interface CodeBlockProps {
   language?: string;
@@ -20,6 +21,7 @@ export function CodeBlock({ language, rawCode, children }: CodeBlockProps) {
     try {
       await navigator.clipboard.writeText(rawCode);
       setCopied(true);
+      announce('Copied to clipboard');
       window.setTimeout(() => setCopied(false), 1600);
     } catch {
       // Clipboard API may be unavailable in restricted contexts
@@ -73,9 +75,7 @@ export function CodeBlock({ language, rawCode, children }: CodeBlockProps) {
             ) : (
               <Copy className="h-3.5 w-3.5" aria-hidden="true" />
             )}
-            <span role="status" aria-live="polite" className="sr-only">
-              {copied ? 'Copied' : ''}
-            </span>
+
           </button>
         </div>
       </div>

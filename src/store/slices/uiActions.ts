@@ -14,7 +14,10 @@ export { deriveThreadTitle } from '../storeSupport';
 
 import type { StoreGet, StoreSet, } from '../storeRuntime';
 
-export function createUiActions(set: StoreSet, get: StoreGet): Pick<AppState, 'setSettingsOpen' | 'setCheckpointsOpen' | 'setHelpOpen' | 'setSidebarOpen' | 'setDrawerOpen' | 'setDrawerTab' | 'setTerminalOpen' | 'setPaletteMode' | 'pushToast' | 'dismissToast' | 'requestConfirm' | 'resolveConfirm' | 'resolveApproval' | 'resolveApprovalById' | 'receiveCliApproval'> {
+/** Rust `APPROVAL_WAIT` (600 s) plus a margin: when the bridge denies on timeout. */
+const CLI_APPROVAL_BRIDGE_TTL_MS = 610_000;
+
+export function createUiActions(set: StoreSet, get: StoreGet): Pick<AppState, 'setSettingsOpen' | 'setCheckpointsOpen' | 'setHelpOpen' | 'setSidebarOpen' | 'setDrawerOpen' | 'setDrawerTab' | 'setTerminalOpen' | 'setPaletteMode' | 'setRemoteNotice' | 'clearSessionGrants' | 'pushToast' | 'dismissToast' | 'requestConfirm' | 'resolveConfirm' | 'resolveApproval' | 'resolveApprovalById' | 'receiveCliApproval'> {
   return {
   setSettingsOpen: (open, tab) =>
     set({ isSettingsOpen: open, settingsTab: open ? (tab ?? null) : null }),
@@ -25,6 +28,12 @@ export function createUiActions(set: StoreSet, get: StoreGet): Pick<AppState, 's
   setDrawerTab: (tab) => set({ drawerTab: tab, isDrawerOpen: true }),
   setTerminalOpen: (open) => set({ isTerminalOpen: open }),
   setPaletteMode: (mode) => set({ paletteMode: mode }),
+  setRemoteNotice: (notice) => set({ remoteNotice: notice }),
+  clearSessionGrants: () => {
+    const count = sessionGrants.size;
+    sessionGrants.clear();
+    return count;
+  },
   pushToast: (kind, message, action) => {
     const id = createId('toast');
     const text = kind === 'error' ? friendlyErrorMessage(message) : message;
@@ -68,6 +77,13 @@ export function createUiActions(set: StoreSet, get: StoreGet): Pick<AppState, 's
     set({ pendingConfirm: head ? head.request : null });
   },
   resolveApproval: (choice) => {
+    // Resolve the prompt that is actually on screen, by its request id, so a
+    // late click or Esc can never answer a different (unseen) prompt.
+    const shown = get().pendingApproval;
+    if (shown?.id) {
+      get().resolveApprovalById(shown.id, choice);
+      return;
+    }
     const next = approvalQueue.shift();
     next?.resolve(choice);
     const head = approvalQueue[0];
@@ -104,9 +120,11 @@ export function createUiActions(set: StoreSet, get: StoreGet): Pick<AppState, 's
       id: createId('approval'),
       ...(threadTitle ? { threadLabel: threadTitle } : {}),
     };
+    const cliKey = `${event.sessionId}:${event.requestId}`;
     approvalQueue.push({
       request,
       threadId,
+      cliKey,
       resolve: (choice) => {
         if (choice === 'always') sessionGrants.add(grantKey);
         void resolveCliApproval(event.sessionId, event.requestId, choice);
@@ -139,6 +157,31 @@ export function createUiActions(set: StoreSet, get: StoreGet): Pick<AppState, 's
           }
         : state.runStates,
     }));
+    // The Rust bridge gives up on its own after 10 minutes and answers the CLI
+    // with a deny. Drop the matching prompt here at the same time (plus a
+    // small margin) so an unanswered request cannot sit at the head of the
+    // queue and block every later approval until the app restarts.
+    globalThis.setTimeout(() => {
+      const index = approvalQueue.findIndex((entry) => entry.cliKey === cliKey);
+      if (index < 0) return;
+      const [expired] = approvalQueue.splice(index, 1);
+      const head = approvalQueue[0];
+      set({ pendingApproval: head ? head.request : null });
+      set((state) => {
+        const prev = state.runStates[threadId];
+        if (!prev || prev.status !== 'waiting_approval') return {};
+        return {
+          runStates: {
+            ...state.runStates,
+            [threadId]: { ...prev, status: 'running', lastActivityAt: Date.now() },
+          },
+        };
+      });
+      get().pushToast(
+        'info',
+        `The permission prompt for ${expired.request.toolName} expired unanswered and was denied.`,
+      );
+    }, CLI_APPROVAL_BRIDGE_TTL_MS);
   },
   };
 }

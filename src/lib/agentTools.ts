@@ -271,7 +271,7 @@ export function getBuiltinToolDefinitions(mode: PermissionMode): AgentToolDefini
     {
       name: 'run_command',
       description:
-        'Run a shell command (builds, tests, git status, installs) and return stdout, stderr, exit code, and tracked workspace file changes. On Linux with bubblewrap, commands run in an OS sandbox confined to the workspace (auto-classified read-only commands also get no network). On other systems, runs with workspace cwd, lexical/canonical path and symlink checks, and your permission mode (not a full OS sandbox). Never available in Plan mode.',
+        'Run a shell command (builds, tests, git status, installs) and return stdout, stderr, exit code, and tracked workspace file changes. On Linux with bubblewrap, commands run in an OS sandbox confined to the workspace with no network access (both read-only and read-write commands). On other systems, runs with workspace cwd, lexical/canonical path and symlink checks, and your permission mode (not a full OS sandbox). Never available in Plan mode.',
       parameters: {
         type: 'object',
         properties: {
@@ -334,6 +334,8 @@ export function getBuiltinToolDefinitions(mode: PermissionMode): AgentToolDefini
  * and the task checklist). Other built-in tools need a workspace.
  */
 const WORKSPACE_INDEPENDENT_TOOL_NAMES = new Set(['web_search', 'web_fetch', 'update_tasks']);
+/** Built-ins that work without a workspace folder (so "open a folder" is not their problem). */
+const MCP_FREE_TOOLS = new Set(['web_search', 'web_fetch', 'update_tasks']);
 
 /** Keeps only workspace-independent tools when no folder is open. */
 export function filterBuiltinToolsForWorkspace(
@@ -856,6 +858,20 @@ export async function executeAgentTool(
 
     const mcpInfo = ctx.lookupMcpTool?.(toolName) ?? null;
     if (ctx.allowedToolNames && !ctx.allowedToolNames.has(toolName)) {
+      // File/workspace tools disappear when the thread has no workspace. Do
+      // not blame the permission mode for that: the model (and the user) need
+      // to hear that a project folder has to be opened first.
+      if (
+        !ctx.workspacePath &&
+        !mcpInfo &&
+        toolName !== 'get_app_help' &&
+        !MCP_FREE_TOOLS.has(toolName)
+      ) {
+        return {
+          content: `Tool "${toolName}" needs an open workspace folder, and this thread has none. Ask the user to open a project folder, or answer without workspace tools.`,
+          isError: true,
+        };
+      }
       return {
         content: `Tool "${toolName}" is not advertised for this run or permission mode (${ctx.permissionMode}). Do not call unadvertised tools.`,
         isError: true,

@@ -134,6 +134,39 @@ export function GeneralSection({ ctx }: { ctx: SettingsController }) {
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <div className="text-[13px] font-semibold text-[var(--text-primary)]">
+                        Session approvals
+                      </div>
+                      <div className="mt-0.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                        “Allow for this session” grants apply only to the current thread.
+                        They are cleared when you switch or create a thread, change the
+                        permission mode, or revoke them here.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      id="settings-revoke-session-grants"
+                      onClick={() => {
+                        const revoked = useAppStore.getState().clearSessionGrants();
+                        useAppStore
+                          .getState()
+                          .pushToast(
+                            'info',
+                            revoked > 0
+                              ? `Revoked ${revoked} session approval${revoked === 1 ? '' : 's'}.`
+                              : 'No session approvals were active.',
+                          );
+                      }}
+                      className="inline-flex min-h-7 shrink-0 items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                    >
+                      Revoke session approvals
+                    </button>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-[13px] font-semibold text-[var(--text-primary)]">
                         Let local apps ask NexusAgent before running tools
                       </div>
                       <div className="mt-0.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">

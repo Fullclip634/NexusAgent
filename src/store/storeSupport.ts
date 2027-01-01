@@ -160,6 +160,13 @@ export interface PendingApprovalEntry {
   request: ApprovalRequest;
   resolve: (choice: ApprovalChoice) => void;
   threadId?: string;
+  /** Local CLI prompt id (`sessionId:requestId`) for bridge-timeout cleanup. */
+  cliKey?: string;
+  /**
+   * Raised by a background subagent that outlives the parent turn: it must
+   * survive the parent's turn-end cleanup instead of being force-denied.
+   */
+  detached?: boolean;
 }
 export interface PendingConfirmEntry {
   request: ConfirmRequest;
@@ -598,6 +605,12 @@ export interface AppState {
   threadQueues: Record<string, QueuedMessage[]>;
   isCompacting: boolean;
   pendingApproval: ApprovalRequest | null;
+  /**
+   * One-shot message from the desktop's remote bridge to the phone (for
+   * example "that approval is stale"), carried inside the next snapshot so the
+   * phone can show feedback for an action the desktop ignored.
+   */
+  remoteNotice: { message: string; at: number } | null;
   pendingConfirm: ConfirmRequest | null;
   toasts: ToastItem[];
   /** Session-only ring buffer of error toasts, shown in Settings → Diagnostics. */
@@ -757,6 +770,10 @@ export interface AppState {
   recordConnectionCheck: (providerId: ApiProviderId, check: ConnectionCheck) => void;
 
   sendMessage: (text: string) => Promise<void>;
+  /** Runs a prompt in a given thread without switching the active thread. */
+  sendMessageToThread: (threadId: string, text: string) => Promise<void>;
+  /** Creates and starts a background thread for a scheduled task. */
+  startScheduledRun: (taskName: string, prompt: string) => Promise<string | null>;
   /** Removes a failed reply and re-runs the user message that produced it. */
   retryMessage: (messageId: string) => Promise<void>;
   editAndResendMessage: (messageId: string, newText: string) => Promise<void>;
@@ -785,6 +802,9 @@ export interface AppState {
   clearFinishedBackgroundTasks: () => void;
   removeQueuedMessage: (threadId: string, queueId: string) => void;
   resolveApproval: (choice: ApprovalChoice) => void;
+  setRemoteNotice: (notice: { message: string; at: number } | null) => void;
+  /** Revokes every "Allow for this session" grant; returns how many were active. */
+  clearSessionGrants: () => number;
   /**
    * Resolves the pending approval only when `approvalId` matches the request at
    * the head of the queue (used by LAN remote control so stale taps are ignored).
@@ -847,6 +867,8 @@ export function sanitizeContextMessagesForPersistence(
 }
 
 export const PERSIST_EMBEDDED_BUDGET_BYTES = 1_500_000;
+/** A single persisted message is capped so one giant reply cannot dominate the store file. */
+export const PERSIST_MESSAGE_CONTENT_LIMIT = 256_000;
 
 export function estimateSerializedBytes(value: unknown): number {
   try {
@@ -857,14 +879,22 @@ export function estimateSerializedBytes(value: unknown): number {
 }
 
 export function persistThreads(threads: Thread[], activeThreadId: string) {
+  // One storage budget for ALL threads (not per thread): otherwise each extra
+  // thread silently grants another full media allowance and the store can grow
+  // without bound. Only payloads are stripped; text and metadata always stay.
+  let mediaBudget = PERSIST_EMBEDDED_BUDGET_BYTES;
   const sanitized = threads.map((t) => {
-    // Keep per-thread image/attachment payloads under a storage budget so
-    // localStorage writes never fail wholesale; strip only when over budget.
-    let mediaBudget = PERSIST_EMBEDDED_BUDGET_BYTES;
     const messages = t.messages.map((m) => {
       const wasStreaming = Boolean(m.isStreaming);
+      const clippedContent =
+        m.content && m.content.length > PERSIST_MESSAGE_CONTENT_LIMIT
+          ? `${m.content.slice(0, PERSIST_MESSAGE_CONTENT_LIMIT)}\n\n… (truncated on save; ${(
+              m.content.length - PERSIST_MESSAGE_CONTENT_LIMIT
+            ).toLocaleString()} characters were not stored)`
+          : m.content;
       const cleaned: ChatMessage = {
         ...m,
+        content: clippedContent,
         isStreaming: false,
         // A message still streaming when persisted belongs to a turn that was
         // cut off (app closed/crashed). Mark it so the next launch can show
