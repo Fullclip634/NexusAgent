@@ -1,3 +1,4 @@
+import { isCliStatusConnected } from './cliStatus';
 import type { CliStatus, ProviderSettingsMap } from '../types';
 
 export const ONBOARDING_DISMISSED_KEY = 'nexusagent:onboarding-dismissed:v1';
@@ -26,13 +27,10 @@ export function getOnboardingStatus(input: {
 }): OnboardingStatus {
   const workspaceReady = Boolean(input.workspacePath?.trim());
   const installedClis = input.cliStatuses.filter((status) => status.installed).length;
-  // An installed CLI only counts as ready when the probe did not report it as
-  // signed out / broken; "unknown" stays optimistic for older probe results.
-  const connectedClis = input.cliStatuses.filter(
-    (status) =>
-      status.installed &&
-      status.auth !== 'signed_out' &&
-      status.auth !== 'error',
+  // Same definition as the sidebar's "connected" count: only a probe that
+  // confirmed an installed CLI is signed in counts ("unknown" does not).
+  const connectedClis = input.cliStatuses.filter((status) =>
+    isCliStatusConnected(status),
   ).length;
   const apiKeysConfigured = Object.values(input.providers).filter((config) =>
     Boolean(config?.apiKey?.trim()),

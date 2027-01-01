@@ -13,7 +13,13 @@
  * - Bump `CURRENT_SCHEMA_VERSION` and append one entry per version step.
  */
 
-import type { AppSettings, CliToolKey, CliUsageSnapshot, Thread } from '../types';
+import type {
+  AppSettings,
+  CliToolKey,
+  CliUsageSnapshot,
+  ScheduledTask,
+  Thread,
+} from '../types';
 
 export const CURRENT_SCHEMA_VERSION = 1;
 export const SCHEMA_VERSION_KEY = 'schema_version';
@@ -31,6 +37,9 @@ export interface PersistedStateBundle {
   workspace: string | null;
   cliUsage: Partial<Record<CliToolKey, CliUsageSnapshot>> | null;
   cliContextWindows: Record<string, string> | null;
+  /** Scheduled tasks (`scheduled_tasks_v1`): part of the bundle so a migration
+   * step or the pre-migration backup can never silently drop them. */
+  scheduledTasks?: ScheduledTask[] | null;
 }
 
 interface StateMigration {
@@ -113,6 +122,7 @@ export interface PreMigrationBackup {
   workspace: string | null;
   cliUsage: Partial<Record<CliToolKey, CliUsageSnapshot>> | null;
   cliContextWindows: Record<string, string> | null;
+  scheduledTasks?: ScheduledTask[] | null;
 }
 
 /** True when persisted data exists and its schema is older than this build's. */
@@ -127,7 +137,8 @@ export function shouldBackUpBeforeMigration(
       bundle.threads ||
       bundle.workspace ||
       bundle.cliUsage ||
-      bundle.cliContextWindows,
+      bundle.cliContextWindows ||
+      (Array.isArray(bundle.scheduledTasks) && bundle.scheduledTasks.length > 0),
   );
 }
 
@@ -151,5 +162,6 @@ export function createPreMigrationBackup(
     workspace: bundle.workspace,
     cliUsage: bundle.cliUsage,
     cliContextWindows: bundle.cliContextWindows,
+    scheduledTasks: bundle.scheduledTasks ?? null,
   };
 }

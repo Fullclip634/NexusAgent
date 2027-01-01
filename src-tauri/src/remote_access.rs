@@ -168,29 +168,52 @@ fn valid_token(token: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn local_ipv4() -> Option<Ipv4Addr> {
-    let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
-    socket.connect("10.255.255.255:1").ok()?;
-    match socket.local_addr().ok()?.ip() {
-        IpAddr::V4(ip) if !ip.is_loopback() && !ip.is_unspecified() => Some(ip),
-        _ => None,
+/// Every non-loopback, non-link-local IPv4 address a UDP route probe reveals.
+///
+/// One probe follows a single default route and can land on a link-local
+/// (169.254.x.x) address that no phone can reach. Probing a few destinations
+/// and skipping loopback/link-local addresses yields the real LAN address(es)
+/// so the UI can offer more than one candidate link.
+fn local_ipv4s() -> Vec<Ipv4Addr> {
+    const PROBES: [&str; 4] = [
+        "10.255.255.255:1",
+        "192.168.1.1:1",
+        "172.16.0.1:1",
+        "8.8.8.8:1",
+    ];
+    let mut found: Vec<Ipv4Addr> = Vec::new();
+    for target in PROBES {
+        let Ok(socket) = UdpSocket::bind("0.0.0.0:0") else {
+            continue;
+        };
+        if socket.connect(target).is_err() {
+            continue;
+        }
+        let Ok(local) = socket.local_addr() else {
+            continue;
+        };
+        let IpAddr::V4(ip) = local.ip() else {
+            continue;
+        };
+        if ip.is_loopback() || ip.is_unspecified() || ip.is_link_local() || found.contains(&ip) {
+            continue;
+        }
+        found.push(ip);
     }
+    found
 }
 
-fn build_urls(port: u16, token: &str, lan_ip: Option<Ipv4Addr>) -> Vec<String> {
+fn build_urls(port: u16, token: &str, lan_ips: &[Ipv4Addr]) -> Vec<String> {
     let mut urls = Vec::new();
-    if let Some(ip) = lan_ip {
+    for ip in lan_ips {
         urls.push(format!("https://{ip}:{port}/?token={token}"));
     }
     urls.push(format!("https://127.0.0.1:{port}/?token={token}"));
     urls
 }
 
-fn cert_ips(lan_ip: Option<Ipv4Addr>) -> Vec<IpAddr> {
-    let mut ips = Vec::new();
-    if let Some(ip) = lan_ip {
-        ips.push(IpAddr::V4(ip));
-    }
+fn cert_ips(lan_ips: &[Ipv4Addr]) -> Vec<IpAddr> {
+    let mut ips: Vec<IpAddr> = lan_ips.iter().map(|ip| IpAddr::V4(*ip)).collect();
     ips.push(IpAddr::V4(Ipv4Addr::LOCALHOST));
     ips
 }
@@ -239,12 +262,15 @@ fn query_value(query: &str, key: &str) -> Option<String> {
 fn constant_time_eq(a: &str, b: &str) -> bool {
     let a = a.as_bytes();
     let b = b.as_bytes();
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for i in 0..a.len() {
-        diff |= a[i] ^ b[i];
+    // Compare over the longer length and fold the length difference into the
+    // result, so neither mismatched lengths nor the first differing byte can
+    // return early and leak timing information.
+    let mut diff = a.len() ^ b.len();
+    let longest = a.len().max(b.len());
+    for i in 0..longest {
+        let left = a.get(i).copied().unwrap_or(0);
+        let right = b.get(i).copied().unwrap_or(0);
+        diff |= usize::from(left ^ right);
     }
     diff == 0
 }
@@ -470,6 +496,16 @@ fn origin_allowed(headers: &[(String, String)]) -> bool {
     let Some(host) = header(headers, "host") else {
         return false;
     };
+    // The allow-list is derived from the request's own Host header, so it must
+    // at least be a syntactically valid host (no user info, path or spaces).
+    if host.is_empty()
+        || host.len() > 255
+        || !host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':' | b'[' | b']'))
+    {
+        return false;
+    }
     origin.eq_ignore_ascii_case(&format!("https://{host}"))
 }
 
@@ -579,7 +615,11 @@ fn send_response(
         "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\n{extra_headers}Connection: close\r\n\r\n",
         body.len()
     );
-    let deadline = Instant::now() + WRITE_TIMEOUT;
+    // A multi-megabyte asset (the Monaco chunk is ~2.9 MB) cannot be written
+    // inside 3 s over a slow LAN link; scale the budget with the body size so
+    // large responses are not cut off mid-flight.
+    let write_budget = WRITE_TIMEOUT + Duration::from_secs((body.len() / 65_536) as u64);
+    let deadline = Instant::now() + write_budget;
     write_tls_all(conn, stream, head.as_bytes(), deadline);
     write_tls_all(conn, stream, body, deadline);
     conn.send_close_notify();
@@ -598,7 +638,15 @@ fn read_request_head(
     let mut chunk = [0u8; 4096];
     let head_end;
     loop {
-        let n = read_tls_chunk(conn, stream, &mut chunk, stop, deadline)?;
+        // Never read past MAX_HEAD_BYTES: the old check ran after appending a
+        // whole 4 KB chunk, so an unterminated head could reach MAX_HEAD_BYTES
+        // + 4096 before being rejected.
+        let remaining = MAX_HEAD_BYTES.saturating_sub(buf.len());
+        if remaining == 0 {
+            return None;
+        }
+        let want = remaining.min(chunk.len());
+        let n = read_tls_chunk(conn, stream, &mut chunk[..want], stop, deadline)?;
         if n == 0 {
             return None;
         }
@@ -606,9 +654,6 @@ fn read_request_head(
         if let Some(pos) = find_head_end(&buf) {
             head_end = pos;
             break;
-        }
-        if buf.len() > MAX_HEAD_BYTES {
-            return None;
         }
     }
     let head_text = String::from_utf8_lossy(&buf[..head_end]).to_string();
@@ -1102,22 +1147,40 @@ fn spawn_accept_loop(
     })
 }
 
+fn lock_session(ctl_ref: &ServerCtl) -> std::sync::MutexGuard<'_, Option<Arc<SessionState>>> {
+    ctl_ref.session.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn lock_snapshot(ctl_ref: &ServerCtl) -> std::sync::MutexGuard<'_, String> {
+    ctl_ref.snapshot.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn stop_active_session() {
     let c = ctl();
-    if let Ok(mut guard) = c.session.lock() {
+    // Recover from a poisoned mutex instead of silently skipping the stop: a
+    // panicked worker must not leave the old listener serving.
+    {
+        let mut guard = lock_session(c);
         if let Some(prev) = guard.take() {
-            prev.stop.store(true, Ordering::Release);
+            prev.stop.store(true, Ordering::Acquire);
         }
     }
-    let handle = c.accept_thread.lock().ok().and_then(|mut g| g.take());
+    let handle = c
+        .accept_thread
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
     if let Some(h) = handle {
         let _ = h.join();
     }
+    // Do not keep serving the last desktop snapshot (titles, messages) in
+    // memory after remote control is switched off.
+    lock_snapshot(c).clear();
 }
 
 #[tauri::command]
 pub fn remote_access_status() -> RemoteAccessStatus {
-    let session = ctl().session.lock().ok().and_then(|g| g.clone());
+    let session = lock_session(ctl()).clone();
     match session {
         Some(s) => RemoteAccessStatus {
             running: true,
@@ -1148,12 +1211,12 @@ pub fn remote_access_start(
     valid_token(&token)?;
     stop_active_session();
 
-    let lan_ip = local_ipv4();
+    let lan_ips = local_ipv4s();
     let GeneratedTls {
         config: tls_config,
         fingerprint_sha256: cert_fingerprint,
         ..
-    } = generate_self_signed_tls(&cert_ips(lan_ip))?;
+    } = generate_self_signed_tls(&cert_ips(&lan_ips))?;
 
     let listener = TcpListener::bind(("0.0.0.0", port))
         .map_err(|e| format!("Could not listen on port {port}: {e}"))?;
@@ -1161,7 +1224,7 @@ pub fn remote_access_start(
         .set_nonblocking(true)
         .map_err(|e| format!("Could not configure listener: {e}"))?;
 
-    let urls = build_urls(port, &token, lan_ip);
+    let urls = build_urls(port, &token, &lan_ips);
     let asset_app = app.clone();
     let assets: AssetLookupFn = Arc::new(move |path: &str| {
         asset_app
@@ -1181,9 +1244,7 @@ pub fn remote_access_start(
     });
 
     let c = ctl();
-    if let Ok(mut g) = c.session.lock() {
-        *g = Some(Arc::clone(&session));
-    }
+    *lock_session(c) = Some(Arc::clone(&session));
 
     let app_handle = app.clone();
     let emit: EventEmitterFn = Arc::new(move |event, payload| {
@@ -1194,9 +1255,7 @@ pub fn remote_access_start(
         }
     });
     let handle = spawn_accept_loop(listener, session, emit, &c.snapshot);
-    if let Ok(mut g) = c.accept_thread.lock() {
-        *g = Some(handle);
-    }
+    *c.accept_thread.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle);
 
     Ok(RemoteAccessInfo {
         port,
@@ -1218,9 +1277,7 @@ pub fn remote_access_set_state(state: String) -> Result<(), String> {
     if state.len() > MAX_SNAPSHOT_BYTES {
         return Err("Remote state snapshot is too large.".to_string());
     }
-    if let Ok(mut s) = ctl().snapshot.lock() {
-        *s = state;
-    }
+    *lock_snapshot(ctl()) = state;
     Ok(())
 }
 
@@ -1257,7 +1314,7 @@ mod tests {
             stop: AtomicBool::new(false),
             port,
             token: token.to_string(),
-            urls: build_urls(port, token, None),
+            urls: build_urls(port, token, &[]),
             cert_fingerprint: tls.fingerprint_sha256,
             tls_config: tls.config,
             limits: Arc::new(ConnLimits::new()),
@@ -1321,7 +1378,7 @@ mod tests {
 
     #[test]
     fn builds_https_urls_only() {
-        let urls = build_urls(8765, "tok", Some(Ipv4Addr::new(192, 168, 1, 10)));
+        let urls = build_urls(8765, "tok", &[Ipv4Addr::new(192, 168, 1, 10)]);
         assert_eq!(urls[0], "https://192.168.1.10:8765/?token=tok");
         assert_eq!(urls[1], "https://127.0.0.1:8765/?token=tok");
         assert!(urls.iter().all(|u| u.starts_with("https://")));

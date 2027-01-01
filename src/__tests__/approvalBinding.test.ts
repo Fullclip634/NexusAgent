@@ -60,6 +60,22 @@ describe('approval request binding', () => {
     expect(useAppStore.getState().pendingApproval).toBeNull();
   });
 
+  it('the id-less resolveApproval answers the prompt on screen, never the next one', () => {
+    approvalQueue.push(entry('apr-1', resolved), entry('apr-2', resolved));
+    useAppStore.setState({ pendingApproval: approvalQueue[0].request });
+    const store = useAppStore.getState();
+
+    // A late second click / Esc bound to what is on screen resolves apr-1 and
+    // must not fall through to apr-2.
+    store.resolveApproval('deny');
+    expect(resolved).toEqual(['deny']);
+    expect(useAppStore.getState().pendingApproval?.id).toBe('apr-2');
+
+    // A stale id (the prompt already answered) is ignored by the id-bound path.
+    expect(store.resolveApprovalById('apr-1', 'allow')).toBe(false);
+    expect(resolved).toEqual(['deny']);
+  });
+
   it('rejects empty ids and empty queues', () => {
     const store = useAppStore.getState();
     expect(store.resolveApprovalById('', 'allow')).toBe(false);

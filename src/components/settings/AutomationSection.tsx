@@ -324,7 +324,7 @@ export function AutomationSection() {
                   <button
                     type="button"
                     className={ghostButtonClass}
-                    onClick={() => void runScheduledTask(task.id)}
+                    onClick={() => void runScheduledTask(task.id, { manual: true })}
                   >
                     Run now
                   </button>

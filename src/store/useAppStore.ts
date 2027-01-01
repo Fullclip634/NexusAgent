@@ -116,6 +116,7 @@ export const useAppStore = create<AppState>((set, get) => {
   threadQueues: {},
   isCompacting: false,
   pendingApproval: null,
+  remoteNotice: null,
   pendingConfirm: null,
   toasts: [],
   recentErrors: [],

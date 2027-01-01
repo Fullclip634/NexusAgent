@@ -4,6 +4,12 @@ import { invoke } from '@tauri-apps/api/core';
 import type { ApprovalChoice } from '../lib/agentTools';
 import { buildMirrorSnapshot } from '../lib/remoteMirror';
 import { isTauriRuntime } from '../lib/tauriBridge';
+import {
+  CLI_TOOL_BY_PROVIDER,
+  isOpenAiCompatibleProviderId,
+  OPENAI_COMPATIBLE_PREFIX,
+  PROVIDER_REGISTRY,
+} from '../providers/registry';
 import type { AppState } from '../store/storeSupport';
 import { useAppStore } from '../store/useAppStore';
 import type { PermissionMode, ProviderId } from '../types';
@@ -22,12 +28,38 @@ function isPermissionMode(value: unknown): value is PermissionMode {
   return typeof value === 'string' && PERMISSION_MODES.includes(value as PermissionMode);
 }
 
+/**
+ * Tells the desktop user about an ignored remote action and puts the same
+ * message in the next snapshot so the phone shows feedback too.
+ */
+function noteRemote(store: AppState, message: string) {
+  store.pushToast('info', message);
+  if (typeof store.setRemoteNotice === 'function') {
+    store.setRemoteNotice({ message, at: Date.now() });
+  }
+}
+
 /** Thread-scoped remote actions must target the thread the desktop is actually showing. */
 function targetsActiveThread(store: AppState, threadId: string): boolean {
   if (!threadId) return false;
   if (store.activeThreadId === threadId) return true;
-  store.pushToast('info', 'The desktop switched threads — repeat that change from the phone.');
+  noteRemote(store, 'The desktop switched threads — repeat that change from the phone.');
   return false;
+}
+
+/** True when `providerId` names a provider this install can actually select. */
+function isKnownProviderId(store: AppState, providerId: string): boolean {
+  if (!providerId) return false;
+  if (providerId in PROVIDER_REGISTRY) return true;
+  if (providerId in CLI_TOOL_BY_PROVIDER) return true;
+  if (isOpenAiCompatibleProviderId(providerId)) {
+    const providers = store.settings?.providers;
+    // Without hydrated settings only the id shape can be checked; with them the
+    // connection must exist (a made-up connection id is rejected).
+    if (!providers) return providerId.length > OPENAI_COMPATIBLE_PREFIX.length;
+    return Boolean(providers[providerId]);
+  }
+  return providerId === 'custom';
 }
 
 /** Runs a validated action coming from the mirrored phone UI on the desktop store. */
@@ -47,8 +79,18 @@ export function dispatchRemoteAction(raw: string) {
     case 'send_message': {
       const text = typeof action.text === 'string' ? action.text.trim().slice(0, MAX_REMOTE_TEXT) : '';
       if (!text) return;
+      if (!threadId) {
+        // Legacy senders (and the old /api/send text API) have no thread binding.
+        store.pushToast('info', 'Prompt received from remote control.');
+        void store.sendMessage(text).catch(() => undefined);
+        return;
+      }
+      if (!store.threads.some((t) => t.id === threadId)) {
+        noteRemote(store, 'Ignored a remote prompt for a thread that no longer exists.');
+        return;
+      }
       store.pushToast('info', 'Prompt received from remote control.');
-      void store.sendMessage(text).catch(() => undefined);
+      void store.sendMessageToThread(threadId, text).catch(() => undefined);
       return;
     }
     case 'stop':
@@ -85,7 +127,14 @@ export function dispatchRemoteAction(raw: string) {
         return;
       }
       const apiStyle = action.apiStyle;
-      if (!providerId || !targetsActiveThread(store, threadId)) return;
+      if (!targetsActiveThread(store, threadId)) return;
+      // An empty model only means "provider default" for local CLI providers;
+      // API providers must name a real model or the thread cannot run.
+      const isCli = providerId in CLI_TOOL_BY_PROVIDER;
+      if ((!model && !isCli) || !isKnownProviderId(store, providerId)) {
+        noteRemote(store, 'Ignored a remote model change that this app cannot apply.');
+        return;
+      }
       store.setThreadModel(providerId as ProviderId, model, apiStyle);
       return;
     }
@@ -105,11 +154,25 @@ export function dispatchRemoteAction(raw: string) {
       const approvalId = typeof action.approvalId === 'string' ? action.approvalId : '';
       if (!approvalId || !isApprovalChoice(action.choice)) return;
       if (!store.resolveApprovalById(approvalId, action.choice)) {
-        store.pushToast(
-          'info',
+        noteRemote(
+          store,
           'Ignored a remote approval that no longer matches the pending request.',
         );
       }
+      return;
+    }
+    case 'retry_message':
+    case 'delete_message': {
+      const messageId =
+        typeof action.messageId === 'string' ? action.messageId.trim().slice(0, MAX_ID) : '';
+      if (!messageId || !targetsActiveThread(store, threadId)) return;
+      const thread = store.threads.find((t) => t.id === threadId);
+      if (!thread?.messages.some((m) => m.id === messageId)) {
+        noteRemote(store, 'Ignored a remote message action that no longer applies.');
+        return;
+      }
+      if (type === 'retry_message') void store.retryMessage(messageId).catch(() => undefined);
+      else void store.deleteMessage(messageId).catch(() => undefined);
       return;
     }
     default:
@@ -129,12 +192,34 @@ export function useRemoteAccessBridge() {
     let disposed = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let last = '';
+    let snapshotFailed = false;
     const push = () => {
       if (disposed) return;
       const next = buildMirrorSnapshot(useAppStore.getState());
       if (next === last) return;
       last = next;
-      void invoke('remote_access_set_state', { state: next }).catch(() => undefined);
+      void invoke('remote_access_set_state', { state: next }).then(
+        () => {
+          snapshotFailed = false;
+        },
+        (err: unknown) => {
+          // The snapshot did not reach the remote server: keep `last` so the
+          // next store change retries, and tell the user the phone is stale
+          // instead of silently freezing it.
+          last = '';
+          if (snapshotFailed) return;
+          snapshotFailed = true;
+          const reason = err instanceof Error ? err.message : String(err ?? '');
+          useAppStore
+            .getState()
+            .pushToast(
+              'error',
+              `Remote mirror could not update — the phone may show an older view.${
+                reason ? ` (${reason})` : ''
+              }`,
+            );
+        },
+      );
     };
     // Throttle (not debounce): during streaming the store changes several times
     // a second, and the phone should still receive a fresh snapshot at a steady

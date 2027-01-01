@@ -114,7 +114,7 @@ export function ComposerModelMenu({ ctx }: { ctx: ComposerController }) {
                               type="button"
                               onClick={() => setModelQuery('')}
                               aria-label="Clear search"
-                              className="flex h-5 w-5 items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                              className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                             >
                               <X className="h-3 w-3" />
                             </button>
@@ -391,7 +391,7 @@ export function ComposerModelMenu({ ctx }: { ctx: ComposerController }) {
                                       }))
                                     }
                                     aria-expanded={!collapsed}
-                                    className="flex min-w-0 items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left hover:text-[var(--text-primary)]"
+                                    className="flex min-h-6 min-w-0 items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left hover:text-[var(--text-primary)]"
                                   >
                                     <ChevronRight
                                       className={`h-3 w-3 shrink-0 transition-transform ${
@@ -415,7 +415,7 @@ export function ComposerModelMenu({ ctx }: { ctx: ComposerController }) {
                                       type="button"
                                       disabled={!configured}
                                       onClick={() => void refreshProviderModels(providerId)}
-                                      className="flex h-4 w-4 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-40"
+                                      className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-40"
                                       title={
                                         configured
                                           ? `Refresh models for ${groupLabel}`

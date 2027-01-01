@@ -33,7 +33,7 @@ import { storeMutable } from '../storeMutable';
 
 import type { StoreGet, StoreSet, StoreRuntime } from '../storeRuntime';
 
-export function createThreadsActions(set: StoreSet, get: StoreGet, rt: StoreRuntime): Pick<AppState, 'createThreadInWorktree' | 'createThread' | 'selectThread' | 'renameThread' | 'toggleThreadMuted' | 'deleteThread' | 'setThreadModel' | 'setThreadEffort' | 'setThreadPermissionMode' | 'setThreadSubagentsEnabled' | 'stopSubagent' | 'sendMessage' | 'retryMessage' | 'editAndResendMessage' | 'deleteMessage' | 'forkThreadFromMessage' | 'stopStreaming' | 'removeQueuedMessage' | 'clearActiveThread' | 'compactActiveThread'> {
+export function createThreadsActions(set: StoreSet, get: StoreGet, rt: StoreRuntime): Pick<AppState, 'createThreadInWorktree' | 'createThread' | 'selectThread' | 'renameThread' | 'toggleThreadMuted' | 'deleteThread' | 'setThreadModel' | 'setThreadEffort' | 'setThreadPermissionMode' | 'setThreadSubagentsEnabled' | 'stopSubagent' | 'sendMessage' | 'sendMessageToThread' | 'startScheduledRun' | 'retryMessage' | 'editAndResendMessage' | 'deleteMessage' | 'forkThreadFromMessage' | 'stopStreaming' | 'removeQueuedMessage' | 'clearActiveThread' | 'compactActiveThread'> {
   const {
     denyApprovalsForThread,
     cleanupThreadWorktree,
@@ -154,6 +154,9 @@ export function createThreadsActions(set: StoreSet, get: StoreGet, rt: StoreRunt
       focusComposerInput();
       return;
     }
+    // "Allow for this session" grants belong to the thread they were given
+    // in: a brand-new thread must ask again.
+    sessionGrants.clear();
     if (get().inspector?.isDirty) {
       const ok = await get().requestConfirm({
         title: 'Discard unsaved edits?',
@@ -221,9 +224,8 @@ export function createThreadsActions(set: StoreSet, get: StoreGet, rt: StoreRunt
     const nextWorkspace = thread.workspacePath ?? null;
     const shouldSwitchWorkspace = nextWorkspace !== get().workspacePath;
 
-    if (shouldSwitchWorkspace) {
-      sessionGrants.clear();
-    }
+    // Session approvals are scoped to the thread they were granted in.
+    sessionGrants.clear();
 
     set({
       activeThreadId: threadId,
@@ -501,6 +503,72 @@ export function createThreadsActions(set: StoreSet, get: StoreGet, rt: StoreRunt
       queued.documents ?? [],
     );
   },
+  /**
+   * Starts a prompt in a specific thread without switching the desktop's
+   * active thread or consuming the composer's staged attachments. Used by
+   * scheduled tasks and by remote-control prompts, which are bound to the
+   * thread the user picked on the phone.
+   */
+  sendMessageToThread: async (threadId, text) => {
+    const trimmedInput = text.trim();
+    if (!trimmedInput) return;
+    const state = get();
+    const thread = state.threads.find((t) => t.id === threadId);
+    if (!thread) {
+      get().pushToast('info', 'That thread no longer exists on the desktop.');
+      return;
+    }
+    if (
+      activeRuns.has(threadId) ||
+      (state.isCompacting && storeMutable.compactThreadId === threadId)
+    ) {
+      const queued: QueuedMessage = {
+        id: createId('queued'),
+        text: trimmedInput,
+        attachments: [],
+        images: [],
+        documents: [],
+        createdAt: Date.now(),
+      };
+      set((current) => ({
+        threadQueues: {
+          ...current.threadQueues,
+          [threadId]: [...(current.threadQueues[threadId] ?? []), queued],
+        },
+      }));
+      return;
+    }
+    await startThreadRun(threadId, trimmedInput, [], [], []);
+  },
+  /**
+   * Schedules a prompt in its own background thread: a fresh thread every run,
+   * never the empty active thread, and the desktop's active thread (plus the
+   * composer's staged attachments and inspector edits) stays untouched.
+   */
+  startScheduledRun: async (taskName, prompt) => {
+    const trimmedPrompt = prompt.trim();
+    if (!trimmedPrompt) return null;
+    const state = get();
+    const target = defaultThreadTarget(state.settings, state.cliStatuses);
+    if (target.unset) return null;
+    const now = Date.now();
+    const thread: Thread = {
+      id: createId('thread'),
+      title: `⏱ ${taskName.trim() || 'Scheduled task'}`,
+      providerId: target.providerId,
+      model: target.model,
+      messages: [],
+      workspacePath: state.workspacePath,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const nextThreads = [thread, ...state.threads];
+    set({ threads: nextThreads });
+    persistThreads(nextThreads, state.activeThreadId);
+    // Fire and forget: the turn streams in the background thread like any other.
+    void startThreadRun(thread.id, trimmedPrompt, [], [], []).catch(() => undefined);
+    return thread.id;
+  },
   retryMessage: async (messageId) => {
     const thread = get().threads.find((t) =>
       t.messages.some((m) => m.id === messageId),
@@ -713,6 +781,8 @@ export function createThreadsActions(set: StoreSet, get: StoreGet, rt: StoreRunt
       ...(thread.permissionMode ? { permissionMode: thread.permissionMode } : {}),
       ...(thread.openAiApiStyle ? { openAiApiStyle: thread.openAiApiStyle } : {}),
       ...(thread.subagentsEnabled ? { subagentsEnabled: true } : {}),
+      // A fork continues under the same long-running goal as its source.
+      ...(thread.goal ? { goal: { ...thread.goal } } : {}),
       messages,
       workspacePath: thread.workspacePath,
       ...(thread.worktreePath ? { worktreePath: thread.worktreePath } : {}),

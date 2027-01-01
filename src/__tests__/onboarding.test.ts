@@ -28,14 +28,30 @@ describe('first-run onboarding status', () => {
     expect(status.allReady).toBe(false);
   });
 
-  it('counts an installed CLI as a connected model', () => {
-    const status = getOnboardingStatus({
+  it('counts only a signed-in CLI as connected, matching the sidebar count', () => {
+    // Installed but auth unknown: the sidebar shows "0 connected", so the
+    // checklist must not claim a connected model either.
+    const unknown = getOnboardingStatus({
       workspacePath: '  /home/me/project  ',
       cliStatuses: [{ installed: true }, { installed: false }, { installed: false }],
       providers: EMPTY_PROVIDERS,
     });
+    expect(unknown.installedClis).toBe(1);
+    expect(unknown.connectedClis).toBe(0);
+    expect(unknown.modelReady).toBe(false);
+
+    const status = getOnboardingStatus({
+      workspacePath: '  /home/me/project  ',
+      cliStatuses: [
+        { installed: true, auth: 'signed_in' },
+        { installed: false },
+        { installed: false },
+      ],
+      providers: EMPTY_PROVIDERS,
+    });
     expect(status.workspaceReady).toBe(true);
     expect(status.installedClis).toBe(1);
+    expect(status.connectedClis).toBe(1);
     expect(status.modelReady).toBe(true);
     expect(status.readyCount).toBe(2);
     expect(status.allReady).toBe(true);

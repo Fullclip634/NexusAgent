@@ -17,6 +17,7 @@ import { takeNotificationTarget } from './lib/notifications';
 import { useRemoteAccessBridge } from './hooks/useRemoteAccessBridge';
 import { useRemoteClient } from './hooks/useRemoteClient';
 import { RemoteConnectionBanner } from './components/RemoteConnectionBanner';
+import { LiveAnnouncer } from './components/LiveAnnouncer';
 import { RemoteSettingsNotice } from './components/RemoteSettingsNotice';
 import { useScheduledTasks } from './hooks/useScheduledTasks';
 import { isTauriRuntime } from './lib/tauriBridge';
@@ -42,6 +43,40 @@ function useNarrowViewport(): boolean {
     return () => mq.removeEventListener('change', onChange);
   }, []);
   return narrow;
+}
+
+const UI_ZOOM_KEY = 'nexus-ui-zoom';
+const UI_ZOOM_STEPS = [0.8, 0.9, 1, 1.1, 1.25, 1.5];
+let uiZoomIndex = 2;
+
+/** Applies a UI zoom step (-1 out, +1 in, 0 reset) to the whole webview. */
+function applyUiZoom(direction: -1 | 0 | 1) {
+  if (direction === 0) uiZoomIndex = 2;
+  else uiZoomIndex = Math.min(UI_ZOOM_STEPS.length - 1, Math.max(0, uiZoomIndex + direction));
+  const zoom = UI_ZOOM_STEPS[uiZoomIndex];
+  document.documentElement.style.setProperty('zoom', String(zoom));
+  try {
+    window.localStorage.setItem(UI_ZOOM_KEY, String(zoom));
+  } catch {
+    // Private mode / quota: zoom still applies for this session.
+  }
+  useAppStore
+    .getState()
+    .pushToast('info', `Zoom ${Math.round(zoom * 100)}% (Ctrl/Cmd + 0 resets)`);
+}
+
+/** Restores the zoom level saved by an earlier session, if any. */
+function restoreUiZoom() {
+  try {
+    const saved = Number(window.localStorage.getItem(UI_ZOOM_KEY));
+    const index = UI_ZOOM_STEPS.findIndex((step) => Math.abs(step - saved) < 0.001);
+    if (index >= 0 && index !== uiZoomIndex) {
+      uiZoomIndex = index;
+      document.documentElement.style.setProperty('zoom', String(UI_ZOOM_STEPS[index]));
+    }
+  } catch {
+    // No stored zoom (first run) — keep 100%.
+  }
 }
 
 export function App() {
@@ -72,6 +107,10 @@ export function App() {
     // The mirrored LAN page hydrates from the desktop snapshot instead of this device's storage.
     if (!remoteClient) void hydrate();
   }, [hydrate, remoteClient]);
+
+  useEffect(() => {
+    restoreUiZoom();
+  }, []);
 
   useEffect(() => {
     const onPersistenceError = (event: Event) => {
@@ -182,6 +221,23 @@ export function App() {
         useAppStore.getState().setSettingsOpen(true);
         return;
       }
+      // WCAG 1.4.4 (resize text): Ctrl/Cmd + "+", "-" and "0" scale the whole
+      // webview. The level is remembered locally so it survives a restart.
+      if (key === '=' || key === '+' || e.code === 'Equal' || e.code === 'NumpadAdd') {
+        e.preventDefault();
+        applyUiZoom(1);
+        return;
+      }
+      if (key === '-' || key === '_' || e.code === 'Minus' || e.code === 'NumpadSubtract') {
+        e.preventDefault();
+        applyUiZoom(-1);
+        return;
+      }
+      if (key === '0' || e.code === 'Digit0' || e.code === 'Numpad0') {
+        e.preventDefault();
+        applyUiZoom(0);
+        return;
+      }
       if (key === 'n' && !e.shiftKey) {
         if (e.repeat) return;
         e.preventDefault();
@@ -275,6 +331,7 @@ export function App() {
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+      <LiveAnnouncer />
       {remoteClient && <RemoteConnectionBanner />}
       <div
         aria-hidden={modalOpen || undefined}

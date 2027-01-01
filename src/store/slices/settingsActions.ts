@@ -15,8 +15,11 @@ import { CURRENT_SCHEMA_VERSION,
   createPreMigrationBackup,
   shouldBackUpBeforeMigration } from '../../lib/persistenceMigrations';
 import type { } from '../../lib/diagnostics';
-import { CLI_TOOL_KEYS,
+import { CLI_TOOL_BY_PROVIDER,
+  CLI_TOOL_KEYS,
   DEFAULT_CLI_SETTINGS,
+  isOpenAiCompatibleProviderId,
+  PROVIDER_REGISTRY,
   DEFAULT_DEEPSEEK_CONNECTION_ID,
   DEFAULT_PROVIDER_SETTINGS,
   getConnectionPreset,
@@ -34,6 +37,7 @@ import type {
   ProviderSettings,
   ProviderSettingsMap,
   Thread,
+  ThreadGoal,
 } from '../../types';
 import { createDefaultCliProviders,
   createDefaultProviders,
@@ -48,6 +52,7 @@ import { createDefaultCliProviders,
   sessionGrants,
   apiKeySaveTimers,
   apiKeyErrorNotifiedAt,
+  defaultThreadTarget,
   persistSettings,
   scheduleApiKeyPersist,
   syncProviderOrigins,
@@ -63,6 +68,43 @@ export { deriveThreadTitle } from '../storeSupport';
 import { storeMutable } from '../storeMutable';
 
 import type { StoreGet, StoreSet, } from '../storeRuntime';
+
+const GOAL_STATUSES = new Set<ThreadGoal['status']>(['active', 'paused', 'done', 'blocked']);
+
+/**
+ * Validates a persisted `Thread.goal`. A malformed goal (wrong types, unknown
+ * status, empty objective) is dropped instead of being trusted on hydrate.
+ */
+export function normalizeThreadGoal(raw: unknown): ThreadGoal | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const g = raw as Partial<Record<keyof ThreadGoal, unknown>>;
+  const objective = typeof g.objective === 'string' ? g.objective.trim() : '';
+  if (!objective) return undefined;
+  if (typeof g.status !== 'string' || !GOAL_STATUSES.has(g.status as ThreadGoal['status'])) {
+    return undefined;
+  }
+  const toNumber = (value: unknown, fallback: number) =>
+    typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : fallback;
+  const now = Date.now();
+  const steps = toNumber(g.steps, 0);
+  return {
+    objective,
+    status: g.status as ThreadGoal['status'],
+    steps: Math.floor(steps),
+    createdAt: toNumber(g.createdAt, now),
+    updatedAt: toNumber(g.updatedAt, now),
+    ...(typeof g.note === 'string' && g.note.trim() ? { note: g.note } : {}),
+  };
+}
+
+/** True when a persisted thread's provider can still be resolved by the app. */
+function providerIdIsResolvable(providerId: unknown, providers: ProviderSettingsMap): boolean {
+  if (typeof providerId !== 'string' || !providerId) return false;
+  if (providerId in PROVIDER_REGISTRY) return true;
+  if (providerId in CLI_TOOL_BY_PROVIDER) return true;
+  if (isOpenAiCompatibleProviderId(providerId)) return Boolean(providers[providerId]);
+  return false;
+}
 
 export function createSettingsActions(set: StoreSet, get: StoreGet): Pick<AppState, 'hydrate' | 'setTheme' | 'toggleTheme' | 'updateSettings' | 'updateProviderSettings' | 'persistApiKeyNow' | 'removeApiConnection' | 'updateCliSettings' | 'probeProviderModels' | 'refreshProviderModels' | 'recordConnectionCheck' | 'testConnection'> {
   return {
@@ -92,6 +134,7 @@ export function createSettingsActions(set: StoreSet, get: StoreGet): Pick<AppSta
       workspace: rawWorkspace,
       cliUsage: rawCliUsage,
       cliContextWindows: rawCliContextWindows,
+      scheduledTasks: Array.isArray(rawScheduledTasks) ? normalizeScheduledTasks(rawScheduledTasks) : null,
     };
     const persistedVersion = normalizeStoredSchemaVersion(rawSchemaVersion);
     const migration = migratePersistedState(beforeMigration, persistedVersion);
@@ -119,7 +162,10 @@ export function createSettingsActions(set: StoreSet, get: StoreGet): Pick<AppSta
           );
           return { ...settings, providers } as Partial<AppSettings>;
         };
-        void writePersistedValue(
+        // Await the backup before stamping the new version: a fire-and-forget
+        // write could be overtaken (or lost on quit), leaving migrated data
+        // with no snapshot of the original.
+        await writePersistedValue(
           PRE_MIGRATION_BACKUP_KEY,
           createPreMigrationBackup(
             { ...beforeMigration, settings: stripProviderKeys(rawSettings) },
@@ -128,7 +174,7 @@ export function createSettingsActions(set: StoreSet, get: StoreGet): Pick<AppSta
           ),
         );
       }
-      void writePersistedValue(SCHEMA_VERSION_KEY, CURRENT_SCHEMA_VERSION);
+      await writePersistedValue(SCHEMA_VERSION_KEY, CURRENT_SCHEMA_VERSION);
     }
 
     const cliProviders = Object.fromEntries(
@@ -197,14 +243,32 @@ export function createSettingsActions(set: StoreSet, get: StoreGet): Pick<AppSta
         : [initialStarter];
     // Mark turns that were still streaming when the app closed as interrupted
     // so they render neutrally and offer Retry, while keeping their diff cards.
-    const threads = loadedThreads.map((t) => ({
-      ...t,
-      messages: t.messages.map((m) =>
-        m.interrupted || m.isStreaming
-          ? { ...m, isStreaming: false, interrupted: true }
-          : m,
-      ),
-    }));
+    // Persisted goals are validated (a corrupt goal is dropped) and a thread
+    // whose provider no longer resolves is reset to the app default instead of
+    // breaking every later turn with "Unknown provider".
+    const fallback = defaultThreadTarget(mergedSettings, get().cliStatuses);
+    const threads = loadedThreads.map((t) => {
+      const goal = normalizeThreadGoal(t.goal);
+      const providerOk = providerIdIsResolvable(t.providerId, mergedSettings.providers);
+      const base = {
+        ...t,
+        messages: t.messages.map((m) =>
+          m.interrupted || m.isStreaming
+            ? { ...m, isStreaming: false, interrupted: true }
+            : m,
+        ),
+      };
+      if (goal) base.goal = goal;
+      else if ('goal' in base) delete (base as Partial<Thread>).goal;
+      if (providerOk) return base;
+      const { providerUnset: _unset, ...rest } = base;
+      return {
+        ...rest,
+        providerId: fallback.providerId,
+        model: fallback.model,
+        ...(fallback.unset ? { providerUnset: true } : {}),
+      };
+    });
 
     const activeThreadId =
       savedThreadsPayload?.activeThreadId &&

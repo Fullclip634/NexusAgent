@@ -12,7 +12,7 @@ export const REMOTE_ACTIONS_PATH = '/api/remote/action';
 export const REMOTE_STATE_PATH = '/api/remote/state';
 
 export type RemoteAction =
-  | { type: 'send_message'; text: string }
+  | { type: 'send_message'; text: string; threadId?: string }
   | { type: 'stop' }
   | { type: 'new_thread' }
   | { type: 'select_thread'; threadId: string }
@@ -28,7 +28,9 @@ export type RemoteAction =
     }
   | { type: 'set_effort'; threadId: string; effort: string }
   | { type: 'set_prompt_mode'; mode: PromptMode }
-  | { type: 'approval'; approvalId: string; choice: 'allow' | 'always' | 'deny' };
+  | { type: 'approval'; approvalId: string; choice: 'allow' | 'always' | 'deny' }
+  | { type: 'retry_message'; threadId: string; messageId: string }
+  | { type: 'delete_message'; threadId: string; messageId: string };
 
 /** True when this page is the mirrored UI served by the desktop remote server. */
 export function isRemoteClient(): boolean {
@@ -44,7 +46,16 @@ export async function postRemoteAction(action: RemoteAction): Promise<void> {
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(action),
   });
-  if (!response.ok) throw new Error(`Remote action failed (${response.status})`);
+  if (!response.ok) {
+    let detail = '';
+    try {
+      const body = (await response.json()) as { error?: unknown };
+      if (typeof body.error === 'string') detail = `: ${body.error}`;
+    } catch {
+      // Non-JSON error body — keep the status code only.
+    }
+    throw new Error(`Remote action failed (${response.status})${detail}`);
+  }
 }
 
 export async function fetchRemoteSnapshot(): Promise<RemoteMirrorSnapshot> {

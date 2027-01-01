@@ -44,8 +44,13 @@ export function DiagnosticsSection({ report, copied, onCopy }: DiagnosticsSectio
                 </div>
                 <pre
                   id="diagnostics-report"
+                  // Scrollable region: must be reachable by keyboard so it can
+                  // be scrolled without a pointer (axe scrollable-region-focusable).
+                  // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable read-only region has to be focusable for keyboard scrolling
+                  tabIndex={0}
+                  role="region"
                   aria-label="Diagnostics report"
-                  className="max-h-[440px] overflow-auto whitespace-pre-wrap break-words rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 font-mono text-[11px] leading-relaxed text-[var(--text-secondary)]"
+                  className="max-h-[440px] overflow-auto whitespace-pre-wrap break-words rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 font-mono text-[11px] leading-relaxed text-[var(--text-secondary)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
                 >
                   {report}
                 </pre>

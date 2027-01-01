@@ -486,6 +486,10 @@ async function streamChatCompletions(
   let sawFinishReason = false;
   let finishReason: string | undefined;
   let reportedModel: string | undefined;
+  // Distinguish "the provider sent bytes we could not parse" from a genuinely
+  // empty reply: the first is a transport/protocol problem the user can act on.
+  let parsedFrames = 0;
+  let malformedFrames = 0;
   const reasoningDetailsAcc: unknown[] = [];
   const toolCallAcc = new Map<number, { id: string; name: string; args: string }>();
 
@@ -515,8 +519,10 @@ async function streamChatCompletions(
       try {
         payload = JSON.parse(event.data);
       } catch {
+        malformedFrames += 1;
         return;
       }
+      parsedFrames += 1;
 
       if (payload.error?.message) {
         sawError = true;
@@ -566,6 +572,16 @@ async function streamChatCompletions(
   );
 
   if (sawError || workspaceContext.signal?.aborted) return;
+
+  if (parsedFrames === 0 && malformedFrames > 0) {
+    onChunk({
+      type: 'error',
+      error: `The provider sent a malformed stream: none of its ${malformedFrames} event${
+        malformedFrames === 1 ? '' : 's'
+      } could be parsed. Check the base URL and model in Settings — this is a response-format problem, not an empty reply.`,
+    });
+    return;
+  }
 
   if (!sawDone && !sawFinishReason) {
     onChunk({

@@ -140,6 +140,62 @@ describe('dispatchRemoteAction', () => {
     expect(fns.resolveApprovalById).toHaveBeenCalledWith('apr-1', 'allow');
   });
 
+  it('rejects model changes this app cannot select (BUG-02/06)', () => {
+    fns.setThreadModel.mockClear();
+    // Bogus provider id with an empty model — the original corrupting request.
+    dispatchRemoteAction('{"type":"set_model","threadId":"t1","providerId":"not-a-provider","model":""}');
+    dispatchRemoteAction('{"type":"set_model","threadId":"t1","providerId":"not-a-provider","model":"m"}');
+    // API providers need a real model; only local CLI providers accept "".
+    dispatchRemoteAction('{"type":"set_model","threadId":"t1","providerId":"anthropic","model":""}');
+    expect(fns.setThreadModel).not.toHaveBeenCalled();
+    expect(fns.pushToast).toHaveBeenCalledWith(
+      'info',
+      'Ignored a remote model change that this app cannot apply.',
+    );
+
+    // A local CLI's "provider default" (empty model) is still accepted.
+    dispatchRemoteAction('{"type":"set_model","threadId":"t1","providerId":"claude-cli","model":""}');
+    expect(fns.setThreadModel).toHaveBeenCalledWith('claude-cli', '', undefined);
+  });
+
+  it('binds a remote prompt to the thread the phone was showing (BUG-08)', () => {
+    const sendToThread = vi.fn(async () => undefined);
+    useAppStore.setState({
+      threads: [{ id: 't1' }, { id: 't9' }] as unknown as import('../types').Thread[],
+      sendMessageToThread: sendToThread,
+    });
+    dispatchRemoteAction('{"type":"send_message","threadId":"t9","text":"  run in t9  "}');
+    expect(sendToThread).toHaveBeenCalledWith('t9', 'run in t9');
+    expect(fns.sendMessage).not.toHaveBeenCalled();
+
+    // A thread that no longer exists is refused instead of landing elsewhere.
+    sendToThread.mockClear();
+    dispatchRemoteAction('{"type":"send_message","threadId":"gone","text":"hello"}');
+    expect(sendToThread).not.toHaveBeenCalled();
+    expect(fns.pushToast).toHaveBeenCalledWith(
+      'info',
+      'Ignored a remote prompt for a thread that no longer exists.',
+    );
+  });
+
+  it('forwards retry/delete message actions only for a live message in the active thread', () => {
+    const retryMessage = vi.fn(async () => undefined);
+    const deleteMessage = vi.fn(async () => undefined);
+    useAppStore.setState({
+      threads: [
+        { id: 't1', messages: [{ id: 'm1' }] },
+      ] as unknown as import('../types').Thread[],
+      retryMessage,
+      deleteMessage,
+    });
+    dispatchRemoteAction('{"type":"retry_message","threadId":"t1","messageId":"m1"}');
+    expect(retryMessage).toHaveBeenCalledWith('m1');
+    dispatchRemoteAction('{"type":"delete_message","threadId":"t1","messageId":"m1"}');
+    expect(deleteMessage).toHaveBeenCalledWith('m1');
+    dispatchRemoteAction('{"type":"delete_message","threadId":"t1","messageId":"missing"}');
+    expect(deleteMessage).toHaveBeenCalledTimes(1);
+  });
+
   it('ignores malformed or unsupported payloads', () => {
     dispatchRemoteAction('not json');
     dispatchRemoteAction('null');

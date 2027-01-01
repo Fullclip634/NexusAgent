@@ -13,6 +13,7 @@ import type { OpenAIApiStyle, PermissionMode, ProviderId } from '../types';
 
 const POLL_MS = 700;
 let actionsInstalled = false;
+let lastNoticeAt = 0;
 
 function applyRemoteSnapshot(snapshot: RemoteMirrorSnapshot) {
   useAppStore.setState((state) => ({
@@ -33,14 +34,31 @@ function applyRemoteSnapshot(snapshot: RemoteMirrorSnapshot) {
     hydrated: true,
   }));
   applyThemeClass(snapshot.settings.theme);
+  // Show feedback the desktop attached for an action it ignored (stale
+  // approval, wrong thread, unsupported model change).
+  const notice = snapshot.remoteNotice;
+  if (notice && notice.at > lastNoticeAt) {
+    lastNoticeAt = notice.at;
+    useAppStore.getState().pushToast('info', notice.message);
+  }
 }
 
-function reportActionError() {
-  useAppStore.getState().pushToast('error', 'The desktop app did not accept that action.');
+function reportActionError(cause?: unknown) {
+  const detail =
+    cause instanceof Error && cause.message ? ` (${cause.message})` : '';
+  useAppStore
+    .getState()
+    .pushToast('error', `The desktop app did not accept that action${detail}.`);
 }
 
 function fire(action: RemoteAction) {
-  void postRemoteAction(action).catch(reportActionError);
+  void postRemoteAction(action).catch((err: unknown) => reportActionError(err));
+}
+
+function desktopOnly(what: string) {
+  useAppStore
+    .getState()
+    .pushToast('info', `${what} is only available in the desktop app.`);
 }
 
 /**
@@ -69,9 +87,15 @@ function installRemoteActions() {
       const trimmed = text.trim();
       if (!trimmed) return;
       try {
-        await postRemoteAction({ type: 'send_message', text: trimmed });
-      } catch {
-        reportActionError();
+        // Bind the prompt to the thread the phone is showing, so a desktop
+        // thread switch between render and send cannot redirect it.
+        await postRemoteAction({
+          type: 'send_message',
+          text: trimmed,
+          threadId: state.activeThreadId,
+        });
+      } catch (err) {
+        reportActionError(err);
       }
     },
     stopStreaming: () => fire({ type: 'stop' }),
@@ -113,6 +137,24 @@ function installRemoteActions() {
       }
       fire({ type: 'approval', approvalId, choice });
     },
+    // Message actions that rewrite history or touch workspace files must never
+    // run against the phone's local copy: the desktop owns the transcript.
+    retryMessage: async (messageId: string) => {
+      const state = useAppStore.getState();
+      fire({ type: 'retry_message', threadId: state.activeThreadId, messageId });
+    },
+    deleteMessage: async (messageId: string) => {
+      const state = useAppStore.getState();
+      fire({ type: 'delete_message', threadId: state.activeThreadId, messageId });
+    },
+    editAndResendMessage: async () => desktopOnly('Editing and resending a message'),
+    forkThreadFromMessage: async () => desktopOnly('Forking a thread from a message'),
+    rollbackTurn: async () => desktopOnly('Undoing a turn'),
+    acceptAllFileEdits: async () => desktopOnly('Accepting file edits'),
+    rejectAllFileEdits: async () => desktopOnly('Rejecting file edits'),
+    acceptFileEdit: async () => desktopOnly('Applying a file edit'),
+    rejectFileEdit: async () => desktopOnly('Rejecting a file edit'),
+    redoLastUndo: async () => desktopOnly('Redoing an undo'),
   });
 }
 
@@ -125,6 +167,15 @@ export function useRemoteClient(): boolean {
   const remote = isRemoteClient();
   useEffect(() => {
     if (!remote) return;
+    // The `?token=` link is one-time: the server already exchanged it for an
+    // HttpOnly cookie, so strip it from the address bar and history.
+    try {
+      if (window.location.search.includes('token=')) {
+        window.history.replaceState(null, '', window.location.pathname);
+      }
+    } catch {
+      // History API unavailable (sandboxed frame) — nothing to clean up.
+    }
     installRemoteActions();
     let disposed = false;
     let timer: ReturnType<typeof setTimeout> | null = null;

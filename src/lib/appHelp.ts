@@ -58,11 +58,12 @@ export const APP_HELP_SECTIONS: HelpSection[] = [
     title: 'Permission modes and approvals',
     summary: 'You decide how much the agent may do without asking.',
     points: [
-      'Plan (read-only) — the agent may read and search, but cannot edit files or run commands.',
+      'Plan (read-only) — the agent may read and search, but cannot edit files or run commands. On Linux the bubblewrap sandbox also blocks network access for run_command in every mode.',
       'Ask before edits (default) — file writes and shell commands open an approval dialog.',
       'Auto-edit — edits apply automatically; shell commands still ask.',
       'Full auto — only sensitive actions ask, such as commands touching secrets or paths outside the workspace.',
       'Approval dialog: Allow once, Always allow for this session, or Deny. Claude Code, CodeBuddy, and Codex CLI permission prompts can route to the same dialog through the approval bridge.',
+      '“Allow for this session” grants belong to the current thread: they are cleared when you switch or create a thread, change the permission mode, or click Revoke session approvals in Settings → Agent & Behavior.',
       'Two separate controls: Mode (Agent / Chat, in the title bar) decides whether file, web and command tools run at all; Permissions (Plan / Ask / Auto-edit / Full auto, in the composer) decides which tool calls ask for approval. Switch permission modes from the composer selector or Settings → Agent & Behavior.',
     ],
   },
@@ -117,6 +118,7 @@ export const APP_HELP_SECTIONS: HelpSection[] = [
       'Ctrl/Cmd + Shift + L — toggle the sidebar; Ctrl/Cmd + ` — toggle the terminal',
       'Ctrl/Cmd + Shift + H — checkpoints; Ctrl/Cmd + W — close the active editor tab',
       'Ctrl/Cmd + , — open Settings; Ctrl/Cmd + K → “Copy conversation as Markdown” exports the open thread; Esc closes dialogs and collapses an open thinking row',
+      'Ctrl/Cmd + = / Ctrl/Cmd + - — zoom the whole window in or out; Ctrl/Cmd + 0 — reset zoom to 100% (remembered between sessions)',
     ],
   },
   {

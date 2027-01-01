@@ -63,6 +63,24 @@ describe('parseGoalOutcome', () => {
     expect(parseGoalOutcome('GOAL_BLOCKED:')).toEqual({ status: 'blocked' });
   });
 
+  it('ignores prose that merely mentions a marker, and markers inside code fences', () => {
+    expect(
+      parseGoalOutcome('I will print GOAL_COMPLETE once the tests pass.').status,
+    ).toBe('continue');
+    expect(
+      parseGoalOutcome('Do not write GOAL_COMPLETE until every check is green').status,
+    ).toBe('continue');
+    expect(
+      parseGoalOutcome('Contract: emit GOAL_BLOCKED: <reason> only when stuck.').status,
+    ).toBe('continue');
+    expect(
+      parseGoalOutcome('Example:\n```\nGOAL_COMPLETE\n```\nStill running the suite.').status,
+    ).toBe('continue');
+    // Explicit labels still count.
+    expect(parseGoalOutcome('Status: GOAL_COMPLETE').status).toBe('done');
+    expect(parseGoalOutcome('Final — GOAL_COMPLETE').status).toBe('done');
+  });
+
   it('continues when no marker ends the reply', () => {
     expect(parseGoalOutcome('Checkpoint 1 done, next I will run the build.').status).toBe(
       'continue',

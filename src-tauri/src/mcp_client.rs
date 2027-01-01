@@ -920,6 +920,14 @@ async fn spawn_stdio_session(
         })?;
 
     let mut cmd = configure_command(&binary, &spec.args);
+    // AppImage launchers export PYTHONHOME/PYTHONPATH (and friends) pointing at
+    // the bundle's private Python. Inherited by MCP children they make every
+    // system-Python server abort before main() with a "Python path
+    // configuration" fatal error. Strip them; a server that really needs them
+    // can still set them explicitly through `spec.env` below.
+    for key in ["PYTHONHOME", "PYTHONPATH", "PYTHONDONTWRITEBYTECODE"] {
+        cmd.env_remove(key);
+    }
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
