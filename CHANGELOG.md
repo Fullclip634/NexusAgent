@@ -5,6 +5,18 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.25.1] - 2027-01-02
+
+### Fixed
+
+- **A remote URL with embedded credentials is never returned to the UI.** `github_repo` strips any `user:password@` userinfo before the URL crosses the IPC boundary, so a remote such as `https://user:ghp_…@github.com/owner/repo.git` can no longer reach the renderer verbatim.
+- **Background mode can no longer fail silently.** If the tray icon cannot be created (no tray host, unsupported environment) the mode stays off and the app says why, instead of pretending it is on while closing the window still quits.
+- **The tray icon always has an image.** A build without a bundled window icon now falls back to the icon shipped in the repository — a tray entry without an icon is not usable.
+
+### Verified
+
+- Live desktop run of the production-mode build on Xvfb: background mode registers its tray item on the session bus, closing the window hides it while the process keeps running, and activating the tray item restores the window.
+
 ## [0.25.0] - 2027-01-02
 
 ### Added
