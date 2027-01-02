@@ -5,13 +5,23 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
-## [Unreleased]
+## [0.26.0] - 2027-01-02
 
 ### Added
 
 - **CI checks on a pull request.** The GitHub panel's new *Details* view lists the check runs on the pull request's head commit, with a run that has not finished reporting its status instead of an invented conclusion.
 - **Inline review comments.** The same view lists the pull request's review comments with their file, line and author, and a comment can be anchored to a file and line (posted as a diff comment) or left as a conversation comment when no anchor is given. Lines that are no longer part of the diff fall back to their original line so the anchor survives.
+- **Conversation comments.** Comments on a pull request's conversation timeline are listed separately from inline diff comments, so a comment posted without an anchor is visible where it was posted.
 - **Issues.** A new *Issues* view lists the repository's open issues (pull requests are filtered out of the issues endpoint), with labels and comment counts, and can open an issue or comment on one.
+
+### Fixed
+
+- **An image attached through the native file picker keeps its real type.** `read_external_file` returned `mime_type` while the renderer types the payload as `mimeType`, so every JPEG, WebP or GIF chosen in the OS dialog fell back to `image/png` and the "PNG, JPEG, WebP, GIF only" guard was bypassed. The payload is now camelCase, with a contract test pinning the key.
+
+### Verified
+
+- **The surfaces the audit listed as never tested now have coverage**: the export save dialog (`write_export_file` refusals and atomic write, plus the palette-to-dialog flow), the native folder picker and its switch guards, checkpoint restore and preview from the checkpoints modal, multi-file undo/redo with created, deleted, binary and externally edited files, and attachments through the native picker, paste and drag-and-drop.
+- **The redirect test no longer flakes.** The loopback server answers every connection until the test signals completion, puts accepted sockets back into blocking mode (Windows inherits the listener's non-blocking flag, which produced empty responses), asserts that it answered, and the client retries a lost connection — with the served connection count asserted so the retry cannot mask a regression.
 
 ## [0.25.1] - 2027-01-02
 
