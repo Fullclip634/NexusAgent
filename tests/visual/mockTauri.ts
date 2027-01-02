@@ -212,6 +212,8 @@ export async function installMockDesktop(
     files?: Record<string, string>;
     /** Workspace root the virtual files belong to (must match the thread's). */
     filesWorkspace?: string;
+    /** Answer the GitHub commands with fixtures (off by default, as before). */
+    github?: boolean;
   } = {},
 ): Promise<void> {
   await page.addInitScript(
@@ -252,6 +254,7 @@ export async function installMockDesktop(
       (window as any).__mockDialogOpen = undefined;
       (window as any).__mockDialogSave = undefined;
       (window as any).__mockExternalFiles = {} as Record<string, any>;
+      const githubEnabled = Boolean(payload.github);
       const internals = {
         metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
         convertFileSrc: (filePath: string) => filePath,
@@ -453,6 +456,114 @@ export async function installMockDesktop(
             case 'plugin:event|emit':
               return null;
 
+            // --- GitHub (opt-in) ------------------------------------------------
+            case 'github_identity':
+              if (!githubEnabled) return null;
+              return { hasToken: true, login: 'Fullclip634', scopes: ['repo'], error: null };
+            case 'github_repo':
+              if (!githubEnabled) return null;
+              return {
+                isRepo: true,
+                remote: 'origin',
+                url: 'https://github.com/Fullclip634/NexusAgent',
+                host: 'github.com',
+                owner: 'Fullclip634',
+                repo: 'NexusAgent',
+                isGithub: true,
+                branch: 'fix/attachment-mime',
+                upstream: 'origin/fix/attachment-mime',
+                error: null,
+              };
+            case 'github_pr_list':
+              if (!githubEnabled) return null;
+              return [
+                {
+                  number: 124,
+                  title: 'fix: camelCase the attachment payload',
+                  state: 'open',
+                  draft: false,
+                  htmlUrl: 'https://github.com/Fullclip634/NexusAgent/pull/124',
+                  headRef: 'fix/attachment-mime',
+                  baseRef: 'main',
+                  author: 'Fullclip634',
+                  createdAt: '2027-01-02T09:00:00Z',
+                  updatedAt: '2027-01-02T09:30:00Z',
+                },
+              ];
+            case 'github_pr_checks':
+              if (!githubEnabled) return null;
+              return [
+                {
+                  name: 'Frontend (build & test)',
+                  status: 'completed',
+                  conclusion: 'success',
+                  htmlUrl: 'https://github.com/Fullclip634/NexusAgent/runs/1',
+                },
+                {
+                  name: 'Rust / Tauri (windows-latest)',
+                  status: 'in_progress',
+                  conclusion: 'pending',
+                  htmlUrl: 'https://github.com/Fullclip634/NexusAgent/runs/2',
+                },
+              ];
+            case 'github_pr_conversation_comments':
+              if (!githubEnabled) return null;
+              return [
+                {
+                  id: 7001,
+                  body: 'Thanks for the review.',
+                  author: 'maintainer',
+                  createdAt: '2027-01-02T09:20:00Z',
+                  htmlUrl: 'https://github.com/Fullclip634/NexusAgent/pull/124#issuecomment-7001',
+                },
+              ];
+            case 'github_pr_comments':
+              if (!githubEnabled) return null;
+              return [
+                {
+                  id: 9001,
+                  path: 'src-tauri/src/lib.rs',
+                  line: 571,
+                  body: 'This needs a contract test.',
+                  author: 'reviewer',
+                  createdAt: '2027-01-02T09:10:00Z',
+                  htmlUrl: 'https://github.com/Fullclip634/NexusAgent/pull/124#discussion_r9001',
+                  inReplyToId: null,
+                },
+              ];
+            case 'github_issue_list':
+              if (!githubEnabled) return null;
+              return [
+                {
+                  number: 7,
+                  title: 'Crash on startup',
+                  state: 'open',
+                  htmlUrl: 'https://github.com/Fullclip634/NexusAgent/issues/7',
+                  author: 'reporter',
+                  createdAt: '2027-01-01T00:00:00Z',
+                  updatedAt: '2027-01-02T00:00:00Z',
+                  commentCount: 2,
+                  labels: ['bug'],
+                },
+              ];
+            case 'github_issue_create':
+              if (!githubEnabled) return null;
+              return {
+                number: 8,
+                title: String(args?.title ?? ''),
+                state: 'open',
+                htmlUrl: 'https://github.com/Fullclip634/NexusAgent/issues/8',
+                author: 'Fullclip634',
+                createdAt: '2027-01-02T10:00:00Z',
+                updatedAt: '2027-01-02T10:00:00Z',
+                commentCount: 0,
+                labels: [],
+              };
+            case 'github_pr_comment':
+            case 'github_issue_comment':
+              if (!githubEnabled) return null;
+              return `Commented on #${args?.number}.`;
+
             // --- Native dialogs -------------------------------------------------
             case 'plugin:dialog|open': {
               dialogCalls.push({ kind: 'open', args });
@@ -544,6 +655,7 @@ export async function installMockDesktop(
       threads: options.threads ?? MOCK_THREADS,
       files: options.files ?? {},
       filesWorkspace: options.filesWorkspace ?? '/home/user/projects/my-app',
+      github: options.github ?? false,
     },
   );
 }

@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
+  ChevronDown,
+  ChevronRight,
+  CircleDot,
   ExternalLink,
   GitPullRequest,
   RefreshCw,
@@ -9,25 +12,48 @@ import {
 } from 'lucide-react';
 import { toErrorMessage } from '../lib/errors';
 import {
+  githubCommentOnIssue,
+  githubCommentOnPullRequest,
+  githubCreateIssue,
   githubCreatePullRequest,
   githubFetch,
   githubIdentity,
+  githubListIssues,
   githubListPullRequests,
   githubMergePullRequest,
+  githubPullRequestChecks,
+  githubPullRequestComments,
+  githubPullRequestConversation,
   githubPush,
   githubRepo,
   githubReviewPullRequest,
   pullRequestLabel,
   repoSlug,
+  type GithubCheckRun,
+  type GithubConversationComment,
   type GithubIdentity,
+  type GithubIssue,
   type GithubMergeMethod,
   type GithubPullRequest,
   type GithubRepoInfo,
+  type GithubReviewComment,
 } from '../lib/github';
 import { openExternalUrlSafe } from '../lib/tauriBridge';
 import { useAppStore } from '../store/useAppStore';
 
 const MERGE_METHODS: GithubMergeMethod[] = ['squash', 'merge', 'rebase'];
+
+interface PullRequestDetails {
+  checks: GithubCheckRun[];
+  comments: GithubReviewComment[];
+  conversation: GithubConversationComment[];
+}
+
+/** Tailwind-free status wording so a check row reads the same in every theme. */
+function checkLabel(run: GithubCheckRun): string {
+  if (run.status !== 'completed') return run.status.replace(/_/g, ' ');
+  return run.conclusion;
+}
 
 export function GithubPanel() {
   const workspacePath = useAppStore((s) => s.workspacePath);
@@ -37,6 +63,21 @@ export function GithubPanel() {
   const [identity, setIdentity] = useState<GithubIdentity | null>(null);
   const [repo, setRepo] = useState<GithubRepoInfo | null>(null);
   const [pulls, setPulls] = useState<GithubPullRequest[]>([]);
+  const [issues, setIssues] = useState<GithubIssue[]>([]);
+  const [issuesError, setIssuesError] = useState<string | null>(null);
+  const [view, setView] = useState<'pulls' | 'issues'>('pulls');
+  const [expandedPr, setExpandedPr] = useState<number | null>(null);
+  const [details, setDetails] = useState<Record<number, PullRequestDetails>>({});
+  const [detailsError, setDetailsError] = useState<Record<number, string>>({});
+  const [detailsLoading, setDetailsLoading] = useState<number | null>(null);
+  const [commentBody, setCommentBody] = useState('');
+  const [anchorPath, setAnchorPath] = useState('');
+  const [anchorLine, setAnchorLine] = useState('');
+  const [showIssueForm, setShowIssueForm] = useState(false);
+  const [issueTitle, setIssueTitle] = useState('');
+  const [issueBody, setIssueBody] = useState('');
+  const [issueCommentFor, setIssueCommentFor] = useState<number | null>(null);
+  const [issueComment, setIssueComment] = useState('');
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -48,10 +89,36 @@ export function GithubPanel() {
   const [draft, setDraft] = useState(false);
   const [mergeMethod, setMergeMethod] = useState<GithubMergeMethod>('squash');
 
+  // Details, drafts and open forms belong to one repository: a pull request with
+  // the same number in the next folder must not render the previous repository's
+  // checks and comments, and a draft must never be posted to the wrong one.
+  const detailsWorkspaceRef = useRef<string | null>(null);
+
+  const resetRepositoryScopedState = useCallback(() => {
+    setDetails({});
+    setDetailsError({});
+    setDetailsLoading(null);
+    setExpandedPr(null);
+    setCommentBody('');
+    setAnchorPath('');
+    setAnchorLine('');
+    setIssueComment('');
+    setIssueCommentFor(null);
+    setShowIssueForm(false);
+    setView('pulls');
+  }, []);
+
   const refresh = useCallback(async () => {
+    if (detailsWorkspaceRef.current !== workspacePath) {
+      detailsWorkspaceRef.current = workspacePath;
+      resetRepositoryScopedState();
+    }
     if (!workspacePath) {
       setRepo(null);
       setPulls([]);
+      setIssues([]);
+      setDetails({});
+      setExpandedPr(null);
       setError(null);
       return;
     }
@@ -65,20 +132,78 @@ export function GithubPanel() {
       setIdentity(nextIdentity);
       setRepo(nextRepo);
       if (nextRepo.isGithub && nextIdentity.hasToken) {
-        setPulls(await githubListPullRequests(workspacePath, 'open'));
+        // Pull requests and issues are independent: a token without issue
+        // access (or a repository with issues disabled) must not hide the
+        // pull-request list or turn into a panel-wide error.
+        const [pullsResult, issuesResult] = await Promise.allSettled([
+          githubListPullRequests(workspacePath, 'open'),
+          githubListIssues(workspacePath, 'open'),
+        ]);
+        if (pullsResult.status === 'rejected') throw pullsResult.reason;
+        setPulls(pullsResult.value);
+        if (issuesResult.status === 'fulfilled') {
+          setIssues(issuesResult.value);
+          setIssuesError(null);
+        } else {
+          setIssues([]);
+          setIssuesError(
+            toErrorMessage(issuesResult.reason, 'Could not read the repository issues.'),
+          );
+        }
       } else {
         setPulls([]);
+        setIssues([]);
+        setIssuesError(null);
       }
     } catch (err) {
       setError(toErrorMessage(err, 'Could not read the GitHub state for this workspace.'));
     } finally {
       setLoading(false);
     }
-  }, [workspacePath]);
+  }, [workspacePath, resetRepositoryScopedState]);
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  const loadDetails = async (number: number) => {
+    if (!workspacePath) return;
+    setDetailsLoading(number);
+    setDetailsError((current) => {
+      const next = { ...current };
+      delete next[number];
+      return next;
+    });
+    try {
+      const [checks, comments, conversation] = await Promise.all([
+        githubPullRequestChecks(workspacePath, number),
+        githubPullRequestComments(workspacePath, number),
+        githubPullRequestConversation(workspacePath, number),
+      ]);
+      setDetails((current) => ({ ...current, [number]: { checks, comments, conversation } }));
+    } catch (err) {
+      setDetailsError((current) => ({
+        ...current,
+        [number]: toErrorMessage(err, 'Could not read the pull request details.'),
+      }));
+    } finally {
+      setDetailsLoading((current) => (current === number ? null : current));
+    }
+  };
+
+  const toggleDetails = async (number: number) => {
+    if (!workspacePath) return;
+    if (expandedPr === number) {
+      setExpandedPr(null);
+      return;
+    }
+    setExpandedPr(number);
+    // A draft typed for another pull request must not follow the user here.
+    setCommentBody('');
+    setAnchorPath('');
+    setAnchorLine('');
+    await loadDetails(number);
+  };
 
   const run = async (key: string, action: () => Promise<string>) => {
     setBusy(key);
@@ -204,6 +329,38 @@ export function GithubPanel() {
               </p>
             </div>
 
+            <div className="mb-3 flex items-center gap-1" role="tablist" aria-label="GitHub views">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={view === 'pulls'}
+                onClick={() => setView('pulls')}
+                className={`inline-flex min-h-7 items-center gap-1.5 rounded-md px-2 py-0.5 text-[12px] font-medium ${
+                  view === 'pulls'
+                    ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <GitPullRequest className="h-3.5 w-3.5" />
+                Pull requests ({pulls.length})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={view === 'issues'}
+                onClick={() => setView('issues')}
+                className={`inline-flex min-h-7 items-center gap-1.5 rounded-md px-2 py-0.5 text-[12px] font-medium ${
+                  view === 'issues'
+                    ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <CircleDot className="h-3.5 w-3.5" />
+                Issues ({issues.length})
+              </button>
+            </div>
+
+            {view === 'pulls' && (
             <div className="mb-3">
               <div className="mb-1 flex items-center justify-between gap-2">
                 <span className="text-[11px] font-medium uppercase tracking-wide text-[var(--text-muted)]">
@@ -319,6 +476,19 @@ export function GithubPanel() {
                       <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                         <button
                           type="button"
+                          aria-expanded={expandedPr === pr.number}
+                          onClick={() => void toggleDetails(pr.number)}
+                          className="inline-flex min-h-7 items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+                        >
+                          {expandedPr === pr.number ? (
+                            <ChevronDown className="h-3 w-3" />
+                          ) : (
+                            <ChevronRight className="h-3 w-3" />
+                          )}
+                          Details
+                        </button>
+                        <button
+                          type="button"
                           disabled={busy !== null}
                           onClick={() =>
                             void run(`approve-${pr.number}`, async () =>
@@ -354,11 +524,353 @@ export function GithubPanel() {
                           {busy === `merge-${pr.number}` ? 'Merging…' : 'Merge'}
                         </button>
                       </div>
+
+                      {expandedPr === pr.number && (
+                        <div className="mt-2 border-t border-[var(--border-subtle)] pt-2">
+                          {detailsError[pr.number] && (
+                            <p className="mb-2 text-[11px] leading-snug text-[var(--text-muted)]">
+                              {detailsError[pr.number]}
+                            </p>
+                          )}
+                          {detailsLoading === pr.number && (
+                            <p className="mb-2 text-[11px] leading-snug text-[var(--text-muted)]">
+                              Loading pull request details…
+                            </p>
+                          )}
+                          <div className="mb-2">
+                            <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-[var(--text-muted)]">
+                              Checks
+                            </div>
+                            {details[pr.number]?.checks.length ? (
+                              <ul className="flex flex-col gap-1">
+                                {details[pr.number].checks.map((check, index) => (
+                                  <li
+                                    key={`${check.htmlUrl || check.name}-${index}`}
+                                    className="flex items-center justify-between gap-2 text-[11px]"
+                                  >
+                                    <span className="min-w-0 truncate text-[var(--text-secondary)]">
+                                      {check.name}
+                                    </span>
+                                    <span className="shrink-0 text-[var(--text-muted)]">
+                                      {checkLabel(check)}
+                                    </span>
+                                  </li>
+                                ))}
+                              </ul>
+                            ) : (
+                              detailsLoading !== pr.number &&
+                              !detailsError[pr.number] && (
+                                <p className="text-[11px] text-[var(--text-muted)]">
+                                  No checks reported for this pull request.
+                                </p>
+                              )
+                            )}
+                          </div>
+
+                          <div className="mb-2">
+                            <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-[var(--text-muted)]">
+                              Review comments
+                            </div>
+                            {details[pr.number]?.comments.length ? (
+                              <ul className="flex flex-col gap-1.5">
+                                {details[pr.number].comments.map((comment) => (
+                                  <li
+                                    key={comment.id}
+                                    className="rounded-md bg-[var(--bg-elevated)] px-2 py-1.5"
+                                  >
+                                    <p className="font-mono text-[11px] text-[var(--text-muted)]">
+                                      {comment.path}:{comment.line} · {comment.author}
+                                    </p>
+                                    <p className="mt-0.5 whitespace-pre-line text-[11px] leading-snug text-[var(--text-secondary)]">
+                                      {comment.body}
+                                    </p>
+                                  </li>
+                                ))}
+                              </ul>
+                            ) : (
+                              detailsLoading !== pr.number &&
+                              !detailsError[pr.number] && (
+                                <p className="text-[11px] text-[var(--text-muted)]">
+                                  No inline review comments yet.
+                                </p>
+                              )
+                            )}
+                          </div>
+
+                          <div className="mb-2">
+                            <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-[var(--text-muted)]">
+                              Conversation
+                            </div>
+                            {details[pr.number]?.conversation.length ? (
+                              <ul className="flex flex-col gap-1.5">
+                                {details[pr.number].conversation.map((comment) => (
+                                  <li
+                                    key={comment.id}
+                                    className="rounded-md bg-[var(--bg-elevated)] px-2 py-1.5"
+                                  >
+                                    <p className="text-[11px] text-[var(--text-muted)]">
+                                      {comment.author}
+                                    </p>
+                                    <p className="mt-0.5 whitespace-pre-line text-[11px] leading-snug text-[var(--text-secondary)]">
+                                      {comment.body}
+                                    </p>
+                                  </li>
+                                ))}
+                              </ul>
+                            ) : (
+                              detailsLoading !== pr.number &&
+                              !detailsError[pr.number] && (
+                                <p className="text-[11px] text-[var(--text-muted)]">
+                                  No conversation comments yet.
+                                </p>
+                              )
+                            )}
+                          </div>
+
+                          <textarea
+                            aria-label={`Comment on pull request #${pr.number}`}
+                            value={commentBody}
+                            onChange={(e) => setCommentBody(e.target.value)}
+                            placeholder="Leave a comment"
+                            rows={2}
+                            className="w-full resize-none rounded-lg bg-[var(--bg-input)] px-2 py-1.5 text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none ring-1 ring-[var(--border-subtle)] focus:ring-[var(--accent)]"
+                          />
+                          <div className="mt-1 flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              aria-label={`File path for an inline comment on pull request #${pr.number}`}
+                              value={anchorPath}
+                              onChange={(e) => setAnchorPath(e.target.value)}
+                              placeholder="File (optional)"
+                              className="min-h-7 min-w-0 flex-1 rounded-lg bg-[var(--bg-input)] px-2 py-1 text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none ring-1 ring-[var(--border-subtle)] focus:ring-[var(--accent)]"
+                            />
+                            <input
+                              type="number"
+                              min={1}
+                              aria-label={`Line number for an inline comment on pull request #${pr.number}`}
+                              value={anchorLine}
+                              onChange={(e) => setAnchorLine(e.target.value)}
+                              placeholder="Line"
+                              className="min-h-7 w-20 rounded-lg bg-[var(--bg-input)] px-2 py-1 text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none ring-1 ring-[var(--border-subtle)] focus:ring-[var(--accent)]"
+                            />
+                            <button
+                              type="button"
+                              disabled={busy !== null || !commentBody.trim()}
+                              onClick={() =>
+                                void run(`comment-${pr.number}`, async () => {
+                                  const path = anchorPath.trim();
+                                  const lineText = anchorLine.trim();
+                                  const line = Number(lineText);
+                                  // A file without a usable line is a mistake,
+                                  // not a request for a conversation comment.
+                                  if (path && (!lineText || !Number.isInteger(line) || line < 1)) {
+                                    pushToast(
+                                      'error',
+                                      'Give a line number for an inline comment, or clear the file field.',
+                                    );
+                                    return '';
+                                  }
+                                  const anchor = path ? { path, line } : undefined;
+                                  const summary = await githubCommentOnPullRequest(
+                                    workspacePath,
+                                    pr.number,
+                                    commentBody,
+                                    anchor,
+                                  );
+                                  setCommentBody('');
+                                  setAnchorPath('');
+                                  setAnchorLine('');
+                                  // Reload the details in place — toggling here
+                                  // would collapse the view the user is reading.
+                                  await loadDetails(pr.number);
+                                  return summary;
+                                })
+                              }
+                              className="inline-flex min-h-7 shrink-0 items-center rounded-lg bg-[var(--primary-bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--primary-fg)] hover:bg-[var(--primary-hover)] disabled:cursor-not-allowed disabled:opacity-45"
+                            >
+                              {busy === `comment-${pr.number}` ? 'Sending…' : 'Comment'}
+                            </button>
+                          </div>
+                          <p className="mt-1 text-[11px] leading-snug text-[var(--text-muted)]">
+                            With a file and a line the comment is anchored to that line of the
+                            diff; with both fields empty it is a conversation comment.
+                          </p>
+                        </div>
+                      )}
                     </li>
                   ))}
                 </ul>
               )}
             </div>
+            )}
+
+            {view === 'issues' && (
+              <div className="mb-3">
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium uppercase tracking-wide text-[var(--text-muted)]">
+                    Issues
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowIssueForm((value) => !value)}
+                    aria-expanded={showIssueForm}
+                    className="inline-flex min-h-7 items-center rounded-md px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+                  >
+                    {showIssueForm ? 'Cancel' : 'New issue'}
+                  </button>
+                </div>
+
+                {showIssueForm && (
+                  <div className="mb-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-2.5">
+                    <input
+                      type="text"
+                      aria-label="Issue title"
+                      value={issueTitle}
+                      onChange={(e) => setIssueTitle(e.target.value)}
+                      placeholder="Title"
+                      className="w-full rounded-lg bg-[var(--bg-input)] px-2.5 py-1.5 text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none ring-1 ring-[var(--border-subtle)] focus:ring-[var(--accent)]"
+                    />
+                    <textarea
+                      aria-label="Issue description"
+                      value={issueBody}
+                      onChange={(e) => setIssueBody(e.target.value)}
+                      placeholder="Description (optional)"
+                      rows={3}
+                      className="mt-1.5 w-full resize-none rounded-lg bg-[var(--bg-input)] px-2.5 py-1.5 text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none ring-1 ring-[var(--border-subtle)] focus:ring-[var(--accent)]"
+                    />
+                    <div className="mt-2 flex justify-end">
+                      <button
+                        type="button"
+                        disabled={busy !== null || !issueTitle.trim()}
+                        onClick={() =>
+                          void run('issue-create', async () => {
+                            const created = await githubCreateIssue(workspacePath, {
+                              title: issueTitle,
+                              body: issueBody,
+                            });
+                            setIssueTitle('');
+                            setIssueBody('');
+                            setShowIssueForm(false);
+                            return `Opened issue #${created.number}.`;
+                          })
+                        }
+                        className="inline-flex min-h-7 items-center rounded-lg bg-[var(--primary-bg)] px-3 py-1 text-[12px] font-medium text-[var(--primary-fg)] hover:bg-[var(--primary-hover)] disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        {busy === 'issue-create' ? 'Opening…' : 'Create issue'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {issuesError && (
+                  <p className="mb-2 text-[12px] leading-relaxed text-[var(--text-muted)]">
+                    {issuesError}
+                  </p>
+                )}
+                {issues.length === 0 ? (
+                  !issuesError && (
+                    <p className="text-[12px] leading-relaxed text-[var(--text-muted)]">
+                      No open issues.
+                    </p>
+                  )
+                ) : (
+                  <ul className="flex flex-col gap-1.5">
+                    {issues.map((issue) => (
+                      <li
+                        key={issue.number}
+                        className="rounded-lg border border-[var(--border-subtle)] px-2.5 py-2"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="min-w-0 text-[12px] font-medium text-[var(--text-primary)]">
+                            {issue.title}
+                          </span>
+                          {issue.htmlUrl && (
+                            <button
+                              type="button"
+                              onClick={() => void openExternalUrlSafe(issue.htmlUrl)}
+                              title={`Open issue #${issue.number} on GitHub`}
+                              aria-label={`Open issue #${issue.number} on GitHub`}
+                              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+                            >
+                              <ExternalLink className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                          #{issue.number} · {issue.state} · {issue.author} · {issue.commentCount}{' '}
+                          comment{issue.commentCount === 1 ? '' : 's'}
+                        </p>
+                        {issue.labels.length > 0 && (
+                          <div className="mt-1 flex flex-wrap gap-1">
+                            {issue.labels.map((label) => (
+                              <span
+                                key={label}
+                                className="rounded-md bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[11px] text-[var(--text-muted)]"
+                              >
+                                {label}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        <div className="mt-1.5">
+                          <button
+                            type="button"
+                            aria-expanded={issueCommentFor === issue.number}
+                            onClick={() =>
+                              setIssueCommentFor((current) => {
+                                const next = current === issue.number ? null : issue.number;
+                                // A draft typed for one issue must never be
+                                // posted to another.
+                                setIssueComment('');
+                                return next;
+                              })
+                            }
+                            className="inline-flex min-h-7 items-center rounded-md border border-[var(--border-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+                          >
+                            Comment
+                          </button>
+                        </div>
+                        {issueCommentFor === issue.number && (
+                          <div className="mt-1.5">
+                            <textarea
+                              aria-label={`Comment on issue #${issue.number}`}
+                              value={issueComment}
+                              onChange={(e) => setIssueComment(e.target.value)}
+                              placeholder="Leave a comment"
+                              rows={2}
+                              className="w-full resize-none rounded-lg bg-[var(--bg-input)] px-2 py-1.5 text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none ring-1 ring-[var(--border-subtle)] focus:ring-[var(--accent)]"
+                            />
+                            <div className="mt-1 flex justify-end">
+                              <button
+                                type="button"
+                                disabled={busy !== null || !issueComment.trim()}
+                                onClick={() =>
+                                  void run(`issue-comment-${issue.number}`, async () => {
+                                    const summary = await githubCommentOnIssue(
+                                      workspacePath,
+                                      issue.number,
+                                      issueComment,
+                                    );
+                                    setIssueComment('');
+                                    setIssueCommentFor(null);
+                                    return summary;
+                                  })
+                                }
+                                className="inline-flex min-h-7 items-center rounded-lg bg-[var(--primary-bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--primary-fg)] hover:bg-[var(--primary-hover)] disabled:cursor-not-allowed disabled:opacity-45"
+                              >
+                                {busy === `issue-comment-${issue.number}`
+                                  ? 'Sending…'
+                                  : 'Send comment'}
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
           </>
         )}
       </div>

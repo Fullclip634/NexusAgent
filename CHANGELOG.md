@@ -5,6 +5,14 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [Unreleased]
+
+### Added
+
+- **CI checks on a pull request.** The GitHub panel's new *Details* view lists the check runs on the pull request's head commit, with a run that has not finished reporting its status instead of an invented conclusion.
+- **Inline review comments.** The same view lists the pull request's review comments with their file, line and author, and a comment can be anchored to a file and line (posted as a diff comment) or left as a conversation comment when no anchor is given. Lines that are no longer part of the diff fall back to their original line so the anchor survives.
+- **Issues.** A new *Issues* view lists the repository's open issues (pull requests are filtered out of the issues endpoint), with labels and comment counts, and can open an issue or comment on one.
+
 ## [0.25.1] - 2027-01-02
 
 ### Fixed
