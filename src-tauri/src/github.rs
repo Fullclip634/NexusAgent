@@ -81,6 +81,46 @@ pub struct GithubPushResult {
     pub summary: String,
 }
 
+/// One CI check run on a pull request's head commit.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GithubCheckRun {
+    pub name: String,
+    pub status: String,
+    pub conclusion: String,
+    pub html_url: String,
+}
+
+/// One inline review comment on a pull request diff.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GithubReviewComment {
+    pub id: u64,
+    pub path: String,
+    pub line: u64,
+    pub body: String,
+    pub author: String,
+    pub created_at: String,
+    pub html_url: String,
+    /// Set when this comment replies to another one.
+    pub in_reply_to_id: Option<u64>,
+}
+
+/// One issue (pull requests are filtered out by `issue_from_json`).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GithubIssue {
+    pub number: u64,
+    pub title: String,
+    pub state: String,
+    pub html_url: String,
+    pub author: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub comment_count: u64,
+    pub labels: Vec<String>,
+}
+
 /// `owner/repo` parsed out of a git remote URL.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepoSlug {
@@ -495,6 +535,120 @@ fn pull_request_from_json(value: &Value) -> Option<GithubPullRequest> {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string(),
+    })
+}
+
+fn check_run_from_json(value: &Value) -> Option<GithubCheckRun> {
+    Some(GithubCheckRun {
+        name: value.get("name")?.as_str()?.to_string(),
+        status: value
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown")
+            .to_string(),
+        // GitHub leaves `conclusion` null while a run is still queued or running.
+        conclusion: value
+            .get("conclusion")
+            .and_then(Value::as_str)
+            .unwrap_or("pending")
+            .to_string(),
+        html_url: value
+            .get("html_url")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+    })
+}
+
+fn review_comment_from_json(value: &Value) -> Option<GithubReviewComment> {
+    Some(GithubReviewComment {
+        id: value.get("id")?.as_u64()?,
+        path: value
+            .get("path")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        // `line` is null for comments on a line that no longer exists in the
+        // current diff; fall back to the original line so the anchor survives.
+        line: value
+            .get("line")
+            .and_then(Value::as_u64)
+            .or_else(|| value.get("original_line").and_then(Value::as_u64))
+            .unwrap_or(0),
+        body: value
+            .get("body")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        author: value
+            .pointer("/user/login")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown")
+            .to_string(),
+        created_at: value
+            .get("created_at")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        html_url: value
+            .get("html_url")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        in_reply_to_id: value.get("in_reply_to_id").and_then(Value::as_u64),
+    })
+}
+
+/// Returns `None` for entries that are really pull requests: the issues
+/// endpoint returns both, and a PR in the issue list is always confusing.
+fn issue_from_json(value: &Value) -> Option<GithubIssue> {
+    if value.get("pull_request").is_some() {
+        return None;
+    }
+    Some(GithubIssue {
+        number: value.get("number")?.as_u64()?,
+        title: value
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("(untitled)")
+            .to_string(),
+        state: value
+            .get("state")
+            .and_then(Value::as_str)
+            .unwrap_or("open")
+            .to_string(),
+        html_url: value
+            .get("html_url")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        author: value
+            .pointer("/user/login")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown")
+            .to_string(),
+        created_at: value
+            .get("created_at")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        updated_at: value
+            .get("updated_at")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        comment_count: value.get("comments").and_then(Value::as_u64).unwrap_or(0),
+        labels: value
+            .get("labels")
+            .and_then(Value::as_array)
+            .map(|labels| {
+                labels
+                    .iter()
+                    .filter_map(|label| label.get("name").and_then(Value::as_str))
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default(),
     })
 }
 
@@ -913,9 +1067,428 @@ pub async fn github_pr_review(
     Ok(format!("Review submitted on #{number} ({event})."))
 }
 
+/// Reads the head commit of a pull request, which the checks and inline-comment
+/// endpoints both need.
+async fn pull_request_head_sha(
+    token: &str,
+    slug: &RepoSlug,
+    number: u64,
+) -> Result<String, String> {
+    let path = format!("/repos/{}/{}/pulls/{number}", slug.owner, slug.repo);
+    let res = api_call(token, reqwest::Method::GET, &path, None).await?;
+    if res.status != 200 {
+        return Err(scrub_secrets(
+            &api_error_message(res.status, &res.json),
+            token,
+        ));
+    }
+    res.json
+        .pointer("/head/sha")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| format!("GitHub did not report a head commit for #{number}."))
+}
+
+#[tauri::command]
+pub async fn github_pr_checks(
+    workspace_path: String,
+    number: u64,
+) -> Result<Vec<GithubCheckRun>, String> {
+    let ctx = repo_context(&workspace_path).await?;
+    let token = read_token()?.ok_or_else(|| {
+        "Add a GitHub token in Settings → GitHub before reading CI checks.".to_string()
+    })?;
+    if number == 0 {
+        return Err("A pull request number is required.".to_string());
+    }
+    let sha = pull_request_head_sha(&token, &ctx.slug, number).await?;
+    let path = format!(
+        "/repos/{}/{}/commits/{sha}/check-runs?per_page=50",
+        ctx.slug.owner, ctx.slug.repo
+    );
+    let res = api_call(&token, reqwest::Method::GET, &path, None).await?;
+    if res.status != 200 {
+        return Err(scrub_secrets(
+            &api_error_message(res.status, &res.json),
+            &token,
+        ));
+    }
+    Ok(res
+        .json
+        .get("check_runs")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .filter_map(check_run_from_json)
+        .collect())
+}
+
+#[tauri::command]
+pub async fn github_pr_comments(
+    workspace_path: String,
+    number: u64,
+) -> Result<Vec<GithubReviewComment>, String> {
+    let ctx = repo_context(&workspace_path).await?;
+    let token = read_token()?.ok_or_else(|| {
+        "Add a GitHub token in Settings → GitHub before reading review comments.".to_string()
+    })?;
+    if number == 0 {
+        return Err("A pull request number is required.".to_string());
+    }
+    let path = format!(
+        "/repos/{}/{}/pulls/{number}/comments?per_page=50",
+        ctx.slug.owner, ctx.slug.repo
+    );
+    let res = api_call(&token, reqwest::Method::GET, &path, None).await?;
+    if res.status != 200 {
+        return Err(scrub_secrets(
+            &api_error_message(res.status, &res.json),
+            &token,
+        ));
+    }
+    Ok(res
+        .json
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .filter_map(review_comment_from_json)
+        .collect())
+}
+
+/// Comments on a pull request. With `path` and `line` the comment is anchored to
+/// that line of the diff; without them it is a general conversation comment.
+#[tauri::command]
+pub async fn github_pr_comment(
+    workspace_path: String,
+    number: u64,
+    body: String,
+    path: Option<String>,
+    line: Option<u64>,
+) -> Result<String, String> {
+    let ctx = repo_context(&workspace_path).await?;
+    let token = read_token()?.ok_or_else(|| {
+        "Add a GitHub token in Settings → GitHub before commenting on a pull request.".to_string()
+    })?;
+    if number == 0 {
+        return Err("A pull request number is required.".to_string());
+    }
+    let body = body.trim().to_string();
+    if body.is_empty() {
+        return Err("A comment body is required.".to_string());
+    }
+    let path = path.map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
+    match (path, line) {
+        (Some(path), Some(line)) => {
+            if line == 0 {
+                return Err("A line number is required for an inline comment.".to_string());
+            }
+            if path
+                .split('/')
+                .any(|segment| segment == ".." || segment.is_empty())
+            {
+                return Err(format!(
+                    "`{path}` is not a valid file path in this repository."
+                ));
+            }
+            let sha = pull_request_head_sha(&token, &ctx.slug, number).await?;
+            let endpoint = format!(
+                "/repos/{}/{}/pulls/{number}/comments",
+                ctx.slug.owner, ctx.slug.repo
+            );
+            let res = api_call(
+                &token,
+                reqwest::Method::POST,
+                &endpoint,
+                Some(json!({
+                    "body": body,
+                    "commit_id": sha,
+                    "path": path,
+                    "line": line,
+                    "side": "RIGHT",
+                })),
+            )
+            .await?;
+            if res.status != 201 {
+                let message = api_error_message(res.status, &res.json);
+                // GitHub rejects inline comments on lines that are not part of the
+                // diff; say so instead of surfacing a raw 422.
+                let hint = if res.status == 422 {
+                    " The line may not be part of this pull request's diff — comment on the conversation instead."
+                } else {
+                    ""
+                };
+                return Err(scrub_secrets(&format!("{message}{hint}"), &token));
+            }
+            Ok(format!("Commented on {path}:{line} in #{number}."))
+        }
+        (None, None) => {
+            let endpoint = format!(
+                "/repos/{}/{}/issues/{number}/comments",
+                ctx.slug.owner, ctx.slug.repo
+            );
+            let res = api_call(
+                &token,
+                reqwest::Method::POST,
+                &endpoint,
+                Some(json!({ "body": body })),
+            )
+            .await?;
+            if res.status != 201 {
+                return Err(scrub_secrets(
+                    &api_error_message(res.status, &res.json),
+                    &token,
+                ));
+            }
+            Ok(format!("Commented on #{number}."))
+        }
+        _ => Err("An inline comment needs both a file path and a line number.".to_string()),
+    }
+}
+
+#[tauri::command]
+pub async fn github_issue_list(
+    workspace_path: String,
+    state: String,
+) -> Result<Vec<GithubIssue>, String> {
+    let ctx = repo_context(&workspace_path).await?;
+    let token = read_token()?.ok_or_else(|| {
+        "Add a GitHub token in Settings → GitHub before listing issues.".to_string()
+    })?;
+    let state = match state.trim() {
+        "closed" | "all" => state.trim().to_string(),
+        _ => "open".to_string(),
+    };
+    let path = format!(
+        "/repos/{}/{}/issues?state={state}&per_page=30",
+        ctx.slug.owner, ctx.slug.repo
+    );
+    let res = api_call(&token, reqwest::Method::GET, &path, None).await?;
+    if res.status != 200 {
+        return Err(scrub_secrets(
+            &api_error_message(res.status, &res.json),
+            &token,
+        ));
+    }
+    Ok(res
+        .json
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .filter_map(issue_from_json)
+        .collect())
+}
+
+#[tauri::command]
+pub async fn github_issue_create(
+    workspace_path: String,
+    title: String,
+    body: String,
+) -> Result<GithubIssue, String> {
+    let ctx = repo_context(&workspace_path).await?;
+    let token = read_token()?.ok_or_else(|| {
+        "Add a GitHub token in Settings → GitHub before opening an issue.".to_string()
+    })?;
+    let title = title.trim().to_string();
+    if title.is_empty() {
+        return Err("An issue title is required.".to_string());
+    }
+    let path = format!("/repos/{}/{}/issues", ctx.slug.owner, ctx.slug.repo);
+    let res = api_call(
+        &token,
+        reqwest::Method::POST,
+        &path,
+        Some(json!({ "title": title, "body": body })),
+    )
+    .await?;
+    if res.status != 201 {
+        return Err(scrub_secrets(
+            &api_error_message(res.status, &res.json),
+            &token,
+        ));
+    }
+    issue_from_json(&res.json)
+        .ok_or_else(|| "GitHub created the issue but returned an unexpected response.".to_string())
+}
+
+#[tauri::command]
+pub async fn github_issue_comment(
+    workspace_path: String,
+    number: u64,
+    body: String,
+) -> Result<String, String> {
+    let ctx = repo_context(&workspace_path).await?;
+    let token = read_token()?.ok_or_else(|| {
+        "Add a GitHub token in Settings → GitHub before commenting on an issue.".to_string()
+    })?;
+    if number == 0 {
+        return Err("An issue number is required.".to_string());
+    }
+    let body = body.trim().to_string();
+    if body.is_empty() {
+        return Err("A comment body is required.".to_string());
+    }
+    let path = format!(
+        "/repos/{}/{}/issues/{number}/comments",
+        ctx.slug.owner, ctx.slug.repo
+    );
+    let res = api_call(
+        &token,
+        reqwest::Method::POST,
+        &path,
+        Some(json!({ "body": body })),
+    )
+    .await?;
+    if res.status != 201 {
+        return Err(scrub_secrets(
+            &api_error_message(res.status, &res.json),
+            &token,
+        ));
+    }
+    Ok(format!("Commented on #{number}."))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn check_run_maps_pending_conclusions() {
+        let running = check_run_from_json(&json!({
+            "name": "Frontend (build & test)",
+            "status": "in_progress",
+            "conclusion": null,
+            "html_url": "https://github.com/o/r/runs/1"
+        }))
+        .unwrap();
+        assert_eq!(running.name, "Frontend (build & test)");
+        assert_eq!(running.status, "in_progress");
+        assert_eq!(running.conclusion, "pending");
+
+        let done = check_run_from_json(&json!({
+            "name": "Rust / Tauri (ubuntu-latest)",
+            "status": "completed",
+            "conclusion": "success",
+            "html_url": "https://github.com/o/r/runs/2"
+        }))
+        .unwrap();
+        assert_eq!(done.conclusion, "success");
+
+        // A run without a name is unusable, so it is skipped rather than blank.
+        assert!(check_run_from_json(&json!({ "status": "queued" })).is_none());
+    }
+
+    #[test]
+    fn review_comment_falls_back_to_the_original_line() {
+        let comment = review_comment_from_json(&json!({
+            "id": 42,
+            "path": "src/lib.rs",
+            "line": null,
+            "original_line": 120,
+            "body": "This needs a test.",
+            "user": { "login": "reviewer" },
+            "created_at": "2027-01-02T00:00:00Z",
+            "html_url": "https://github.com/o/r/pull/1#discussion_r42",
+            "in_reply_to_id": 7
+        }))
+        .unwrap();
+        assert_eq!(comment.id, 42);
+        assert_eq!(comment.path, "src/lib.rs");
+        assert_eq!(comment.line, 120);
+        assert_eq!(comment.author, "reviewer");
+        assert_eq!(comment.in_reply_to_id, Some(7));
+
+        let top_level = review_comment_from_json(&json!({
+            "id": 43,
+            "path": "src/main.rs",
+            "line": 8,
+            "body": "nit",
+            "user": { "login": "someone" }
+        }))
+        .unwrap();
+        assert_eq!(top_level.line, 8);
+        assert_eq!(top_level.in_reply_to_id, None);
+        assert_eq!(top_level.author, "someone");
+        assert_eq!(top_level.created_at, "");
+    }
+
+    #[test]
+    fn issue_mapping_skips_pull_requests() {
+        let issue = issue_from_json(&json!({
+            "number": 12,
+            "title": "Crash on startup",
+            "state": "open",
+            "html_url": "https://github.com/o/r/issues/12",
+            "user": { "login": "reporter" },
+            "created_at": "2027-01-01T00:00:00Z",
+            "updated_at": "2027-01-02T00:00:00Z",
+            "comments": 3,
+            "labels": [{ "name": "bug" }, { "name": "P1" }]
+        }))
+        .unwrap();
+        assert_eq!(issue.number, 12);
+        assert_eq!(issue.comment_count, 3);
+        assert_eq!(issue.labels, vec!["bug".to_string(), "P1".to_string()]);
+
+        // The issues endpoint also returns pull requests; those must not appear
+        // in an issue list.
+        assert!(issue_from_json(&json!({
+            "number": 13,
+            "title": "A pull request",
+            "pull_request": { "url": "https://api.github.com/repos/o/r/pulls/13" }
+        }))
+        .is_none());
+
+        // Labels may be missing entirely.
+        let bare = issue_from_json(&json!({ "number": 14, "title": "No labels" })).unwrap();
+        assert!(bare.labels.is_empty());
+        assert_eq!(bare.author, "unknown");
+        assert_eq!(bare.state, "open");
+    }
+
+    #[test]
+    fn new_payloads_serialize_camel_case_for_the_renderer() {
+        let run = GithubCheckRun {
+            name: "Frontend".into(),
+            status: "completed".into(),
+            conclusion: "success".into(),
+            html_url: "https://example.com".into(),
+        };
+        let json = serde_json::to_value(&run).unwrap();
+        assert!(json.get("htmlUrl").is_some());
+        assert!(json.get("html_url").is_none());
+
+        let comment = GithubReviewComment {
+            id: 1,
+            path: "a.rs".into(),
+            line: 2,
+            body: "b".into(),
+            author: "c".into(),
+            created_at: "d".into(),
+            html_url: "e".into(),
+            in_reply_to_id: Some(3),
+        };
+        let json = serde_json::to_value(&comment).unwrap();
+        assert!(json.get("createdAt").is_some());
+        assert!(json.get("inReplyToId").is_some());
+
+        let issue = GithubIssue {
+            number: 1,
+            title: "t".into(),
+            state: "open".into(),
+            html_url: "u".into(),
+            author: "a".into(),
+            created_at: "c".into(),
+            updated_at: "u".into(),
+            comment_count: 0,
+            labels: vec![],
+        };
+        let json = serde_json::to_value(&issue).unwrap();
+        assert!(json.get("commentCount").is_some());
+        assert!(json.get("updatedAt").is_some());
+    }
 
     #[test]
     fn parses_https_ssh_and_scp_remotes() {

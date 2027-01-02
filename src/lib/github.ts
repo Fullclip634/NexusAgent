@@ -34,6 +34,36 @@ export interface GithubPullRequest {
   updatedAt: string;
 }
 
+export interface GithubCheckRun {
+  name: string;
+  status: string;
+  conclusion: string;
+  htmlUrl: string;
+}
+
+export interface GithubReviewComment {
+  id: number;
+  path: string;
+  line: number;
+  body: string;
+  author: string;
+  createdAt: string;
+  htmlUrl: string;
+  inReplyToId: number | null;
+}
+
+export interface GithubIssue {
+  number: number;
+  title: string;
+  state: string;
+  htmlUrl: string;
+  author: string;
+  createdAt: string;
+  updatedAt: string;
+  commentCount: number;
+  labels: string[];
+}
+
 export interface GithubPushResult {
   remote: string;
   branch: string;
@@ -151,4 +181,69 @@ export async function githubReviewPullRequest(
 ): Promise<string> {
   if (!isTauriRuntime()) throw new Error('GitHub runs in the NexusAgent desktop app.');
   return invoke<string>('github_pr_review', { workspacePath, number, event, body });
+}
+
+export async function githubPullRequestChecks(
+  workspacePath: string,
+  number: number,
+): Promise<GithubCheckRun[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<GithubCheckRun[]>('github_pr_checks', { workspacePath, number });
+}
+
+export async function githubPullRequestComments(
+  workspacePath: string,
+  number: number,
+): Promise<GithubReviewComment[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<GithubReviewComment[]>('github_pr_comments', { workspacePath, number });
+}
+
+/**
+ * Comments on a pull request. Pass `path` and `line` to anchor the comment to a
+ * line of the diff; omit both for a general conversation comment.
+ */
+export async function githubCommentOnPullRequest(
+  workspacePath: string,
+  number: number,
+  body: string,
+  anchor?: { path: string; line: number },
+): Promise<string> {
+  if (!isTauriRuntime()) throw new Error('GitHub runs in the NexusAgent desktop app.');
+  return invoke<string>('github_pr_comment', {
+    workspacePath,
+    number,
+    body,
+    path: anchor?.path ?? null,
+    line: anchor?.line ?? null,
+  });
+}
+
+export async function githubListIssues(
+  workspacePath: string,
+  state: GithubPrState = 'open',
+): Promise<GithubIssue[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<GithubIssue[]>('github_issue_list', { workspacePath, state });
+}
+
+export async function githubCreateIssue(
+  workspacePath: string,
+  input: { title: string; body: string },
+): Promise<GithubIssue> {
+  if (!isTauriRuntime()) throw new Error('GitHub runs in the NexusAgent desktop app.');
+  return invoke<GithubIssue>('github_issue_create', {
+    workspacePath,
+    title: input.title,
+    body: input.body,
+  });
+}
+
+export async function githubCommentOnIssue(
+  workspacePath: string,
+  number: number,
+  body: string,
+): Promise<string> {
+  if (!isTauriRuntime()) throw new Error('GitHub runs in the NexusAgent desktop app.');
+  return invoke<string>('github_issue_comment', { workspacePath, number, body });
 }

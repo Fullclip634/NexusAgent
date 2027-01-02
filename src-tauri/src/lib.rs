@@ -31,8 +31,9 @@ use git_ops::{
     git_unstage, git_worktree_add, git_worktree_list, git_worktree_remove,
 };
 use github::{
-    github_clear_token, github_fetch, github_identity, github_pr_create, github_pr_list,
-    github_pr_merge, github_pr_review, github_push, github_repo, github_set_token,
+    github_clear_token, github_fetch, github_identity, github_issue_comment, github_issue_create,
+    github_issue_list, github_pr_checks, github_pr_comment, github_pr_comments, github_pr_create,
+    github_pr_list, github_pr_merge, github_pr_review, github_push, github_repo, github_set_token,
 };
 use http_fetch::{api_http_fetch, cancel_api_http_fetch, set_allowed_api_origins, ApiHttpState};
 use keyring_store::{delete_api_key, get_api_key, get_keychain_status, set_api_key};
@@ -1381,6 +1382,12 @@ pub fn run() {
             github_pr_create,
             github_pr_merge,
             github_pr_review,
+            github_pr_checks,
+            github_pr_comments,
+            github_pr_comment,
+            github_issue_list,
+            github_issue_create,
+            github_issue_comment,
             set_background_mode,
             get_background_mode,
         ])
