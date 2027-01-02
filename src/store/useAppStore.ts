@@ -96,6 +96,7 @@ export const useAppStore = create<AppState>((set, get) => {
     checkedAt: 0,
   })),
   isDetectingClis: false,
+  cliDetectError: null,
   cliAuthBusy: {},
   cliInstallPlans: {},
   cliInstall: null,

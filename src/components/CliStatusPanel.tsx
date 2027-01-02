@@ -15,6 +15,7 @@ export function CliStatusPanel() {
   const cliStatuses = useAppStore((s) => s.cliStatuses);
   const isDetectingClis = useAppStore((s) => s.isDetectingClis);
   const detectClis = useAppStore((s) => s.detectClis);
+  const cliDetectError = useAppStore((s) => s.cliDetectError);
   const launchLogin = useAppStore((s) => s.launchLogin);
   const [expanded, setExpanded] = useState(false);
 
@@ -93,6 +94,15 @@ export function CliStatusPanel() {
               <div className="px-1 pb-1 text-[11px] font-medium text-[var(--text-muted)]">
                 {connectedCount} connected · {installedCount} of {cliStatuses.length} installed
               </div>
+              {cliDetectError && (
+                <div
+                  role="alert"
+                  className="rounded-lg border border-[var(--danger)]/40 bg-[var(--danger)]/10 px-2 py-1.5 text-[11px] leading-snug text-[var(--danger)]"
+                >
+                  Detection failed: {cliDetectError}. The list below is the last known state —
+                  press Re-detect to try again.
+                </div>
+              )}
               {cliStatuses.map((item) => {
                 const connection = getCliConnectionState(item, isDetectingClis);
                 return (

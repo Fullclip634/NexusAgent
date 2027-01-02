@@ -17,7 +17,11 @@ interface WorktreeDialogProps {
  */
 export function WorktreeDialog({ open, onClose, onCreate }: WorktreeDialogProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
-  const [branch, setBranch] = useState('nexus/task');
+  // Start empty: a pre-filled value silently concatenates with whatever the
+  // user types (autofocus selects it, but any click collapses the selection),
+  // and pressing Create without typing would create a branch literally named
+  // after the placeholder.
+  const [branch, setBranch] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -29,7 +33,7 @@ export function WorktreeDialog({ open, onClose, onCreate }: WorktreeDialogProps)
 
   useEffect(() => {
     if (!open) return;
-    setBranch('nexus/task');
+    setBranch('');
     setError(null);
     setBusy(false);
   }, [open]);

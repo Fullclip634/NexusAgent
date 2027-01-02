@@ -5,6 +5,30 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.23.0] - 2027-01-02
+
+### Fixed
+
+- **Quota / spend-limit errors are no longer reported as "access denied".** An exhausted provider budget (for example an OpenRouter key whose limit is `$0.00`) is now described as a spend/credit/quota problem and includes the provider's own `remedy_hint` and `manage_url`; a plain 403 keeps the provider message instead of discarding it.
+- **"Test connection" no longer reports success for a key that cannot spend.** The OpenRouter probe reads `GET /key` and fails when the key has a limit with nothing remaining, so verification matches what a send will actually do.
+- **Adding a verified API connection loads its model catalog automatically** instead of leaving "0 models available" until "Fetch Models" is pressed, and the verified line reports the real check latency and model count instead of `0 ms` / `0 models`.
+- **Local AI app detection failures are surfaced.** A failed detection keeps the last known statuses, shows an error toast and a banner in the Local AI apps panel, and is reported in Diagnostics; Diagnostics also stops printing never-probed placeholder rows as "not installed".
+- **The approval dialog now takes focus and honours Escape.** Focus moves into the dialog (re-asserted across frames), Escape is handled at the document level so "Deny (Esc)" works immediately, the re-arm window is announced with `aria-busy`, and the duplicate header Deny control was removed.
+- **Global shortcuts no longer act behind an open dialog.** `Ctrl/Cmd` shortcuts are ignored while Settings, Help, Checkpoints, the command palette, an approval or a confirm dialog is open, so a new thread or a toggled panel can no longer change invisible state.
+- **The Stop control has an accessible name** (`aria-label`), and the model-filter checkbox meets the 24 px target-size minimum.
+- **The worktree branch field starts empty.** The previous `nexus/task` default concatenated with typed text (creating branches such as `nexus/taskqa/worktree-test`) and created that literal branch when submitted untouched.
+- **OpenRouter attribution no longer creates a public app listing.** Requests send `X-OpenRouter-App-Visibility: hidden` so a user's first request cannot register a public entry on OpenRouter rankings.
+- **Scroll pinning no longer fights the reader.** Programmatic scrolling is suppressed for 150 ms after real user input, wheel/touch scrolling releases the pin, and re-pinning while content grows no longer animates (smooth scrolling during streaming caused visible jitter).
+
+### Changed
+
+- **The built-in terminal is resizable.** A drag handle (also operable with Arrow Up/Down) replaces the fixed 28 % height, and the height is remembered between sessions.
+- **The right panel no longer shows an always-on Git status dot** — a dot that is always present carries no information.
+
+### Tests
+
+- New `auditFixes` suite covering the provider error mapping, the OpenRouter attribution header and the exhausted-key verification; 637 unit tests across 95 files.
+
 ## [0.22.4] - 2027-01-01
 
 ### Fixed

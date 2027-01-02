@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 
 import { ArrowDown, Code2, FileDiff, FolderOpen, Play } from 'lucide-react';
 import { createBadgeState, updateBadgeState } from '../lib/newMessageBadge';
@@ -26,6 +33,36 @@ const STARTER_PROMPTS = [
     text: 'Inspect the test setup in this project, run the existing test suite, and investigate any failures or gaps. Propose and apply fixes using workspace tools.',
   },
 ];
+
+const TERMINAL_HEIGHT_KEY = 'nexus-terminal-height';
+const MIN_TERMINAL_HEIGHT = 160;
+const MAX_TERMINAL_RATIO = 0.7;
+const DEFAULT_TERMINAL_RATIO = 0.28;
+/** Programmatic scrolling is suppressed this long after real user input. */
+const SCROLL_COOLDOWN_MS = 150;
+
+function readStoredTerminalHeight(): number {
+  // Server rendering (smoke tests) has no window; any sane default works there
+  // because the real height is applied on the client.
+  if (typeof window === 'undefined') return 240;
+  try {
+    const raw = Number(window.localStorage.getItem(TERMINAL_HEIGHT_KEY));
+    if (Number.isFinite(raw) && raw >= MIN_TERMINAL_HEIGHT) return Math.round(raw);
+  } catch {
+    // Private mode / quota: fall back to the default ratio.
+  }
+  return Math.round(window.innerHeight * DEFAULT_TERMINAL_RATIO);
+}
+
+function maxTerminalHeight(): number {
+  return typeof window === 'undefined'
+    ? 600
+    : Math.round(window.innerHeight * MAX_TERMINAL_RATIO);
+}
+
+function clampTerminalHeight(height: number): number {
+  return Math.max(MIN_TERMINAL_HEIGHT, Math.min(maxTerminalHeight(), Math.round(height)));
+}
 
 function isNearBottom(el: HTMLElement | null): boolean {
   if (!el) return true;
@@ -76,6 +113,55 @@ export function CenterPane() {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const nearBottomRef = useRef(true);
   const lastScrollTopRef = useRef(0);
+  const lastUserInputAtRef = useRef(0);
+  const [terminalHeight, setTerminalHeight] = useState(readStoredTerminalHeight);
+  const terminalDragRef = useRef<{ startY: number; startHeight: number } | null>(null);
+
+  const applyTerminalHeight = useCallback((next: number) => {
+    const clamped = clampTerminalHeight(next);
+    setTerminalHeight(clamped);
+    try {
+      window.localStorage.setItem(TERMINAL_HEIGHT_KEY, String(clamped));
+    } catch {
+      // Height still applies for this session.
+    }
+  }, []);
+
+  const onTerminalPointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      terminalDragRef.current = { startY: event.clientY, startHeight: terminalHeight };
+    },
+    [terminalHeight],
+  );
+
+  const onTerminalPointerMove = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      const drag = terminalDragRef.current;
+      if (!drag) return;
+      applyTerminalHeight(drag.startHeight + (drag.startY - event.clientY));
+    },
+    [applyTerminalHeight],
+  );
+
+  const onTerminalPointerUp = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    terminalDragRef.current = null;
+    try {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    } catch {
+      // Capture already released.
+    }
+  }, []);
+
+  const onTerminalKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+      event.preventDefault();
+      applyTerminalHeight(terminalHeight + (event.key === 'ArrowUp' ? 24 : -24));
+    },
+    [applyTerminalHeight, terminalHeight],
+  );
   const prevThreadIdRef = useRef(activeThread?.id);
   const [showJump, setShowJump] = useState(false);
   const [newSinceScroll, setNewSinceScroll] = useState(0);
@@ -114,6 +200,19 @@ export function CenterPane() {
       }
       lastScrollTopRef.current = top;
     };
+    // Real user input must win over programmatic scrolling: remember when it
+    // happened (cooldown) and release the pin for wheel/touch scrolling so a
+    // reader is never dragged back to the bottom mid-gesture.
+    const onUserInput = (event: Event) => {
+      lastUserInputAtRef.current = performance.now();
+      if (event.type === 'wheel' || event.type === 'touchmove') {
+        nearBottomRef.current = false;
+      }
+    };
+    el.addEventListener('wheel', onUserInput, { passive: true });
+    el.addEventListener('touchmove', onUserInput, { passive: true });
+    el.addEventListener('mousedown', onUserInput, { passive: true });
+    el.addEventListener('keydown', onUserInput, { passive: true });
     el.addEventListener('scroll', onScroll, { passive: true });
     // A viewport change (terminal, drawer, window resize) can make the whole
     // thread fit again; never leave a "Latest" chip with nothing below it.
@@ -127,6 +226,10 @@ export function CenterPane() {
     onScroll();
     return () => {
       el.removeEventListener('scroll', onScroll);
+      el.removeEventListener('wheel', onUserInput);
+      el.removeEventListener('touchmove', onUserInput);
+      el.removeEventListener('mousedown', onUserInput);
+      el.removeEventListener('keydown', onUserInput);
       resizeObserver?.disconnect();
     };
   }, []);
@@ -194,15 +297,16 @@ export function CenterPane() {
       badgeRef.current.showJump = false;
       badgeRef.current.newSinceScroll = 0;
     }
-    const grew = messages.length > prevMessagesRef.current.length;
     prevMessagesRef.current = messages;
     setShowJump(badgeRef.current.showJump);
     setNewSinceScroll(badgeRef.current.newSinceScroll);
-    if (scrollToBottom) {
-      scrollEndRef.current?.scrollIntoView({
-        behavior: grew ? 'smooth' : 'auto',
-        block: 'end',
-      });
+    // Never fight a gesture that is still in flight, and never animate while
+    // tokens are streaming (smooth scrolling during growth is what produces
+    // visible jitter).
+    const coolingDown =
+      performance.now() - lastUserInputAtRef.current <= SCROLL_COOLDOWN_MS;
+    if (scrollToBottom && !coolingDown) {
+      scrollEndRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' });
     }
   }, [messages.length, lastContentLen]);
 
@@ -323,13 +427,29 @@ export function CenterPane() {
 
       {/* Kept mounted while hidden so running shells survive toggling the panel. */}
       <div
-        className={
-          isTerminalOpen
-            ? 'h-[28%] min-h-[160px] shrink-0'
-            : 'hidden'
-        }
+        className={isTerminalOpen ? 'flex shrink-0 flex-col' : 'hidden'}
+        style={isTerminalOpen ? { height: `${terminalHeight}px` } : undefined}
       >
-        <TerminalPanel />
+        {isTerminalOpen && (
+          <div
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label="Resize terminal"
+            aria-valuenow={terminalHeight}
+            aria-valuemin={MIN_TERMINAL_HEIGHT}
+            aria-valuemax={maxTerminalHeight()}
+            tabIndex={0}
+            onPointerDown={onTerminalPointerDown}
+            onPointerMove={onTerminalPointerMove}
+            onPointerUp={onTerminalPointerUp}
+            onPointerCancel={onTerminalPointerUp}
+            onKeyDown={onTerminalKeyDown}
+            className="h-3 shrink-0 cursor-row-resize bg-transparent transition-colors hover:bg-[var(--accent)] focus-visible:bg-[var(--accent)]"
+          />
+        )}
+        <div className="min-h-0 flex-1">
+          <TerminalPanel />
+        </div>
       </div>
     </main>
   );

@@ -17,7 +17,6 @@ export function RightDrawer() {
   const setDrawerOpen = useAppStore((s) => s.setDrawerOpen);
   const hasArtifact = useAppStore((s) => Boolean(s.activeArtifact));
   const hasInspector = useAppStore((s) => Boolean(s.inspector));
-  const workspacePath = useAppStore((s) => s.workspacePath);
   const runningTasks = useAppStore(
     (s) => s.backgroundTasks.filter((task) => task.status === 'running').length,
   );
@@ -105,9 +104,6 @@ export function RightDrawer() {
         >
           <GitBranch className="h-3.5 w-3.5" />
           Git
-          {workspacePath && (
-            <span className="h-1.5 w-1.5 rounded-full bg-[var(--text-muted)]" aria-hidden="true" />
-          )}
         </button>
 
         <button

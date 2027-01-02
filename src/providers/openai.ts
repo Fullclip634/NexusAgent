@@ -129,6 +129,10 @@ export function accumulateReasoningDetails(acc: unknown[], incoming: unknown): u
 const OPENROUTER_ATTRIBUTION_HEADERS: Record<string, string> = {
   'HTTP-Referer': 'https://github.com/Fullclip634/NexusAgent',
   'X-OpenRouter-Title': 'NexusAgent',
+  // OpenRouter publishes a public app entry for the first request that carries a
+  // new HTTP-Referer unless the app opts out. NexusAgent is a local desktop
+  // client, so a user's first request must never register a public listing.
+  'X-OpenRouter-App-Visibility': 'hidden',
 };
 
 /** Adds OpenRouter's optional app-attribution headers for OpenRouter endpoints. */
@@ -262,6 +266,35 @@ export function isOpenRouterEndpoint(baseUrl: string): boolean {
 }
 
 /**
+ * Reads an OpenRouter `GET /key` payload and reports when the key has a spend
+ * limit with nothing left on it. Returns `null` when the key is usable or when
+ * the payload cannot be interpreted (never fail a check on an unknown shape).
+ */
+async function readOpenRouterSpendLimit(res: Response): Promise<string | null> {
+  let payload: unknown;
+  try {
+    payload = await res.json();
+  } catch {
+    return null;
+  }
+  if (!payload || typeof payload !== 'object') return null;
+  const data = (payload as Record<string, unknown>).data;
+  if (!data || typeof data !== 'object') return null;
+  const record = data as Record<string, unknown>;
+  const limit = record.limit;
+  const remaining = record.limit_remaining;
+  const hasLimit = typeof limit === 'number' && Number.isFinite(limit);
+  const hasRemaining = typeof remaining === 'number' && Number.isFinite(remaining);
+  if (!hasLimit || !hasRemaining || (remaining as number) > 0) return null;
+  const usage = record.usage;
+  const spent =
+    typeof usage === 'number' && Number.isFinite(usage)
+      ? ` ($${usage.toFixed(2)} of $${(limit as number).toFixed(2)} used)`
+      : '';
+  return `This key cannot spend: its OpenRouter usage limit is exhausted${spent}. Raise or remove the limit for this key on OpenRouter, or use a key without a limit — chat completions will be rejected.`;
+}
+
+/**
  * Authenticated probe for "Test connection". OpenRouter's public `/models`
  * endpoint returns 200 for invalid keys, so use `GET /key` there. Other
  * OpenAI-compatible endpoints use a 1-token completion when a model is known
@@ -281,7 +314,14 @@ export async function verifyOpenAiCompatibleConnection(
 
   if (isOpenRouterEndpoint(cleanBase)) {
     const res = await apiFetch(`${cleanBase}/key`, { headers });
-    if (res.ok) return { ok: true, status: res.status };
+    if (res.ok) {
+      // `/key` answers 200 even for a key that cannot spend anything (a $0
+      // limit), so a successful probe alone is not proof that completions will
+      // be accepted. Treat an exhausted spend limit as a failed check.
+      const exhausted = await readOpenRouterSpendLimit(res);
+      if (exhausted) return { ok: false, status: res.status, detail: exhausted };
+      return { ok: true, status: res.status };
+    }
     const detail = await extractHttpError(res);
     return {
       ok: false,

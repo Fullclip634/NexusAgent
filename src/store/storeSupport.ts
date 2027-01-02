@@ -566,6 +566,8 @@ export interface AppState {
 
   cliStatuses: CliStatus[];
   isDetectingClis: boolean;
+  /** Last local-AI-app detection failure, or null after a successful run. */
+  cliDetectError: string | null;
   /** Per-CLI sign-in / sign-out progress shown on the Settings CLI cards. */
   cliAuthBusy: Partial<Record<CliToolKey, 'signing_in' | 'signing_out'>>;
   /** Per-CLI one-click install plans reported by the desktop backend. */
