@@ -14,19 +14,9 @@ import {
   Sun,
   TerminalSquare,
 } from 'lucide-react';
-import { getCliConnectionState } from '../lib/cliStatus';
 import { modKeyLabel } from '../lib/platform';
-import {
-  getConnectionLabel,
-  getConnectionPreset,
-  getModelLabel,
-  getProvider,
-  isCliProvider,
-  isOpenAiCompatibleProviderId,
-} from '../providers';
+import { isCliProvider } from '../providers';
 import { useAppStore } from '../store/useAppStore';
-import type { ApiProviderId } from '../types';
-import { ProviderIcon } from './ProviderIcon';
 
 export function TitleBar() {
   const modKey = modKeyLabel();
@@ -49,37 +39,10 @@ export function TitleBar() {
   );
   const workspacePath = useAppStore((s) => s.workspacePath);
   const selectWorkspaceFolder = useAppStore((s) => s.selectWorkspaceFolder);
-  const cliStatuses = useAppStore((s) => s.cliStatuses);
-  const isDetectingClis = useAppStore((s) => s.isDetectingClis);
 
   const folderName = workspacePath?.split(/[\\/]/).filter(Boolean).pop();
   const providerUnset = Boolean(activeThread?.providerUnset);
-  const provider = activeThread ? getProvider(activeThread.providerId) : null;
   const usingCli = activeThread ? isCliProvider(activeThread.providerId) : false;
-  const cliConnection =
-    usingCli && activeThread
-      ? getCliConnectionState(
-          cliStatuses.find(
-            (item) =>
-              item.provider === getProvider(activeThread.providerId).capabilities.cliToolKey,
-          ),
-          isDetectingClis,
-        )
-      : null;
-  const cliDotClass =
-    cliConnection?.tone === 'success'
-      ? 'bg-[var(--success)]'
-      : cliConnection?.tone === 'warning'
-        ? 'bg-[var(--warning)]'
-        : cliConnection?.tone === 'danger'
-          ? 'bg-[var(--danger)]'
-          : 'bg-[var(--text-muted)]';
-  const providerLabel = activeThread
-    ? isOpenAiCompatibleProviderId(activeThread.providerId) ||
-      activeThread.providerId === 'custom'
-      ? getConnectionLabel(activeThread.providerId, settings.providers)
-      : provider?.shortName
-    : null;
 
   return (
     <header
@@ -172,46 +135,6 @@ export function TitleBar() {
             Choose a model
           </button>
         )}
-        {provider && activeThread && !providerUnset && (
-          <span
-            className="hidden min-w-0 max-w-[320px] items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1 text-[11px] font-medium text-[var(--text-muted)] md:inline-flex @max-[1120px]:hidden"
-            title={
-              cliConnection
-                ? `${cliConnection.label} — ${cliConnection.detail}`
-                : undefined
-            }
-          >
-            <ProviderIcon
-              providerId={activeThread.providerId}
-              preset={
-                isCliProvider(activeThread.providerId)
-                  ? undefined
-                  : getConnectionPreset(
-                      activeThread.providerId as ApiProviderId,
-                      settings.providers[activeThread.providerId],
-                    )?.key
-              }
-              model={activeThread.model}
-              size={14}
-            />
-            {cliConnection && (
-              <span
-                className={`h-1.5 w-1.5 shrink-0 rounded-full ${cliDotClass}`}
-                aria-hidden="true"
-              />
-            )}
-            <span className="text-[var(--text-secondary)]">{providerLabel}</span>
-            {!usingCli && (
-              <>
-                <span>·</span>
-                <span className="min-w-0 truncate font-mono text-[11px]">
-                  {getModelLabel(activeThread.providerId, activeThread.model, settings, cliStatuses)}
-                </span>
-              </>
-            )}
-          </span>
-        )}
-
         <button
           id="mode-indicator-btn"
           type="button"

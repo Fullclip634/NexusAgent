@@ -142,10 +142,12 @@ describe('pluralization and undo counts', () => {
     });
 
     await useAppStore.getState().rollbackTurn('m1');
+    // The dialog names the files it will revert, not just a count.
     expect(confirmMessage).toBe(
-      'Revert 1 file to its content before this reply. You can redo right after.',
+      'Revert 1 file to its content before this reply. You can redo right after.\n\n• src/b.txt',
     );
     expect(confirmMessage).not.toContain('file(s)');
+    expect(confirmMessage).not.toContain('src/a.txt');
     expect(memFiles.get('src/b.txt')).toBe('old-b');
     const undoToast = useAppStore.getState().toasts.at(-1);
     expect(undoToast?.message).toBe('Undid changes to 1 file from this reply.');

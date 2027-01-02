@@ -5,6 +5,30 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.25.0] - 2027-01-02
+
+### Added
+
+- **Background mode** (Settings → Automation → *Keep running in the background*): closing the window hides it and leaves a tray icon (*Show NexusAgent* / *Quit NexusAgent*), so scheduled tasks keep firing while the window is closed. Off by default, and the tray icon only exists while the mode is on — an opted-out user never gets a permanent tray entry.
+
+### Changed
+
+- **The title bar no longer duplicates the composer.** The provider · model readout was removed (the composer's model pill owns it), and the native window title stays `NexusAgent` instead of mirroring the thread name into a second bar.
+- **The composer hint line fades out** (`@ file or subagent · / for commands`) once a thread has five sends, so the footer stays quiet for real work.
+- **The model switcher no longer lists providers you cannot use.** API providers without a key are hidden unless they are the active group or you are searching, and an *Add a provider…* row opens Settings → new connection.
+- **Multi-file undo now shows what it will revert.** The confirmation dialog lists the affected files (up to 12, plus a count for the rest) instead of only a number.
+- **The panel resize handle is discoverable**: a 4 px grip is drawn on the 1 px divider (the element width is unchanged, so no layout shifts).
+- **"Copy details" on an error card says what it copies** (the full provider error message) in its tooltip and accessible name.
+
+### Verified
+
+- **Light-mode parity for the diff viewer and the terminal** — previously unverified — is now covered by a visual test that opens both in the light theme and fails on any visible text below a 3:1 contrast ratio.
+- **Secret-file guards** (`.env*`, `.npmrc`, private keys, credential files) remain enforced by the Rust workspace-command guard and its tests.
+
+### Notes
+
+- `app.security.freezePrototype` stays **disabled**: an existing guard test pins it off because Monaco's startup needs a mutable `Object.prototype`, so the audit's optional hardening cannot be enabled without breaking the editor.
+
 ## [0.24.0] - 2027-01-02
 
 ### Added

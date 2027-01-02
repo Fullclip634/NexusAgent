@@ -39,6 +39,13 @@ export function ComposerFooter({ ctx }: { ctx: ComposerController }) {
     unresolvedMentions,
   } = ctx;
 
+  // The "@ file or subagent · / for commands" line is training wheels: it
+  // disappears once the thread has a few sends so the footer stays quiet.
+  const userSendCount = (activeThread?.messages ?? []).filter(
+    (message) => message.role === 'user',
+  ).length;
+  const showComposerHint = userSendCount < 5;
+
   return (
         <div className="mt-1.5 flex min-h-7 flex-wrap items-center justify-between gap-x-3 gap-y-0.5 px-1 text-[12px] text-[var(--text-muted)]">
           <div ref={usagePanelRef} className="relative flex min-w-0 items-center gap-1.5">
@@ -164,15 +171,19 @@ export function ComposerFooter({ ctx }: { ctx: ComposerController }) {
                 Not found: {unresolvedMentions.map((m) => `@${m}`).join(', ')}
               </span>
             )}
-            <span className="hidden truncate sm:inline">
-              @ file or subagent · / for commands
-            </span>
-            <span
-              aria-hidden="true"
-              className="hidden text-[var(--border-strong)] sm:inline"
-            >
-              ·
-            </span>
+            {showComposerHint && (
+              <>
+                <span className="hidden truncate sm:inline">
+                  @ file or subagent · / for commands
+                </span>
+                <span
+                  aria-hidden="true"
+                  className="hidden text-[var(--border-strong)] sm:inline"
+                >
+                  ·
+                </span>
+              </>
+            )}
             {redoStack.length > 0 && (
               <>
                 <button

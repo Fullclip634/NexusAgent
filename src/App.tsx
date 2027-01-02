@@ -20,7 +20,7 @@ import { RemoteConnectionBanner } from './components/RemoteConnectionBanner';
 import { LiveAnnouncer } from './components/LiveAnnouncer';
 import { RemoteSettingsNotice } from './components/RemoteSettingsNotice';
 import { useScheduledTasks } from './hooks/useScheduledTasks';
-import { isTauriRuntime } from './lib/tauriBridge';
+import { isTauriRuntime, setBackgroundMode } from './lib/tauriBridge';
 import { useAppStore } from './store/useAppStore';
 
 /**
@@ -84,9 +84,6 @@ export function App() {
   const isSidebarOpen = useAppStore((s) => s.isSidebarOpen);
   const isDrawerOpen = useAppStore((s) => s.isDrawerOpen);
   const setSidebarOpen = useAppStore((s) => s.setSidebarOpen);
-  const activeThreadTitle = useAppStore(
-    (s) => s.threads.find((t) => t.id === s.activeThreadId)?.title ?? '',
-  );
   const modalOpen = useAppStore(
     (s) =>
       s.isSettingsOpen ||
@@ -124,15 +121,25 @@ export function App() {
   }, []);
 
   // The app keeps native window decorations (so OS snap, resize and window
-  // controls work everywhere); mirror the active thread in the native title.
+  // controls work everywhere). The native title stays constant: the in-app
+  // title bar already shows the thread name, and mirroring it here duplicated
+  // the same label in two bars at once on Linux and Windows.
   useEffect(() => {
-    const title = activeThreadTitle ? `${activeThreadTitle} — NexusAgent` : 'NexusAgent';
-    document.title = title;
+    document.title = 'NexusAgent';
     if (!isTauriRuntime()) return;
     void getCurrentWindow()
-      .setTitle(title)
+      .setTitle('NexusAgent')
       .catch(() => undefined);
-  }, [activeThreadTitle]);
+  }, []);
+
+  // Background mode lives in the Rust process (tray icon + close handling), so
+  // re-apply the saved setting on every start and whenever it changes.
+  const keepRunningInBackground = useAppStore(
+    (s) => s.settings.keepRunningInBackground ?? false,
+  );
+  useEffect(() => {
+    void setBackgroundMode(keepRunningInBackground).catch(() => undefined);
+  }, [keepRunningInBackground]);
 
   // Local CLI permission prompts arrive from the Rust approval bridge; queue
   // them into the same approval dialog used for Direct API tool calls.

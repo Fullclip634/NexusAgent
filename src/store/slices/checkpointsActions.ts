@@ -90,11 +90,20 @@ export function createCheckpointsActions(set: StoreSet, get: StoreGet): Pick<App
       get().pushToast('info', 'All changes from this reply are already undone.');
       return;
     }
+    // Show exactly what will be reverted: a multi-file undo is destructive
+    // enough that the file list belongs in the dialog, not just a count.
+    const previewPaths = targets.slice(0, 12).map((f) => `• ${f.relativePath}`);
+    const previewMore =
+      targets.length > previewPaths.length
+        ? `\n• … and ${targets.length - previewPaths.length} more`
+        : '';
     const confirmed = await get().requestConfirm({
       title: 'Undo all changes from this reply?',
       message: `Revert ${pluralize(targets.length, 'file')} to ${
         targets.length === 1 ? 'its' : 'their'
-      } content before this reply. You can redo right after.`,
+      } content before this reply. You can redo right after.\n\n${previewPaths.join(
+        '\n',
+      )}${previewMore}`,
       confirmLabel: 'Undo all',
       danger: true,
     });

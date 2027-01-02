@@ -795,6 +795,8 @@ export const MessageItem = memo(function MessageItem({ message }: MessageItemPro
                 {message.error !== EMPTY_REPLY_MESSAGE && (
                   <button
                     type="button"
+                    title="Copy the full error message from the provider — paste it into a bug report."
+                    aria-label="Copy the full error message from the provider"
                     onClick={() => {
                       const text = message.error ?? '';
                       void navigator.clipboard

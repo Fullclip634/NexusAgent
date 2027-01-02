@@ -795,3 +795,17 @@ export async function searchWorkspaceFiles(
     maxResults,
   });
 }
+
+/**
+ * Turns background mode on or off: with it on, closing the window hides it and
+ * leaves a tray icon, so scheduled tasks keep running.
+ */
+export async function setBackgroundMode(enabled: boolean): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke('set_background_mode', { enabled });
+}
+
+export async function getBackgroundMode(): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>('get_background_mode');
+}
