@@ -52,6 +52,14 @@ export interface GithubReviewComment {
   inReplyToId: number | null;
 }
 
+export interface GithubConversationComment {
+  id: number;
+  body: string;
+  author: string;
+  createdAt: string;
+  htmlUrl: string;
+}
+
 export interface GithubIssue {
   number: number;
   title: string;
@@ -246,4 +254,19 @@ export async function githubCommentOnIssue(
 ): Promise<string> {
   if (!isTauriRuntime()) throw new Error('GitHub runs in the NexusAgent desktop app.');
   return invoke<string>('github_issue_comment', { workspacePath, number, body });
+}
+
+/**
+ * Comments on a pull request's conversation timeline. These are *not* the
+ * inline diff comments returned by `githubPullRequestComments`.
+ */
+export async function githubPullRequestConversation(
+  workspacePath: string,
+  number: number,
+): Promise<GithubConversationComment[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<GithubConversationComment[]>('github_pr_conversation_comments', {
+    workspacePath,
+    number,
+  });
 }

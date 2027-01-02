@@ -458,10 +458,10 @@ export async function installMockDesktop(
 
             // --- GitHub (opt-in) ------------------------------------------------
             case 'github_identity':
-              if (!githubEnabled) break;
+              if (!githubEnabled) return null;
               return { hasToken: true, login: 'Fullclip634', scopes: ['repo'], error: null };
             case 'github_repo':
-              if (!githubEnabled) break;
+              if (!githubEnabled) return null;
               return {
                 isRepo: true,
                 remote: 'origin',
@@ -475,7 +475,7 @@ export async function installMockDesktop(
                 error: null,
               };
             case 'github_pr_list':
-              if (!githubEnabled) break;
+              if (!githubEnabled) return null;
               return [
                 {
                   number: 124,
@@ -491,7 +491,7 @@ export async function installMockDesktop(
                 },
               ];
             case 'github_pr_checks':
-              if (!githubEnabled) break;
+              if (!githubEnabled) return null;
               return [
                 {
                   name: 'Frontend (build & test)',
@@ -506,8 +506,19 @@ export async function installMockDesktop(
                   htmlUrl: 'https://github.com/Fullclip634/NexusAgent/runs/2',
                 },
               ];
+            case 'github_pr_conversation_comments':
+              if (!githubEnabled) return null;
+              return [
+                {
+                  id: 7001,
+                  body: 'Thanks for the review.',
+                  author: 'maintainer',
+                  createdAt: '2027-01-02T09:20:00Z',
+                  htmlUrl: 'https://github.com/Fullclip634/NexusAgent/pull/124#issuecomment-7001',
+                },
+              ];
             case 'github_pr_comments':
-              if (!githubEnabled) break;
+              if (!githubEnabled) return null;
               return [
                 {
                   id: 9001,
@@ -521,7 +532,7 @@ export async function installMockDesktop(
                 },
               ];
             case 'github_issue_list':
-              if (!githubEnabled) break;
+              if (!githubEnabled) return null;
               return [
                 {
                   number: 7,
@@ -536,7 +547,7 @@ export async function installMockDesktop(
                 },
               ];
             case 'github_issue_create':
-              if (!githubEnabled) break;
+              if (!githubEnabled) return null;
               return {
                 number: 8,
                 title: String(args?.title ?? ''),
@@ -550,7 +561,7 @@ export async function installMockDesktop(
               };
             case 'github_pr_comment':
             case 'github_issue_comment':
-              if (!githubEnabled) break;
+              if (!githubEnabled) return null;
               return `Commented on #${args?.number}.`;
 
             // --- Native dialogs -------------------------------------------------

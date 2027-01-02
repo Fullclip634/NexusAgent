@@ -106,6 +106,19 @@ pub struct GithubReviewComment {
     pub in_reply_to_id: Option<u64>,
 }
 
+/// One comment on a pull request's conversation timeline. These live on the
+/// issues endpoint, not on `/pulls/{n}/comments`, which only returns inline
+/// diff comments.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GithubConversationComment {
+    pub id: u64,
+    pub body: String,
+    pub author: String,
+    pub created_at: String,
+    pub html_url: String,
+}
+
 /// One issue (pull requests are filtered out by `issue_from_json`).
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -538,6 +551,42 @@ fn pull_request_from_json(value: &Value) -> Option<GithubPullRequest> {
     })
 }
 
+/// Decides whether a comment is an inline diff comment.
+///
+/// `Ok(None)` means "conversation comment"; `Err` rejects half-specified or
+/// unsafe anchors, so an inline comment the user asked for is never silently
+/// downgraded to a conversation comment.
+fn inline_anchor(path: Option<&str>, line: Option<u64>) -> Result<Option<(String, u64)>, String> {
+    let path = path.map(str::trim).filter(|value| !value.is_empty());
+    match (path, line) {
+        (None, None) => Ok(None),
+        (Some(path), Some(line)) => {
+            if line == 0 {
+                return Err("A line number is required for an inline comment.".to_string());
+            }
+            if path
+                .split('/')
+                .any(|segment| segment == ".." || segment.is_empty())
+            {
+                return Err(format!(
+                    "`{path}` is not a valid file path in this repository."
+                ));
+            }
+            Ok(Some((path.to_string(), line)))
+        }
+        _ => Err("An inline comment needs both a file path and a line number.".to_string()),
+    }
+}
+
+/// Only `open`, `closed` and `all` mean anything to GitHub; anything else is
+/// treated as `open` rather than forwarded.
+fn normalized_issue_state(state: &str) -> String {
+    match state.trim() {
+        "closed" | "all" => state.trim().to_string(),
+        _ => "open".to_string(),
+    }
+}
+
 fn check_run_from_json(value: &Value) -> Option<GithubCheckRun> {
     Some(GithubCheckRun {
         name: value.get("name")?.as_str()?.to_string(),
@@ -596,6 +645,32 @@ fn review_comment_from_json(value: &Value) -> Option<GithubReviewComment> {
             .unwrap_or_default()
             .to_string(),
         in_reply_to_id: value.get("in_reply_to_id").and_then(Value::as_u64),
+    })
+}
+
+fn conversation_comment_from_json(value: &Value) -> Option<GithubConversationComment> {
+    Some(GithubConversationComment {
+        id: value.get("id")?.as_u64()?,
+        body: value
+            .get("body")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        author: value
+            .pointer("/user/login")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown")
+            .to_string(),
+        created_at: value
+            .get("created_at")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        html_url: value
+            .get("html_url")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
     })
 }
 
@@ -1157,6 +1232,41 @@ pub async fn github_pr_comments(
         .collect())
 }
 
+/// Comments on a pull request's conversation timeline (the issues endpoint).
+/// Inline diff comments come from `github_pr_comments` instead.
+#[tauri::command]
+pub async fn github_pr_conversation_comments(
+    workspace_path: String,
+    number: u64,
+) -> Result<Vec<GithubConversationComment>, String> {
+    let ctx = repo_context(&workspace_path).await?;
+    let token = read_token()?.ok_or_else(|| {
+        "Add a GitHub token in Settings → GitHub before reading comments.".to_string()
+    })?;
+    if number == 0 {
+        return Err("A pull request number is required.".to_string());
+    }
+    let path = format!(
+        "/repos/{}/{}/issues/{number}/comments?per_page=50",
+        ctx.slug.owner, ctx.slug.repo
+    );
+    let res = api_call(&token, reqwest::Method::GET, &path, None).await?;
+    if res.status != 200 {
+        return Err(scrub_secrets(
+            &api_error_message(res.status, &res.json),
+            &token,
+        ));
+    }
+    Ok(res
+        .json
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .filter_map(conversation_comment_from_json)
+        .collect())
+}
+
 /// Comments on a pull request. With `path` and `line` the comment is anchored to
 /// that line of the diff; without them it is a general conversation comment.
 #[tauri::command]
@@ -1178,20 +1288,8 @@ pub async fn github_pr_comment(
     if body.is_empty() {
         return Err("A comment body is required.".to_string());
     }
-    let path = path.map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
-    match (path, line) {
-        (Some(path), Some(line)) => {
-            if line == 0 {
-                return Err("A line number is required for an inline comment.".to_string());
-            }
-            if path
-                .split('/')
-                .any(|segment| segment == ".." || segment.is_empty())
-            {
-                return Err(format!(
-                    "`{path}` is not a valid file path in this repository."
-                ));
-            }
+    match inline_anchor(path.as_deref(), line)? {
+        Some((path, line)) => {
             let sha = pull_request_head_sha(&token, &ctx.slug, number).await?;
             let endpoint = format!(
                 "/repos/{}/{}/pulls/{number}/comments",
@@ -1223,7 +1321,7 @@ pub async fn github_pr_comment(
             }
             Ok(format!("Commented on {path}:{line} in #{number}."))
         }
-        (None, None) => {
+        None => {
             let endpoint = format!(
                 "/repos/{}/{}/issues/{number}/comments",
                 ctx.slug.owner, ctx.slug.repo
@@ -1243,7 +1341,6 @@ pub async fn github_pr_comment(
             }
             Ok(format!("Commented on #{number}."))
         }
-        _ => Err("An inline comment needs both a file path and a line number.".to_string()),
     }
 }
 
@@ -1256,10 +1353,7 @@ pub async fn github_issue_list(
     let token = read_token()?.ok_or_else(|| {
         "Add a GitHub token in Settings → GitHub before listing issues.".to_string()
     })?;
-    let state = match state.trim() {
-        "closed" | "all" => state.trim().to_string(),
-        _ => "open".to_string(),
-    };
+    let state = normalized_issue_state(&state);
     let path = format!(
         "/repos/{}/{}/issues?state={state}&per_page=30",
         ctx.slug.owner, ctx.slug.repo
@@ -1412,6 +1506,58 @@ mod tests {
         assert_eq!(top_level.in_reply_to_id, None);
         assert_eq!(top_level.author, "someone");
         assert_eq!(top_level.created_at, "");
+    }
+
+    #[test]
+    fn conversation_comment_maps_the_issue_timeline_shape() {
+        let comment = conversation_comment_from_json(&json!({
+            "id": 501,
+            "body": "Ship it.",
+            "user": { "login": "maintainer" },
+            "created_at": "2027-01-02T10:00:00Z",
+            "html_url": "https://github.com/o/r/pull/1#issuecomment-501"
+        }))
+        .unwrap();
+        assert_eq!(comment.id, 501);
+        assert_eq!(comment.body, "Ship it.");
+        assert_eq!(comment.author, "maintainer");
+        assert_eq!(comment.created_at, "2027-01-02T10:00:00Z");
+
+        let bare = conversation_comment_from_json(&json!({ "id": 502 })).unwrap();
+        assert_eq!(bare.author, "unknown");
+        assert_eq!(bare.body, "");
+        assert!(conversation_comment_from_json(&json!({ "body": "no id" })).is_none());
+    }
+
+    /// The inline/conversation split is decided before any network call, so the
+    /// rejected combinations are asserted here rather than only through the UI.
+    #[test]
+    fn inline_comment_requires_both_path_and_line() {
+        assert!(inline_anchor(None, None).unwrap().is_none());
+        assert_eq!(
+            inline_anchor(Some("src/lib.rs"), Some(12)).unwrap(),
+            Some(("src/lib.rs".to_string(), 12))
+        );
+        assert!(inline_anchor(Some("src/lib.rs"), None).is_err());
+        assert!(inline_anchor(None, Some(12)).is_err());
+        // A line of 0 is not a line.
+        assert!(inline_anchor(Some("src/lib.rs"), Some(0)).is_err());
+        // Traversal-shaped paths never reach GitHub.
+        assert!(inline_anchor(Some("../secrets.txt"), Some(1)).is_err());
+        assert!(inline_anchor(Some("/etc/passwd"), Some(1)).is_err());
+        assert!(inline_anchor(Some("src/../../x"), Some(1)).is_err());
+    }
+
+    #[test]
+    fn issue_state_falls_back_to_open() {
+        assert_eq!(normalized_issue_state("open"), "open");
+        assert_eq!(normalized_issue_state("closed"), "closed");
+        assert_eq!(normalized_issue_state("all"), "all");
+        assert_eq!(normalized_issue_state("  all  "), "all");
+        // Anything else is treated as open rather than passed through to GitHub.
+        assert_eq!(normalized_issue_state("OPEN"), "open");
+        assert_eq!(normalized_issue_state(""), "open");
+        assert_eq!(normalized_issue_state("nonsense"), "open");
     }
 
     #[test]

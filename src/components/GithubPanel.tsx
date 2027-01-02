@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
@@ -23,12 +23,14 @@ import {
   githubMergePullRequest,
   githubPullRequestChecks,
   githubPullRequestComments,
+  githubPullRequestConversation,
   githubPush,
   githubRepo,
   githubReviewPullRequest,
   pullRequestLabel,
   repoSlug,
   type GithubCheckRun,
+  type GithubConversationComment,
   type GithubIdentity,
   type GithubIssue,
   type GithubMergeMethod,
@@ -44,6 +46,7 @@ const MERGE_METHODS: GithubMergeMethod[] = ['squash', 'merge', 'rebase'];
 interface PullRequestDetails {
   checks: GithubCheckRun[];
   comments: GithubReviewComment[];
+  conversation: GithubConversationComment[];
 }
 
 /** Tailwind-free status wording so a check row reads the same in every theme. */
@@ -61,10 +64,12 @@ export function GithubPanel() {
   const [repo, setRepo] = useState<GithubRepoInfo | null>(null);
   const [pulls, setPulls] = useState<GithubPullRequest[]>([]);
   const [issues, setIssues] = useState<GithubIssue[]>([]);
+  const [issuesError, setIssuesError] = useState<string | null>(null);
   const [view, setView] = useState<'pulls' | 'issues'>('pulls');
   const [expandedPr, setExpandedPr] = useState<number | null>(null);
   const [details, setDetails] = useState<Record<number, PullRequestDetails>>({});
-  const [detailsError, setDetailsError] = useState<string | null>(null);
+  const [detailsError, setDetailsError] = useState<Record<number, string>>({});
+  const [detailsLoading, setDetailsLoading] = useState<number | null>(null);
   const [commentBody, setCommentBody] = useState('');
   const [anchorPath, setAnchorPath] = useState('');
   const [anchorLine, setAnchorLine] = useState('');
@@ -84,7 +89,30 @@ export function GithubPanel() {
   const [draft, setDraft] = useState(false);
   const [mergeMethod, setMergeMethod] = useState<GithubMergeMethod>('squash');
 
+  // Details, drafts and open forms belong to one repository: a pull request with
+  // the same number in the next folder must not render the previous repository's
+  // checks and comments, and a draft must never be posted to the wrong one.
+  const detailsWorkspaceRef = useRef<string | null>(null);
+
+  const resetRepositoryScopedState = useCallback(() => {
+    setDetails({});
+    setDetailsError({});
+    setDetailsLoading(null);
+    setExpandedPr(null);
+    setCommentBody('');
+    setAnchorPath('');
+    setAnchorLine('');
+    setIssueComment('');
+    setIssueCommentFor(null);
+    setShowIssueForm(false);
+    setView('pulls');
+  }, []);
+
   const refresh = useCallback(async () => {
+    if (detailsWorkspaceRef.current !== workspacePath) {
+      detailsWorkspaceRef.current = workspacePath;
+      resetRepositoryScopedState();
+    }
     if (!workspacePath) {
       setRepo(null);
       setPulls([]);
@@ -104,26 +132,64 @@ export function GithubPanel() {
       setIdentity(nextIdentity);
       setRepo(nextRepo);
       if (nextRepo.isGithub && nextIdentity.hasToken) {
-        const [nextPulls, nextIssues] = await Promise.all([
+        // Pull requests and issues are independent: a token without issue
+        // access (or a repository with issues disabled) must not hide the
+        // pull-request list or turn into a panel-wide error.
+        const [pullsResult, issuesResult] = await Promise.allSettled([
           githubListPullRequests(workspacePath, 'open'),
           githubListIssues(workspacePath, 'open'),
         ]);
-        setPulls(nextPulls);
-        setIssues(nextIssues);
+        if (pullsResult.status === 'rejected') throw pullsResult.reason;
+        setPulls(pullsResult.value);
+        if (issuesResult.status === 'fulfilled') {
+          setIssues(issuesResult.value);
+          setIssuesError(null);
+        } else {
+          setIssues([]);
+          setIssuesError(
+            toErrorMessage(issuesResult.reason, 'Could not read the repository issues.'),
+          );
+        }
       } else {
         setPulls([]);
         setIssues([]);
+        setIssuesError(null);
       }
     } catch (err) {
       setError(toErrorMessage(err, 'Could not read the GitHub state for this workspace.'));
     } finally {
       setLoading(false);
     }
-  }, [workspacePath]);
+  }, [workspacePath, resetRepositoryScopedState]);
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  const loadDetails = async (number: number) => {
+    if (!workspacePath) return;
+    setDetailsLoading(number);
+    setDetailsError((current) => {
+      const next = { ...current };
+      delete next[number];
+      return next;
+    });
+    try {
+      const [checks, comments, conversation] = await Promise.all([
+        githubPullRequestChecks(workspacePath, number),
+        githubPullRequestComments(workspacePath, number),
+        githubPullRequestConversation(workspacePath, number),
+      ]);
+      setDetails((current) => ({ ...current, [number]: { checks, comments, conversation } }));
+    } catch (err) {
+      setDetailsError((current) => ({
+        ...current,
+        [number]: toErrorMessage(err, 'Could not read the pull request details.'),
+      }));
+    } finally {
+      setDetailsLoading((current) => (current === number ? null : current));
+    }
+  };
 
   const toggleDetails = async (number: number) => {
     if (!workspacePath) return;
@@ -132,16 +198,11 @@ export function GithubPanel() {
       return;
     }
     setExpandedPr(number);
-    setDetailsError(null);
-    try {
-      const [checks, comments] = await Promise.all([
-        githubPullRequestChecks(workspacePath, number),
-        githubPullRequestComments(workspacePath, number),
-      ]);
-      setDetails((current) => ({ ...current, [number]: { checks, comments } }));
-    } catch (err) {
-      setDetailsError(toErrorMessage(err, 'Could not read the pull request details.'));
-    }
+    // A draft typed for another pull request must not follow the user here.
+    setCommentBody('');
+    setAnchorPath('');
+    setAnchorLine('');
+    await loadDetails(number);
   };
 
   const run = async (key: string, action: () => Promise<string>) => {
@@ -466,9 +527,14 @@ export function GithubPanel() {
 
                       {expandedPr === pr.number && (
                         <div className="mt-2 border-t border-[var(--border-subtle)] pt-2">
-                          {detailsError && (
-                            <p className="text-[11px] leading-snug text-[var(--text-muted)]">
-                              {detailsError}
+                          {detailsError[pr.number] && (
+                            <p className="mb-2 text-[11px] leading-snug text-[var(--text-muted)]">
+                              {detailsError[pr.number]}
+                            </p>
+                          )}
+                          {detailsLoading === pr.number && (
+                            <p className="mb-2 text-[11px] leading-snug text-[var(--text-muted)]">
+                              Loading pull request details…
                             </p>
                           )}
                           <div className="mb-2">
@@ -477,9 +543,9 @@ export function GithubPanel() {
                             </div>
                             {details[pr.number]?.checks.length ? (
                               <ul className="flex flex-col gap-1">
-                                {details[pr.number].checks.map((check) => (
+                                {details[pr.number].checks.map((check, index) => (
                                   <li
-                                    key={`${check.name}-${check.status}-${check.conclusion}`}
+                                    key={`${check.htmlUrl || check.name}-${index}`}
                                     className="flex items-center justify-between gap-2 text-[11px]"
                                   >
                                     <span className="min-w-0 truncate text-[var(--text-secondary)]">
@@ -492,9 +558,12 @@ export function GithubPanel() {
                                 ))}
                               </ul>
                             ) : (
-                              <p className="text-[11px] text-[var(--text-muted)]">
-                                No checks reported for this pull request.
-                              </p>
+                              detailsLoading !== pr.number &&
+                              !detailsError[pr.number] && (
+                                <p className="text-[11px] text-[var(--text-muted)]">
+                                  No checks reported for this pull request.
+                                </p>
+                              )
                             )}
                           </div>
 
@@ -519,9 +588,42 @@ export function GithubPanel() {
                                 ))}
                               </ul>
                             ) : (
-                              <p className="text-[11px] text-[var(--text-muted)]">
-                                No inline review comments yet.
-                              </p>
+                              detailsLoading !== pr.number &&
+                              !detailsError[pr.number] && (
+                                <p className="text-[11px] text-[var(--text-muted)]">
+                                  No inline review comments yet.
+                                </p>
+                              )
+                            )}
+                          </div>
+
+                          <div className="mb-2">
+                            <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-[var(--text-muted)]">
+                              Conversation
+                            </div>
+                            {details[pr.number]?.conversation.length ? (
+                              <ul className="flex flex-col gap-1.5">
+                                {details[pr.number].conversation.map((comment) => (
+                                  <li
+                                    key={comment.id}
+                                    className="rounded-md bg-[var(--bg-elevated)] px-2 py-1.5"
+                                  >
+                                    <p className="text-[11px] text-[var(--text-muted)]">
+                                      {comment.author}
+                                    </p>
+                                    <p className="mt-0.5 whitespace-pre-line text-[11px] leading-snug text-[var(--text-secondary)]">
+                                      {comment.body}
+                                    </p>
+                                  </li>
+                                ))}
+                              </ul>
+                            ) : (
+                              detailsLoading !== pr.number &&
+                              !detailsError[pr.number] && (
+                                <p className="text-[11px] text-[var(--text-muted)]">
+                                  No conversation comments yet.
+                                </p>
+                              )
                             )}
                           </div>
 
@@ -557,11 +659,18 @@ export function GithubPanel() {
                               onClick={() =>
                                 void run(`comment-${pr.number}`, async () => {
                                   const path = anchorPath.trim();
-                                  const line = Number(anchorLine);
-                                  const anchor =
-                                    path && Number.isFinite(line) && line > 0
-                                      ? { path, line }
-                                      : undefined;
+                                  const lineText = anchorLine.trim();
+                                  const line = Number(lineText);
+                                  // A file without a usable line is a mistake,
+                                  // not a request for a conversation comment.
+                                  if (path && (!lineText || !Number.isInteger(line) || line < 1)) {
+                                    pushToast(
+                                      'error',
+                                      'Give a line number for an inline comment, or clear the file field.',
+                                    );
+                                    return '';
+                                  }
+                                  const anchor = path ? { path, line } : undefined;
                                   const summary = await githubCommentOnPullRequest(
                                     workspacePath,
                                     pr.number,
@@ -571,7 +680,9 @@ export function GithubPanel() {
                                   setCommentBody('');
                                   setAnchorPath('');
                                   setAnchorLine('');
-                                  await toggleDetails(pr.number);
+                                  // Reload the details in place — toggling here
+                                  // would collapse the view the user is reading.
+                                  await loadDetails(pr.number);
                                   return summary;
                                 })
                               }
@@ -581,8 +692,8 @@ export function GithubPanel() {
                             </button>
                           </div>
                           <p className="mt-1 text-[11px] leading-snug text-[var(--text-muted)]">
-                            With a file and line the comment is anchored to that line of the diff;
-                            without them it is a conversation comment.
+                            With a file and a line the comment is anchored to that line of the
+                            diff; with both fields empty it is a conversation comment.
                           </p>
                         </div>
                       )}
@@ -651,10 +762,17 @@ export function GithubPanel() {
                   </div>
                 )}
 
-                {issues.length === 0 ? (
-                  <p className="text-[12px] leading-relaxed text-[var(--text-muted)]">
-                    No open issues.
+                {issuesError && (
+                  <p className="mb-2 text-[12px] leading-relaxed text-[var(--text-muted)]">
+                    {issuesError}
                   </p>
+                )}
+                {issues.length === 0 ? (
+                  !issuesError && (
+                    <p className="text-[12px] leading-relaxed text-[var(--text-muted)]">
+                      No open issues.
+                    </p>
+                  )
                 ) : (
                   <ul className="flex flex-col gap-1.5">
                     {issues.map((issue) => (
@@ -699,9 +817,13 @@ export function GithubPanel() {
                             type="button"
                             aria-expanded={issueCommentFor === issue.number}
                             onClick={() =>
-                              setIssueCommentFor((current) =>
-                                current === issue.number ? null : issue.number,
-                              )
+                              setIssueCommentFor((current) => {
+                                const next = current === issue.number ? null : issue.number;
+                                // A draft typed for one issue must never be
+                                // posted to another.
+                                setIssueComment('');
+                                return next;
+                              })
                             }
                             className="inline-flex min-h-7 items-center rounded-md border border-[var(--border-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
                           >
