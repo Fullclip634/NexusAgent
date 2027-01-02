@@ -964,9 +964,15 @@ mod tests {
             "ssh://github.com:22/owner/repo"
         );
         // A bare host with no path keeps its shape.
-        assert_eq!(sanitize_remote_url("https://user:pw@github.com"), "https://github.com");
+        assert_eq!(
+            sanitize_remote_url("https://user:pw@github.com"),
+            "https://github.com"
+        );
         // Anything that is not a URL is returned unchanged.
-        assert_eq!(sanitize_remote_url("/srv/git/repo.git"), "/srv/git/repo.git");
+        assert_eq!(
+            sanitize_remote_url("/srv/git/repo.git"),
+            "/srv/git/repo.git"
+        );
     }
 
     #[test]
