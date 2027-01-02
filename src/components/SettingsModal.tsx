@@ -20,6 +20,7 @@ import { LocalAppsSection } from './settings/LocalAppsSection';
 import { useSettingsController } from './settings/useSettingsController';
 import { McpSection } from './settings/McpSection';
 import { GeneralSection } from './settings/GeneralSection';
+import { GithubSection } from './settings/GithubSection';
 import { NewConnectionSection } from './settings/NewConnectionSection';
 import { ProviderSection } from './settings/ProviderSection';
 
@@ -223,6 +224,8 @@ export function SettingsModal({ initialTab }: { initialTab?: string } = {}) {
               <GeneralSection ctx={ctx} />
             ) : selectedTab === '__new__' ? (
               <NewConnectionSection ctx={ctx} />
+            ) : selectedTab === 'github' ? (
+              <GithubSection />
             ) : selectedTab === 'automation' ? (
               <AutomationSection />
             ) : selectedTab === 'diagnostics' ? (
