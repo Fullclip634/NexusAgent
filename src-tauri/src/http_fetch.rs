@@ -553,9 +553,13 @@ mod tests {
         assert!(normalize_origin_list(vec!["ws://example.com".into()]).is_err());
     }
 
+    const RESPONSE_302: &[u8] = b"HTTP/1.1 302 Found\r\nLocation: http://169.254.169.254/latest\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+
     #[tokio::test]
     async fn scoped_fetch_streams_sse_and_blocks_unregistered_and_redirected_targets() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let redirect_connections = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let redirect_connections_server = redirect_connections.clone();
         let port = listener.local_addr().unwrap().port();
         let server_done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let server_done_flag = server_done.clone();
@@ -600,13 +604,19 @@ mod tests {
             {
                 match listener.accept() {
                     Ok((mut s2, _)) => {
+                        // On Windows an accepted socket inherits the listener's
+                        // non-blocking flag, so a read/write would return
+                        // WouldBlock and the client would see an empty response.
+                        let _ = s2.set_nonblocking(false);
                         let _ = s2.set_read_timeout(Some(Duration::from_secs(2)));
                         let _ = s2.read(&mut buf);
-                        let _ = write!(
-                            s2,
-                            "HTTP/1.1 302 Found\r\nLocation: http://169.254.169.254/latest\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                        );
-                        let _ = s2.flush();
+                        // Answering is the point of this server: a failure here
+                        // must surface, not be swallowed into a silent retry.
+                        s2.write_all(RESPONSE_302)
+                            .expect("server must answer the redirect");
+                        s2.flush().expect("server must flush the redirect");
+                        redirect_connections_server
+                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                         std::thread::sleep(Duration::from_millis(20));
@@ -714,6 +724,14 @@ mod tests {
             redir_events.first(),
             Some(ApiFetchEvent::Head { status: 302, .. })
         ));
+
+        // The retry is a safety net, not the expected path: one attempt must
+        // normally be enough, and no attempt may be followed to the metadata URL.
+        let served = redirect_connections.load(std::sync::atomic::Ordering::Relaxed);
+        assert!(
+            (1..=3).contains(&served),
+            "expected 1-3 redirect connections, got {served}"
+        );
 
         server_done.store(true, std::sync::atomic::Ordering::Relaxed);
         let _ = server.join();

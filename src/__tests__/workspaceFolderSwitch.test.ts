@@ -58,6 +58,8 @@ function resetStore(): void {
     inspector: null,
     toasts: [],
     redoStack: [],
+    // A confirm mock installed by one test must not leak into the next.
+    requestConfirm: async () => true,
   } as never);
 }
 

@@ -300,6 +300,8 @@ describe('redo stack', () => {
   });
 
   it('keeps at most ten undo entries', async () => {
+    // Independent of whatever the previous tests left behind.
+    useAppStore.setState({ redoStack: [] } as never);
     for (let i = 0; i < 12; i++) {
       memFiles.clear();
       memFiles.set(`src/f${i}.txt`, `new-${i}`);
