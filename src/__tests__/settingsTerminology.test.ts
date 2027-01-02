@@ -12,6 +12,7 @@ const ALLOWED_SETTINGS_TABS = [
   'Agent & Behavior',
   'Diagnostics',
   'Automation',
+  'GitHub',
   'AI providers',
   'Claude',
   'OpenAI',
@@ -84,5 +85,6 @@ describe('settings terminology', () => {
     expect(nav).toContain('id="settings-tab-mcp"');
     expect(nav).toContain('id="settings-tab-general"');
     expect(nav).toContain('id="settings-tab-diagnostics"');
+    expect(nav).toContain('id="settings-tab-github"');
   });
 });

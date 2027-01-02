@@ -9,6 +9,7 @@ import {
   FileText,
   FolderOpen,
   GitBranch,
+  GitPullRequest,
   Plug,
   RefreshCw,
   SlidersHorizontal,
@@ -292,6 +293,13 @@ export function CommandPalette() {
           shortcut: `${modKey}+Shift+G`,
           icon: <GitBranch className="h-3.5 w-3.5" />,
           run: () => setDrawerTab('git'),
+        },
+        {
+          id: 'cmd-github',
+          label: 'Open GitHub panel',
+          hint: 'Fetch, push and pull requests',
+          icon: <GitPullRequest className="h-3.5 w-3.5" />,
+          run: () => setDrawerTab('github'),
         },
         {
           id: 'cmd-checkpoints',

@@ -157,6 +157,7 @@ export function useSettingsController({ initialTab }: { initialTab?: string } = 
       settingsTab === 'general' ||
       settingsTab === '__new__' ||
       settingsTab === 'automation' ||
+      settingsTab === 'github' ||
       API_PROVIDER_ORDER.includes(settingsTab as (typeof API_PROVIDER_ORDER)[number]) ||
       Boolean(providers[settingsTab as ApiProviderId]);
     if (valid) selectTab(settingsTab);
@@ -374,7 +375,8 @@ export function useSettingsController({ initialTab }: { initialTab?: string } = 
     selectedTab !== 'general' &&
     selectedTab !== '__new__' &&
     selectedTab !== 'diagnostics' &&
-    selectedTab !== 'automation';
+    selectedTab !== 'automation' &&
+    selectedTab !== 'github';
   const activeProviderId = isApiTab ? (selectedTab as ApiProviderId) : null;
   // True once at least one local CLI or API connection can actually run a turn;
   // until then the content pane shows a short "pick one way to start" primer.

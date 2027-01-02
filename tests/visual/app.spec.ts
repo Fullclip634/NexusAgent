@@ -718,6 +718,7 @@ test.describe('standards (0.15.0)', () => {
     for (const [tab, label] of [
       ['inspector', 'right panel: code'],
       ['git', 'right panel: git'],
+      ['github', 'right panel: github'],
       ['tasks', 'right panel: tasks'],
       ['preview', 'right panel: artifacts'],
     ] as const) {

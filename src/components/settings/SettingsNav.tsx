@@ -1,4 +1,4 @@
-import { Activity, Blocks, Plus, QrCode, Terminal } from 'lucide-react';
+import { Activity, Blocks, GitPullRequest, Plus, QrCode, Terminal } from 'lucide-react';
 import {
   getConnectionLabel,
   getConnectionPreset,
@@ -213,6 +213,20 @@ export function SettingsNav({
               <span>Add OpenAI-compatible…</span>
             </button>
 
+            <button
+              id="settings-tab-github"
+              type="button"
+              aria-current={selectedTab === 'github' ? 'page' : undefined}
+              onClick={() => onSelectTab('github')}
+              className={`settings-nav-item mb-0.5 flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-[13px] font-medium transition-colors ${
+                selectedTab === 'github'
+                  ? 'bg-[var(--bg-elevated)]/70 text-[var(--text-primary)]'
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/40 hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <GitPullRequest className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              GitHub
+            </button>
             <div className="my-2 border-t border-[var(--border-subtle)]" />
             <button
               id="settings-tab-general"

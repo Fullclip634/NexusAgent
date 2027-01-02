@@ -5,6 +5,20 @@ All notable changes to NexusAgent are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Release notes for `latest.json` and
 the GitHub Release body are extracted from the matching section below.
 
+## [0.24.0] - 2027-01-02
+
+### Added
+
+- **GitHub control (the audit's P0 gap).** Settings → GitHub stores one personal access token in the OS keychain, and the right panel's new **GitHub** tab can fetch, push the current branch (setting its upstream on first push), list open pull requests, open a pull request (title, description, base branch, draft), approve one, and merge it with squash, merge or rebase.
+- The token is verified against `GET /user` before it is saved, so an invalid token can never be stored and later used for a push. It is never returned to the UI and never written to settings, logs or the repository.
+- `git` receives the token through environment-injected config (`GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_0` / `GIT_CONFIG_VALUE_0` with an `http.https://github.com/.extraheader` value), never on the command line and never written into `.git/config`. Only `github.com` remotes are authenticated; any other host is refused for push instead of silently sending credentials elsewhere.
+- Every GitHub error string is scrubbed of the live token, its base64 forms and any token-shaped substring before it reaches the UI.
+
+### Tests
+
+- Rust unit tests for remote-URL parsing (HTTPS, SSH, scp-style, port form, and rejection of traversal / extra path segments / non-host authorities), the `x-access-token` basic-auth encoding, and secret scrubbing.
+- New `github` frontend suite covering the repo slug and pull-request labels plus the browser-preview fallbacks; 643 unit tests across 96 files.
+
 ## [0.23.0] - 2027-01-02
 
 ### Fixed

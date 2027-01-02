@@ -51,7 +51,7 @@ export type PromptMode = 'agentic' | 'chat';
 
 export type PermissionMode = 'plan' | 'ask' | 'auto_edit' | 'full_auto';
 
-export type DrawerTab = 'preview' | 'inspector' | 'git' | 'tasks';
+export type DrawerTab = 'preview' | 'inspector' | 'git' | 'github' | 'tasks';
 
 export type FileEditStatus = 'pending' | 'accepted' | 'rejected' | 'error';
 

@@ -1,10 +1,11 @@
 import { Suspense, lazy } from 'react';
-import { Code2, GitBranch, Layers, ListChecks, X } from 'lucide-react';
+import { Code2, GitBranch, GitPullRequest, Layers, ListChecks, X } from 'lucide-react';
 import { modKeyLabel } from '../lib/platform';
 import { useAppStore } from '../store/useAppStore';
 import { ArtifactPreview } from './ArtifactPreview';
 import { BackgroundTasksPanel } from './BackgroundTasksPanel';
 import { GitPanel } from './GitPanel';
+import { GithubPanel } from './GithubPanel';
 
 const CodeDiffInspector = lazy(() =>
   import('./CodeDiffInspector').then((m) => ({ default: m.CodeDiffInspector })),
@@ -21,7 +22,7 @@ export function RightDrawer() {
     (s) => s.backgroundTasks.filter((task) => task.status === 'running').length,
   );
   const hasTasks = useAppStore((s) => s.backgroundTasks.length > 0);
-  const tabOrder = ['preview', 'inspector', 'git', 'tasks'] as const;
+  const tabOrder = ['preview', 'inspector', 'git', 'github', 'tasks'] as const;
   const activeTabId = `drawer-tab-${drawerTab}`;
 
   return (
@@ -105,6 +106,23 @@ export function RightDrawer() {
           <GitBranch className="h-3.5 w-3.5" />
           Git
         </button>
+        <button
+          id="drawer-tab-github"
+          type="button"
+          role="tab"
+          tabIndex={drawerTab === 'github' ? 0 : -1}
+          aria-selected={drawerTab === 'github'}
+          aria-controls="right-drawer-body"
+          onClick={() => setDrawerTab('github')}
+          className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors ${
+            drawerTab === 'github'
+              ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
+              : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
+          }`}
+        >
+          <GitPullRequest className="h-3.5 w-3.5" />
+          GitHub
+        </button>
 
         <button
           id="drawer-tab-tasks"
@@ -154,6 +172,8 @@ export function RightDrawer() {
           <ArtifactPreview />
         ) : drawerTab === 'git' ? (
           <GitPanel />
+        ) : drawerTab === 'github' ? (
+          <GithubPanel />
         ) : drawerTab === 'tasks' ? (
           <BackgroundTasksPanel />
         ) : (
