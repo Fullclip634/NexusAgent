@@ -11,6 +11,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Manager, WindowEvent};
 
 const TRAY_ID: &str = "nexus-background-tray";
+
 const MAIN_WINDOW: &str = "main";
 
 static BACKGROUND_MODE: AtomicBool = AtomicBool::new(false);
@@ -61,7 +62,12 @@ fn build_tray(app: &AppHandle) -> Result<(), String> {
                 show_main_window(tray.app_handle());
             }
         });
+    // A tray entry without an icon is not usable: use the bundled window icon,
+    // and fall back to the icon shipped in the repository when a dev build has
+    // none.
     if let Some(icon) = app.default_window_icon().cloned() {
+        builder = builder.icon(icon);
+    } else if let Ok(icon) = tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png")) {
         builder = builder.icon(icon);
     }
     builder
@@ -75,7 +81,13 @@ fn build_tray(app: &AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub fn set_background_mode(app: AppHandle, enabled: bool) -> Result<(), String> {
     if enabled {
-        build_tray(&app)?;
+        if let Err(err) = build_tray(&app) {
+            // Background mode must never fail silently: without a tray icon the
+            // window could not be reopened, so the mode stays off and the
+            // caller is told why.
+            eprintln!("[nexus] background mode unavailable: {err}");
+            return Err(err);
+        }
         BACKGROUND_MODE.store(true, Ordering::SeqCst);
         return Ok(());
     }

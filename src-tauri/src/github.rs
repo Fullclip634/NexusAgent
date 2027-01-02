@@ -153,6 +153,32 @@ pub fn parse_remote_url(url: &str) -> Option<RepoSlug> {
     })
 }
 
+/// Strips any `user:password@` userinfo from a remote URL. A remote URL can
+/// embed a credential (`https://user:ghp_…@github.com/owner/repo.git`), and the
+/// UI must never receive it.
+pub fn sanitize_remote_url(url: &str) -> String {
+    let raw = url.trim();
+    if let Some((scheme, rest)) = raw.split_once("://") {
+        let (authority, path) = match rest.split_once('/') {
+            Some((authority, path)) => (authority, Some(path)),
+            None => (rest, None),
+        };
+        let host = authority.rsplit('@').next().unwrap_or(authority);
+        return match path {
+            Some(path) => format!("{scheme}://{host}/{path}"),
+            None => format!("{scheme}://{host}"),
+        };
+    }
+    // scp-like `user@host:path` — keep only `host:path`.
+    if let Some((authority, path)) = raw.split_once(':') {
+        if !authority.contains('/') {
+            let host = authority.rsplit('@').next().unwrap_or(authority);
+            return format!("{host}:{path}");
+        }
+    }
+    raw.to_string()
+}
+
 /// `Authorization: Basic` value for `x-access-token:<token>`.
 pub fn basic_auth_value(token: &str) -> String {
     B64.encode(format!("x-access-token:{token}"))
@@ -625,7 +651,7 @@ pub async fn github_repo(workspace_path: String) -> GithubRepoInfo {
     GithubRepoInfo {
         is_repo: true,
         remote: Some(remote),
-        url: Some(url),
+        url: Some(sanitize_remote_url(&url)),
         host: slug.as_ref().map(|s| s.host.clone()),
         owner: slug.as_ref().map(|s| s.owner.clone()),
         repo: slug.as_ref().map(|s| s.repo.clone()),
@@ -917,6 +943,36 @@ mod tests {
         assert!(parse_remote_url("https://github.com/../repo").is_none());
         assert!(parse_remote_url("https://github.com/owner/re po").is_none());
         assert!(parse_remote_url("https://exa mple.com/owner/repo").is_none());
+    }
+
+    #[test]
+    fn sanitize_removes_embedded_credentials() {
+        assert_eq!(
+            sanitize_remote_url("https://user:ghp_secret@github.com/owner/repo.git"),
+            "https://github.com/owner/repo.git"
+        );
+        assert_eq!(
+            sanitize_remote_url("git@github.com:owner/repo.git"),
+            "github.com:owner/repo.git"
+        );
+        assert_eq!(
+            sanitize_remote_url("https://github.com/owner/repo.git"),
+            "https://github.com/owner/repo.git"
+        );
+        assert_eq!(
+            sanitize_remote_url("ssh://git@github.com:22/owner/repo"),
+            "ssh://github.com:22/owner/repo"
+        );
+        // A bare host with no path keeps its shape.
+        assert_eq!(
+            sanitize_remote_url("https://user:pw@github.com"),
+            "https://github.com"
+        );
+        // Anything that is not a URL is returned unchanged.
+        assert_eq!(
+            sanitize_remote_url("/srv/git/repo.git"),
+            "/srv/git/repo.git"
+        );
     }
 
     #[test]

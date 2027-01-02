@@ -21,6 +21,7 @@ import { LiveAnnouncer } from './components/LiveAnnouncer';
 import { RemoteSettingsNotice } from './components/RemoteSettingsNotice';
 import { useScheduledTasks } from './hooks/useScheduledTasks';
 import { isTauriRuntime, setBackgroundMode } from './lib/tauriBridge';
+import { toErrorMessage } from './lib/errors';
 import { useAppStore } from './store/useAppStore';
 
 /**
@@ -138,7 +139,16 @@ export function App() {
     (s) => s.settings.keepRunningInBackground ?? false,
   );
   useEffect(() => {
-    void setBackgroundMode(keepRunningInBackground).catch(() => undefined);
+    void setBackgroundMode(keepRunningInBackground).catch((err) => {
+      // Without a tray icon the window could not be reopened, so background
+      // mode stays off — say so instead of failing silently.
+      useAppStore
+        .getState()
+        .pushToast(
+          'error',
+          toErrorMessage(err, 'Background mode could not be enabled.'),
+        );
+    });
   }, [keepRunningInBackground]);
 
   // Local CLI permission prompts arrive from the Rust approval bridge; queue
