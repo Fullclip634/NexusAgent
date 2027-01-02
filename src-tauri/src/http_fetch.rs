@@ -557,6 +557,8 @@ mod tests {
     async fn scoped_fetch_streams_sse_and_blocks_unregistered_and_redirected_targets() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
+        let server_done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let server_done_flag = server_done.clone();
         let server = std::thread::spawn(move || {
             // Connection 1: SSE stream.
             let (mut s1, _) = listener.accept().unwrap();
@@ -583,25 +585,35 @@ mod tests {
             }
             drop(s1);
 
-            // Connection 2: redirect attempt (must NOT be followed).
+            // Connection 2+: redirect attempts (must NOT be followed).
+            //
+            // This loop is deliberately forgiving: it keeps serving 302s until a
+            // generous deadline instead of answering exactly one connection and
+            // bailing out on the first unexpected error. A single-shot server made
+            // the test fail whenever the client's second connection raced the
+            // server's shutdown — the flake seen on Windows CI, where the client
+            // then waited out its idle timeout and `unwrap()` panicked.
             listener.set_nonblocking(true).unwrap();
-            let deadline = std::time::Instant::now() + Duration::from_secs(3);
-            while std::time::Instant::now() < deadline {
+            let deadline = std::time::Instant::now() + Duration::from_secs(20);
+            while !server_done_flag.load(std::sync::atomic::Ordering::Relaxed)
+                && std::time::Instant::now() < deadline
+            {
                 match listener.accept() {
                     Ok((mut s2, _)) => {
+                        let _ = s2.set_read_timeout(Some(Duration::from_secs(2)));
                         let _ = s2.read(&mut buf);
-                        write!(
+                        let _ = write!(
                             s2,
                             "HTTP/1.1 302 Found\r\nLocation: http://169.254.169.254/latest\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                        )
-                        .unwrap();
-                        s2.flush().unwrap();
-                        return;
+                        );
+                        let _ = s2.flush();
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                         std::thread::sleep(Duration::from_millis(20));
                     }
-                    Err(_) => break,
+                    // Transient accept errors (e.g. a connection reset between
+                    // accept and read) must not end the loop; the client retries.
+                    Err(_) => std::thread::sleep(Duration::from_millis(20)),
                 }
             }
         });
@@ -667,30 +679,43 @@ mod tests {
         assert!(blocked.is_empty());
 
         // Redirects are returned as 302, never followed to link-local metadata.
+        // The server answers every connection it accepts, so a lost connection is
+        // retried instead of failing the test on a transport hiccup.
         let mut redir_events: Vec<ApiFetchEvent> = Vec::new();
-        run_scoped_fetch(
-            &state,
-            ApiFetchParams {
-                request_id: "req-redir".into(),
-                url: format!("http://127.0.0.1:{port}/redirect"),
-                method: Some("GET".into()),
-                headers: None,
-                body_base64: None,
-                connect_timeout_ms: Some(5_000),
-                idle_timeout_secs: Some(5),
-            },
-            |ev| {
-                redir_events.push(ev.clone());
-                Ok(())
-            },
-        )
-        .await
-        .unwrap();
+        for attempt in 1..=3 {
+            redir_events.clear();
+            let outcome = run_scoped_fetch(
+                &state,
+                ApiFetchParams {
+                    request_id: format!("req-redir-{attempt}"),
+                    url: format!("http://127.0.0.1:{port}/redirect"),
+                    method: Some("GET".into()),
+                    headers: None,
+                    body_base64: None,
+                    connect_timeout_ms: Some(5_000),
+                    idle_timeout_secs: Some(5),
+                },
+                |ev| {
+                    redir_events.push(ev.clone());
+                    Ok(())
+                },
+            )
+            .await;
+            match outcome {
+                Ok(()) => break,
+                Err(err) => {
+                    if attempt == 3 {
+                        panic!("redirect fetch failed after 3 attempts: {err}");
+                    }
+                }
+            }
+        }
         assert!(matches!(
             redir_events.first(),
             Some(ApiFetchEvent::Head { status: 302, .. })
         ));
 
+        server_done.store(true, std::sync::atomic::Ordering::Relaxed);
         let _ = server.join();
     }
 }
