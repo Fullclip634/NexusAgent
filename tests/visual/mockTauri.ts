@@ -204,7 +204,13 @@ export const MOCK_THREADS = {
 
 export async function installMockDesktop(
   page: Page,
-  options: { cliStatuses?: unknown[] } = {},
+  options: {
+    cliStatuses?: unknown[];
+    settings?: unknown;
+    threads?: unknown;
+    /** Virtual workspace files (relative path → content) for file-writing surfaces. */
+    files?: Record<string, string>;
+  } = {},
 ): Promise<void> {
   await page.addInitScript(
     (payload) => {
@@ -218,6 +224,22 @@ export async function installMockDesktop(
       const callbacks = new Map<number, { callback: (payload: unknown) => void; once: boolean }>();
       let nextCallbackId = 1;
       const cliStatuses = payload.cliStatuses as any[];
+
+      // Virtual disk + call log for the surfaces that touch real files and the
+      // native dialogs (checkpoint restore, undo/redo, folder picker, export).
+      const files = new Map<string, string>(Object.entries(payload.files ?? {}));
+      const calls: Array<{ cmd: string; args: Record<string, any> | undefined }> = [];
+      const exports: Array<{ path: string; content: string }> = [];
+      const dialogCalls: Array<{ kind: 'open' | 'save'; args: Record<string, any> | undefined }> =
+        [];
+      (window as any).__mockCalls = calls;
+      (window as any).__mockExports = exports;
+      (window as any).__mockDialogCalls = dialogCalls;
+      (window as any).__mockFiles = files;
+      // Specs set these before triggering the UI; unset means "user cancelled".
+      (window as any).__mockDialogOpen = undefined;
+      (window as any).__mockDialogSave = undefined;
+      (window as any).__mockExternalFiles = {} as Record<string, any>;
       const internals = {
         metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
         convertFileSrc: (filePath: string) => filePath,
@@ -230,6 +252,7 @@ export async function installMockDesktop(
           callbacks.delete(id);
         },
         invoke: async (cmd: string, args?: Record<string, any>) => {
+          if (!cmd.startsWith('plugin:event|')) calls.push({ cmd, args });
           // Fault injection for resilience tests: localStorage 'nexus-agent:__fault_inject'
           // holds a command name ("git_status" → throws, "git_status:null" → returns null).
           if (!cmd.startsWith('plugin:event|')) {
@@ -417,6 +440,71 @@ export async function installMockDesktop(
             case 'plugin:event|unlisten':
             case 'plugin:event|emit':
               return null;
+
+            // --- Native dialogs -------------------------------------------------
+            case 'plugin:dialog|open': {
+              dialogCalls.push({ kind: 'open', args });
+              const answer = (window as any).__mockDialogOpen;
+              return answer === undefined ? null : answer;
+            }
+            case 'plugin:dialog|save': {
+              dialogCalls.push({ kind: 'save', args });
+              const answer = (window as any).__mockDialogSave;
+              return answer === undefined ? null : answer;
+            }
+
+            // --- Virtual workspace disk ----------------------------------------
+            case 'read_workspace_file_safe': {
+              const rel = String(args?.relativePath ?? '');
+              const value = files.get(rel);
+              if (value === undefined) throw new Error(`File does not exist: ${rel}`);
+              return value;
+            }
+            case 'read_workspace_file_bytes_base64': {
+              const rel = String(args?.relativePath ?? '');
+              const value = files.get(rel);
+              return value === undefined ? null : btoa(unescape(encodeURIComponent(value)));
+            }
+            case 'write_workspace_file_safe':
+              files.set(String(args?.relativePath ?? ''), String(args?.content ?? ''));
+              return null;
+            case 'delete_workspace_file_safe':
+              files.delete(String(args?.relativePath ?? ''));
+              return null;
+            case 'revert_workspace_file': {
+              const rel = String(args?.relativePath ?? '');
+              if (args?.deleteFile) {
+                files.delete(rel);
+                return null;
+              }
+              const base64 = args?.originalBase64 as string | undefined;
+              files.set(
+                rel,
+                base64
+                  ? decodeURIComponent(escape(atob(base64)))
+                  : String(args?.originalContent ?? ''),
+              );
+              return null;
+            }
+
+            // --- Attachments and export ----------------------------------------
+            case 'read_external_file': {
+              const path = String(args?.path ?? '');
+              const table = (window as any).__mockExternalFiles as Record<string, any>;
+              const entry = table[path];
+              if (!entry) throw new Error(`Cannot read \`${path}\`: No such file`);
+              return entry;
+            }
+            case 'save_temp_attachment':
+              return `/tmp/nexusagent-attachments/${String(args?.name ?? 'file')}`;
+            case 'write_export_file': {
+              const path = String(args?.path ?? '');
+              const content = String(args?.content ?? '');
+              exports.push({ path, content });
+              if (path.trim() === '') throw new Error('Export path is empty.');
+              return null;
+            }
+
             default:
               // Reject plugin-store so the app uses its localStorage fallback.
               if (cmd.startsWith('plugin:store|')) {
@@ -430,8 +518,9 @@ export async function installMockDesktop(
     },
     {
       cliStatuses: options.cliStatuses ?? MOCK_CLI_STATUSES,
-      settings: MOCK_SETTINGS,
-      threads: MOCK_THREADS,
+      settings: options.settings ?? MOCK_SETTINGS,
+      threads: options.threads ?? MOCK_THREADS,
+      files: options.files ?? {},
     },
   );
 }

@@ -569,6 +569,7 @@ fn read_workspace_file_bytes_base64(
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct ExternalFileInfo {
     name: String,
     path: String,
@@ -1478,6 +1479,116 @@ mod tests {
         let _ = std::fs::remove_file(&first);
         let _ = std::fs::remove_file(&second);
         assert!(save_temp_attachment("x.png".into(), "not base64!!".into()).is_err());
+    }
+
+    /// The renderer types the result of `read_external_file` as `LocalFileInput`,
+    /// whose field is `mimeType`. A snake_case payload silently left `mimeType`
+    /// undefined, so every image picked through the native dialog was sent to the
+    /// model as `image/png` regardless of its real type.
+    #[test]
+    fn read_external_file_serializes_camel_case_for_the_renderer() {
+        let dir = make_temp_dir("external_contract");
+        let jpeg_path = dir.join("photo.jpg");
+        std::fs::write(&jpeg_path, [0xFFu8, 0xD8, 0xFF, 0xE0]).unwrap();
+        let info = read_external_file(jpeg_path.to_string_lossy().to_string(), None).unwrap();
+        let json = serde_json::to_value(&info).unwrap();
+        assert_eq!(json["mimeType"], "image/jpeg");
+        assert!(json.get("mime_type").is_none());
+        assert_eq!(json["kind"], "image");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_external_file_rejects_oversize_images_and_documents() {
+        let dir = make_temp_dir("external_caps");
+
+        let big_image = dir.join("huge.png");
+        std::fs::write(&big_image, vec![0u8; 1_800_001]).unwrap();
+        let err = read_external_file(big_image.to_string_lossy().to_string(), None)
+            .err()
+            .expect("an oversize image must be refused");
+        assert!(err.contains("too large"), "unexpected error: {err}");
+        assert!(err.contains("1.8 MB"));
+
+        let big_pdf = dir.join("huge.pdf");
+        std::fs::write(&big_pdf, vec![0u8; 10_000_001]).unwrap();
+        let err = read_external_file(big_pdf.to_string_lossy().to_string(), None)
+            .err()
+            .expect("an oversize document must be refused");
+        assert!(err.contains("too large"), "unexpected error: {err}");
+        assert!(err.contains("10 MB"));
+
+        // Text over the caller's limit is not inlined — it degrades to metadata.
+        let big_text = dir.join("big.log");
+        std::fs::write(&big_text, "x".repeat(4096)).unwrap();
+        let info = read_external_file(big_text.to_string_lossy().to_string(), Some(1024)).unwrap();
+        assert_eq!(info.kind, "binary");
+        assert!(info.text.is_none());
+
+        let dir_path = dir.clone();
+        assert!(read_external_file(dir_path.to_string_lossy().to_string(), None).is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn write_export_file_writes_content_and_creates_missing_folders() {
+        let dir = make_temp_dir("export_ok");
+        let target = dir.join("nested").join("deeper").join("thread.md");
+        write_export_file(
+            target.to_string_lossy().to_string(),
+            "# Thread\n\nbody\n".to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&target).unwrap(),
+            "# Thread\n\nbody\n"
+        );
+
+        // Overwriting an existing export replaces it wholesale.
+        write_export_file(target.to_string_lossy().to_string(), "second".to_string()).unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "second");
+
+        // No temporary file from the atomic write is left behind.
+        let leftovers: Vec<String> = std::fs::read_dir(target.parent().unwrap())
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .filter(|name| name != "thread.md")
+            .collect();
+        assert!(leftovers.is_empty(), "unexpected leftovers: {leftovers:?}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn write_export_file_refuses_empty_paths_directories_and_oversize_payloads() {
+        let dir = make_temp_dir("export_refusals");
+
+        assert_eq!(
+            write_export_file("   ".to_string(), "x".to_string()).unwrap_err(),
+            "Export path is empty."
+        );
+
+        let err =
+            write_export_file(dir.to_string_lossy().to_string(), "x".to_string()).unwrap_err();
+        assert_eq!(err, "Export path is a directory.");
+
+        let target = dir.join("too-big.md");
+        let oversize = "a".repeat(8 * 1024 * 1024 + 1);
+        let err = write_export_file(target.to_string_lossy().to_string(), oversize).unwrap_err();
+        assert!(err.contains("too large"), "unexpected error: {err}");
+        assert!(
+            !target.exists(),
+            "an oversize export must not create a file"
+        );
+
+        // Exactly at the limit is still allowed.
+        let at_limit = "a".repeat(8 * 1024 * 1024);
+        write_export_file(target.to_string_lossy().to_string(), at_limit).unwrap();
+        assert_eq!(std::fs::metadata(&target).unwrap().len(), 8 * 1024 * 1024);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
