@@ -369,6 +369,11 @@ export interface AppSettings {
   disabledSkills?: string[];
   /** Monthly spend warning threshold in USD; 0 or unset turns the warning off. */
   monthlyBudgetUsd?: number;
+  /**
+   * Keep the app running in the background: closing the window hides it and
+   * leaves a tray icon, so scheduled tasks keep firing (default false).
+   */
+  keepRunningInBackground?: boolean;
   mcpServers: McpServerConfig[];
   cliProviders: Record<CliToolKey, CliProviderSettings>;
   providers: ProviderSettingsMap;

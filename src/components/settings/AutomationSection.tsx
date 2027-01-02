@@ -6,7 +6,8 @@ import { createId } from '../../lib/diffUtils';
 import { buildRemoteQrSvg, generateRemoteToken } from '../../lib/remoteAccess';
 import { computeNextRunAt, describeSchedule, MAX_INTERVAL_MINUTES } from '../../lib/scheduledTasks';
 import { runScheduledTask } from '../../lib/scheduledRunner';
-import { isTauriRuntime } from '../../lib/tauriBridge';
+import { isTauriRuntime, setBackgroundMode } from '../../lib/tauriBridge';
+import { toErrorMessage } from '../../lib/errors';
 import { useAppStore } from '../../store/useAppStore';
 import type { ScheduledTask, ScheduledTaskSchedule } from '../../types';
 
@@ -50,6 +51,10 @@ const ghostButtonClass =
  */
 export function AutomationSection() {
   const tasks = useAppStore((s) => s.scheduledTasks);
+  const updateSettings = useAppStore((s) => s.updateSettings);
+  const keepRunningInBackground = useAppStore(
+    (s) => s.settings.keepRunningInBackground ?? false,
+  );
   const saveScheduledTask = useAppStore((s) => s.saveScheduledTask);
   const deleteScheduledTask = useAppStore((s) => s.deleteScheduledTask);
   const toggleScheduledTask = useAppStore((s) => s.toggleScheduledTask);
@@ -207,6 +212,32 @@ export function AutomationSection() {
             </p>
           </div>
         </div>
+
+        <label className="mt-3 flex min-h-7 items-start gap-2 text-[12px] text-[var(--text-secondary)]">
+          <input
+            type="checkbox"
+            checked={keepRunningInBackground}
+            onChange={(e) => {
+              const enabled = e.target.checked;
+              updateSettings({ keepRunningInBackground: enabled });
+              void setBackgroundMode(enabled).catch((err) => {
+                setRemoteError(
+                  toErrorMessage(err, 'Could not change background mode.'),
+                );
+              });
+            }}
+            className="mt-0.5 h-4 w-4 shrink-0"
+          />
+          <span>
+            <span className="font-medium text-[var(--text-primary)]">
+              Keep running in the background
+            </span>
+            <span className="mt-0.5 block text-[11px] leading-snug text-[var(--text-muted)]">
+              Closing the window hides it and leaves a tray icon, so scheduled tasks keep firing.
+              Use the tray icon to reopen the window or quit. Off by default.
+            </span>
+          </span>
+        </label>
 
         <div className="mt-3 grid gap-2">
           <div className="grid gap-2 sm:grid-cols-2">

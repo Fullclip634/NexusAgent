@@ -229,6 +229,33 @@ body,
   cursor: col-resize;
 }
 
+/* A 1px line is draggable but almost invisible: show a 4px grip so the pane
+   edge reads as resizable. The element itself stays 1px wide, so no layout
+   width changes. */
+.panel-resize-handle::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 4px;
+  height: 32px;
+  transform: translate(-50%, -50%);
+  border-radius: 9999px;
+  background: var(--border-strong);
+  opacity: 0.55;
+  pointer-events: none;
+  transition:
+    background-color 140ms ease,
+    opacity 140ms ease;
+}
+
+.panel-resize-handle:hover::before,
+.panel-resize-handle[data-resize-handle-state="drag"]::before,
+.panel-resize-handle[data-resize-handle-state="hover"]::before {
+  background: var(--accent);
+  opacity: 1;
+}
+
 .panel-resize-handle:hover,
 .panel-resize-handle[data-resize-handle-state="drag"],
 .panel-resize-handle[data-resize-handle-state="hover"] {

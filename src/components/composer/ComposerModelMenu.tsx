@@ -376,6 +376,12 @@ export function ComposerModelMenu({ ctx }: { ctx: ComposerController }) {
                               !modelSearchActive &&
                               isGroupCollapsed(collapsedGroups, groupKey, isActiveGroup);
                             if (modelSearchActive && models.length === 0) return null;
+                            // Providers without a key cannot be used: listing three
+                            // "API key missing · 0" rows is noise, not information.
+                            // The active group and search results stay visible.
+                            if (!configured && !isActiveGroup && !modelSearchActive) {
+                              return null;
+                            }
                             const visibleModels = showAllModels[groupKey]
                               ? models
                               : models.slice(0, 40);
@@ -574,6 +580,19 @@ export function ComposerModelMenu({ ctx }: { ctx: ComposerController }) {
                               </div>
                             );
                           })}
+                          {!modelSearchActive && !isRemoteClient() && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setModelMenuOpen(false);
+                                useAppStore.getState().setSettingsOpen(true, '__new__');
+                              }}
+                              className="mt-1 flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-medium text-[var(--text-muted)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]"
+                            >
+                              <KeyRound className="h-3 w-3" aria-hidden="true" />
+                              <span>Add a provider…</span>
+                            </button>
+                          )}
                         </div>
                       </div>
 

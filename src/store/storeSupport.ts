@@ -116,6 +116,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   maxTokens: 16384,
   customSystemPrompt: '',
   permissionMode: 'ask',
+  keepRunningInBackground: false,
   mcpServers: [],
   cliProviders: createDefaultCliProviders(),
   providers: createDefaultProviders(),

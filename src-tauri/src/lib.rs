@@ -12,6 +12,7 @@ mod remote_access;
 mod remote_tls;
 mod skills;
 mod terminal;
+mod tray;
 mod web_tools;
 mod window_state;
 mod workspace_diff;
@@ -48,6 +49,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use tauri::Manager;
 use terminal::{terminal_kill, terminal_resize, terminal_spawn, terminal_write, TerminalState};
+use tray::{get_background_mode, handle_window_event, set_background_mode};
 use web_tools::{web_fetch_url, web_search_query};
 
 static TMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(1);
@@ -1242,6 +1244,7 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .on_window_event(handle_window_event)
         .setup(|app| {
             cli_runner::cleanup_stale_mcp_temp_files();
             let app_data_dir = app.path().app_data_dir().ok();
@@ -1377,6 +1380,8 @@ pub fn run() {
             github_pr_create,
             github_pr_merge,
             github_pr_review,
+            set_background_mode,
+            get_background_mode,
         ])
         .build(tauri::generate_context!())
         .expect("error while building NexusAgent");

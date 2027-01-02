@@ -45,7 +45,7 @@ export function ConfirmModal() {
             <X className="h-4 w-4" />
           </button>
         </div>
-        <div className="min-h-0 flex-1 overflow-auto px-5 py-4 text-[13px] leading-relaxed text-[var(--text-secondary)]">
+        <div className="min-h-0 flex-1 overflow-auto whitespace-pre-line px-5 py-4 text-[13px] leading-relaxed text-[var(--text-secondary)]">
           {pending.message}
         </div>
         <div className="flex items-center justify-end gap-2 border-t border-[var(--border-subtle)] px-5 py-3.5">
