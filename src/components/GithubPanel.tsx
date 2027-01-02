@@ -687,7 +687,7 @@ export function GithubPanel() {
                             {issue.labels.map((label) => (
                               <span
                                 key={label}
-                                className="rounded-md bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[10px] text-[var(--text-muted)]"
+                                className="rounded-md bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[11px] text-[var(--text-muted)]"
                               >
                                 {label}
                               </span>
