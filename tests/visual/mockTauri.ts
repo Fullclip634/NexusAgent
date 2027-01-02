@@ -210,6 +210,8 @@ export async function installMockDesktop(
     threads?: unknown;
     /** Virtual workspace files (relative path → content) for file-writing surfaces. */
     files?: Record<string, string>;
+    /** Workspace root the virtual files belong to (must match the thread's). */
+    filesWorkspace?: string;
   } = {},
 ): Promise<void> {
   await page.addInitScript(
@@ -227,7 +229,16 @@ export async function installMockDesktop(
 
       // Virtual disk + call log for the surfaces that touch real files and the
       // native dialogs (checkpoint restore, undo/redo, folder picker, export).
-      const files = new Map<string, string>(Object.entries(payload.files ?? {}));
+      // Keyed by workspace + relative path so a workspace switch cannot see the
+      // previous repository's files.
+      const fileKey = (workspacePath: unknown, relativePath: unknown) =>
+        `${String(workspacePath ?? '')}\u0000${String(relativePath ?? '')}`;
+      const files = new Map<string, string>(
+        Object.entries(payload.files ?? {}).map(([path, content]) => [
+          fileKey(payload.filesWorkspace, path),
+          content,
+        ]),
+      );
       const calls: Array<{ cmd: string; args: Record<string, any> | undefined }> = [];
       const exports: Array<{ path: string; content: string }> = [];
       const dialogCalls: Array<{ kind: 'open' | 'save'; args: Record<string, any> | undefined }> =
@@ -236,6 +247,7 @@ export async function installMockDesktop(
       (window as any).__mockExports = exports;
       (window as any).__mockDialogCalls = dialogCalls;
       (window as any).__mockFiles = files;
+      (window as any).__mockFileKey = fileKey;
       // Specs set these before triggering the UI; unset means "user cancelled".
       (window as any).__mockDialogOpen = undefined;
       (window as any).__mockDialogSave = undefined;
@@ -455,35 +467,45 @@ export async function installMockDesktop(
 
             // --- Virtual workspace disk ----------------------------------------
             case 'read_workspace_file_safe': {
-              const rel = String(args?.relativePath ?? '');
-              const value = files.get(rel);
-              if (value === undefined) throw new Error(`File does not exist: ${rel}`);
+              const key = fileKey(args?.workspacePath, args?.relativePath);
+              const value = files.get(key);
+              if (value === undefined) {
+                throw new Error(`File does not exist: ${String(args?.relativePath ?? '')}`);
+              }
               return value;
             }
             case 'read_workspace_file_bytes_base64': {
-              const rel = String(args?.relativePath ?? '');
-              const value = files.get(rel);
+              const value = files.get(fileKey(args?.workspacePath, args?.relativePath));
               return value === undefined ? null : btoa(unescape(encodeURIComponent(value)));
             }
             case 'write_workspace_file_safe':
-              files.set(String(args?.relativePath ?? ''), String(args?.content ?? ''));
+              files.set(
+                fileKey(args?.workspacePath, args?.relativePath),
+                String(args?.content ?? ''),
+              );
               return null;
             case 'delete_workspace_file_safe':
-              files.delete(String(args?.relativePath ?? ''));
+              files.delete(fileKey(args?.workspacePath, args?.relativePath));
               return null;
             case 'revert_workspace_file': {
-              const rel = String(args?.relativePath ?? '');
+              const key = fileKey(args?.workspacePath, args?.relativePath);
               if (args?.deleteFile) {
-                files.delete(rel);
+                files.delete(key);
                 return null;
               }
               const base64 = args?.originalBase64 as string | undefined;
-              files.set(
-                rel,
-                base64
-                  ? decodeURIComponent(escape(atob(base64)))
-                  : String(args?.originalContent ?? ''),
-              );
+              // The virtual disk holds text only; a binary payload is decoded
+              // leniently so it round-trips as a string instead of throwing.
+              let restored = String(args?.originalContent ?? '');
+              if (base64) {
+                const raw = atob(base64);
+                try {
+                  restored = decodeURIComponent(escape(raw));
+                } catch {
+                  restored = raw;
+                }
+              }
+              files.set(key, restored);
               return null;
             }
 
@@ -521,6 +543,7 @@ export async function installMockDesktop(
       settings: options.settings ?? MOCK_SETTINGS,
       threads: options.threads ?? MOCK_THREADS,
       files: options.files ?? {},
+      filesWorkspace: options.filesWorkspace ?? '/home/user/projects/my-app',
     },
   );
 }

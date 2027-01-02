@@ -1508,7 +1508,10 @@ mod tests {
             .err()
             .expect("an oversize image must be refused");
         assert!(err.contains("too large"), "unexpected error: {err}");
-        assert!(err.contains("1.8 MB"));
+        // The reported size and the limit are different numbers; assert both so a
+        // change to the size formatting cannot pass.
+        assert!(err.contains("1.7 MB"), "unexpected error: {err}");
+        assert!(err.contains("max 1.8 MB"), "unexpected error: {err}");
 
         let big_pdf = dir.join("huge.pdf");
         std::fs::write(&big_pdf, vec![0u8; 10_000_001]).unwrap();
@@ -1516,7 +1519,8 @@ mod tests {
             .err()
             .expect("an oversize document must be refused");
         assert!(err.contains("too large"), "unexpected error: {err}");
-        assert!(err.contains("10 MB"));
+        assert!(err.contains("9.5 MB"), "unexpected error: {err}");
+        assert!(err.contains("max 10 MB"), "unexpected error: {err}");
 
         // Text over the caller's limit is not inlined — it degrades to metadata.
         let big_text = dir.join("big.log");

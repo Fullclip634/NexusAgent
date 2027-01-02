@@ -33,15 +33,12 @@ import {
   saveTempAttachment,
 } from '../lib/tauriBridge';
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
-const globalRef = globalThis as any;
-
 function enableTauriRuntime(): void {
-  globalRef.window = { __TAURI_INTERNALS__: {} };
+  vi.stubGlobal('window', { __TAURI_INTERNALS__: {} });
 }
 
 function disableTauriRuntime(): void {
-  delete globalRef.window;
+  vi.unstubAllGlobals();
 }
 
 describe('native folder picker', () => {

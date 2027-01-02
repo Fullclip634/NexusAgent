@@ -150,6 +150,7 @@ test.describe('checkpoints and undo/redo', () => {
     await installMockDesktop(page, {
       threads: checkpointThread(),
       files: { 'src/server.ts': 'new-server', 'src/health.ts': 'new-health' },
+      filesWorkspace: '/ws',
     });
     await page.goto('/');
     await expect(page.locator('#model-switcher-btn')).toBeVisible();
@@ -171,13 +172,19 @@ test.describe('checkpoints and undo/redo', () => {
 
     await expect
       .poll(async () =>
-        page.evaluate(() => Object.fromEntries((window as any).__mockFiles as Map<string, string>)),
+        page.evaluate(() =>
+          Array.from((window as any).__mockFiles as Map<string, string>)
+            .map(([key, value]) => `${key.split('\u0000').pop()}=${value}`)
+            .sort(),
+        ),
       )
-      .toEqual({ 'src/server.ts': 'old-server' });
+      .toEqual(['src/server.ts=old-server']);
 
     // The created file is deleted by the restore, so it must be gone from disk.
     const afterRestore = await page.evaluate(() =>
-      Array.from((window as any).__mockFiles as Map<string, string>).map(([k, v]) => `${k}=${v}`),
+      Array.from((window as any).__mockFiles as Map<string, string>).map(
+        ([key, value]) => `${key.split('\u0000').pop()}=${value}`,
+      ),
     );
     expect(afterRestore).toEqual(['src/server.ts=old-server']);
 
@@ -188,7 +195,7 @@ test.describe('checkpoints and undo/redo', () => {
       .poll(async () =>
         page.evaluate(() =>
           Array.from((window as any).__mockFiles as Map<string, string>)
-            .map(([k, v]) => `${k}=${v}`)
+            .map(([key, value]) => `${key.split('\u0000').pop()}=${value}`)
             .sort(),
         ),
       )
@@ -199,6 +206,7 @@ test.describe('checkpoints and undo/redo', () => {
     await installMockDesktop(page, {
       threads: checkpointThread(),
       files: { 'src/server.ts': 'new-server', 'src/health.ts': 'new-health' },
+      filesWorkspace: '/ws',
     });
     await page.goto('/');
     await expect(page.locator('#model-switcher-btn')).toBeVisible();
@@ -211,7 +219,9 @@ test.describe('checkpoints and undo/redo', () => {
 
     await expect(page.getByText('Checkpoint preview — left is now, right is after restore')).toBeVisible();
     const files = await page.evaluate(() =>
-      Array.from((window as any).__mockFiles as Map<string, string>).map(([k, v]) => `${k}=${v}`),
+      Array.from((window as any).__mockFiles as Map<string, string>).map(
+        ([key, value]) => `${key.split('\u0000').pop()}=${value}`,
+      ),
     );
     expect(files.sort()).toEqual(['src/health.ts=new-health', 'src/server.ts=new-server']);
   });
