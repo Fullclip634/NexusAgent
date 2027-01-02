@@ -544,6 +544,7 @@ export function ComposerControls({ ctx }: { ctx: ComposerController }) {
                   <button
                     id="stop-stream-btn"
                     type="button"
+                    aria-label="Stop this run and clear queued messages"
                     onClick={() => stopStreaming(activeThreadId)}
                     className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--text-primary)] text-[var(--bg-canvas)] transition-opacity hover:opacity-90"
                     title="Stop this run and clear queued messages"

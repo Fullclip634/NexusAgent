@@ -118,19 +118,36 @@ export function friendlyErrorMessage(raw: string): string {
   if (!original) return 'Something went wrong. Please try again.';
 
   let readable = original;
+  // Provider-supplied remedy text (OpenRouter sends `metadata.remedy_hint` and
+  // `metadata.manage_url`); keeping it is the difference between an actionable
+  // message and a generic "check your account" dead end.
+  let remedyHint = '';
+  let manageUrl = '';
   const jsonBody = original.replace(/^HTTP\s+\d{3}\s*:?\s*/i, '').trim();
   if (jsonBody.startsWith('{')) {
     try {
       const parsed = JSON.parse(jsonBody) as Record<string, unknown>;
-      const nested =
+      const errorObj =
         parsed.error && typeof parsed.error === 'object'
-          ? (parsed.error as { message?: unknown }).message
-          : undefined;
+          ? (parsed.error as Record<string, unknown>)
+          : null;
+      const nested = errorObj ? errorObj.message : undefined;
       const candidate =
         (typeof parsed.error === 'string' ? parsed.error : '') ||
         (typeof nested === 'string' ? nested : '') ||
         (typeof parsed.message === 'string' ? parsed.message : '');
       if (candidate.trim()) readable = candidate.trim();
+      const metadata =
+        (errorObj && typeof errorObj.metadata === 'object'
+          ? (errorObj.metadata as Record<string, unknown>)
+          : null) ??
+        (parsed.metadata && typeof parsed.metadata === 'object'
+          ? (parsed.metadata as Record<string, unknown>)
+          : null);
+      if (metadata) {
+        if (typeof metadata.remedy_hint === 'string') remedyHint = metadata.remedy_hint.trim();
+        if (typeof metadata.manage_url === 'string') manageUrl = metadata.manage_url.trim();
+      }
     } catch {
       // Not JSON; keep the original text.
     }
@@ -170,6 +187,25 @@ export function friendlyErrorMessage(raw: string): string {
   ) {
     return 'Your API key was rejected. Check the key for this provider in Settings and try again.';
   }
+  // A hard spend / credit / quota ceiling never clears by retrying, so it gets
+  // its own message (with the provider's own remedy) instead of the generic
+  // rate-limit or "denied access" text.
+  if (
+    /\bkey limit exceeded\b|\bspend limit\b|\bbudget\b[^\n]{0,40}\bexceeded\b|\binsufficient[_-]?credits?\b|\binsufficient[_-]?quota\b|\bcredit balance\b[^\n]{0,40}\b(?:too low|insufficient|exhausted)\b|\bout of credits?\b|\bno remaining (?:spend|credit|budget|quota)\b/.test(
+      `${text} ${rawText}`,
+    )
+  ) {
+    const parts = [
+      'This API key has no remaining spend, credit or quota, so the provider rejects requests.',
+    ];
+    const detail = providerDetail(readable);
+    if (detail) parts.push(`Provider said: “${detail}”.`);
+    if (remedyHint && !detail.includes(remedyHint)) parts.push(remedyHint);
+    if (manageUrl && !detail.includes(manageUrl) && !remedyHint.includes(manageUrl)) {
+      parts.push(`Manage it at ${manageUrl}`);
+    }
+    return parts.join(' ');
+  }
   if (isRateLimitError(text)) {
     const detail = firstMeaningfulLine(
       readable.replace(/^HTTP\s+429\s*:?\s*/i, ''),
@@ -185,7 +221,20 @@ export function friendlyErrorMessage(raw: string): string {
     } Wait a moment, then retry — or switch to another model or provider.`;
   }
   if (/\b403\b|forbidden|permission denied/.test(text)) {
-    return 'This provider denied access. Check your API key permissions or account plan, then try again.';
+    const base =
+      'This provider denied access. Check your API key permissions or account plan, then try again.';
+    const detail = providerDetail(readable);
+    const withDetail =
+      detail && !/^(?:forbidden|permission denied)$/i.test(detail)
+        ? `${base} Provider said: “${detail}”.`
+        : base;
+    const extra = [
+      remedyHint,
+      manageUrl && !remedyHint.includes(manageUrl) ? `Manage it at ${manageUrl}` : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    return extra ? `${withDetail} ${extra}` : withDetail;
   }
   if (isModelSelectionError(original) || isModelSelectionError(readable)) {
     const detail = providerDetail(readable);

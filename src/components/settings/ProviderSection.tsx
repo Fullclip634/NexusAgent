@@ -442,7 +442,7 @@ export function ProviderSection({ ctx }: { ctx: SettingsController }) {
                           <span className="text-[var(--text-muted)]">
                             {modelFreeOnly ? 'Showing free models only' : 'All prices'}
                           </span>
-                          <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
+                          <label className="inline-flex min-h-6 cursor-pointer items-center gap-1.5 font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
                             <input name="settingsmodal-field-3399"
                               type="checkbox"
                               checked={modelFreeOnly}
@@ -450,7 +450,7 @@ export function ProviderSection({ ctx }: { ctx: SettingsController }) {
                                 setModelFreeOnly(e.target.checked);
                                 setShowAllModels(false);
                               }}
-                              className="h-3 w-3 accent-[var(--accent)]"
+                              className="h-4 w-4 accent-[var(--accent)]"
                             />
                             Free only
                           </label>

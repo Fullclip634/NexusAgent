@@ -215,6 +215,15 @@ export function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
       if (!mod || e.altKey) return;
+      // Never act on the app behind an open dialog: the content is inert, so a
+      // shortcut fired here would mutate state the user cannot see (a new
+      // thread, a toggled drawer) until the dialog closes.
+      if (useAppStore.getState().isSettingsOpen) return;
+      if (useAppStore.getState().isHelpOpen) return;
+      if (useAppStore.getState().isCheckpointsOpen) return;
+      if (useAppStore.getState().paletteMode !== null) return;
+      if (useAppStore.getState().pendingApproval) return;
+      if (useAppStore.getState().pendingConfirm) return;
       const key = e.key.toLowerCase();
       if (key === ',' && !e.shiftKey) {
         e.preventDefault();

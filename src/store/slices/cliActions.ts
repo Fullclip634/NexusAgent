@@ -51,11 +51,16 @@ export function createCliActions(set: StoreSet, get: StoreGet): Pick<AppState, '
       set({
         cliStatuses: statuses,
         isDetectingClis: false,
+        cliDetectError: null,
         ...(retargeted ? { threads: nextThreads } : {}),
       });
       if (retargeted) persistThreads(nextThreads, state.activeThreadId);
-    } catch {
-      set({ isDetectingClis: false });
+    } catch (err) {
+      // Detection failure must never look like "every CLI is missing": keep the
+      // last known statuses, record the reason, and tell the user.
+      const detail = toErrorMessage(err, 'Local AI app detection failed.');
+      set({ isDetectingClis: false, cliDetectError: detail });
+      get().pushToast('error', `Could not detect local AI apps: ${detail}`);
     }
   },
   launchLogin: async (tool) => {

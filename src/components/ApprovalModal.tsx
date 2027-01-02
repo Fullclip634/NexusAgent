@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ModalBackdrop } from './ModalBackdrop';
-import { ShieldAlert, X } from 'lucide-react';
+import { ShieldAlert } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import { useDialogA11y } from '../hooks/useDialogA11y';
 import type { ApprovalChoice } from '../lib/agentTools';
@@ -68,6 +68,7 @@ export function ApprovalModal() {
         role="dialog"
         aria-modal="true"
         aria-label="Approve agent tool call"
+        aria-busy={!armed || undefined}
         tabIndex={-1}
         className="flex max-h-[80vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-[var(--shadow-popover)] animate-fade-in"
       >
@@ -85,15 +86,6 @@ export function ApprovalModal() {
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            aria-label="Deny tool call"
-            disabled={!armed}
-            onClick={() => resolve('deny')}
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]"
-          >
-            <X className="h-4 w-4" />
-          </button>
         </div>
 
         <div className="min-h-0 flex-1 overflow-auto p-5 space-y-3">

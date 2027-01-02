@@ -30,6 +30,8 @@ export interface DiagnosticsCliRow {
   installed: boolean;
   auth: string;
   version: string | null;
+  /** True while the placeholder row has never been probed (checkedAt === 0). */
+  pending?: boolean;
 }
 
 export interface DiagnosticsRuntimeInfo {
@@ -47,6 +49,8 @@ export interface DiagnosticsInput {
   workspacePath: string | null;
   providers: DiagnosticsProviderRow[];
   clis: DiagnosticsCliRow[];
+  /** Last local-AI-app detection failure, when detection itself failed. */
+  cliDetectionError?: string | null;
   activeModel: { provider: string; model: string } | null;
   recentErrors: DiagnosticsErrorEntry[];
   now?: number;
@@ -140,12 +144,21 @@ export function buildDiagnosticsReport(input: DiagnosticsInput): string {
     lines.push('- (none detected)');
   } else {
     for (const cli of input.clis) {
+      if (cli.pending) {
+        // A placeholder row has never been probed; reporting it as "not
+        // installed" would send bug reports chasing a detection failure.
+        lines.push(`- ${cli.label}: detection pending (not checked yet)`);
+        continue;
+      }
       lines.push(
         `- ${cli.label}: ${cli.installed ? 'installed' : 'not installed'}${
           cli.version ? ` (${cli.version})` : ''
         } · auth: ${cli.auth}`,
       );
     }
+  }
+  if (input.cliDetectionError) {
+    lines.push(`- detection failed: ${input.cliDetectionError}`);
   }
   lines.push('');
   lines.push(`Recent errors (${input.recentErrors.length}):`);

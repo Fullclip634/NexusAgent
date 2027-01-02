@@ -84,6 +84,7 @@ export function useSettingsController({ initialTab }: { initialTab?: string } = 
   const apiKeyErrors = useAppStore((s) => s.apiKeyErrors);
   const workspacePath = useAppStore((s) => s.workspacePath);
   const cliStatuses = useAppStore((s) => s.cliStatuses);
+  const cliDetectError = useAppStore((s) => s.cliDetectError);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const updateProviderSettings = useAppStore((s) => s.updateProviderSettings);
   const persistApiKeyNow = useAppStore((s) => s.persistApiKeyNow);
@@ -207,7 +208,7 @@ export function useSettingsController({ initialTab }: { initialTab?: string } = 
     getApiConnectionPreset('deepseek')?.apiStyle ?? 'chat_completions',
   );
   const [newConnKey, setNewConnKey] = useState('');
-  const [newConnTest, setNewConnTest] = useState<{ state: 'testing' | 'ok' | 'error'; detail?: string } | null>(null);
+  const [newConnTest, setNewConnTest] = useState<{ state: 'testing' | 'ok' | 'error'; detail?: string; latencyMs?: number } | null>(null);
 
   const [mcpName, setMcpName] = useState('');
   const [mcpTransport, setMcpTransport] = useState<McpTransport>('stdio');
@@ -316,6 +317,7 @@ export function useSettingsController({ initialTab }: { initialTab?: string } = 
       installed: status.installed,
       auth: status.auth ?? 'unknown',
       version: status.version,
+      pending: status.checkedAt === 0,
     }));
     return buildDiagnosticsReport({
       appVersion: runtimeInfo?.version ?? __APP_VERSION__,
@@ -333,6 +335,7 @@ export function useSettingsController({ initialTab }: { initialTab?: string } = 
       workspacePath,
       providers,
       clis,
+      cliDetectionError: cliDetectError,
       activeModel:
         activeThread && !activeThread.providerUnset
           ? { provider: activeThread.providerId, model: activeThread.model }
@@ -345,6 +348,7 @@ export function useSettingsController({ initialTab }: { initialTab?: string } = 
     settings.providers,
     connectionChecks,
     cliStatuses,
+    cliDetectError,
     runtimeInfo,
     keychainBackend,
     keychainAvailable,
@@ -917,17 +921,20 @@ export function useSettingsController({ initialTab }: { initialTab?: string } = 
       return;
     }
     setNewConnTest({ state: 'testing' });
+    const startedAt = Date.now();
     try {
       const res = await verifyOpenAiCompatibleConnection(baseUrl, newConnKey.trim(), model);
+      const latencyMs = Date.now() - startedAt;
       setNewConnTest(
         res.ok
-          ? { state: 'ok', detail: res.detail ?? 'Key accepted.' }
-          : { state: 'error', detail: res.detail ?? 'Connection failed.' },
+          ? { state: 'ok', detail: res.detail ?? 'Key accepted.', latencyMs }
+          : { state: 'error', detail: res.detail ?? 'Connection failed.', latencyMs },
       );
     } catch (err) {
       setNewConnTest({
         state: 'error',
         detail: toErrorMessage(err, 'Could not reach the provider.'),
+        latencyMs: Date.now() - startedAt,
       });
     }
   };
@@ -972,9 +979,31 @@ export function useSettingsController({ initialTab }: { initialTab?: string } = 
         state: 'ok',
         checkedAt: Date.now(),
         detail: newConnTest.detail,
+        latencyMs: newConnTest.latencyMs,
       });
     }
     pushToast('success', `Added API connection "${name}".`);
+    // A connection that just verified should be usable immediately: load its
+    // catalog now instead of leaving the picker empty until the user finds
+    // "Fetch Models". probeProviderModels reads fresh store state, so the
+    // connection created above is already visible to it.
+    try {
+      const result = await probeProviderModels(id);
+      if (result.ok) {
+        setDiscoveredModels(result.ids);
+        if (newConnTest?.state === 'ok') {
+          recordConnectionCheck(id, {
+            state: 'ok',
+            checkedAt: Date.now(),
+            detail: newConnTest.detail,
+            latencyMs: newConnTest.latencyMs,
+            modelCount: result.ids.length,
+          });
+        }
+      }
+    } catch {
+      // Catalog fetch is best-effort; the user can still press "Fetch Models".
+    }
   };
 
   const handleApplyPreset = (providerId: ApiProviderId, presetKey: string) => {
